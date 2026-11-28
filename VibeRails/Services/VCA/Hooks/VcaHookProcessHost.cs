@@ -54,8 +54,8 @@ public static class VcaHookProcessHost
     {
         openWindow ??= VcaHookConsoleRespawn.TryRespawnAsync;
         var usesDefaultOutput = output == null;
-        output ??= Console.Out;
-        error ??= Console.Error;
+        output ??= RedirectedUtf8Writer(Console.IsOutputRedirected, Console.OpenStandardOutput) ?? Console.Out;
+        error ??= RedirectedUtf8Writer(Console.IsErrorRedirected, Console.OpenStandardError) ?? Console.Error;
         input ??= Console.In;
 
         var invocation = new VcaHookCommandParser().Parse(args);
@@ -207,6 +207,20 @@ public static class VcaHookProcessHost
 
     /// <summary>A windowless check: its exit code, its transcript and whether anything in it needs reading.</summary>
     private sealed record WindowlessCheck(int ExitCode, string Transcript, bool HasFindings);
+
+    /// <summary>
+    /// A UTF-8 writer (no byte-order mark) for a redirected standard stream, or null for a console.
+    /// Git reads hook output as UTF-8: a Git GUI's log, VS Code's Git output, and Git for Windows,
+    /// which hands a terminal commit's hooks a pipe and decodes what comes back as UTF-8. A
+    /// redirected <see cref="Console.Out"/> encodes with the console's OEM code page instead, so
+    /// once a pass with findings handed Git its whole transcript (VIBE-374), · and ─ arrived as
+    /// mojibake (VIBE-375). The console's own code page is left alone: setting
+    /// <see cref="Console.OutputEncoding"/> would change it for the person's terminal as well.
+    /// </summary>
+    internal static TextWriter? RedirectedUtf8Writer(bool redirected, Func<Stream> open) =>
+        redirected
+            ? new StreamWriter(open(), new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false)) { AutoFlush = true }
+            : null;
 
     /// <summary>
     /// The commit's check with no window and nobody to ask: nothing is prompted, and the transcript is

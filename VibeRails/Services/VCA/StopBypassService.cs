@@ -144,7 +144,7 @@ public sealed class StopBypassService(IGitStagedSnapshotProvider snapshots,
                 // Amend carries the previous commit's audit trailers. Replace those only when
                 // they are genuine and a freshly approved exception covers the current snapshot.
                 var prior = await signatures.VerifyAsync(approval, ct);
-                var current = await store.ReadAsync(snapshot.RepositoryPath, ct);
+                var current = await store.ReadAsync(snapshot.RepositoryPath, ct, snapshot.GitDirectory);
                 if (prior.Status == CommitSignatureStatus.Valid && current is { Status: "approved", Approval: { } replacement }
                     && StopBypassFormat.Matches(replacement.Scope, snapshot))
                 {
@@ -157,7 +157,8 @@ public sealed class StopBypassService(IGitStagedSnapshotProvider snapshots,
         }
         else
         {
-            var request = await store.ReadAsync(snapshot.RepositoryPath, ct);
+            // A hook's shared capture already knows the git directory: no git launch for this read.
+            var request = await store.ReadAsync(snapshot.RepositoryPath, ct, snapshot.GitDirectory);
             approval = request is { Status: "approved" } ? request.Approval : null;
             if (approval is null || !StopBypassFormat.Matches(approval.Scope, snapshot)) return new();
         }

@@ -150,6 +150,23 @@ public sealed class StagedSnapshotShareTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ASharedCaptureCarriesItsGitDirectory_FreshOrReused_WithoutSavingIt()
+    {
+        // VIBE-375: later steps (the STOP exception file) use it instead of starting git again.
+        var gitDirectory = Path.Combine(_repository, ".git");
+        Assert.Null((await Provider().CaptureAsync(_repository, Ct)).GitDirectory);
+
+        var fresh = await Provider().CaptureSharedAsync(_repository, Ct);
+        Assert.True(VibeRails.Utils.ProjectPathComparer.Matches(gitDirectory, fresh.GitDirectory), fresh.GitDirectory);
+        Assert.DoesNotContain("GitDirectory", await File.ReadAllTextAsync(SharePath, Ct), StringComparison.OrdinalIgnoreCase);
+
+        await MarkSavedCaptureAsync();
+        var reused = await Provider().CaptureSharedAsync(_repository, Ct);
+        Assert.Equal("class Marked { }\n", Assert.Single(reused.Files).Content);
+        Assert.True(VibeRails.Utils.ProjectPathComparer.Matches(gitDirectory, reused.GitDirectory), reused.GitDirectory);
+    }
+
+    [Fact]
     public async Task APlainCaptureNeitherReadsNorWritesTheShare()
     {
         await Provider().CaptureSharedAsync(_repository, Ct);

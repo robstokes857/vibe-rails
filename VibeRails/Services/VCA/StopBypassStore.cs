@@ -7,16 +7,25 @@ namespace VibeRails.Services.VCA;
 /// <summary>One pending or approved exception per Git worktree; no application database is opened.</summary>
 public sealed class StopBypassStore
 {
+    internal const string FileName = "viberails-stop-bypass.json";
+
     private static async Task<string> PathAsync(string repository, CancellationToken ct)
     {
         var git = await GitCli.RunAsync(repository, ["rev-parse", "--absolute-git-dir"], ct);
         if (!git.Succeeded) throw new ArgumentException("A Git repository is required for a STOP bypass.");
-        return Path.Combine(git.StdOut.Trim(), "viberails-stop-bypass.json");
+        return Path.Combine(git.StdOut.Trim(), FileName);
     }
 
-    public async Task<StopBypassRequest?> ReadAsync(string repository, CancellationToken ct)
+    /// <summary>
+    /// Reads the worktree's exception. <paramref name="gitDirectory"/> is the git directory a hook's
+    /// staged capture already asked git for (<see cref="VibeRails.Services.GitPreflight.GitStagedSnapshot.GitDirectory"/>);
+    /// with it, no git process starts here (VIBE-375). Without it, git is asked.
+    /// </summary>
+    public async Task<StopBypassRequest?> ReadAsync(string repository, CancellationToken ct, string? gitDirectory = null)
     {
-        var path = await PathAsync(repository, ct);
+        var path = string.IsNullOrWhiteSpace(gitDirectory)
+            ? await PathAsync(repository, ct)
+            : Path.Combine(Path.GetFullPath(gitDirectory), FileName);
         return await ReadPathAsync(path, ct);
     }
 

@@ -136,7 +136,7 @@ public sealed partial class GitStagedSnapshotProvider
         if (gitDirectory is not null
             && await share!.TryReadAsync(gitDirectory, repositoryPath, identity, cancellationToken) is { } shared)
         {
-            return shared;
+            return shared with { GitDirectory = gitDirectory };
         }
         var stagedTreeEntries = await ReadTreeEntriesAsync(
             repositoryPath,
@@ -278,7 +278,10 @@ public sealed partial class GitStagedSnapshotProvider
             files,
             agentFiles,
             trackedFiles,
-            StagedIdentity: identity);
+            StagedIdentity: identity)
+        {
+            GitDirectory = gitDirectory
+        };
         if (gitDirectory is not null)
             await share!.WriteAsync(gitDirectory, snapshot, cancellationToken);
         return snapshot;

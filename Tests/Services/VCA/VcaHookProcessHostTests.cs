@@ -27,6 +27,17 @@ public class VcaHookProcessHostTests
     }
 
     [Fact]
+    public async Task RedirectedOutputIsUtf8WithoutAByteOrderMark_AndAConsoleKeepsItsWriter()
+    {
+        // VIBE-375: Git reads hook output as UTF-8; the console's OEM code page garbled · and ─.
+        using var stream = new MemoryStream();
+        var writer = VcaHookProcessHost.RedirectedUtf8Writer(true, () => stream)!;
+        await writer.WriteAsync("VibeRails · Git Guard ─ ✓ é");
+        Assert.Equal(System.Text.Encoding.UTF8.GetBytes("VibeRails · Git Guard ─ ✓ é"), stream.ToArray());
+        Assert.Null(VcaHookProcessHost.RedirectedUtf8Writer(false, () => throw new InvalidOperationException("A console is never reopened.")));
+    }
+
+    [Fact]
     public async Task RunAsync_PreviewMode_RendersHookProgressOutput()
     {
         using var output = new StringWriter();

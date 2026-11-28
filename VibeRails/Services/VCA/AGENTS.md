@@ -522,6 +522,13 @@ STOP evidence change the message only when it lacks them. The Rules page's Git G
 (`VcaHookConsoleLauncher`) passes no `--enqueue-automations`, so its window still opens on a pass.
 Tests: `GitGuardWindowTests`.
 
+What the hook hands Git is UTF-8 without a byte-order mark (VIBE-375,
+`VcaHookProcessHost.RedirectedUtf8Writer`): Git GUIs, VS Code's Git output and Git for Windows'
+terminal relay all read hook output as UTF-8. A redirected `Console.Out` encoded with the console's
+OEM code page, so `·` and `─` in a pass's transcript arrived garbled. Only a redirected stream gets
+the writer; the console's code page is never changed, because that would change the person's
+terminal too. A real console keeps `Console.Out`, switched to UTF-8 only for the styled window.
+
 ## What a commit starts (VIBE-327, VIBE-374)
 
 Each git launch costs 35-45 ms on Windows and a `vb` start 70-90 ms, so the hooks keep both few:
@@ -538,6 +545,10 @@ Each git launch costs 35-45 ms on Windows and a `vb` start 70-90 ms, so the hook
   not in the key; Git changes neither between its hooks. Commit-msg drops from 12 git launches to 5.
   Tests: `StagedSnapshotShareTests`.
 - HEAD's commit and tree come from one `git rev-parse HEAD^{commit} HEAD^{tree} --`.
+- The STOP exception read uses the git directory the shared capture's first `rev-parse` already
+  returned (`GitStagedSnapshot.GitDirectory`, runtime only, never saved in the share), instead of
+  its own `git rev-parse --absolute-git-dir`: one launch fewer in each of pre-commit and commit-msg
+  (VIBE-375). Captures without it (MCP `request_stop_bypass`, the status tool) still ask git.
 - The post-commit script reads HEAD, then starts `vb --job-trigger post-commit` in the background
   with no terminal streams, so Git returns without waiting for Automation queueing or card commit
   links (VIBE-338).

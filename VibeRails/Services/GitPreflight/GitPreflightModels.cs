@@ -87,6 +87,15 @@ public sealed record GitStagedSnapshot(
     // Explicit quality exemptions captured once for this run, including card identity and reason.
     IReadOnlyList<VibeRails.DB.CodeAnalyzerIgnoredFile>? QualityExemptions = null)
 {
+    /// <summary>
+    /// The worktree's git directory, when the capture already asked git for it: the hooks' shared
+    /// capture does, in its first <c>rev-parse</c> (VIBE-374). Later steps use it instead of
+    /// starting git again to find it (the STOP exception file, VIBE-375). Runtime only: never saved
+    /// with a shared capture, so a reused one carries this run's value. Null for other captures.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? GitDirectory { get; init; }
+
     public static GitStagedSnapshot Preview(string repositoryPath) => new(
         Path.GetFullPath(repositoryPath),
         [
