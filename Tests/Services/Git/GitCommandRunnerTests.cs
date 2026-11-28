@@ -36,8 +36,8 @@ public sealed class GitCommandRunnerTests : IDisposable
         var result = await GitCommandRunner.RunAsync(() => Fixture("tree"), Ct, TimeSpan.FromSeconds(2));
         Assert.True(result.TimedOut);
         Assert.False(result.OutputLimitExceeded);
-        AssertExited("tree");
-        AssertExited("tree.child");
+        await AssertExitedAsync("tree");
+        await AssertExitedAsync("tree.child");
     }
 
     [Theory]
@@ -51,7 +51,7 @@ public sealed class GitCommandRunnerTests : IDisposable
         Assert.True(result.OutputLimitExceeded);
         Assert.False(result.TimedOut);
         Assert.Equal(123, binary ? result.Bytes.Length : result.StdOut.Length);
-        AssertExited("flood");
+        await AssertExitedAsync("flood");
     }
 
     [Fact]
@@ -63,8 +63,8 @@ public sealed class GitCommandRunnerTests : IDisposable
         await cancellation.CancelAsync();
         var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
         Assert.Equal(cancellation.Token, error.CancellationToken);
-        AssertExited("tree");
-        AssertExited("tree.child");
+        await AssertExitedAsync("tree");
+        await AssertExitedAsync("tree.child");
     }
 
     [Fact]
@@ -76,7 +76,7 @@ public sealed class GitCommandRunnerTests : IDisposable
         Assert.Equal("ready", result.StdOut);
         Assert.Equal("error-ready", result.StdErr);
         Assert.InRange(clock.Elapsed.TotalSeconds, 1.5, 8);
-        AssertExited("hold-output");
+        await AssertExitedAsync("hold-output");
         // The parent already exited: its descendant is deliberately orphaned and owns the pipe.
         // No process-tree API can find it from the dead parent. Dispose cleans up this fixture.
     }
@@ -87,7 +87,7 @@ public sealed class GitCommandRunnerTests : IDisposable
         var result = await GitCommandRunner.RunAsync(() => Fixture("sleep"), Ct, TimeSpan.FromSeconds(1),
             standardInput: new byte[4 * 1024 * 1024]);
         Assert.True(result.TimedOut);
-        AssertExited("sleep");
+        await AssertExitedAsync("sleep");
     }
 
     [Fact]
@@ -181,11 +181,19 @@ public sealed class GitCommandRunnerTests : IDisposable
         while (!File.Exists(Path.Combine(root, name))) await Task.Delay(10, deadline.Token);
     }
 
-    private void AssertExited(string name)
+    private async Task AssertExitedAsync(string name)
     {
         var pid = int.Parse(File.ReadAllText(Path.Combine(root, name)));
-        try { using var process = Process.GetProcessById(pid); Assert.True(process.HasExited, $"Process {pid} is still alive"); }
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            // Killing a process tree sends termination to each member; the operating system may
+            // report a descendant alive briefly after the parent's exit has been observed.
+            // Still require every member to exit, but wait for that asynchronous termination.
+            await process.WaitForExitAsync(Ct).WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        }
         catch (ArgumentException) { }
+        catch (TimeoutException) { Assert.Fail($"Process {pid} is still alive five seconds after termination"); }
     }
 
     private static void Kill(Process process)
