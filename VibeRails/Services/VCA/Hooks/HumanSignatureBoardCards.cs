@@ -8,9 +8,10 @@ using VibeRails.Utils;
 namespace VibeRails.Services.VCA.Hooks;
 
 /// <summary>
-/// The Board card a commit belongs to, for the signing popup's summary (VIBE-200): the card the
-/// committing VibeRails terminal was launched for (git, the hook and the popup all inherit its
-/// <c>VIBERAILS_TOOL_CURRENT_SESSION_ID</c>), then cards the message names by key or display ID that
+/// The Board card a commit belongs to, for the signing popup's summary (VIBE-200): the committing
+/// VibeRails terminal's card of this repository's project, else the card it was launched for (git,
+/// the hook and the popup all inherit its <c>VIBERAILS_TOOL_CURRENT_SESSION_ID</c>; VIBE-352 lets one
+/// session hold cards of several projects), then cards the message names by key or display ID that
 /// exist on this repository's board. A commit from an ordinary terminal or a Git GUI finds only the
 /// second kind.
 /// </summary>
@@ -66,15 +67,17 @@ internal static partial class HumanSignatureBoardCards
     {
         var lines = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        var project = BoardPaths.NormalizeProjectPath(repository);
+        // A session attached to cards of several projects (VIBE-352) names its card of this repository.
         if (!string.IsNullOrEmpty(sessionId)
-            && await store.FindSessionLinkAsync(sessionId, cancellationToken) is { } link
+            && (await store.FindSessionLinkInProjectAsync(sessionId, project, cancellationToken)
+                ?? await store.FindSessionLinkAsync(sessionId, cancellationToken)) is { } link
             && await store.FindCardAsync(link.ProjectPath, link.CardId, cancellationToken) is { } linked
             && seen.Add(linked.Id))
         {
             lines.Add(Describe(linked, "the committing terminal's card"));
         }
 
-        var project = BoardPaths.NormalizeProjectPath(repository);
         foreach (var reference in named)
         {
             if (await store.FindCardAsync(project, reference, cancellationToken) is { } card && seen.Add(card.Id))

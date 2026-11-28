@@ -384,16 +384,31 @@ public sealed partial class BoardToolTests : IDisposable
     }
 
     [Fact]
-    public async Task AttachCurrentSession_CannotCrossProjects_AndCanEstablishTheFirstLink()
+    public async Task AttachCurrentSession_CrossesProjects_KeepsTheDefault_AndCanEstablishTheFirstLink()
     {
         await _tool.CreateBoardCard("A", cancellationToken: Ct);
-        var other = Path.Combine(_root, "other");
+        var other = BoardPaths.NormalizeProjectPath(Path.Combine(_root, "other"));
         var foreign = await _service.CreateCardAsync(other, new CreateBoardCardRequest(Title: "Foreign"), Ct);
-        _resolver.CurrentSessionId = "22222222-2222-4222-8222-222222222222";
-        await _store.LinkSessionAsync(other, foreign.Id, "22222222-2222-4222-8222-222222222222", null, "", "codex", "Codex", BoardSessionRecord.LaunchOrigin, Ct);
-        Assert.StartsWith("FAIL: That session is linked to a card in another project", await _tool.AttachBoardSession("PROJ-1", Ct));
-        Assert.StartsWith("FAIL: session attachments must stay", await _tool.AttachBoardSession(foreign.Id, Ct));
-        Assert.Empty((await _store.GetCardDetailAsync(_project, "PROJ-1", Ct))!.Sessions);
+        // VIBE-352: a session launched for another project's card can take this project's card too.
+        const string launched = "22222222-2222-4222-8222-222222222222";
+        _resolver.CurrentSessionId = launched;
+        await _store.LinkSessionAsync(other, foreign.Id, launched, null, "", "codex", "Codex", BoardSessionRecord.LaunchOrigin, Ct);
+        Assert.StartsWith($"Attached session {launched} to PROJ-1", BoardKeyText.Short(await _tool.AttachBoardSession("PROJ-1", Ct)));
+        Assert.Equal(launched, Assert.Single((await _store.GetCardDetailAsync(_project, "PROJ-1", Ct))!.Sessions).SessionId);
+        Assert.Equal(foreign.Id, (await _store.FindSessionLinkAsync(launched, Ct))!.CardId);
+        // Repeating the other project's card is safe, and the reply says where its commits are read.
+        var again = await _tool.AttachBoardSession(foreign.Id, Ct);
+        Assert.StartsWith($"Attached session {launched} to {foreign.Key}. Existing card attachments and the default card are unchanged.", again);
+        Assert.Contains($"another local project's board ({other})", again);
+        Assert.Contains($"link_board_commit with card=\"{foreign.Key}\"", again);
+        Assert.Equal(BoardSessionRecord.LaunchOrigin, Assert.Single((await _store.GetCardDetailAsync(other, foreign.Id, Ct))!.Sessions).Origin);
+
+        // A session with no card yet takes another project's card as its first, and is told so.
+        const string unlinked = "55555555-5555-4555-8555-555555555555";
+        _resolver.CurrentSessionId = unlinked;
+        var first = await _tool.AttachBoardSession(foreign.Key, Ct);
+        Assert.Contains($"It is this session's first card, so omitted card and board arguments now mean {foreign.Key}", first);
+        Assert.Equal(foreign.Id, (await _store.FindSessionLinkAsync(unlinked, Ct))!.CardId);
 
         _resolver.CurrentSessionId = "33333333-3333-4333-8333-333333333333";
         Assert.StartsWith("Attached session 33333333-3333-4333-8333-333333333333 to PROJ-1", BoardKeyText.Short(await _tool.AttachBoardSession("PROJ-1", Ct)));

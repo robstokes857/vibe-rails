@@ -18,6 +18,11 @@ public sealed partial class BoardTool
                 return "FAIL: a current VibeRails terminal session is required to register as a reviewer.";
             var target = await ResolveCardAsync(card, cancellationToken);
             if (target.Error is not null) return target.Error;
+            // A session can be attached to another project's card (VIBE-352), but a review captures this
+            // terminal's checkout, which is not that card's repository. Review freshness never follows a
+            // stored path (API_SEC.md), so the reviewer must run in the card's own project.
+            if (!SameProject(target.Project, await projects.ResolveAsync(cancellationToken)))
+                return $"FAIL: {target.CardKey} belongs to another local project ({target.Project}). A review captures this terminal's checkout ({projects.GitWorkingDirectory}), so register as its reviewer from a terminal started in that project.";
             var row = await ReviewService.BeginAsync(target.Project, target.CardId!, session,
                 projects.GitWorkingDirectory, scope, scopeDescription, baseCommit, headCommit, includeDirty, cancellationToken);
             return JsonSerializer.Serialize(row, AppJsonSerializerContext.Default.BoardReviewRecord);

@@ -1,5 +1,6 @@
 using VibeRails.DTOs;
 using VibeRails.Services.Board;
+using VibeRails.Services.Git;
 using VibeRails.Services.GitPreflight;
 using VibeRails.Services.VCA.Hooks;
 using Xunit;
@@ -114,6 +115,40 @@ public sealed partial class BoardChecksTests
         Assert.Empty(await BoardSessionCommitLinker.RecordAsync(store, new BoardCommitService(), other, session, sha, Ct));
         Assert.Empty(await store.GetUnlinkedSessionCommitsAsync(repo, card.Id, Ct));
         Assert.Empty(await store.GetCommitsAsync(repo, card.Id, Ct));
+    }
+
+    [Fact]
+    public async Task ACommitInAnotherProjectsRepositoryIsLinkedToThatProjectsCardsOnly()
+    {
+        // VIBE-352: one session working in two repositories, attached to a card of each project.
+        var session = await LinkSessionAsync();
+        var other = Path.Combine(root, "other");
+        Directory.CreateDirectory(other);
+        async Task<string> GitOther(params string[] args)
+        {
+            var result = await GitCli.RunAsync(other, args, Ct);
+            Assert.True(result.Succeeded, result.StdErr);
+            return result.StdOut.Trim();
+        }
+        await GitOther("init"); await GitOther("config", "user.email", "tests@local"); await GitOther("config", "user.name", "Checks");
+        await File.WriteAllTextAsync(Path.Combine(other, "tool.cs"), "class Tool {}\n", Ct);
+        await GitOther("add", ".");
+        await GitOther("-c", "core.hooksPath=", "commit", "-m", "Add the tool");
+        var sha = await GitOther("rev-parse", "HEAD");
+        await store.EnsureDefaultColumnsAsync(other, Ct);
+        var foreign = await store.CreateCardAsync(other, new(null, "Tool", "", null, "medium", null, [], false), Ct);
+
+        // Until the session is on one of that project's cards, the commit is nobody's.
+        Assert.Empty(await BoardSessionCommitLinker.RecordAsync(store, new BoardCommitService(), other, session, sha, Ct));
+        Assert.NotNull(await store.LinkSessionAsync(other, foreign.Id, session, null, "", "claude", "Worker", BoardSessionRecord.McpOrigin, Ct));
+
+        Assert.Equal([foreign.Id], await BoardSessionCommitLinker.RecordAsync(store, new BoardCommitService(), other, session, sha, Ct));
+        Assert.Contains(await store.GetCommitsAsync(other, foreign.Id, Ct), commit => commit.Sha == sha);
+        Assert.NotNull(await store.GetCommitSnapshotAsync(other, foreign.Id, sha, Ct));
+        Assert.Empty(await store.GetCommitsAsync(repo, card.Id, Ct));
+        Assert.Empty(await store.GetUnlinkedSessionCommitsAsync(repo, card.Id, Ct));
+        // The session's own card stays its default.
+        Assert.Equal(card.Id, (await store.FindSessionLinkAsync(session, Ct))!.CardId);
     }
 
     [Fact]

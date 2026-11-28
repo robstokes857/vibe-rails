@@ -123,7 +123,7 @@ public sealed class BoardCommitServiceTests : IDisposable
              "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", "commit", "-m", "Clone-only change"], Ct);
         Assert.True(committed.Succeeded, committed.StdErr);
         var sha = (await GitCli.RunAsync(clone, ["rev-parse", "HEAD"], Ct)).StdOut.Trim();
-        await Assert.ThrowsAsync<BoardValidationException>(() => _service.DescribeAsync(_root, sha, Ct));
+        await Assert.ThrowsAsync<BoardCommitNotFoundException>(() => _service.DescribeAsync(_root, sha, Ct));
         await File.WriteAllTextAsync(Path.Combine(clone, "code.cs"), "unsaved working-tree edits\n", Ct);
 
         var connectionString = $"Data Source={Path.Combine(_root, "board.db")};Pooling=False";

@@ -98,6 +98,12 @@ public partial interface IBoardStore
     Task<bool> UnlinkSessionAsync(string projectPath, string cardId, string sessionId, CancellationToken cancellationToken = default);
     /// <summary>The original link, or the oldest remaining attachment if it was removed. Additional links never change the default.</summary>
     Task<BoardSessionLink?> FindSessionLinkAsync(string sessionId, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// The session's first link to a live card of <paramref name="projectPath"/>, in the same order as
+    /// <see cref="FindSessionLinkAsync"/>, or null. A session can be attached to cards of several local
+    /// projects (VIBE-352); this is its card for work in one of them.
+    /// </summary>
+    Task<BoardSessionLink?> FindSessionLinkInProjectAsync(string sessionId, string projectPath, CancellationToken cancellationToken = default);
     /// <summary>Card labels for local history session IDs, across projects, default attachment first. Excludes deleted cards.</summary>
     Task<IReadOnlyList<BoardSessionCard>> GetSessionCardsAsync(IReadOnlyList<string> sessionIds, CancellationToken cancellationToken = default);
 

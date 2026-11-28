@@ -17,8 +17,9 @@ namespace VibeRails.Services.Board;
 /// <remarks>
 /// The commit already exists, so this is best effort and bounded: any failure is logged and never
 /// reaches Git. Ordinary terminals, Git GUIs and CI have no session, so nothing is recorded or blamed.
-/// The session's card resolves the way Git Guard's card exemptions do (CHECKS.md, VIBE-275): only
-/// when the repository is that card's project or the session's recorded checkout.
+/// The session's card resolves the way Git Guard's card exemptions do (CHECKS.md, VIBE-275), through
+/// <see cref="FindLinkForRepositoryAsync"/>: a card of the repository's project, or the default card
+/// when the repository is the session's recorded checkout.
 /// </remarks>
 public static class BoardSessionCommitLinker
 {
@@ -50,15 +51,29 @@ public static class BoardSessionCommitLinker
         }
     }
 
+    /// <summary>
+    /// The session's card for work in <paramref name="repository"/>: its first card of that project
+    /// (a session can be attached to cards of several local projects, VIBE-352), else its default
+    /// card when the repository is the session's recorded checkout (a sandbox or worktree clone).
+    /// Null otherwise: a commit in a repository the session has no card for is nobody's.
+    /// </summary>
+    public static async Task<BoardSessionLink?> FindLinkForRepositoryAsync(IBoardStore store, string sessionId,
+        string repository, CancellationToken cancellationToken)
+    {
+        var checkout = BoardPaths.NormalizeProjectPath(repository);
+        if (await store.FindSessionLinkInProjectAsync(sessionId, checkout, cancellationToken) is { } inProject)
+            return inProject;
+        return await store.FindSessionLinkAsync(sessionId, cancellationToken) is { } link
+            && await store.IsSessionVisibleInProjectAsync(checkout, sessionId, cancellationToken)
+            ? link : null;
+    }
+
     /// <summary>Records the commit, then links it. Returns the cards it was linked to.</summary>
     internal static async Task<IReadOnlyList<string>> RecordAsync(IBoardStore store, IBoardCommitService commits,
         string repository, string sessionId, string sha, CancellationToken cancellationToken)
     {
-        if (await store.FindSessionLinkAsync(sessionId, cancellationToken) is not { } link) return [];
         var checkout = BoardPaths.NormalizeProjectPath(repository);
-        if (!string.Equals(checkout, BoardPaths.NormalizeProjectPath(link.ProjectPath), BoardPaths.ProjectPathComparison)
-            && !await store.IsSessionVisibleInProjectAsync(checkout, sessionId, cancellationToken))
-            return [];
+        if (await FindLinkForRepositoryAsync(store, sessionId, checkout, cancellationToken) is not { } link) return [];
         var info = await commits.DescribeAsync(checkout, sha, cancellationToken);
         // Recorded before the slower capture, so a link that fails below is still named by the check.
         var recorded = await store.RecordSessionCommitAsync(link.ProjectPath, link.CardId, sessionId, info.Sha,

@@ -10,6 +10,9 @@ public sealed record BoardCommitDiffFile(string FileName, string Language, strin
 
 public sealed record BoardCommitDiff(IReadOnlyList<BoardCommitDiffFile> Files, int TotalChanges);
 
+/// <summary>The repository answered and does not have the commit: another checkout may (VIBE-352).</summary>
+public sealed class BoardCommitNotFoundException(string message) : BoardValidationException(message);
+
 /// <summary>Captures commits from the caller's checkout for the card's saved Commits rail.</summary>
 public interface IBoardCommitService
 {
@@ -36,7 +39,7 @@ public sealed partial class BoardCommitService : IBoardCommitService
             cancellationToken);
         EnsureGitAnswered(result, normalized);
         if (!result.Succeeded)
-            throw new BoardValidationException($"Commit {normalized} was not found in this project's repository.");
+            throw new BoardCommitNotFoundException($"Commit {normalized} was not found in this project's repository.");
 
         var parts = result.StdOut.Trim().Split(Unit);
         if (parts.Length < 4 || !ShaPattern().IsMatch(parts[0]))

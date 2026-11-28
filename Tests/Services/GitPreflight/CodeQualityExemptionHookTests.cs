@@ -86,6 +86,10 @@ public sealed class CodeQualityExemptionHookTests
         var store = new Mock<IBoardStore>();
         store.Setup(s => s.FindSessionLinkAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string session, CancellationToken _) => new BoardSessionLink(session, session, Root));
+        // Each session's one card is on Root's board, as the real store answers for that project only.
+        store.Setup(s => s.FindSessionLinkInProjectAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string session, string project, CancellationToken _) =>
+                BoardPaths.NormalizeProjectPath(project) == Root ? new BoardSessionLink(session, session, Root) : null);
         store.Setup(s => s.GetCodeQualityExemptionsAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string project, string? card, CancellationToken _) => project == Root && card == "first"
                 ? [new CodeQualityExemption("exempt", "generated.cs", "first", "Generated fixture", BoardAuthor.User(), DateTime.UtcNow)]

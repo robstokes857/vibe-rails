@@ -195,6 +195,17 @@ public sealed class HumanSignaturePopupTests : IDisposable
             ],
             lines);
         Assert.Empty(await HumanSignatureBoardCards.FindAsync(store, project, null, HumanSignatureBoardCards.NamedReferences("UTF-8 only"), Ct));
+
+        // VIBE-352: the same session also on another project's card names that card for a commit there.
+        var other = Path.Combine(root, "other-repo");
+        await store.EnsureDefaultColumnsAsync(other, Ct);
+        var otherCard = await store.CreateCardAsync(other, NewCard("Other repository work"), Ct);
+        await store.LinkSessionAsync(other, otherCard.Id, "session-1", null, "", "claude", "Name",
+            VibeRails.Services.Board.BoardSessionRecord.McpOrigin, Ct);
+        Assert.Equal([$"{otherCard.DisplayId} ({otherCard.Key}) · Other repository work · the committing terminal's card"],
+            await HumanSignatureBoardCards.FindAsync(store, other, "session-1", [], Ct));
+        Assert.Equal([$"{sessionCard.DisplayId} ({sessionCard.Key}) · Terminal work · the committing terminal's card"],
+            await HumanSignatureBoardCards.FindAsync(store, project, "session-1", [], Ct));
     }
 
     [Fact]

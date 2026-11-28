@@ -181,7 +181,8 @@ public sealed class BoardAgentCompletionTests : IDisposable
         var foreign = Path.Combine(root, "foreign");
         await store.EnsureDefaultColumnsAsync(foreign, Ct);
         var foreignCard = await store.CreateCardAsync(foreign, new(null, "Foreign", "", null, "medium", null, [], false), Ct);
-        Assert.Contains("attach_board_session", await tool.BeginBoardReview("unknown", "Foreign review", card: foreignCard.Key, cancellationToken: Ct));
+        // Another project's card is refused before membership: a review captures this checkout (VIBE-352).
+        Assert.Contains("belongs to another local project", await tool.BeginBoardReview("unknown", "Foreign review", card: foreignCard.Key, cancellationToken: Ct));
         Assert.Empty(await store.GetReviewsAsync(foreign, foreignCard.Id, cancellationToken: Ct));
 
         Assert.Contains("Scope ambiguous", await tool.BeginBoardReview("unknown", "Explicit review", card: card.Key, cancellationToken: Ct));

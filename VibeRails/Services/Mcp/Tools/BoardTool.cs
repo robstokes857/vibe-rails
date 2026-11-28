@@ -836,13 +836,14 @@ public sealed partial class BoardTool(
         catch (Exception ex) when (ex is not OperationCanceledException) { return Fail("link the GitHub reference", ex); }
     }
 
-    [McpServerTool, Description("Save a git commit's changed-code snapshot from this terminal's checkout. One call links it to the target card AND every card attached to this session in the project. Safe to repeat from a session; existing links are kept. The snapshot remains viewable after the checkout is deleted. Call after committing; capture must succeed before any links are saved. Omit card to use the original session card as the target.")]
+    [McpServerTool, Description("Save a git commit's changed-code snapshot. The commit is read from this terminal's checkout, or, when it is not there, from the target card's own project repository, so a session working in several repositories links each commit to that project's card (pass its full permanent key or row ID). One call links it to the target card AND every card attached to this session in the target card's project. Safe to repeat from a session; existing links are kept. The snapshot remains viewable after the checkout is deleted. Call after committing; capture must succeed before any links are saved. Omit card to use the original session card as the target.")]
     public async Task<string> LinkBoardCommit(
-        [Description("Commit sha (7-40 hex characters) from this terminal's checkout.")] string sha,
+        [Description("Commit sha (7-40 hex characters) from this terminal's checkout or the target card's project repository.")] string sha,
         [Description(CardArgumentHelp)] string? card = null,
         CancellationToken cancellationToken = default,
         McpServer? server = null)
     {
+        var foreignTarget = false;
         try
         {
             var target = await ResolveCardAsync(card, cancellationToken);
@@ -850,6 +851,7 @@ public sealed partial class BoardTool(
                 return target.Error;
             if (await ResolveAuthorAsync(server, cancellationToken) is not { } author)
                 return UnnamedClientHint;
+            foreignTarget = !SameProject(target.Project, await projects.ResolveAsync(cancellationToken));
             var terminalSessionId = desktopActivity?.IsDesktop == true ? null : projects.CurrentSessionId;
             var commit = await service.LinkCommitAsync(target.Project, target.CardId!, sha, cancellationToken,
                 gitWorkingDirectory: projects.GitWorkingDirectory, sessionId: terminalSessionId);
@@ -858,7 +860,15 @@ public sealed partial class BoardTool(
             await AutoLinkSessionAsync(target.Project, target.CardId!, cancellationToken);
             await TrackDesktopActivityAsync(server, target.Project, target.CardId!, author.Label, cancellationToken);
             return $"Linked {commit.ShortSha} \"{commit.Message}\" to {target.CardKey}."
-                + (terminalSessionId is null ? string.Empty : " Also linked to every card attached to this session in this project.");
+                + (terminalSessionId is null ? string.Empty
+                    : foreignTarget ? $" Also linked to every card attached to this session in that card's project ({target.Project})."
+                    : " Also linked to every card attached to this session in this project.");
+        }
+        catch (BoardCommitNotFoundException ex)
+        {
+            // VIBE-352: a commit of another local project's repository belongs on that project's card.
+            return "FAIL: " + ex.Message + (foreignTarget ? ""
+                : " For a commit in another local project's repository, pass that project's card: its full permanent key or row ID (list_boards, list_board_cards). attach_board_session links this session to it as well.");
         }
         catch (BoardValidationException ex) { return "FAIL: " + ex.Message; }
         catch (BoardConflictException ex) { return "FAIL: " + ex.Message; }
@@ -868,9 +878,9 @@ public sealed partial class BoardTool(
         }
     }
 
-    [McpServerTool, Description("Link a session to a card in the current project. After the user explicitly authorizes implementation in a discussion, pass work=true to declare that this same session is now working on this card. Ordinary attachment preserves discussion-only status. In a VibeRails terminal, keep the original default; later link_board_commit calls share with all attached cards. In a desktop MCP client, show desktop activity without creating a terminal session or changing commit links. Desktop callers should pass the card explicitly on later calls. No session-id argument; safe to repeat. Does not move cards, launch another agent or copy earlier commits.")]
+    [McpServerTool, Description("Link this session to a card on any local board: the current project's by key, another local project's by its full permanent key or row ID (list_boards, list_board_cards). Use it when one session works in several repositories. After the user explicitly authorizes implementation in a discussion, pass work=true to declare that this same session is now working on this card. Ordinary attachment preserves discussion-only status. In a VibeRails terminal, keep the original default; later link_board_commit calls share with all attached cards of the commit's project. In a desktop MCP client, show desktop activity without creating a terminal session or changing commit links. Desktop callers should pass the card explicitly on later calls. No session-id argument; safe to repeat. Does not move cards, launch another agent or copy earlier commits.")]
     public async Task<string> AttachBoardSession(
-        [Description("Card key like VB-12 (or the card id) to attach the current session to.")] string card,
+        [Description("Card key like VB-12 (or the card id) to attach the current session to. Another project's card needs its full permanent key or row ID.")] string card,
         CancellationToken cancellationToken = default,
         McpServer? server = null,
         [Description("True only after the user explicitly authorizes implementation in this discussion. Declares work on this card; false only attaches the session.")] bool work = false,
@@ -885,8 +895,12 @@ public sealed partial class BoardTool(
             var target = await ResolveCardAsync(card, cancellationToken);
             if (target.Error is not null)
                 return target.Error;
-            if (!SameProject(target.Project, await projects.ResolveAsync(cancellationToken)))
-                return "FAIL: session attachments must stay in the current project. You can read and update other local cards by full permanent key or row ID without attaching this session.";
+            // Another local project's card is allowed (VIBE-352). The session's first card stays the
+            // default for omitted arguments, so once a session has a card, attaching elsewhere never
+            // moves its project. A session with no card yet takes this one as its first, as it would here.
+            var foreignProject = SameProject(target.Project, await projects.ResolveAsync(cancellationToken)) ? null : target.Project;
+            var firstCard = foreignProject is not null && desktopActivity?.IsDesktop != true
+                && await store.FindSessionLinkAsync(projects.CurrentSessionId!, cancellationToken) is null;
             if (desktopActivity?.IsDesktop == true)
             {
                 var declaredName = CleanClientLabel(agentName);
@@ -904,7 +918,12 @@ public sealed partial class BoardTool(
                 string.IsNullOrWhiteSpace(tabId) ? null : tabId.Trim(), cancellationToken, work);
             return attached is null
                 ? $"FAIL: card not found: {card}"
-                : $"Attached session {attached.Id} to {target.CardKey}. Existing card attachments and the default card are unchanged. Call link_board_commit once per commit to link it to every attached card."
+                : $"Attached session {attached.Id} to {target.CardKey}. "
+                    + (firstCard
+                        ? $"It is this session's first card, so omitted card and board arguments now mean {target.CardKey} and its project. "
+                        : "Existing card attachments and the default card are unchanged. ")
+                    + "Call link_board_commit once per commit to link it to every attached card."
+                    + (foreignProject is null ? "" : ForeignAttachmentNote(target.CardKey!, foreignProject))
                     + (attached.Origin == "chat" ? " This remains a discussion. After explicit user authorization to implement, call attach_board_session with work=true."
                         : attached.Origin == BoardSessionRecord.ChatWorkOrigin ? " This discussion is declared as authorized work; running status still requires its live terminal." : "");
         }
@@ -917,6 +936,12 @@ public sealed partial class BoardTool(
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /// <summary>What an attachment to another local project's card changes for this session (VIBE-352).</summary>
+    private static string ForeignAttachmentNote(string cardKey, string project) =>
+        $" {cardKey} is on another local project's board ({project}). For a commit in that project's repository, "
+        + $"call link_board_commit with card=\"{cardKey}\": it looks in this terminal's checkout first, then in {project}, "
+        + "and links every card of that project this session is attached to.";
 
     private async Task TrackDesktopActivityAsync(McpServer? server, string project, string cardId, string label,
         CancellationToken cancellationToken, string? agentName = null)

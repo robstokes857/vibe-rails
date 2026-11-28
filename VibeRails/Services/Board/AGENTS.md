@@ -257,7 +257,28 @@ Full stored permanent card keys and row IDs resolve across local projects. Short
 IDs keep their current-project meaning. Resolve the target's project from `IBoardStore` metadata
 before calling scoped services; ordinary REST and transactional membership checks stay project-scoped.
 Omitted targets keep the launching card/current-project defaults. Cross-project writes never
-auto-attach a session, and explicit session attachments remain within the current project.
+auto-attach a session; an explicit `attach_board_session` can (VIBE-352, below).
+
+## One session, several projects (VIBE-352)
+
+An agent working in more than one repository attaches its session to each project's card with
+`attach_board_session` (another project's card by full permanent key or row ID). The session's first
+card stays its default for omitted arguments, so its project never moves; a session with no card
+yet takes the attached card as its first, and the reply says so. Attaching keeps the purpose of the
+session's own link (a discussion, planning or review stays one), as within a project.
+`link_board_commit` reads the commit from the terminal's checkout and, only when that checkout does
+not have it (`BoardCommitNotFoundException`; a git timeout or bad sha is reported as it is), from
+the target card's stored project path (`BoardService.DescribeCommitAsync`). Both are server-derived;
+no tool argument names a path. Fan-out stays per project: the target and the session's other cards
+of that card's project. The post-commit hook, Git Guard's card exemptions and the signing popup's
+card line pick the session's card of the committed repository's project
+(`BoardSessionCommitLinker.FindLinkForRepositoryAsync`, `IBoardStore.FindSessionLinkInProjectAsync`),
+else the default card when the repository is the session's recorded checkout. `begin_board_review`
+refuses another project's card: a review captures this terminal's checkout, and review freshness
+never follows a stored path. The dashboard's manual Link session still lists this project's sessions
+only. No schema change: `BoardAdditionalCardSessions` already holds any card's extra links, and the
+store's write transaction now refuses only a duplicate pair. If a person removes the original link,
+the oldest remaining attachment becomes the default, even on another project's board.
 
 ## Default lane for new cards
 
@@ -571,7 +592,8 @@ serialization or tool discovery into the Native AOT path.
   for mutations; when resolving names, reject ambiguity. Current lane resolution still needs F5.
 - Keep number allocation, lane renumbering, card writes, attachment membership,
   and commit link/snapshot atomic. Perform slow Git/process work outside write transactions.
-- A session may attach to multiple cards within one project. Reads never attach; ordinary writes
+- A session may attach to multiple cards, on any local project's boards (VIBE-352; the manual
+  dashboard link stays project-scoped, below). Reads never attach; ordinary writes
   only auto-link an entirely unlinked session. `attach_board_session(card)` explicitly adds another
   attachment. Keep the original link as the omitted-card default, falling back to the oldest
   remaining attachment if removed. Rename/unlink acts on one card/session pair. Unknown session
@@ -650,10 +672,11 @@ serialization or tool discovery into the Native AOT path.
   a flag. Clear an agent-set flag when its reason is resolved and no other reason remains.
   Omitted patch fields leave the flag unchanged.
 - Commit viewing reads durable snapshots, never the current checkout. Capture from the caller's
-  actual checkout, not automatically the source board directory. Reject capture failure before
+  actual checkout first; the card's project directory is only a fallback for a commit that
+  checkout does not have (VIBE-352). Reject capture failure before
   creating a link; preserve bounds, truncation markers and unique-prefix handling.
   A session's `link_board_commit` call shares that captured snapshot with the explicit target
-  and all attached cards in the project. Resolve membership and write all pairs atomically;
+  and all attached cards in the target's project. Resolve membership and write all pairs atomically;
   repeat calls preserve existing links and snapshots. No new unlink/edit MCP tool is exposed.
 - Explicit Save/Create never starts an agent. Start work saves first, retains normal workspace
   resolution, grants only Board tools, links the session, and stays on the Board. Opening a

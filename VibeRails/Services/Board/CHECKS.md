@@ -52,7 +52,9 @@ another scope, such as **One commit**. Results never move a card or set its atte
 Owner decision 2026-11-16: link automatically, and keep the check as a backstop. Git, the
 post-commit hook and `vb --job-trigger post-commit` inherit the committing terminal's
 `VIBERAILS_TOOL_CURRENT_SESSION_ID`. `BoardSessionCommitLinker` resolves that session's card the
-way card exemptions do (the repository is the card's project or the session's recorded checkout),
+way card exemptions do (`FindLinkForRepositoryAsync`: the session's first card of the repository's
+project, which a session attached to cards of several projects needs (VIBE-352), else its default
+card when the repository is the session's recorded checkout),
 records the commit in `BoardSessionCommits` (`board-session-commits/1`, one row per card the session
 is attached to), then captures and links it with `link_board_commit`'s snapshot and fan-out. It is
 bounded to 15 seconds and logs every failure; the commit is already made, so nothing reaches Git.
@@ -108,8 +110,9 @@ Board sync content. Shared read-only cards cannot save or revoke them.
 Explicit exemptions apply to both `MintLintPreflightStep` and VCA's `Code quality minimum` rule;
 they never skip other VCA rules. Legacy dashboard ignores retain their report-only meaning.
 Lane checks use the run's explicit project/card, independent of the process's launching session.
-Git Guard and `validate_vca` resolve only the inherited session's primary card, after matching
-the repository to the card's project or the session's recorded checkout (including sandboxes).
+Git Guard and `validate_vca` resolve only the inherited session's card for this repository: its
+first card of the repository's project (VIBE-352: a session may hold cards of several projects),
+else its primary card when the repository is the session's recorded checkout (including sandboxes).
 An unrelated repository, another terminal, a branch name or a card key in a commit message does
 not supply temporary exemptions. Ordinary unassociated commits use repository exemptions only.
 Captured check evidence includes each applied exemption's ID, card scope, reason and author;

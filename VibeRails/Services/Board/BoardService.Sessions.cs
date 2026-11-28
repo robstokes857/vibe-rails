@@ -16,7 +16,9 @@ public sealed partial class BoardService
         if (existing is not null)
             return await DeclareWorkAsync(existing);
 
-        var source = links.FirstOrDefault();
+        // A session attached to another project's card (VIBE-352) keeps the purpose of its own
+        // link: a discussion or a review stays one there too.
+        var source = links.FirstOrDefault() ?? await FindDefaultSessionLinkAsync(id, cancellationToken);
         var author = await store.FindSessionAuthorAsync(id, cancellationToken);
         // A manager attaching to another Agent card (the board manager taking on a card that joined its
         // scope, VIBE-204) stays that card's manager, so the card's Go to manager reaches its tab.
@@ -53,5 +55,14 @@ public sealed partial class BoardService
                     .FirstOrDefault(s => s.CardId == card.Id && s.SessionId == id) ?? record;
             return (await SessionDtosAsync(projectPath, [record], await liveSessions.GetLiveSessionsAsync(cancellationToken), cancellationToken))[0];
         }
+    }
+
+    /// <summary>The session's default link record, wherever its card is, or null when it has none.</summary>
+    private async Task<BoardSessionRecord?> FindDefaultSessionLinkAsync(string sessionId, CancellationToken cancellationToken)
+    {
+        if (await store.FindSessionLinkAsync(sessionId, cancellationToken) is not { } link)
+            return null;
+        return (await store.GetSessionsForProjectAsync(link.ProjectPath, cancellationToken))
+            .FirstOrDefault(s => s.SessionId == sessionId && s.CardId == link.CardId);
     }
 }

@@ -1003,8 +1003,10 @@ Self/already-linked cards are omitted. All displayed metadata is escaped.
 Opening a linked card checks for unsaved fields, description or comment text first; cancel
 leaves the draft intact. Link mutations never save or reload the surrounding form. New cards stage links and save them atomically on Create. Dispose the rail on modal close/replacement and unload.
 
-**Shared sessions (VB-25)**: the same session ID may appear on several cards in one project.
-Agents use `attach_board_session`; users can paste the same ID into each Sessions rail. Each card
+**Shared sessions (VB-25)**: the same session ID may appear on several cards in one project, and
+an agent's session on cards of other local projects too (VIBE-352). Agents use
+`attach_board_session`; users can paste the same ID into each Sessions rail of the project the
+session ran in (the manual link stays project-scoped). Each card
 uses its returned `activeSessionId`/`activeTabId` for the live dot and running-agent controls.
 Both rails open the same terminal/replay; unlink removes only that card's entry. Linked-card
 relationships do not automatically share sessions or commits. Refresh to see MCP attachments.

@@ -155,7 +155,10 @@ another project. A board name must be unique across local projects; exact IDs ta
 Full stored permanent card keys and row IDs resolve globally before current-project aliases.
 Short keys and display IDs remain current-project scoped; foreign card lists include row IDs for
 legacy cards without globally unique keys. Omitted arguments retain the launching card/default
-board. Cross-project writes never auto-link the caller; session attachments stay in one project.
+board. Cross-project writes never auto-link the caller. An explicit `attach_board_session` may
+attach the session to another project's card (VIBE-352); its first card stays the default, and
+`link_board_commit` falls back to the target card's project repository for a commit the terminal's
+checkout lacks. See [one session, several projects](../Board/AGENTS.md#one-session-several-projects-vibe-352).
 `IBoardStore.GetLocalBoardsAsync` and `FindLocalCardAsync` provide discovery without schema changes.
 Every operation then uses the stored owning project with the existing scoped service/store methods.
 
@@ -264,8 +267,8 @@ MCP normalizes C# method names to **snake_case**, so the wire names differ from 
 | `append_board_note` | `BoardTool.AppendBoardNote` | Compatibility alias since VIBE-1: writes a comment, exactly like `add_board_comment`, with the same limits and attribution. Retained legacy note rows show in Comments. Returns the comment id. |
 | `get_board_notes` | `BoardTool.GetBoardNotes` | The card's whole discussion (comments and retained legacy notes), oldest first, with no budget (`get_board_card` previews older entries once a card outgrows its activity budget); optional `since`. |
 | `add_board_attachment` | `BoardTool.AddBoardAttachment` | Attach an agent-written `*.md` / `*.txt` file (UTF-8 text, ≤ 500,000 characters). |
-| `link_board_commit` | `BoardTool.LinkBoardCommit` | Capture a commit once from the terminal's checkout and atomically link its snapshot to the target and every card attached to the calling session in the project. Repeat session calls preserve existing links/snapshots. Without a session, links only the target. |
-| `attach_board_session` | `BoardTool.AttachBoardSession` | Attach the current VibeRails terminal to a card in the same project. Future commit-link calls share with its attached cards. Desktop apps use optional `agentName` to show their name and monitor on this card. |
+| `link_board_commit` | `BoardTool.LinkBoardCommit` | Capture a commit once from the terminal's checkout, or, when that checkout does not have it, from the target card's project repository (VIBE-352), and atomically link its snapshot to the target and every card attached to the calling session in the target's project. Repeat session calls preserve existing links/snapshots. Without a session, links only the target. A commit found nowhere names both places and how to target another project's card. |
+| `attach_board_session` | `BoardTool.AttachBoardSession` | Attach the current VibeRails terminal to a card on any local board: this project's by key, another project's by full permanent key or row ID (VIBE-352). The first card stays the default for omitted arguments. Future commit-link calls share with its attached cards of the commit's project. Desktop apps use optional `agentName` to show their name and monitor on this card. |
 | `complete_board_agent` | `BoardTool.CompleteBoardAgent` | Current linked agent's first final report: required summary (≤ 4,000 characters), outcome `succeeded` / `failed` / `cancelled`, optional card. Does not stop its process or complete remaining workflow actions. |
 | `end_agent_session` | `AgentSessionTool.EndAgentSession` | Available to every managed terminal when that session should end; ordinary task/report completion does not require it. When used, it is the last call after required work/reports/handoff/moves and `complete_board_agent`: closes the calling PTY after 30 seconds. No target parameter; exact current session is rechecked at execution. Repeat calls keep the first deadline, recordings remain, and normal workflow continuation does not imply review approval. |
 | `get_board_agent_status` | `BoardTool.GetBoardAgentStatus` | Poll a card's ten newest agents or a specific linked session, completion reports, latest updates, recorded exits and the card's twenty newest lane entries, each labelled `eventKey <id>` (the value `report_automation_step` and `skip_lane_step` take) with the Agent's or Action's name. Unknown liveness is explicit. |
@@ -294,7 +297,9 @@ has `viberails-mcp` registered, with no VibeRails tab involved. Design points:
   clones resolve to the right project), else the git root above the CLI's inherited cwd, else cwd.
 - **Commit capture**: `GitWorkingDirectory` resolves the actual checkout independently of the
   source board. Stdio uses the CLI's inherited cwd/git root; the dashboard uses its project root.
-  No repository path is accepted from a tool argument. Capture resolves the full sha, reads the
+  No repository path is accepted from a tool argument. A commit that checkout does not have is
+  looked for in the target card's stored project path, never anywhere else (VIBE-352).
+  Capture resolves the full sha, reads the
   before/after blobs, then saves the link and `BoardCommitSnapshots` row in one transaction.
   Viewing never consults Git. Capture errors leave no link. More than 500 files is rejected;
   individual file previews retain at most 400,000 characters plus a visible truncation marker.

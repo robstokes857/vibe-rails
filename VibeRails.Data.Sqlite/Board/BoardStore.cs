@@ -1135,18 +1135,18 @@ public sealed partial class BoardStore : IBoardStore
         if (card is null)
             return null;
 
+        // A session may be attached to cards of several local projects (VIBE-352): one terminal can
+        // work in more than one repository. Its first link stays the default for omitted arguments.
         var hasLinks = false;
         await using (var existing = connection.CreateCommand())
         {
             existing.Transaction = transaction;
-            existing.CommandText = $"SELECT s.CardId, c.ProjectPath FROM {AllSessionsSql} s JOIN BoardCards c ON c.Id = s.CardId WHERE s.SessionId = $session;";
+            existing.CommandText = $"SELECT s.CardId FROM {AllSessionsSql} s JOIN BoardCards c ON c.Id = s.CardId WHERE s.SessionId = $session;";
             existing.Parameters.AddWithValue("$session", sessionId);
             await using var reader = await existing.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
                 hasLinks = true;
-                if (!string.Equals(reader.GetString(1), project, BoardPaths.ProjectPathComparison))
-                    throw new BoardConflictException("That session is linked to a card in another project.");
                 if (reader.GetString(0) == card.Id)
                     throw new BoardConflictException("That session is already on this card.");
             }
@@ -1242,6 +1242,25 @@ public sealed partial class BoardStore : IBoardStore
             WHERE s.SessionId = $session AND c.DeletedUTC IS NULL ORDER BY s.LinkOrder, s.CreatedUTC, s.CardId LIMIT 1;
             """;
         command.Parameters.AddWithValue("$session", sessionId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+            return null;
+        return new BoardSessionLink(reader.GetString(0), reader.GetString(1), reader.GetString(2));
+    }
+
+    /// <inheritdoc />
+    public async Task<BoardSessionLink?> FindSessionLinkInProjectAsync(string sessionId, string projectPath, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            SELECT s.SessionId, s.CardId, c.ProjectPath
+            FROM {AllSessionsSql} s JOIN BoardCards c ON c.Id = s.CardId
+            WHERE s.SessionId = $session AND c.ProjectPath = $project{ProjectPathCollation} AND c.DeletedUTC IS NULL
+            ORDER BY s.LinkOrder, s.CreatedUTC, s.CardId LIMIT 1;
+            """;
+        command.Parameters.AddWithValue("$session", sessionId);
+        command.Parameters.AddWithValue("$project", NormalizeProjectPath(projectPath));
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
             return null;

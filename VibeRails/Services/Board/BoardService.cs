@@ -642,8 +642,7 @@ public sealed partial class BoardService(
             return null;
         // The MCP host supplies its own checkout, never a path supplied by the tool caller.
         // Capture everything before inserting the link, pinning reads to the resolved full sha.
-        var checkout = gitWorkingDirectory ?? projectPath;
-        var info = await commits.DescribeAsync(checkout, sha, cancellationToken);
+        var (checkout, info) = await DescribeCommitAsync(gitWorkingDirectory ?? projectPath, projectPath, sha, cancellationToken);
         var diff = await commits.GetDiffAsync(checkout, info.Sha, cancellationToken);
         var snapshot = new SandboxDiffResponse(
             diff.Files.Select(f => new SandboxDiffFileResponse(f.FileName, f.Language, f.OriginalContent, f.ModifiedContent)).ToList(),
@@ -654,6 +653,34 @@ public sealed partial class BoardService(
             foreach (var cardId in result!.CardIds)
                 await ghosts.RecheckAfterLinkAsync(projectPath, cardId, cancellationToken);
         return record is null ? null : ToDto(record);
+    }
+
+    /// <summary>
+    /// The caller's checkout first, then the card's own project repository when the checkout does
+    /// not have the commit (VIBE-352): an agent working in several repositories links each one's
+    /// commits to that project's cards. Both paths are server-derived, and the sha pins the content,
+    /// so the snapshot is the same from either. Only a missing commit falls through; a git timeout
+    /// or an invalid sha is reported as it is.
+    /// </summary>
+    private async Task<(string Checkout, BoardCommitInfo Info)> DescribeCommitAsync(string checkout, string projectPath,
+        string sha, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (checkout, await commits.DescribeAsync(checkout, sha, cancellationToken));
+        }
+        catch (BoardCommitNotFoundException) when (!VibeRails.Utils.ProjectPathComparer.Matches(checkout, projectPath))
+        {
+            try
+            {
+                return (projectPath, await commits.DescribeAsync(projectPath, sha, cancellationToken));
+            }
+            catch (BoardCommitNotFoundException)
+            {
+                throw new BoardCommitNotFoundException(
+                    $"Commit {sha.Trim()} was not found in this terminal's checkout ({checkout}) or in the card's project repository ({projectPath}).");
+            }
+        }
     }
 
     public async Task<bool> UnlinkCommitAsync(string projectPath, string idOrKey, string sha, CancellationToken cancellationToken = default)

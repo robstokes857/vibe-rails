@@ -176,6 +176,9 @@ public sealed partial class BoardToolTests
         var foreign = await _store.CreateCardAsync(foreignProject, new(null, "Foreign", "", null, "medium", null, [], false), Ct);
         Assert.DoesNotContain("FAIL:", await desktop.AddBoardComment("Read and commented", foreign.Id, Ct, syncToJira: false));
         Assert.Empty(await _store.GetDesktopActiveCardIdsAsync(foreignProject, [foreign.Id], DateTime.UtcNow, Ct));
-        Assert.StartsWith("FAIL: session attachments must stay", await desktop.AttachBoardSession(foreign.Id, Ct));
+        // An explicit attach may name another project's card (VIBE-352) and marks it there.
+        Assert.StartsWith($"Linked desktop activity to {foreign.Key}", await desktop.AttachBoardSession(foreign.Id, Ct));
+        Assert.Contains(foreign.Id, await _store.GetDesktopActiveCardIdsAsync(foreignProject, [foreign.Id], DateTime.UtcNow, Ct));
+        Assert.Empty((await _store.GetCardDetailAsync(foreignProject, foreign.Id, Ct))!.Sessions);
     }
 }

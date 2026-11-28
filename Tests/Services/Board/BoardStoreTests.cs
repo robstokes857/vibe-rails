@@ -198,7 +198,12 @@ public sealed partial class BoardStoreTests : IDisposable
         var foreign = await _store.CreateCardAsync(_otherProject, NewCard("Foreign"), Ct);
         foreach (var card in new[] { first, second })
             await _store.LinkSessionAsync(_project, card.Id, "sess-shared", "tab-1", "base:codex", "codex", "Codex", BoardSessionRecord.McpOrigin, Ct);
-        await Assert.ThrowsAsync<BoardConflictException>(() => _store.LinkSessionAsync(_otherProject, foreign.Id, "sess-shared", null, "", "", "", BoardSessionRecord.ManualOrigin, Ct));
+        // VIBE-352: another project's card can take the session too, without changing its default.
+        Assert.NotNull(await _store.LinkSessionAsync(_otherProject, foreign.Id, "sess-shared", null, "", "", "", BoardSessionRecord.McpOrigin, Ct));
+        Assert.Equal(first.Id, (await _store.FindSessionLinkAsync("sess-shared", Ct))!.CardId);
+        Assert.Equal(foreign.Id, (await _store.FindSessionLinkInProjectAsync("sess-shared", _otherProject, Ct))!.CardId);
+        await Assert.ThrowsAsync<BoardConflictException>(() => _store.LinkSessionAsync(_otherProject, foreign.Id, "sess-shared", null, "", "", "", BoardSessionRecord.McpOrigin, Ct));
+        Assert.True(await _store.UnlinkSessionAsync(_otherProject, foreign.Id, "sess-shared", Ct));
         Assert.False(await _store.UnlinkSessionAsync(_otherProject, second.Id, "sess-shared", Ct));
         Assert.Null(await _store.RenameSessionAsync(_otherProject, second.Id, "sess-shared", "Wrong project", Ct));
         Assert.Equal(first.Id, (await _store.FindSessionLinkAsync("sess-shared", Ct))!.CardId);

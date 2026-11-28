@@ -1017,6 +1017,8 @@ Frozen archives retain their original metadata; ordinary Board sync does not tra
 MCP discovers all local boards, with current-project boards first and other projects separately
 labeled. Explicit board IDs and full permanent card keys select other projects; omitted targets
 retain the launching card/current-project defaults. See the [local discovery contract](../VibeRails/Services/Board/ARCHITECTURE.md#local-mcp-discovery-vibe-28).
+One session may be attached to cards of several projects, and each repository's commits link to
+that project's cards ([VIBE-352](../VibeRails/Services/Board/AGENTS.md#one-session-several-projects-vibe-352)).
 `GET /api/v1/board/cards/{card}/context` (root-only, both credentials) reports the context an agent
 launched on a card would receive, as characters and estimated tokens (`BoardContextEstimator`);
 each launch records the same measurement in `board.db` `BoardContextSamples` and as a `context`

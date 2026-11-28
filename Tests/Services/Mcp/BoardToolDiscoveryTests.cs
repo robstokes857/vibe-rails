@@ -37,8 +37,9 @@ public sealed partial class BoardToolTests
     {
         await _tool.CreateBoardCard("Local", cancellationToken: Ct);
         var local = (await _store.FindCardAsync(_project, "PROJ-1", Ct))!;
-        _resolver.CurrentSessionId = "sess-launch";
-        await _store.LinkSessionAsync(_project, local.Id, "sess-launch", null, "base:codex", "codex", "Codex", BoardSessionRecord.LaunchOrigin, Ct);
+        const string launched = "66666666-6666-4666-8666-666666666666";
+        _resolver.CurrentSessionId = launched;
+        await _store.LinkSessionAsync(_project, local.Id, launched, null, "base:codex", "codex", "Codex", BoardSessionRecord.LaunchOrigin, Ct);
         var elsewhere = BoardPaths.NormalizeProjectPath(Path.Combine(_root, "other"));
         var board = await _service.CreateBoardAsync(elsewhere, new CreateBoardRequest("Elsewhere"), Ct);
 
@@ -62,8 +63,9 @@ public sealed partial class BoardToolTests
         Assert.Equal("Edited", detail.Title);
         Assert.Contains(detail.Comments, c => c.Body == "Other project progress");
         Assert.Empty(detail.Sessions);
-        Assert.StartsWith("FAIL: session attachments must stay", await _tool.AttachBoardSession(card.Key, Ct));
-        Assert.Equal(local.Id, (await _store.FindSessionLinkAsync("sess-launch", Ct))!.CardId);
+        // Writes never attach the session; an explicit attach does (VIBE-352) and keeps the default.
+        Assert.StartsWith($"Attached session {launched} to {card.Key}", await _tool.AttachBoardSession(card.Key, Ct));
+        Assert.Equal(local.Id, (await _store.FindSessionLinkAsync(launched, Ct))!.CardId);
         Assert.StartsWith(local.Key + ": Local", await _tool.GetBoardCard(cancellationToken: Ct));
         Assert.DoesNotContain("Edited", await _tool.ListBoardCards(cancellationToken: Ct));
         Assert.Contains("Local sibling", await _tool.CreateBoardCard("Local sibling", cancellationToken: Ct));
@@ -71,7 +73,7 @@ public sealed partial class BoardToolTests
         Assert.Null(await _store.FindCardAsync(_project, card.Id, Ct));
         Assert.Null(await _service.GetCardAsync(_project, card.Key, Ct));
 
-        // Commit capture stays in the caller's checkout; only the selected project's
+        // Commit capture starts in the caller's checkout; only the selected project's
         // attachments participate, and a cross-project move or file read is still rejected.
         Assert.StartsWith("Linked ", await _tool.LinkBoardCommit("abc1234", card.Key, Ct));
         Assert.Single((await _store.GetCardDetailAsync(elsewhere, card.Id, Ct))!.Commits);

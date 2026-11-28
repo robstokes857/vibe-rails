@@ -201,9 +201,11 @@ Ordinary REST remains bound to the dashboard project. VIBE-6 adds explicit authe
 Foreign results open a separate editor with repository and board warnings. Related-card links
 can cross local projects using permanent keys/row IDs; foreign links are omitted from hosted
 activity publication. Moves/attachments still validate both endpoints;
-cross-project card transfer and cross-project session attachment are not introduced. Cross-project
-writes do not auto-link sessions or change omitted-target defaults. Commit capture still uses the
-caller's actual checkout. VIBE-28 added no migration, listener, tool name or provider grant;
+cross-project card transfer is not introduced. Cross-project session attachment was added later by
+an explicit `attach_board_session` (VIBE-352, see the [contributor guide](AGENTS.md#one-session-several-projects-vibe-352)).
+Cross-project writes do not auto-link sessions or change omitted-target defaults. Commit capture
+uses the caller's actual checkout, then (VIBE-352) the target card's project repository for a
+commit that checkout lacks. VIBE-28 added no migration, listener, tool name or provider grant;
 VIBE-6 adds the derived search cache and explicit search tool/grant described above, without a new listener.
 
 ## New-board review defaults (VIBE-23)
@@ -559,7 +561,8 @@ full card, and client-side description filtering runs only on unpaged responses.
 ## VB-25: one session working multiple cards (2026-09-21)
 
 An agent calls `attach_board_session(card: "VB-24")` to add its current VibeRails session to
-another card in the same project, including across boards. The tool requires an explicit card
+another card in the same project, including across boards (and, since VIBE-352, to another local
+project's card by full permanent key or row ID). The tool requires an explicit card
 and derives session identity from launch context; it cannot select another session. Repeated
 calls are idempotent. Reading or commenting on another card does not attach it. The original
 card remains the default for omitted arguments; after its link is removed, the oldest remaining
@@ -582,7 +585,8 @@ Additive `board/10` stores extra links in `BoardAdditionalCardSessions` with a c
 `(SessionId, CardId)` key. The original table, schema generation and data remain unchanged;
 older writers can still use the primary table. No backfill or conversion runs. Store reads
 combine both tables, prefer the primary row if a legacy writer recreates the same pair, and
-scope new links to the same project inside the write transaction. Removing the original link
+scoped new links to the same project inside the write transaction until VIBE-352 allowed other
+projects' cards; commit fan-out stays per project. Removing the original link
 or card preserves other attachments. Older versions display only primary links.
 
 The Board has 14 MCP tools/grants; REST paths are unchanged. `BoardTool` is registered on both

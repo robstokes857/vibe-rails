@@ -630,16 +630,22 @@ See [Board instructions](VibeRails/Services/Board/AGENTS.md),
   and MCP can address other local projects. Full permanent card keys/row IDs resolve stored
   ownership through `IBoardStore`; short/display aliases stay current-project scoped. Foreign
   projects are visibly labeled. This is the local user's Board capability, not a per-project ACL.
-  It does not broaden launch/session attachment or permit cross-project moves/merges.
+  It does not broaden launches or permit cross-project moves/merges. Explicit session attachment
+  to another project's card is allowed since VIBE-352 (owner request), below.
 - Search returns bounded current-text snippets (query ≤1,000 characters, ≤50 results); deleted/
   hidden discussion and change history are excluded. `currentProjectOnly` filters draft reference
   candidates before ranking/limits using the server's project. Related-card targets are checked
   live inside the write transaction, including draft creation; foreign targets need full keys/IDs.
   Cross-project links and target metadata are excluded from hosted activity publication.
   Public card shares use that same project-filtered related-card projection.
-- Session attachment takes the caller's inherited session, not an arbitrary MCP session argument,
-  and remains within one project. Reads never auto-link; foreign-project writes preserve caller
-  defaults/session links. Card-session reads require membership; document IDs must belong to the
+- Session attachment takes the caller's inherited session, not an arbitrary MCP session argument.
+  Since VIBE-352 an explicit `attach_board_session` may name another local project's card (full
+  permanent key or row ID, resolved through stored ownership); the session's first card stays its
+  default, and the dashboard's manual Link session still offers only this project's sessions.
+  `link_board_commit` reads a commit the terminal's checkout lacks from the target card's stored
+  project path, never a path from the caller, with the same argv-only, sha-validated git reads;
+  fan-out stays within the target's project. `begin_board_review` refuses another project's card.
+  Reads never auto-link; foreign-project writes preserve caller defaults/session links. Card-session reads require membership; document IDs must belong to the
   linked session. History uses exact session prefixes, not SQL LIKE wildcard interpretation.
 - Reviews/checks scope card/project/session membership, bound untrusted evidence, and validate
   full Git SHAs with argv-only reads. Review finalization rechecks membership transactionally.

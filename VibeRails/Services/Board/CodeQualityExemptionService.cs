@@ -7,9 +7,11 @@ namespace VibeRails.Services.Board;
 public sealed class CodeQualityExemptionService(IServiceProvider services)
 {
     /// <summary>
-    /// Explicit checks supply their project/card. Hooks use the inherited session only when the
-    /// checked repository is that project's root or the session's recorded checkout. No card is
-    /// inferred from a branch name, commit-message text or another active terminal.
+    /// Explicit checks supply their project/card. Hooks use the inherited session's card only when
+    /// the checked repository is that card's project or the session's recorded checkout
+    /// (<see cref="BoardSessionCommitLinker.FindLinkForRepositoryAsync"/>; a session attached to cards of
+    /// several projects uses its card of this one). No card is inferred from a branch name,
+    /// commit-message text or another active terminal.
     /// </summary>
     public async Task<IReadOnlyList<CodeAnalyzerIgnoredFile>> GetRulesAsync(string repositoryPath,
         CancellationToken cancellationToken, string? projectPath = null, string? cardId = null)
@@ -21,9 +23,8 @@ public sealed class CodeQualityExemptionService(IServiceProvider services)
         {
             projectPath = repository;
             var session = Environment.GetEnvironmentVariable(LocalToolApiContext.CurrentSessionIdVariable)?.Trim();
-            if (!string.IsNullOrEmpty(session) && await store.FindSessionLinkAsync(session, cancellationToken) is { } link
-                && (string.Equals(repository, BoardPaths.NormalizeProjectPath(link.ProjectPath), BoardPaths.ProjectPathComparison)
-                    || await store.IsSessionVisibleInProjectAsync(repository, session, cancellationToken)))
+            if (!string.IsNullOrEmpty(session)
+                && await BoardSessionCommitLinker.FindLinkForRepositoryAsync(store, session, repository, cancellationToken) is { } link)
             {
                 projectPath = link.ProjectPath;
                 cardId = link.CardId;
