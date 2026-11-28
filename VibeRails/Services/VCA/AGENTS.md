@@ -240,7 +240,7 @@ Full format, lifetime and security contract: [STOP_BYPASS.md](STOP_BYPASS.md).
 
 **From the commit (VIBE-331).** A person does not need an agent to ask. When pre-commit is blocked
 by STOP and by nothing else (a validation error is never signed away), and the hook may prompt
-(`--prompt-acknowledgment`, which the pre-commit script now passes by the commit-msg rule),
+(`--prompt-acknowledgment`, which both scripts pass only together with `--console-window`),
 `StopBypassHookPrompt` asks for a reason below the transcript. A reason creates the request from
 the pre-commit rules only (`StopBypassService.CreateAsync` with no message: message rules are
 judged on the final message, where an uncovered STOP still blocks). The same approval popup then
@@ -253,8 +253,11 @@ than before. Git gives hooks a null stdin and a redirected stdout (checked
 with Git 2.54 in a real console on 2026-11-16), so on Windows the scripts' `--console-window`
 branch runs for terminal commits as well as Git GUIs. Since VIBE-374 that window opens only when
 the check fails; see [the Git Guard window](#the-git-guard-window-opens-only-when-needed-vibe-374).
+That console is the one place a person is asked anything. The scripts used to prompt with a
+terminal on both stdin and stdout as well; under Git that could never be true, and the branch is
+gone (VIBE-376). Off Windows nobody is asked yet: the commit gets the guidance and stays blocked.
 Installed scripts from an older version lack the flag and show only the guidance until the next
-version reinstalls them. Tests: `StopBypassTests.FromTheCommit.cs`.
+version reinstalls them. Tests: `StopBypassTests.FromTheCommit.cs`, `HookScriptGuidanceTests`.
 
 Blocked guidance says what to do next for whoever reads it: the rule's file and line, that COMMIT
 accepts a reason in the message, that a person can sign an exception, and that an agent asks with
@@ -302,8 +305,8 @@ it inside the Git Guard popup console when the hook is already there; otherwise 
 `--vca-hook sign-commit-msg` through `VcaHookConsoleRespawn` (CREATE_NEW_CONSOLE). It never prompts
 in the terminal that ran `git commit`, which may be an agent's pseudo-terminal. No popup opens in
 CI, without a desktop or off Windows; the commit is blocked with the rule's guidance and a line
-saying why no popup opened (the CI variable it found, no desktop, or a hook run with neither a
-terminal on both stdin and stdout nor a Git Guard console; VIBE-200). It is not offered while an
+saying why no popup opened (the CI variable it found, no desktop, or a hook run without a Git
+Guard console; VIBE-200). It is not offered while an
 unrelated STOP violation, or an unreachable viberails.ai, would block anyway.
 
 `HumanSignaturePopup` first shows what is being approved (VIBE-200): the repository; the Board card

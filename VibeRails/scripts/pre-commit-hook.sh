@@ -30,7 +30,6 @@ viberails_run() {
 }
 
 viberails_console_arg=
-viberails_prompt_arg=
 
 # Git runs this hook from the top of the work tree, and vb finds the repository from its working
 # directory, so no --workdir is passed: resolving it here cost a git launch on every commit, and
@@ -41,11 +40,11 @@ viberails_prompt_arg=
 # console (CREATE_NEW_CONSOLE) when the check blocks the commit, so the person sees why and
 # can answer it there. A passing check opens no window (VIBE-374).
 #
-# A GUI launch has neither terminal input nor terminal output. A terminal commit keeps
-# its transcript inline and needs no popup; a command such as `git commit >hook.log`
-# still has terminal input and should keep writing to the redirected stream. CI must
-# never open or wait on a window. Git for Windows' shell names the platform in OSTYPE,
-# which saves starting uname there.
+# Git gives a hook a null stdin and a redirected stdout (checked with Git 2.54 in a real
+# console), so a commit typed in a terminal takes this branch as a Git GUI's does. The two
+# terminal tests only stop a hook that someone runs by hand in a terminal from opening a
+# window. CI must never open or wait on a window. Git for Windows' shell names the platform
+# in OSTYPE, which saves starting uname there.
 case "${OSTYPE:-$(uname -s 2>/dev/null)}" in
     msys*|cygwin*|MINGW*|MSYS*|CYGWIN*)
         if [ ! -t 0 ] && [ ! -t 1 ] &&
@@ -55,17 +54,12 @@ case "${OSTYPE:-$(uname -s 2>/dev/null)}" in
         ;;
 esac
 
-# A person who can answer is offered a signed exception when STOP blocks a deliberate change.
-# Git gives hooks a null stdin, so in practice that person is at the Git Guard console above.
-# Automated and redirected commits receive the normal blocking transcript without waiting.
-if { [ -t 0 ] && [ -t 1 ]; } || [ -n "$viberails_console_arg" ]; then
-    viberails_prompt_arg=--prompt-acknowledgment
-fi
-
+# The Git Guard console is the one place a person is asked anything; here that is a signed
+# exception when STOP blocks a deliberate change. Nothing is asked in the terminal that ran the
+# commit, which may be an agent's, and nothing is asked off Windows yet (VIBE-376). There and
+# under CI the commit receives the blocking transcript without waiting.
 if [ -n "$viberails_console_arg" ]; then
-    viberails_run --vca-hook pre-commit --enqueue-automations "$viberails_prompt_arg" "$viberails_console_arg"
-elif [ -n "$viberails_prompt_arg" ]; then
-    viberails_run --vca-hook pre-commit --enqueue-automations "$viberails_prompt_arg"
+    viberails_run --vca-hook pre-commit --enqueue-automations --prompt-acknowledgment "$viberails_console_arg"
 else
     viberails_run --vca-hook pre-commit --enqueue-automations
 fi

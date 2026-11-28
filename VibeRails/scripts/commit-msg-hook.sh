@@ -30,15 +30,15 @@ viberails_run() {
 }
 
 viberails_console_arg=
-viberails_prompt_arg=
 
 # Git runs this hook from the top of the work tree and vb finds the repository from its working
 # directory, so no --workdir is passed (see the pre-commit hook).
 #
 # Git GUI clients capture hook output into a panel the user may never look at. On Git for
 # Windows, let the hook host open a dedicated popup console when the check blocks the commit;
-# a passing check opens no window (VIBE-374). A terminal commit keeps its transcript inline; a
-# redirected commit keeps writing to its stream. CI must never open or wait on a window.
+# a passing check opens no window (VIBE-374). Git gives a hook a null stdin and a redirected
+# stdout, so a commit typed in a terminal takes this branch as a Git GUI's does (see the
+# pre-commit hook). CI must never open or wait on a window.
 case "${OSTYPE:-$(uname -s 2>/dev/null)}" in
     msys*|cygwin*|MINGW*|MSYS*|CYGWIN*)
         if [ ! -t 0 ] && [ ! -t 1 ] &&
@@ -47,12 +47,6 @@ case "${OSTYPE:-$(uname -s 2>/dev/null)}" in
         fi
         ;;
 esac
-
-# Prompt only when a person has somewhere to see and answer it. Automated and
-# redirected commits receive the normal blocking transcript without waiting.
-if { [ -t 0 ] && [ -t 1 ]; } || [ -n "$viberails_console_arg" ]; then
-    viberails_prompt_arg=--prompt-acknowledgment
-fi
 
 # Message cleanup runs before the chained hook and before validation. Cleanup rewrites the message
 # file, so a chained hook that validates, signs, or derives metadata from the message has to see the
@@ -71,10 +65,12 @@ if [ -n "$VIBERAILS_CHAINED_HOOK" ] && [ -f "$VIBERAILS_CHAINED_HOOK" ]; then
     fi
 fi
 
+# The Git Guard console is the one place a person is asked anything: a signature, an
+# acknowledgment. Nothing is asked in the terminal that ran the commit, which may be an agent's,
+# and nothing is asked off Windows yet (VIBE-376). There and under CI the commit receives the
+# blocking transcript without waiting.
 if [ -n "$viberails_console_arg" ]; then
-    viberails_run --vca-hook commit-msg --enqueue-automations $viberails_cleaned_arg --commit-message "$1" "$viberails_prompt_arg" "$viberails_console_arg"
-elif [ -n "$viberails_prompt_arg" ]; then
-    viberails_run --vca-hook commit-msg --enqueue-automations $viberails_cleaned_arg --commit-message "$1" "$viberails_prompt_arg"
+    viberails_run --vca-hook commit-msg --enqueue-automations $viberails_cleaned_arg --commit-message "$1" --prompt-acknowledgment "$viberails_console_arg"
 else
     viberails_run --vca-hook commit-msg --enqueue-automations $viberails_cleaned_arg --commit-message "$1"
 fi

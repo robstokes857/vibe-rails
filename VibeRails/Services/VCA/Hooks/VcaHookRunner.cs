@@ -283,8 +283,8 @@ public sealed class VcaHookRunner : IVcaHookRunner
 
     /// <summary>
     /// Why this commit-msg run cannot ask a person, in terms they can act on. The hook script asks for
-    /// prompts only with a terminal on both stdin and stdout, or with the Git Guard console it requests
-    /// on Windows when both are redirected and no CI variable is set.
+    /// prompts only together with the Git Guard console, which it requests on Windows when stdin and
+    /// stdout are both redirected and no CI variable is set.
     /// </summary>
     internal static string DescribeMissingSigningPopup()
     {
@@ -294,7 +294,7 @@ public sealed class VcaHookRunner : IVcaHookRunner
             return $"{variable} is set in this commit's environment, and Git Guard never opens a window under CI";
         if (!Environment.UserInteractive)
             return "this commit runs without an interactive desktop";
-        return "this hook run has neither a terminal on both its input and output nor a Git Guard console to show the popup from";
+        return "this hook run has no Git Guard console to show the popup from";
     }
 
     // Commit-level (acknowledgment-required) violations are surfaced in the transcript but

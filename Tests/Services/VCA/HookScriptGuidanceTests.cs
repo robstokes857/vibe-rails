@@ -33,23 +33,38 @@ public sealed class HookScriptGuidanceTests
         Assert.Empty(offenders);
     }
 
-    [Fact]
-    public void PreCommitLetsAPersonAnswerWhereCommitMsgDoes()
+    [Theory]
+    [InlineData("pre-commit-hook.sh", false)]
+    [InlineData("pre-commit-hook.sh", true)]
+    [InlineData("commit-msg-hook.sh", false)]
+    [InlineData("commit-msg-hook.sh", true)]
+    public async Task APersonIsAskedOnlyInTheGitGuardConsole(string script, bool underCi)
     {
-        // The STOP exception is offered at pre-commit, so pre-commit has to say when a person can answer,
-        // by the same rule commit-msg uses: a terminal on both ends, or the Git Guard console.
-        const string condition = "if { [ -t 0 ] && [ -t 1 ]; } || [ -n \"$viberails_console_arg\" ]; then\n    viberails_prompt_arg=--prompt-acknowledgment";
-        var preCommit = ReadScript("pre-commit-hook.sh");
-        Assert.Contains(condition, preCommit, StringComparison.Ordinal);
-        Assert.Contains(condition, ReadScript("commit-msg-hook.sh"), StringComparison.Ordinal);
-        Assert.Contains(
-            "--vca-hook pre-commit --enqueue-automations \"$viberails_prompt_arg\" \"$viberails_console_arg\"",
-            preCommit,
-            StringComparison.Ordinal);
-    }
+        // --prompt-acknowledgment is what lets the hook ask a person: the STOP exception at pre-commit,
+        // a signature or an acknowledgment at commit-msg. Both scripts pass it only together with the
+        // console they request on Git for Windows outside CI. Git gives hooks a null stdin, so the
+        // terminal that ran the commit is never somewhere to answer, and nothing asks off Windows yet
+        // (VIBE-376). The harness runs the script as Git does: stdin closed, output captured.
+        using var harness = new HookScriptHarness();
+        var message = Path.Combine(harness.Directory, "COMMIT_EDITMSG");
+        await File.WriteAllTextAsync(message, "Message\n", TestContext.Current.CancellationToken);
+        string[] arguments = script.StartsWith("commit-msg", StringComparison.Ordinal)
+            ? [HookScriptHarness.ToShellPath(message)]
+            : [];
 
-    private static string ReadScript(string name) =>
-        File.ReadAllText(Path.Combine(Root, "VibeRails", "scripts", name)).Replace("\r\n", "\n", StringComparison.Ordinal);
+        await harness.RunAsync(script, arguments, harness.RecordingVb(), underCi: underCi);
+
+        var launch = Assert.Single(await harness.LaunchesAsync(), line => line.StartsWith("vb ", StringComparison.Ordinal));
+        if (OperatingSystem.IsWindows() && !underCi)
+        {
+            Assert.EndsWith(" --prompt-acknowledgment --console-window", launch, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.DoesNotContain("--prompt-acknowledgment", launch, StringComparison.Ordinal);
+            Assert.DoesNotContain("--console-window", launch, StringComparison.Ordinal);
+        }
+    }
 
     private static string FindRepositoryRoot()
     {

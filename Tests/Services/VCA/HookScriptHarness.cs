@@ -19,6 +19,10 @@ internal sealed class HookScriptHarness : IDisposable
 
     public string LogPath => Path.Combine(_directory, "launches.log");
 
+    /// <summary>The variables the hook scripts read as "this commit runs under CI".</summary>
+    private static readonly string[] CiVariables =
+        ["CI", "TF_BUILD", "GITHUB_ACTIONS", "GITLAB_CI", "JENKINS_URL", "TEAMCITY_VERSION", "BUILDKITE", "APPVEYOR"];
+
     /// <summary>The fake commit the stub git reports for <c>rev-parse HEAD</c>.</summary>
     public const string HeadCommit = "0123456789abcdef0123456789abcdef01234567";
 
@@ -40,7 +44,8 @@ internal sealed class HookScriptHarness : IDisposable
     /// Runs <paramref name="script"/> with the given hook arguments and returns its exit code once the
     /// hook script itself has exited. A background launch may still be running; read the log later.
     /// </summary>
-    public async Task<int> RunAsync(string script, IReadOnlyList<string> arguments, string vbStub, string chainedHook = "")
+    public async Task<int> RunAsync(
+        string script, IReadOnlyList<string> arguments, string vbStub, string chainedHook = "", bool underCi = true)
     {
         var shell = Shell();
         var stubs = Path.Combine(_directory, "bin");
@@ -75,8 +80,10 @@ internal sealed class HookScriptHarness : IDisposable
         start.ArgumentList.Add($"PATH='{ToShellPath(stubs)}':\"$PATH\"; export PATH; exec /bin/sh \"$0\" \"$@\"");
         start.ArgumentList.Add(ToShellPath(hook));
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
-        // A CI marker keeps the Windows console-window branch from ever opening a popup here.
-        start.Environment["CI"] = "1";
+        // A CI marker keeps the Windows console-window branch out of a run. Without one the script asks
+        // for the console, but only of the stub vb, so no window opens here either way.
+        foreach (var variable in CiVariables) start.Environment.Remove(variable);
+        if (underCi) start.Environment["CI"] = "1";
         using var process = Process.Start(start)!;
         process.StandardInput.Close();
         // WaitForExitAsync also waits for both streams to close, as a Git GUI reading the hook's output
