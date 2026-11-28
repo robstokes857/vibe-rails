@@ -17,7 +17,8 @@ public sealed class CommitMsgHookScriptTests : IDisposable
     public async Task WithoutAChainedHookTheValidationLaunchCleansTheMessage()
     {
         var launches = await RunHookAsync(chained: false);
-        var launch = Assert.Single(launches);
+        // POSIX sh may not set OSTYPE, so the platform probe legitimately invokes uname there.
+        var launch = Assert.Single(launches, launch => !launch.StartsWith("uname ", StringComparison.Ordinal));
         Assert.StartsWith("vb --vca-hook commit-msg --enqueue-automations --commit-message ", launch);
         Assert.DoesNotContain("--co-authors-cleaned", launch);
     }
@@ -26,6 +27,7 @@ public sealed class CommitMsgHookScriptTests : IDisposable
     public async Task AChainedHookSeesTheCleanedMessageAndValidationIsToldItWasCleaned()
     {
         var launches = await RunHookAsync(chained: true);
+        launches = launches.Where(launch => !launch.StartsWith("uname ", StringComparison.Ordinal)).ToArray();
         Assert.Equal(3, launches.Count);
         Assert.StartsWith("vb --vca-hook clean-commit-msg --commit-message ", launches[0]);
         Assert.StartsWith("chained ", launches[1]);

@@ -551,7 +551,8 @@ Each git launch costs 35-45 ms on Windows and a `vb` start 70-90 ms, so the hook
   (VIBE-375). Captures without it (MCP `request_stop_bypass`, the status tool) still ask git.
 - The post-commit script reads HEAD, then starts `vb --job-trigger post-commit` in the background
   with no terminal streams, so Git returns without waiting for Automation queueing or card commit
-  links (VIBE-338).
+  links (VIBE-338). Redirect the background subshell, not just the function call: POSIX `dash`
+  otherwise retains Git's output pipe while saving the function's original streams.
 
 ## Hook removal
 

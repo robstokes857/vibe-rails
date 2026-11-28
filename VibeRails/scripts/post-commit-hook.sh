@@ -35,7 +35,9 @@ viberails_commit=$(git rev-parse HEAD 2>/dev/null || true)
 # the working directory, which Git sets to the top of the work tree.
 # Do not enqueue an ambiguous run if HEAD could not be resolved; still allow any chained hook below.
 if [ -n "$viberails_commit" ]; then
-    viberails_run --job-trigger post-commit --commit "$viberails_commit" </dev/null >/dev/null 2>&1 &
+    # dash saves a function's redirected streams for restoration, keeping Git's output pipe
+    # open until that function returns. Redirect the subshell itself so it inherits no pipe.
+    ( viberails_run --job-trigger post-commit --commit "$viberails_commit" ) </dev/null >/dev/null 2>&1 &
 fi
 
 if [ -n "$VIBERAILS_CHAINED_HOOK" ] && [ -f "$VIBERAILS_CHAINED_HOOK" ]; then
