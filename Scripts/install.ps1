@@ -1,6 +1,8 @@
 #!/usr/bin/env pwsh
 # install.ps1 - Install VibeRails (vb) on Windows
-# Usage: irm https://raw.githubusercontent.com/robstokes857/vibe-rails/main/Scripts/install.ps1 | iex
+# Usage: irm https://github.com/robstokes857/vibe-rails/releases/latest/download/install.ps1 | iex
+# The copy on main stays at raw.githubusercontent.com/.../main/Scripts/install.ps1, which older
+# VibeRails versions print, so keep it working.
 
 $ErrorActionPreference = "Stop"
 
@@ -290,13 +292,18 @@ function Install-BundledModelAssets {
     Write-Host "$Name model assets installed to $runtimeDir" -ForegroundColor Green
 }
 
-Write-Host @"
-
-  ╦  ╦╦╔╗ ╔═╗  ╦═╗╔═╗╦╦  ╔═╗  ╦╔╗╔╔═╗╔╦╗╔═╗╦  ╦  ╔═╗╦═╗
-  ╚╗╔╝║╠╩╗║╣   ╠╦╝╠═╣║║  ╚═╗  ║║║║╚═╗ ║ ╠═╣║  ║  ║╣ ╠╦╝
-   ╚╝ ╩╚═╝╚═╝  ╩╚═╩ ╩╩╩═╝╚═╝  ╩╝╚╝╚═╝ ╩ ╩ ╩╩═╝╩═╝╚═╝╩╚═
-
-"@ -ForegroundColor Magenta
+# The banner is UTF-8 in Base64 so that this file stays ASCII. GitHub serves the release copy
+# as application/octet-stream, which Windows PowerShell 5.1's irm decodes as ISO-8859-1: literal
+# box-drawing characters would arrive as mojibake, including C1 control characters that a
+# console can act on. ReleaseSupplyChainTests checks that it decodes to install.sh's banner.
+$banner = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((
+    'CiAg4pWmICDilabilabilZTilZcg4pWU4pWQ4pWXICDilabilZDilZfilZTilZDilZfilabilaYgIOKVlOKVkOKVlyAg' +
+    '4pWm4pWU4pWX4pWU4pWU4pWQ4pWX4pWU4pWm4pWX4pWU4pWQ4pWX4pWmICDilaYgIOKVlOKVkOKVl+KVpuKVkOKVlwog' +
+    'IOKVmuKVl+KVlOKVneKVkeKVoOKVqeKVl+KVkeKVoyAgIOKVoOKVpuKVneKVoOKVkOKVo+KVkeKVkSAg4pWa4pWQ4pWX' +
+    'ICDilZHilZHilZHilZHilZrilZDilZcg4pWRIOKVoOKVkOKVo+KVkSAg4pWRICDilZHilaMg4pWg4pWm4pWdCiAgIOKV' +
+    'muKVnSDilanilZrilZDilZ3ilZrilZDilZ0gIOKVqeKVmuKVkOKVqSDilanilanilanilZDilZ3ilZrilZDilZ0gIOKV' +
+    'qeKVneKVmuKVneKVmuKVkOKVnSDilakg4pWpIOKVqeKVqeKVkOKVneKVqeKVkOKVneKVmuKVkOKVneKVqeKVmuKVkAo=')))
+Write-Host $banner -ForegroundColor Magenta
 
 # Get release info
 if ($ReleaseTag) {

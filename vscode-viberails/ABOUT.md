@@ -46,15 +46,15 @@ VibeRails app install commands (for docs/site):
 
 ```powershell
 # Windows
-irm https://raw.githubusercontent.com/robstokes857/vibe-rails/main/Scripts/install.ps1 | iex
+irm https://github.com/robstokes857/vibe-rails/releases/latest/download/install.ps1 | iex
 ```
 
 ```bash
 # Linux
-wget -qO- https://raw.githubusercontent.com/robstokes857/vibe-rails/main/Scripts/install.sh | bash
+wget -qO- https://github.com/robstokes857/vibe-rails/releases/latest/download/install.sh | bash
 
 # macOS
-curl -fsSL https://raw.githubusercontent.com/robstokes857/vibe-rails/main/Scripts/install.sh | bash
+curl -fsSL https://github.com/robstokes857/vibe-rails/releases/latest/download/install.sh | bash
 ```
 
 ## Versioning and Release

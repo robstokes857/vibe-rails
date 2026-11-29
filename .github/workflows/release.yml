@@ -144,15 +144,17 @@ jobs:
         shell: pwsh
         run: ./deploy/prepare-windows-payload.ps1 -PayloadDirectory artifacts/win-x64
 
+      # deploy/installer/sign.ps1 (the Setup EXE signer) imports the PowerShell module this
+      # action installs, by exact version. Bump the two together (ReleaseSupplyChainTests).
       - name: Sign Windows binary
         if: runner.os == 'Windows'
-        uses: azure/trusted-signing-action@acc6d03023f35c22bfc9ac05d2981db9dc008330 # v0.4.0
+        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
         with:
           azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
           azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
           endpoint: https://eus.codesigning.azure.net/
-          trusted-signing-account-name: viberails
+          signing-account-name: viberails
           certificate-profile-name: viberails-signing
           files-folder: artifacts/win-x64
           files-folder-filter: exe
@@ -173,13 +175,13 @@ jobs:
 
       - name: Sign Windows payload catalog
         if: runner.os == 'Windows'
-        uses: azure/trusted-signing-action@acc6d03023f35c22bfc9ac05d2981db9dc008330 # v0.4.0
+        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
         with:
           azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
           azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
           endpoint: https://eus.codesigning.azure.net/
-          trusted-signing-account-name: viberails
+          signing-account-name: viberails
           certificate-profile-name: viberails-signing
           files-folder: release-assets
           files-folder-filter: cat
@@ -712,7 +714,11 @@ jobs:
             exit 1
           }
 
-      - name: Ensure release exists
+      # Draft, upload, then publish. With immutable releases on (a repository setting), a
+      # published release's assets and tag can no longer change, so every asset must be on the
+      # draft first. The draft also keeps releases/latest/download/ on the previous release
+      # until this one is complete. A rerun after a failure finds the draft and finishes it.
+      - name: Ensure draft release exists
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -724,15 +730,18 @@ jobs:
           if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
             gh release edit "$tag" \
               --repo "$repo" \
-              --title "VibeRails ${tag#v}" \
-              --draft=false
+              --title "VibeRails ${tag#v}"
           else
             gh release create "$tag" \
               --repo "$repo" \
               --title "VibeRails ${tag#v}" \
-              --generate-notes
+              --generate-notes \
+              --draft \
+              --verify-tag
           fi
 
+      # --clobber replaces assets on a draft. An already-published immutable release refuses
+      # the upload, which is the point of the setting.
       - name: Upload release assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -742,3 +751,13 @@ jobs:
           tag="${GITHUB_REF_NAME}"
           repo="${GITHUB_REPOSITORY}"
           gh release upload "$tag" release-assets/* --repo "$repo" --clobber
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          repo="${GITHUB_REPOSITORY}"
+          gh release edit "$tag" --repo "$repo" --draft=false

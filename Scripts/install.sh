@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # install.sh - Install VibeRails (vb) on Linux/macOS
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/robstokes857/vibe-rails/main/Scripts/install.sh | bash
-#   wget -qO-  https://raw.githubusercontent.com/robstokes857/vibe-rails/main/Scripts/install.sh | bash
+#   curl -fsSL https://github.com/robstokes857/vibe-rails/releases/latest/download/install.sh | bash
+#   wget -qO-  https://github.com/robstokes857/vibe-rails/releases/latest/download/install.sh | bash
+# The copy on main stays at raw.githubusercontent.com/.../main/Scripts/install.sh, which older
+# VibeRails versions print, so keep it working.
 
 set -euo pipefail
 

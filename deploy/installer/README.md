@@ -78,9 +78,11 @@ their original spelling and order. Open a new terminal to use the updated PATH.
 
 Release builds use `-ReleaseSigning`. Inno's `trusted` SignTool invokes
 `sign.ps1` for both the embedded uninstaller and the outer Setup EXE through the
-same TrustedSigning 0.4.1 module and identity as the existing binary signing
-action. Azure credentials are supplied only in that step's environment. Invalid
-signatures fail the build; the checksum is written after signing. Local builds
+same ArtifactSigning 0.1.8 module and identity as the binary signing action
+(`Azure/artifact-signing-action` v2.0.0, which installs that module earlier in
+the job; bump both together). Azure credentials are supplied only in that step's
+environment. Invalid signatures fail the build; the checksum is written after
+signing. Local builds
 are unsigned and must not be represented as signed releases.
 The compiler's signing command uses Inno's `$q`/`$$` escaping so paths remain
 intact. The Windows PR check compiles an inert signer probe to test this command

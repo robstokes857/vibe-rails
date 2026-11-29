@@ -1,0 +1,21 @@
+# Keeps the SHA-pinned workflow actions current (VIBE-234). Dependabot moves each pin and its
+# "# v<version>" comment together, which ReleaseSupplyChainTests requires.
+#
+# One grouped pull request a month, and only for versions published at least a week earlier,
+# so a bad release that is pulled within days is never proposed.
+#
+# Bumping Azure/artifact-signing-action can change the ArtifactSigning module version it
+# installs, which deploy/installer/sign.ps1 imports by exact version. ReleaseSupplyChainTests
+# fails on such a bump until sign.ps1 and the test are updated with it.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns:
+          - "*"

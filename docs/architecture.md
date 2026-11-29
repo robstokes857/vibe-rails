@@ -1811,11 +1811,23 @@ is read-only except in the `upload` job. Signing (`build`) and Marketplace publi
 (`publish_extension`) run in the `release-signing` and `vscode-marketplace` environments,
 which the owner can gate with reviewers and environment-scoped secrets.
 `Tests/Deployment/ReleaseSupplyChainTests.cs` enforces the pins and the write scope.
+`.github/dependabot.yml` opens one grouped pull request a month for the action pins, with a
+seven-day cooldown on new versions. Windows signing uses `Azure/artifact-signing-action`;
+`deploy/installer/sign.ps1` imports the ArtifactSigning module version that action installs,
+so the two are bumped together (the test maps each pinned commit to its module version).
+
+The `upload` job creates the GitHub release as a draft, uploads every asset, then publishes
+it, so the repository's immutable-releases setting can lock a release only once it is
+complete.
 
 A release carries a `.sha256` for every archive, the Windows Setup EXE and each VSIX, plus `install.ps1` and
 `install.sh` with that release's tag stamped into `$ReleaseTag` / `RELEASE_TAG`. A stamped
-installer installs exactly its own release. The copies on `main` keep the tag empty and
-install the latest release.
+installer installs exactly its own release. The published install commands fetch it through
+`https://github.com/robstokes857/vibe-rails/releases/latest/download/install.ps1` (and
+`/install.sh`). The copies on `main` keep the tag empty and install the latest release; older
+versions print their raw URLs, so they must keep working. `install.ps1` stays ASCII because
+Windows PowerShell 5.1's `irm` decodes the release asset (`application/octet-stream`) as
+ISO-8859-1.
 
 On Windows, the archive's `.sha256` comes from the same release, so it proves only an intact
 download. The Windows build therefore also publishes `vb-win-x64.cat`, a file catalog

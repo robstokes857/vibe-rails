@@ -306,7 +306,7 @@ _ = Task.Run(async () =>
             if (updateInfo?.UpdateAvailable == true)
             {
                 Log.Information(
-                    "[VibeRails] Update available: v{CurrentVersion} -> v{LatestVersion}. Windows install: irm https://raw.githubusercontent.com/robstokes857/vibe-rails/main/Scripts/install.ps1 | iex. Linux install: wget -qO- https://raw.githubusercontent.com/robstokes857/vibe-rails/main/Scripts/install.sh | bash",
+                    "[VibeRails] Update available: v{CurrentVersion} -> v{LatestVersion}. Windows install: irm https://github.com/robstokes857/vibe-rails/releases/latest/download/install.ps1 | iex. Linux install: wget -qO- https://github.com/robstokes857/vibe-rails/releases/latest/download/install.sh | bash",
                     updateInfo.CurrentVersion,
                     updateInfo.LatestVersion);
             }

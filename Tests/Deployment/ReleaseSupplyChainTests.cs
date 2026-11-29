@@ -5,15 +5,28 @@ using Xunit;
 namespace Tests.Deployment;
 
 /// <summary>
-/// Static guards for the release supply chain (VIBE-195): SHA-pinned workflow actions, the
-/// release token's write scope, the installer checks release.yml runs on its signed catalog,
-/// the assets deploy.ps1 requires, the installers' release-tag stamp, PATH order on Unix and
-/// the BERT download hashes. release.yml runs only on tags, so a normal test run catches
-/// these regressions before a release does.
+/// Static guards for the release supply chain (VIBE-195, VIBE-234): SHA-pinned workflow
+/// actions, the release token's write scope, the draft-then-publish release, the signing
+/// module the Setup signer imports, the installer checks release.yml runs on its signed
+/// catalog, the assets deploy.ps1 requires, the installers' release-tag stamp and the URL
+/// that serves them, PATH order on Unix and the BERT download hashes. release.yml runs only
+/// on tags, so a normal test run catches these regressions before a release does.
 /// </summary>
 public sealed partial class ReleaseSupplyChainTests
 {
     private static readonly string RepositoryRoot = FindRepositoryRoot();
+
+    private const string ReleaseInstallerUrl = "https://github.com/robstokes857/vibe-rails/releases/latest/download/install.";
+
+    /// <summary>
+    /// The ArtifactSigning module version that Azure/artifact-signing-action installs at each
+    /// pinned commit (ARTIFACT_SIGNING_MODULE_VERSION in its action.yml). When the pin moves,
+    /// read the new action.yml and add its pair here.
+    /// </summary>
+    private static readonly Dictionary<string, string> ArtifactSigningModuleByActionCommit = new(StringComparer.Ordinal)
+    {
+        ["c7ab2a863ab5f9a846ddb8265964877ef296ee82"] = "0.1.8", // v2.0.0
+    };
 
     [Fact]
     public void WorkflowActions_ArePinnedToCommitShasWithAVersionComment()
@@ -132,6 +145,79 @@ public sealed partial class ReleaseSupplyChainTests
     }
 
     [Fact]
+    public void ReleaseWorkflow_PublishesTheReleaseOnlyAfterUploadingToADraft()
+    {
+        var workflow = ReadWithLf(".github/workflows/release.yml");
+
+        // Immutable releases lock a published release's assets, so the release has to be
+        // complete before it is published.
+        var create = workflow.IndexOf("gh release create ", StringComparison.Ordinal);
+        var upload = workflow.IndexOf("gh release upload ", StringComparison.Ordinal);
+        var publish = Assert.Single(PublishRelease().Matches(workflow)).Index;
+        Assert.True(create > 0 && create < upload && upload < publish,
+            "release.yml must create the release, upload its assets and only then publish it.");
+        var createCommand = workflow[create..workflow.IndexOf("\n          fi\n", create, StringComparison.Ordinal)];
+        Assert.Matches(@"--draft\s", createCommand + "\n");
+        Assert.Contains("--verify-tag", createCommand);
+    }
+
+    [Fact]
+    public void InstallerSigner_ImportsTheModuleThePinnedSigningActionInstalls()
+    {
+        var workflow = ReadWithLf(".github/workflows/release.yml");
+
+        Assert.DoesNotContain("trusted-signing-action", workflow, StringComparison.OrdinalIgnoreCase);
+        var pins = SigningActionPin().Matches(workflow).Select(match => match.Groups["sha"].Value).Distinct().ToList();
+        Assert.NotEmpty(pins);
+        var pin = Assert.Single(pins);
+        Assert.True(ArtifactSigningModuleByActionCommit.TryGetValue(pin, out var moduleVersion),
+            $"Azure/artifact-signing-action moved to {pin}. Read ARTIFACT_SIGNING_MODULE_VERSION in that commit's action.yml, " +
+            "update the Import-Module version in deploy/installer/sign.ps1 to match, and add the pair to this test.");
+
+        // Inno Setup signs the Setup EXE through sign.ps1, which imports the module the action
+        // installed earlier in the job. A different version is not installed, so that signing fails.
+        Assert.Contains($"\nImport-Module ArtifactSigning -RequiredVersion {moduleVersion}\n", ReadWithLf("deploy/installer/sign.ps1"));
+    }
+
+    [Theory]
+    [InlineData("Scripts/README.md")]
+    [InlineData("vscode-viberails/ABOUT.md")]
+    [InlineData("VibeRails/Program.cs")]
+    [InlineData("DESIGN_SYSTEM.html")]
+    public void PublishedInstallCommands_FetchTheInstallerOfTheLatestRelease(string path)
+    {
+        var text = ReadWithLf(path);
+
+        // The release copy is stamped with its tag and served from the release, not from a
+        // mutable branch. The copies on main stay for the URL older versions print.
+        Assert.Contains(ReleaseInstallerUrl + "ps1", text);
+        Assert.Contains(ReleaseInstallerUrl + "sh", text);
+        Assert.DoesNotContain("raw.githubusercontent.com/robstokes857/vibe-rails/main/Scripts/install.", text);
+    }
+
+    [Fact]
+    public void InstallPs1_IsAsciiAndPrintsTheInstallShBanner()
+    {
+        // GitHub serves release assets as application/octet-stream, and Windows PowerShell
+        // 5.1's irm decodes that as ISO-8859-1: any non-ASCII character in the stamped copy
+        // arrives as mojibake, the banner's box-drawing characters as C1 control characters.
+        var bytes = File.ReadAllBytes(Path.Combine(RepositoryRoot, "Scripts", "install.ps1"));
+        var nonAscii = Array.FindIndex(bytes, value => value > 0x7F);
+        Assert.True(nonAscii < 0, $"Scripts/install.ps1 has a non-ASCII byte at offset {nonAscii}.");
+
+        var encoded = Base64Banner().Match(ReadWithLf("Scripts/install.ps1"));
+        Assert.True(encoded.Success, "Scripts/install.ps1 no longer decodes its banner from Base64.");
+        var banner = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(
+            string.Concat(QuotedBase64().Matches(encoded.Groups["parts"].Value).Select(match => match.Groups["chunk"].Value))));
+
+        var shell = ReadWithLf("Scripts/install.sh").Split('\n').ToList();
+        var start = shell.IndexOf("cat << 'EOF'");
+        var end = shell.IndexOf("EOF", start + 1);
+        Assert.True(start >= 0 && end > start, "Scripts/install.sh has no banner here-document.");
+        Assert.Equal(string.Join('\n', shell.GetRange(start + 1, end - start - 1)), banner);
+    }
+
+    [Fact]
     public void InstallSh_AppendsTheInstallDirectoryToPath()
     {
         var script = ReadWithLf("Scripts/install.sh");
@@ -231,4 +317,16 @@ public sealed partial class ReleaseSupplyChainTests
 
     [GeneratedRegex(@"'(?<name>[\w-]+)'")]
     private static partial Regex QuotedName();
+
+    [GeneratedRegex(@"\n\s*gh release edit ""\$tag"" --repo ""\$repo"" --draft=false\n")]
+    private static partial Regex PublishRelease();
+
+    [GeneratedRegex(@"uses:\s*[Aa]zure/artifact-signing-action@(?<sha>[0-9a-f]{40})\s")]
+    private static partial Regex SigningActionPin();
+
+    [GeneratedRegex(@"\$banner = \[System\.Text\.Encoding\]::UTF8\.GetString\(\[Convert\]::FromBase64String\(\((?<parts>.*?)\)\)\)", RegexOptions.Singleline)]
+    private static partial Regex Base64Banner();
+
+    [GeneratedRegex(@"'(?<chunk>[A-Za-z0-9+/=]+)'")]
+    private static partial Regex QuotedBase64();
 }

@@ -161,7 +161,7 @@ try {
         $compilerArgs += '/DTestRootPascal=' + [IO.Path]::GetFullPath($TestRoot).Replace("'", "''")
     }
     if ($ReleaseSigning) {
-        # The existing release action installs this exact module. Credentials
+        # The release signing action installs sign.ps1's exact module. Credentials
         # live only in the signing step's environment, never in command lines.
         $signScript = Join-Path $PSScriptRoot 'installer/sign.ps1'
         $pwshPath = (Get-Command pwsh -ErrorAction Stop).Source

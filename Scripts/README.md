@@ -2,16 +2,21 @@
 
 One-line installers for VibeRails (vb) - download and install the latest release.
 
+The commands fetch the installer published with the latest GitHub release. That copy has its
+release's tag stamped in, so it installs exactly the release it came from. The older commands
+that fetch the copies in this directory on `main` (`raw.githubusercontent.com/.../main/Scripts/`)
+still work and install whatever release is latest.
+
 ## Windows
 
 Open PowerShell and run:
 
 ```powershell
-irm https://raw.githubusercontent.com/robstokes857/vibe-rails/main/Scripts/install.ps1 | iex
+irm https://github.com/robstokes857/vibe-rails/releases/latest/download/install.ps1 | iex
 ```
 
 This will:
-- Download the latest Windows release (`vb-win-x64.zip`)
+- Download the Windows release (`vb-win-x64.zip`)
 - Verify SHA256 checksum
 - Verify the release's signed file catalog: every file in the archive must match it
 - Verify that `vb.exe` carries a valid Authenticode signature from the VibeRails publisher
@@ -25,10 +30,10 @@ Open terminal and run:
 
 ```bash
 # Using wget
-wget -qO- https://raw.githubusercontent.com/robstokes857/vibe-rails/main/Scripts/install.sh | bash
+wget -qO- https://github.com/robstokes857/vibe-rails/releases/latest/download/install.sh | bash
 
 # Or using curl
-curl -fsSL https://raw.githubusercontent.com/robstokes857/vibe-rails/main/Scripts/install.sh | bash
+curl -fsSL https://github.com/robstokes857/vibe-rails/releases/latest/download/install.sh | bash
 ```
 
 This will:
