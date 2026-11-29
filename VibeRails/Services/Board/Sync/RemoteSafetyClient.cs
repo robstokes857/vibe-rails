@@ -33,6 +33,12 @@ public sealed class RemoteSafetyClient(Func<HttpClient> openClient, Func<Uri?> e
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromSeconds(10));
         using var client = openClient();
         using var response = await ReadStatusResponseAsync(client, origin, key, timeout.Token);
+        // VIBE-88: an expired or revoked key is not a passing outage. Say so, so the caller asks the
+        // user to link again instead of retrying "temporarily unavailable" forever. Only the 401 codes:
+        // this check serves terminals and uploads too, and a capability refusal belongs to the call.
+        if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized
+            && BoardSyncCredentials.Failure(401, await ReadDenialCodeAsync(response, timeout.Token)) is { } keyRefused)
+            throw keyRefused;
         if (!response.IsSuccessStatusCode) throw Failure("account_remote_access_unavailable");
         await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
         var bytes = new byte[8193]; var count = 0;
@@ -68,13 +74,35 @@ public sealed class RemoteSafetyClient(Func<HttpClient> openClient, Func<Uri?> e
         }
         return response!;
     }
-    public async Task<string> EnsureAsync(bool remote, bool upload, CancellationToken ct)
+    /// <summary>The bounded <c>code</c> of a denial body, or null. Remote prose is never read.</summary>
+    private static async Task<string?> ReadDenialCodeAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        const int limit = 4096;
+        if (response.Content.Headers.ContentLength > limit) return null;
+        try
+        {
+            await using var stream = await response.Content.ReadAsStreamAsync(ct);
+            var bytes = new byte[limit + 1]; var count = 0;
+            while (count < bytes.Length) { var read = await stream.ReadAsync(bytes.AsMemory(count), ct); if (read == 0) break; count += read; }
+            if (count > limit) return null;
+            using var document = JsonDocument.Parse(bytes.AsMemory(0, count));
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String
+                ? code.GetString() : null;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or HttpRequestException) { return null; }
+    }
+    public async Task<string> EnsureAsync(bool remote, bool upload, CancellationToken ct) =>
+        (await EnsureStatusAsync(remote, upload, ct)).Generation;
+
+    /// <summary><see cref="EnsureAsync"/> returning the whole status, including the key's hosted account id.</summary>
+    public async Task<RemoteSafetyStatus> EnsureStatusAsync(bool remote, bool upload, CancellationToken ct)
     {
         var status = await StatusAsync(ct);
         if (remote && status.RemoteWork.State != "enabled") throw Failure("board_remote_sync_paused");
         if (upload && status.UploadsBlocked) throw Failure("account_uploads_blocked");
         if (remote && status.LocalReviewRequired || upload && status.UploadReviewRequired) throw Failure("account_remote_reapproval_required");
-        return status.Generation;
+        return status;
     }
     public async Task<RemoteSafetyStatus> ApproveAsync(string expectedGeneration, int expectedAccountId, string expectedDestination, CancellationToken ct)
     {

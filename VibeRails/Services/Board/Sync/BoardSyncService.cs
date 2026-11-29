@@ -127,8 +127,9 @@ public sealed partial class BoardSyncService(
         var existing = await store.GetSyncLinkAsync(projectPath, boardId, cancellationToken);
         if (existing is not null && await store.GetPendingSyncRebuildAsync(boardId, cancellationToken) is { } rebuild)
         {
-            if (client.IsConfigured && client.DestinationKey != rebuild.DestinationKey)
-                throw new BoardValidationException("A hosted-copy rebuild belongs to the previous account. Local work is retained; reconnect that account to finish it.");
+            // VIBE-88: a relink mints a new key, so the destination changes while the account may not.
+            if (client.IsConfigured && client.DestinationKey is { } configured && configured != rebuild.DestinationKey)
+                return await RebindRebuildAsync(existing, rebuild, configured, cancellationToken);
             return existing;
         }
         if (existing is { Imported: true })
@@ -164,15 +165,30 @@ public sealed partial class BoardSyncService(
             // The plan's denial stays typed, so the route can answer with its code and the
             // scheduler can pause instead of retrying.
             if (ex.Code == ProDenial.Code) throw;
+            // A dead or under-privileged key already says what to do (link again); no prefix.
+            if (BoardSyncCredentials.IsKnown(ex.Code)) throw new BoardValidationException(ex.Message);
             throw new BoardValidationException("Publishing failed: " + ex.Message);
         }
 
         var remoteBoardId = published.RemoteBoardId.ToString("D");
-        // The same local board published under another account's key is a different remote board
-        // that has none of this history: start its ledger and cursor over.
+        // The same local board published under another account's key is a different remote board:
+        // start its ledger and cursor over.
         var remoteChanged = existing is not null && !string.Equals(existing.RemoteBoardId, remoteBoardId, StringComparison.OrdinalIgnoreCase);
+        // VIBE-88: unless that copy already holds this board's history, as when an account this board was
+        // published under before is linked again. Read that history first, before anything local changes,
+        // so a failure leaves the link as it was and the next tick publishes and reads again.
+        var hosted = remoteChanged && published.LastSeq > 0
+            ? await ReadHostedHistoryAsync(existing! with { RemoteBoardId = remoteBoardId, DestinationKey = destination },
+                published.LastSeq, cancellationToken)
+            : null;
         if (remoteChanged)
             await store.ResetSentMarksAsync(board.Id, cancellationToken);
+        // Entries the copy already stores keep the sequences it gave them and are not sent again. Resending
+        // them in local order would be refused: an entry pulled from that copy can sit locally after one this
+        // desktop pushed to it later, so the copy's own sequences are not in local order.
+        if (hosted is { Count: > 0 } && await store.AdoptHostedLogEntriesAsync(board.Id, hosted, cancellationToken) is var adopted and > 0)
+            featureLog.Write(FeatureName, "adopt", $"{adopted} entr{(adopted == 1 ? "y" : "ies")} the hosted copy already stores were recorded as sent.",
+                board.Id, remoteBoardId, "ok");
         var link = await store.SaveSyncLinkAsync(new BoardSyncLinkRecord(
             board.Id,
             remoteBoardId,
@@ -226,6 +242,11 @@ public sealed partial class BoardSyncService(
             {
                 // A dedicated Jira or Azure DevOps board never uploads, even if its sync flag is set.
                 if (await store.DedicatedProviderAsync(board.ProjectPath, board.Id, cancellationToken) is not null) continue;
+                // VIBE-88: the host said this exact key expired or was revoked. It never works again, so
+                // wait for a different key (Link account) or an explicit Sync now instead of asking every minute.
+                if (await store.GetSyncLinkAsync(board.ProjectPath, board.Id, cancellationToken) is { Imported: false } stored
+                    && stored.DestinationKey == client.DestinationKey && BoardSyncCredentials.IsDeadKeyReason(stored.LastError))
+                    continue;
                 // An imported shared board only gets its VIBE-85 link state here; SyncLinkAsync skips it.
                 var link = await EnsurePublishedAsync(board, cancellationToken);
                 if (link is not null) await SyncLinkAsync(link, cancellationToken);
@@ -512,6 +533,39 @@ public sealed partial class BoardSyncService(
         }
         if (response.LastSeq < cursor)
             throw new BoardSyncHistoryConflictException(null, response.LastSeq);
+    }
+
+    /// <summary>
+    /// VIBE-88: the identity and sequence of every entry a hosted copy stores, read from the start in bounded
+    /// pages, for <see cref="IBoardStore.AdoptHostedLogEntriesAsync"/>. Nothing is applied here; the ordinary
+    /// pull that follows applies the entries this machine has never seen.
+    /// </summary>
+    private async Task<IReadOnlyList<BoardSyncHistoryEntry>> ReadHostedHistoryAsync(BoardSyncLinkRecord target, long lastSeq,
+        CancellationToken ct)
+    {
+        const int pageSize = 200;
+        const int maxPages = 1000;
+        var history = new List<BoardSyncHistoryEntry>();
+        long cursor = 0;
+        try
+        {
+            for (var page = 0; page < maxPages; page++)
+            {
+                var response = await ReadRecoveryPageAsync(target, cursor, pageSize, ct);
+                ValidatePullPage(response, cursor, pageSize);
+                foreach (var entry in response.Entries)
+                {
+                    history.Add(new(entry.Id, entry.CardId, entry.Kind, entry.Seq));
+                    cursor = entry.Seq;
+                }
+                if (!response.HasMore || cursor >= lastSeq) return history;
+            }
+        }
+        catch (BoardSyncClientException ex) when (ex.Code != ProDenial.Code)
+        {
+            throw new BoardValidationException(BoardSyncCredentials.IsKnown(ex.Code) ? ex.Message : "Publishing failed: " + ex.Message);
+        }
+        throw new BoardValidationException("The hosted copy's history is too long to read; local work is retained.");
     }
 
     private async Task<BoardSyncLinkRecord> RecoverOwnedHistoryAsync(BoardSyncLinkRecord link,

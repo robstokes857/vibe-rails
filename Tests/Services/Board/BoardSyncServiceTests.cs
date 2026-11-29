@@ -1324,6 +1324,8 @@ public sealed partial class BoardSyncServiceTests : IDisposable
         public int Calls;
         public bool LoseNextAck, BadAck, Reject, RejectUnknownEntry;
         public bool SupportsOwnedRebuild, RemoteIsOwner = true, RemoteExists = true;
+        /// <summary>VIBE-88: the configured key is another account's, which cannot see this hosted board; its publish makes that account's own.</summary>
+        public bool HiddenFromCurrentKey;
         public string? DescribedRemoteId;
         public bool LoseDeleteAck, LosePublishAck, PushConflictUntilDelete;
         public int RemoteDeletes;
@@ -1371,6 +1373,15 @@ public sealed partial class BoardSyncServiceTests : IDisposable
             Calls++;
             Publications++;
             BeforePublish?.Invoke();
+            if (HiddenFromCurrentKey)
+            {
+                // Publish is keyed by account and local board: the other account gets a board of its own.
+                RemoteId = Guid.NewGuid();
+                RemoteExists = true;
+                HiddenFromCurrentKey = false;
+                Entries.Clear();
+                Activity.Clear();
+            }
             if (SupportsOwnedRebuild && !RemoteExists)
             {
                 RemoteId = Guid.NewGuid();
@@ -1388,7 +1399,7 @@ public sealed partial class BoardSyncServiceTests : IDisposable
         {
             if (!SupportsOwnedRebuild) return Task.FromResult<BoardRemoteDescriptor?>(null);
             Assert.Equal(DestinationKey, destination);
-            if (!RemoteExists || boardId != RemoteId.ToString("D"))
+            if (!RemoteExists || HiddenFromCurrentKey || boardId != RemoteId.ToString("D"))
                 throw new BoardSyncClientException("Missing", BoardSyncWire.CodeBoardNotFound, 404);
             var layout = PublishedLayout!;
             return Task.FromResult<BoardRemoteDescriptor?>(new(DescribedRemoteId ?? boardId, layout.Name, layout.KeyPrefix, layout.DisplayPrefix,
@@ -1399,6 +1410,7 @@ public sealed partial class BoardSyncServiceTests : IDisposable
         {
             Assert.Equal(DestinationKey, destination);
             Assert.True(RemoteIsOwner);
+            Assert.False(HiddenFromCurrentKey);
             Assert.Equal(RemoteId.ToString("D"), boardId);
             RemoteDeletes++;
             RemoteExists = false;
@@ -1443,7 +1455,7 @@ public sealed partial class BoardSyncServiceTests : IDisposable
         public async Task<BoardSyncPullResponse> PullAsync(string boardId, long after, int limit, CancellationToken ct, string? expectedDestination = null)
         {
             Calls++;
-            if (SupportsOwnedRebuild && (!RemoteExists || boardId != RemoteId.ToString("D")))
+            if (SupportsOwnedRebuild && (!RemoteExists || HiddenFromCurrentKey || boardId != RemoteId.ToString("D")))
                 throw new BoardSyncClientException("Missing", BoardSyncWire.CodeBoardNotFound, 404);
             if (limit == 200 && RateLimitedRecoveryPulls > 0)
             {

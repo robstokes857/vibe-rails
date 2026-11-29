@@ -177,9 +177,25 @@ namespace VibeRails.Utils
         {
             return _apiKey;
         }
+        /// <summary>
+        /// Raised after the viberails.ai API key this process uses changes: linking an account,
+        /// switching to another, or removing the key. Writing the same value raises nothing.
+        /// VIBE-88: what authenticated with the previous key at a handshake, such as a remote
+        /// terminal socket, must not outlive it (TerminalStateService drops those sockets).
+        /// </summary>
+        public static event Action? ApiKeyChanged;
+
         public static void SetApiKey(string value)
         {
-            _apiKey = value;
+            var previous = Interlocked.Exchange(ref _apiKey, value);
+            if (string.Equals(previous, value, StringComparison.Ordinal))
+                return;
+            try { ApiKeyChanged?.Invoke(); }
+            catch (Exception ex)
+            {
+                // The key is already in use; a failing subscriber cannot undo the change.
+                Serilog.Log.Warning("[Account] An API key change subscriber failed ({ExceptionType})", ex.GetType().Name);
+            }
         }
         public static bool GetUseVsCodeTheme()
         {

@@ -29,6 +29,32 @@ public class TerminalStateService : ITerminalStateService, IDisposable
     private static readonly TimeSpan s_idleThreshold = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan s_idleCheckInterval = TimeSpan.FromSeconds(2);
 
+    // VIBE-88: one subscription per process, made before any remote connection can be tracked.
+    static TerminalStateService() => ParserConfigs.ApiKeyChanged += () => DropRemoteConnectionsForAccountChange();
+
+    /// <summary>
+    /// VIBE-88: each remote terminal socket authenticated with the key in use at its handshake. Removing
+    /// the key, switching accounts or linking again replaces it, and the previous account's viewer must
+    /// not go on watching or typing into these terminals. Every open socket is dropped; each reconnects
+    /// with the current key when it belongs to the same account, and otherwise stays off remotely.
+    /// Returns how many connections were told.
+    /// </summary>
+    internal static int DropRemoteConnectionsForAccountChange()
+    {
+        IRemoteTerminalConnection[] open;
+        lock (s_stateLock)
+            open = [.. s_remoteConnections.Values];
+        foreach (var connection in open)
+        {
+            try { connection.DropForAccountChange(); }
+            catch (Exception ex)
+            {
+                Log.Warning("[Remote] Could not drop a relay connection after an account change ({ExceptionType})", ex.GetType().Name);
+            }
+        }
+        return open.Length;
+    }
+
     public TerminalStateService(
         IRepository repository,
         IGitService gitService,

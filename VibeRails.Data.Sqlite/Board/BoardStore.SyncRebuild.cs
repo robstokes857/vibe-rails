@@ -98,6 +98,29 @@ public sealed partial class BoardStore
     }
 
     /// <inheritdoc />
+    public async Task<BoardSyncLinkRecord?> RebindSyncRebuildAsync(BoardSyncRebuildRecord expected, string destinationKey,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(destinationKey)) return null;
+        await using var db = await OpenAsync(cancellationToken);
+        await using var tx = db.BeginTransaction(IsolationLevel.Serializable);
+        var pending = await ReadSyncRebuildAsync(db, tx, expected.BoardId, cancellationToken);
+        var linkedRemote = expected.ReplacementRemoteBoardId ?? expected.RemoteBoardId;
+        if (pending is null || pending.Id != expected.Id || pending.Phase != expected.Phase
+            || pending.DestinationKey != expected.DestinationKey || pending.ReplacementRemoteBoardId != expected.ReplacementRemoteBoardId
+            || !await SyncRebuildLinkMatchesAsync(db, tx, expected.BoardId, linkedRemote, expected.DestinationKey, cancellationToken))
+            return null;
+        var now = ToDb(DateTime.UtcNow);
+        await ExecuteSharingAsync(db, tx, """
+            UPDATE BoardSyncRebuilds SET DestinationKey=$destination, UpdatedUTC=$now WHERE Id=$id AND CompletedUTC IS NULL;
+            UPDATE BoardSyncLinks SET DestinationKey=$destination, LastError=NULL, UpdatedUTC=$now WHERE BoardId=$board;
+            """, cancellationToken, ("$destination", destinationKey), ("$now", now), ("$id", expected.Id), ("$board", expected.BoardId));
+        var link = await ReadRebuildLinkAsync(db, tx, expected.BoardId, cancellationToken);
+        await tx.CommitAsync(cancellationToken);
+        return link;
+    }
+
+    /// <inheritdoc />
     public async Task<BoardSyncLinkRecord?> PrepareSyncRebuildUploadAsync(BoardSyncRebuildRecord expected,
         string replacementRemoteBoardId, CancellationToken cancellationToken = default)
     {

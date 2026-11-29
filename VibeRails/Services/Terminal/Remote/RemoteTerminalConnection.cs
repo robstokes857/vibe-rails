@@ -58,6 +58,9 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
     private volatile ClientWebSocket? _socket;
     private string? _sessionId;
     private string? _safetyGeneration;
+    // The hosted account this terminal first connected under (VIBE-88).
+    private int? _accountId;
+    internal const string AccountChangedCode = "account_changed";
     private readonly string? _safetyStateDirectory;
     // Cancelled only by DisposeAsync; survives across reconnects.
     private CancellationTokenSource? _lifetimeCts;
@@ -91,6 +94,19 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
     public event Action<int, int>? OnResizeRequested;
     public event Action<string, string?>? OnCommandReceived;
     public bool IsConnected => _socket?.State == WebSocketState.Open;
+
+    /// <inheritdoc />
+    public void DropForAccountChange()
+    {
+        // Aborting ends both loops; the supervisor then reconnects with the current key, which is
+        // refused without one or for another account, and remote access for this terminal stays off.
+        var socket = _socket;
+        if (socket is null) return;
+        try { socket.Abort(); }
+        catch (Exception ex) when (ex is ObjectDisposedException or WebSocketException) { }
+        Log.Information("[Remote] The viberails.ai account changed; dropped the relay connection for session {SessionId}",
+            _sessionId is { Length: >= 8 } id ? id[..8] : _sessionId);
+    }
 
     public async Task ConnectAsync(string sessionId, CancellationToken ct)
     {
@@ -208,9 +224,16 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
             connectCts.CancelAfter(ConnectTimeout);
             var safety = new RemoteSafetyClient(() => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }),
                 () => new Uri(frontendUrl), () => apiKey, "/api/v1/terminal/remote-access", _safetyStateDirectory);
-            var generation = await safety.EnsureAsync(true, false, connectCts.Token);
+            var access = await safety.EnsureStatusAsync(true, false, connectCts.Token);
+            var generation = access.Generation;
+            // VIBE-88: a terminal stays with the account it first connected under. After a switch to
+            // another account it stays off remotely instead of being re-registered there; a new key
+            // for the same account (every Link account mints one) reconnects as before.
+            if (_accountId is { } first && first != access.AccountId)
+                throw new BoardSyncClientException("The viberails.ai account changed; this terminal stays local.", AccountChangedCode);
             if (_safetyGeneration is not null && _safetyGeneration != generation)
                 throw RemoteSafetyClient.Failure("account_remote_reapproval_required");
+            _accountId = access.AccountId;
             _safetyGeneration = generation;
             socket.Options.SetRequestHeader("X-VibeRails-Safety-Protocol", "1");
             socket.Options.SetRequestHeader("X-VibeRails-Safety-Generation", generation);
@@ -237,6 +260,12 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
                 // 403 is already a rejection, so this terminal makes no further attempt.
                 NoteProRequired();
                 return new(outcome, status, retryAfter, ProRequired: true);
+            }
+            if (ex is BoardSyncClientException { Code: AccountChangedCode or BoardSyncCredentials.CodeKeyExpired or BoardSyncCredentials.CodeKeyRevoked })
+            {
+                // The account was switched, or its key is finished: expected after an unlink or relink, not a fault.
+                Log.Information("[Remote] Session {SessionId} stays local: {Reason}", _sessionId[..8], ex.Message);
+                return new(outcome, status, retryAfter);
             }
             if (ex is WebSocketException or OperationCanceledException or HttpRequestException)
             {

@@ -1,3 +1,5 @@
+using VibeRails.Services.Integrations.VibeCodeRemote;
+
 namespace VibeRails.Services.Board.Sync;
 
 public sealed partial class BoardSyncService
@@ -25,6 +27,49 @@ public sealed partial class BoardSyncService
         if (pendingRebuildId is not null) await store.AbandonSyncRebuildAsync(pendingRebuildId, CancellationToken.None);
         await store.SetBoardSyncEnabledAsync(link.ProjectPath, link.BoardId, false, CancellationToken.None);
         throw new BoardValidationException(OwnershipLostMessage);
+    }
+
+    /// <summary>The board's sync status while an uploading replacement waits for the account that owns it.</summary>
+    internal const string RebuildAccountMessage =
+        "This board's hosted copy is being rebuilt under another viberails.ai account. Link that account again to finish; local work is retained.";
+
+    /// <summary>
+    /// VIBE-88: a replacement is recorded against the destination it started under, SHA-256 of endpoint
+    /// and key. Every "Link account" mints a new key and keys expire, so that destination changes while
+    /// the account does not; until now such a replacement failed every minute asking for a key that no
+    /// longer exists. The configured key takes it over when that is safe:
+    /// <list type="bullet">
+    /// <item>Before its deletion is confirmed (delete, publish), always. The delete phase describes the old
+    /// copy with the configured key and deletes only when that account owns it (RequireRebuildOwnerAsync),
+    /// and publish is idempotent per account and local board, so another account can only publish its own
+    /// copy, as any owned board does when that account is linked.</item>
+    /// <item>While uploading, only when the configured key's account owns the replacement being filled.
+    /// Otherwise it waits for that account, with the board's local work untouched.</item>
+    /// </list>
+    /// One store transaction compare-and-swaps the rebuild and the link on the old destination; the cursor,
+    /// sent marks and rejected and skipped ledgers are kept, and nothing is reset or published here.
+    /// </summary>
+    private async Task<BoardSyncLinkRecord> RebindRebuildAsync(BoardSyncLinkRecord link, BoardSyncRebuildRecord rebuild,
+        string destination, CancellationToken ct)
+    {
+        if (link.Imported)
+            throw new BoardValidationException("Only the local owner's exact hosted board can be rebuilt; local work is retained.");
+        if (rebuild.Phase == "upload")
+        {
+            var replacement = rebuild.ReplacementRemoteBoardId
+                ?? throw new BoardValidationException("The hosted-copy recovery phase is invalid; local work is retained.");
+            BoardRemoteDescriptor? remote;
+            try { remote = await client.DescribeAsync(replacement, ct, destination); }
+            catch (BoardSyncClientException ex) when (ex.Code == BoardSyncWire.CodeBoardNotFound) { remote = null; }
+            catch (BoardSyncClientException ex) when (ex.Code != ProDenial.Code) { throw new BoardValidationException(ex.Message); }
+            if (remote is not { IsOwner: true } || !string.Equals(remote.RemoteBoardId, replacement, StringComparison.OrdinalIgnoreCase))
+                throw new BoardValidationException(RebuildAccountMessage);
+        }
+        var moved = await store.RebindSyncRebuildAsync(rebuild, destination, ct)
+            ?? throw new BoardValidationException("The board or account changed during recovery; local work is retained.");
+        featureLog.Write(FeatureName, "rebuild", "Hosted-copy rebuild continues with the configured viberails.ai key.",
+            link.BoardId, moved.RemoteBoardId, "relinked");
+        return moved;
     }
 
     private async Task<BoardSyncLinkRecord> ContinueOwnedRebuildAsync(BoardSyncLinkRecord link,

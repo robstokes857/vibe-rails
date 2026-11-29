@@ -126,6 +126,12 @@ commit together. Keep original local rows and local-only entries; retire old cre
 and use fresh baselines, including for previously rejected creations. Completed receipts remain
 until explicit board deletion. No startup backfill or manual upgrade step is required. See
 [the sync contract](../../VibeRails/Services/Board/SYNC.md#ordering-retry-and-identity).
+VIBE-88 adds no schema. After the account is linked again with a new key,
+`RebindSyncRebuildAsync` moves a pending replacement and its link to the new destination in one
+compare-and-swap. `AdoptHostedLogEntriesAsync` records queued rows as sent when a hosted copy
+being published to again already stores them: same card and kind, effective ledger NULL, and no
+sequence collision. Both are ordinary state writes made during sync, never at startup
+([SYNC.md](../../VibeRails/Services/Board/SYNC.md#vibe-88-linking-unlinking-and-linking-the-account-again)).
 
 `board-post-processing/1` (VIBE-185) adds `BoardCards.PostProcessed INTEGER NOT NULL DEFAULT 1`,
 nullable `GhostReason` and `IX_BoardCards_PostProcessPending` (`WHERE PostProcessed = 0`). The

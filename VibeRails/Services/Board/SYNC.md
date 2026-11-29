@@ -37,6 +37,59 @@ successful sync clears the reason. Publish and Sync now are always sent, and the
 the dashboard as HTTP 403 with the code. Contract and rules:
 [Pro plan denials](../Integrations/VibeCodeRemote/ProPlan.md).
 
+## VIBE-88: linking, unlinking and linking the account again
+
+A link's `DestinationKey` is SHA-256 of endpoint and key. Every **Link account** mints a new key
+and hosted keys expire (90 days by default), so the destination changes routinely while the
+account stays the same. Each case below keeps local work and needs no schema change.
+`BoardAccountRelinkTests` repeats them several times in a row against a multi-account stand-in host.
+
+- **Unlink (key removed).** Nothing is sent. The status reports `configured: false`, queued entries
+  wait, and nothing local is deleted.
+- **Same account, new key.** The next tick publishes again. Publish is idempotent per account and
+  local board, so the remote board ID, cursor, sent marks and the rejected and skipped ledgers are
+  kept, and nothing is reset or sent twice.
+- **Another account.** That account gets its own copy, as any owned board does when it is linked,
+  and the marks start over for that copy.
+- **Back to an account this board used before.** The publish reply's `LastSeq` is above 0, so the
+  desktop reads that copy's history first, before anything local changes. It reads only identities
+  and sequences, in bounded pages. A failed read leaves the link as it was and the next tick
+  retries. Queued entries the copy already stores are then recorded as sent at its sequences
+  (`IBoardStore.AdoptHostedLogEntriesAsync`: same card and kind, unsent rows only, no sequence
+  collision), and only the rest is pushed.
+
+  Before this, resending everything in local order was refused as an invalid acknowledgement on
+  every tick. An entry pulled from that copy can sit locally after one this desktop pushed to it
+  later, so the copy's own sequences are not in local order.
+- **A pending hosted-copy rebuild follows the configured key**
+  (`IBoardStore.RebindSyncRebuildAsync`: one compare-and-swap of the rebuild and link
+  destinations).
+  - Delete and publish phases move over at once. The delete phase still deletes only a copy the
+    configured key's account owns. Another account cannot see the old copy, so it never deletes
+    it and publishes its own instead.
+  - An uploading replacement moves only when that account owns the replacement. Otherwise the
+    board waits with `BoardSyncService.RebuildAccountMessage`.
+- **Dead or limited keys.** These hosted denials have their own wording in `BoardSyncCredentials`
+  ("link your account again"), also when the remote-access status check is what refuses:
+  - 401 `api_key_expired`
+  - 401 `api_key_revoked`
+  - 403 `capability_required`
+
+  After an expired or revoked key, the scheduled tick skips that link while the configured key is
+  unchanged. Sync now still tries.
+- **Retained imported copies** (VIBE-235) are untouched by all of this. They make no request, and
+  their link row and queued entries stay as they are.
+
+The card's original design (a hosted `accountRef`, new `BoardSharedOrigins` columns and a
+confirm-relink prompt for imports) was not built. VIBE-235 removed imports, and retained copies
+never sync, so nothing is left for it to relink.
+
+The same key change drops every remote terminal socket (`ParserConfigs.ApiKeyChanged` →
+`TerminalStateService.DropRemoteConnectionsForAccountChange`). A terminal reconnects only under
+the hosted account it first connected as (`RemoteSafetyStatus.AccountId`). Otherwise it stays
+local, so after unlinking or switching, the previous account's viewer can no longer watch it or
+type into it.
+
 ## Remote board manager
 
 The Board toolbar's **Remote boards** screen lists owned and accepted shared boards, including

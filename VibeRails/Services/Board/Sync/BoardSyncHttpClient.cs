@@ -240,6 +240,8 @@ public sealed class BoardSyncHttpClient(IHttpClientFactory httpClientFactory, Fu
                 // The plan refused the feature; the key is fine. Checked after the safety pause and
                 // before the generic wording, which would send the user to their API key.
                 if (ProRequired(response, error) is { } denied) throw denied;
+                // An expired or revoked key, or one without the Boards capability: link again (VIBE-88).
+                if (BoardSyncCredentials.Failure(status, code) is { } credential) throw credential;
                 if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
                     throw new BoardSyncClientException("viberails.ai rejected the API key. Check it in Settings.", "unauthorized", status);
                 if (response.StatusCode == HttpStatusCode.BadRequest && code == BoardSyncWire.CodeInvalidEntry && entryId is not null)
@@ -336,8 +338,8 @@ public sealed class BoardSyncHttpClient(IHttpClientFactory httpClientFactory, Fu
                     payer = property.Value.GetString();
             }
             if (code == ProDenial.Code) return new(code, null, feature, payer);
-            if (!RemoteSafetyClient.IsSafetyCode(code) && code is not (BoardSyncWire.CodeInvalidEntry or BoardSyncWire.CodeInvalidRequest
-                or BoardSyncWire.CodeBoardNotFound or BoardSyncWire.CodeWriteConflict))
+            if (!RemoteSafetyClient.IsSafetyCode(code) && !BoardSyncCredentials.IsKnown(code) && code is not (BoardSyncWire.CodeInvalidEntry
+                or BoardSyncWire.CodeInvalidRequest or BoardSyncWire.CodeBoardNotFound or BoardSyncWire.CodeWriteConflict))
                 return default;
             var wellFormedId = entryId is { Length: > 0 and <= BoardSyncWire.MaxIdLength }
                 && entryId.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');

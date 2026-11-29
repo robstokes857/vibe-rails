@@ -350,6 +350,44 @@ public sealed partial class BoardStore
         return ids;
     }
 
+    /// <inheritdoc />
+    public async Task<int> AdoptHostedLogEntriesAsync(string boardId, IReadOnlyList<BoardSyncHistoryEntry> stored, CancellationToken cancellationToken = default)
+    {
+        if (stored.Count == 0) return 0;
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        // The same effective ledger and guards as ConfirmRejectedLogEntriesAsync, for queued rows instead of
+        // rejected ones: only an unsent entry of this board with the same card and kind is recorded as sent,
+        // and never at a sequence another entry of the board already holds. Local-only rows (0) and retained
+        // rejections (-1) are left alone, and so are deleted-card reservations.
+        command.CommandText = """
+            UPDATE BoardComments SET
+                RemoteSeq = CASE WHEN SyncBoardId IS NULL THEN $seq ELSE 0 END,
+                TransferRemoteSeq = CASE WHEN SyncBoardId IS NOT NULL THEN $seq ELSE TransferRemoteSeq END
+            WHERE Id = $id AND CardId = $card AND Kind = $kind AND $seq > 0
+              AND (CASE WHEN SyncBoardId IS NULL THEN RemoteSeq ELSE TransferRemoteSeq END) IS NULL
+              AND COALESCE(SyncBoardId, (SELECT k.BoardId FROM BoardCards c JOIN BoardColumns k ON k.Id = c.ColumnId WHERE c.Id = BoardComments.CardId)) = $board
+              AND NOT EXISTS (SELECT 1 FROM BoardSyncLog m JOIN BoardCards c ON c.Id = m.CardId JOIN BoardColumns k ON k.Id = c.ColumnId
+                  WHERE COALESCE(m.SyncBoardId, k.BoardId) = $board AND m.RemoteSeq = $seq)
+              AND NOT EXISTS (SELECT 1 FROM BoardDeletedCards WHERE BoardId = $board AND RemoteSeq = $seq);
+            """;
+        command.Parameters.AddWithValue("$board", boardId);
+        var id = command.Parameters.Add("$id", SqliteType.Text);
+        var card = command.Parameters.Add("$card", SqliteType.Text);
+        var kind = command.Parameters.Add("$kind", SqliteType.Text);
+        var seq = command.Parameters.Add("$seq", SqliteType.Integer);
+        var adopted = 0;
+        foreach (var entry in stored)
+        {
+            (id.Value, card.Value, kind.Value, seq.Value) = (entry.EntryId, entry.CardId, entry.Kind, entry.Seq);
+            adopted += await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        await transaction.CommitAsync(cancellationToken);
+        return adopted;
+    }
+
     public async Task<int> ConfirmRejectedLogEntriesAsync(string boardId, IReadOnlyList<BoardSyncHistoryEntry> stored, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenAsync(cancellationToken);

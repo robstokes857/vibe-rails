@@ -375,8 +375,9 @@ public sealed class BoardSyncHttpClientTests
     }
 
     [Theory]
+    // VIBE-88: a key without the Boards capability says so (link again) instead of "check the key".
+    [InlineData(403, false, """{"code":"capability_required"}""", "capability_required")]
     // Any other 403 is still the account-key problem it was before.
-    [InlineData(403, false, """{"code":"capability_required"}""", "unauthorized")]
     [InlineData(403, false, "forbidden", "unauthorized")]
     // The denial is a 403: the code on another status changes nothing.
     [InlineData(401, true, """{"code":"pro_required","feature":"remote_boards","payer":"account"}""", "unauthorized")]
@@ -396,6 +397,22 @@ public sealed class BoardSyncHttpClientTests
         Assert.Equal(expectedCode, error.Code);
         Assert.Null(error.Feature);
         Assert.Empty(entitlements.Noted);
+    }
+
+    // VIBE-88: every Link account mints a new key and keys expire, so a dead key is routine. The
+    // host's code says which, and the desktop asks to link again in its own words.
+    [Theory]
+    [InlineData("""{"error":"Access denied.","code":"api_key_expired"}""", "api_key_expired", BoardSyncCredentials.ExpiredMessage)]
+    [InlineData("""{"error":"Access denied.","code":"api_key_revoked"}""", "api_key_revoked", BoardSyncCredentials.RevokedMessage)]
+    [InlineData("""{"error":"Access denied.","code":"unauthorized"}""", "unauthorized", "viberails.ai rejected the API key. Check it in Settings.")]
+    public async Task AnExpiredOrRevokedKeyAsksToLinkAgain(string body, string code, string message)
+    {
+        var client = Client(new Handler(_ => new HttpResponseMessage(HttpStatusCode.Unauthorized) { Content = new StringContent(body) }),
+            new FakeAccountEntitlements());
+
+        var error = await Assert.ThrowsAsync<BoardSyncClientException>(() => client.PushAsync("id", new(null, null, null, []), Ct));
+
+        Assert.Equal((code, message, 401), (error.Code, error.Message, error.Status));
     }
 
     [Fact]

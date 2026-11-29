@@ -347,6 +347,17 @@ Authorization:
   `IsRemoteViewerAuthorized()` before acting. A locked remote viewer must not be able to cause any
   effect on the session: this is a web-facing terminal, so every capability leak here is at best a
   stepping stone to RCE.
+- A relay socket is bound to the key it authenticated with. Any change of the process's
+  viberails.ai key raises `ParserConfigs.ApiKeyChanged`:
+  - linking an account, which mints a key every time
+  - switching accounts
+  - removing the key
+
+  On that event `TerminalStateService.DropRemoteConnectionsForAccountChange` drops every tracked
+  socket. A connection reconnects only under the hosted account it first connected as
+  (`RemoteSafetyStatus.AccountId`). Without a key, or for another account, it stays local. The
+  previous account's viewer therefore cannot keep watching or typing after an unlink or a switch,
+  and a running terminal never moves to another account (VIBE-88).
 
 ## Component Responsibilities
 

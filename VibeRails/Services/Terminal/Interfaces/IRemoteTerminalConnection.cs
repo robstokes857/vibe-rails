@@ -24,4 +24,10 @@ public interface IRemoteTerminalConnection : IAsyncDisposable
     event Action<int, int>? OnResizeRequested;
     event Action<string, string?>? OnCommandReceived;
     bool IsConnected { get; }
+
+    /// <summary>
+    /// VIBE-88: the viberails.ai key changed or was removed. Drops the open socket, which authenticated
+    /// with the previous key, so the connection reconnects with the current one or stays off.
+    /// </summary>
+    void DropForAccountChange() { }
 }

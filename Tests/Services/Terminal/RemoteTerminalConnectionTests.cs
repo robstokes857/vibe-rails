@@ -230,6 +230,106 @@ public sealed class RemoteTerminalConnectionTests : IAsyncDisposable
         Assert.False(connection.IsConnected);
     }
 
+    // ---- VIBE-88: linking, switching or removing the account ----------------------------------
+
+    [Fact]
+    public async Task RemovingTheKeyDropsTheSocket_AndTheTerminalStaysLocal()
+    {
+        await StartRelayAsync(registered: true);
+        var reconnected = 0;
+        await using var connection = new RemoteTerminalConnection(_ => Task.FromResult(true), new RemoteRelayBackoff(), _safetyDirectory);
+        connection.OnReconnected += () => Interlocked.Increment(ref reconnected);
+        await connection.ConnectAsync(SessionId, Ct);
+        Assert.True(connection.IsConnected);
+
+        ParserConfigs.SetApiKey("");
+        connection.DropForAccountChange();
+
+        await WaitUntilAsync(() => !connection.IsConnected);
+        // Past the first reconnect delay (at most 1.25 s): no handshake is attempted without a key.
+        await Task.Delay(TimeSpan.FromSeconds(2.5), Ct);
+        Assert.False(connection.IsConnected);
+        Assert.Equal(0, reconnected);
+        Assert.Equal(1, _relay.Handshakes);
+    }
+
+    [Fact]
+    public async Task ANewKeyForTheSameAccountReconnects()
+    {
+        await StartRelayAsync(registered: true);
+        _relay.Accounts["relinked-key"] = 1;
+        var reconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var connection = new RemoteTerminalConnection(_ => Task.FromResult(true), new RemoteRelayBackoff(), _safetyDirectory);
+        connection.OnReconnected += () => reconnected.TrySetResult();
+        await connection.ConnectAsync(SessionId, Ct);
+
+        ParserConfigs.SetApiKey("relinked-key");
+        connection.DropForAccountChange();
+
+        await reconnected.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        Assert.True(connection.IsConnected);
+        Assert.Equal(2, _relay.Handshakes);
+    }
+
+    [Fact]
+    public async Task AnotherAccountNeverTakesOverARunningTerminal()
+    {
+        await StartRelayAsync(registered: true);
+        _relay.Accounts["someone-else"] = 2;
+        var reregistered = 0;
+        var reconnected = 0;
+        await using var connection = new RemoteTerminalConnection(_ =>
+        {
+            Interlocked.Increment(ref reregistered);
+            return Task.FromResult(true);
+        }, new RemoteRelayBackoff(), _safetyDirectory);
+        connection.OnReconnected += () => Interlocked.Increment(ref reconnected);
+        await connection.ConnectAsync(SessionId, Ct);
+
+        ParserConfigs.SetApiKey("someone-else");
+        connection.DropForAccountChange();
+
+        await WaitUntilAsync(() => !connection.IsConnected);
+        await Task.Delay(TimeSpan.FromSeconds(2.5), Ct);
+        Assert.False(connection.IsConnected);
+        Assert.Equal(0, reconnected);
+        Assert.Equal(0, reregistered);
+        // Refused at the account check, before any handshake as the other account.
+        Assert.Equal(1, _relay.Handshakes);
+    }
+
+    [Fact]
+    public async Task EveryKeyChangeTellsTheTrackedConnections_AndTheSameKeyTellsNone()
+    {
+        ParserConfigs.SetApiKey("synthetic-relay-key");
+        var tracked = new Moq.Mock<IRemoteTerminalConnection>();
+        using var state = new TerminalStateService(Moq.Mock.Of<VibeRails.DB.IRepository>(), Moq.Mock.Of<VibeRails.Services.IGitService>(),
+            Moq.Mock.Of<IRemoteStateService>(), Moq.Mock.Of<ITerminalIoObserverService>());
+        var session = Guid.NewGuid().ToString("D");
+        state.TrackRemoteConnection(session, tracked.Object);
+        try
+        {
+            ParserConfigs.SetApiKey("synthetic-relay-key");
+            tracked.Verify(c => c.DropForAccountChange(), Moq.Times.Never);
+            ParserConfigs.SetApiKey("relinked-key");
+            tracked.Verify(c => c.DropForAccountChange(), Moq.Times.Once);
+            ParserConfigs.SetApiKey("");
+            tracked.Verify(c => c.DropForAccountChange(), Moq.Times.Exactly(2));
+        }
+        finally
+        {
+            await state.CompleteSessionAsync(session, 0);
+        }
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (!condition() && DateTime.UtcNow < deadline)
+            await Task.Delay(20, Ct);
+        Assert.True(condition());
+    }
+
     private const string SessionId = "3648c893-6634-42b3-8692-8988da904090";
 
     private async Task StartRelayAsync(bool registered = false)
@@ -259,6 +359,8 @@ public sealed class RemoteTerminalConnectionTests : IAsyncDisposable
         private int _handshakes;
 
         public volatile bool Registered;
+        /// <summary>The keys the relay accepts and the hosted account each belongs to (VIBE-88).</summary>
+        public readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> Accounts = new() { ["synthetic-relay-key"] = 1 };
         public int? Status;
         /// <summary>Adds the plan's denial header to a refused handshake.</summary>
         public bool ProRequired;
@@ -274,13 +376,16 @@ public sealed class RemoteTerminalConnectionTests : IAsyncDisposable
             builder.WebHost.UseUrls("http://127.0.0.1:0");
             _app = builder.Build();
             _app.UseWebSockets();
-            _app.MapGet("/api/v1/terminal/remote-access", () => Results.Text("""
-                {"accountId":1,"generation":"0","remoteWork":{"state":"enabled","unlockUtc":null},"uploadsBlocked":false}
-                """, "application/json"));
+            _app.MapGet("/api/v1/terminal/remote-access", (HttpContext context) =>
+                Accounts.TryGetValue(context.Request.Headers["X-Api-Key"].ToString(), out var account)
+                    ? Results.Text($$"""
+                        {"accountId":{{account}},"generation":"0","remoteWork":{"state":"enabled","unlockUtc":null},"uploadsBlocked":false}
+                        """, "application/json")
+                    : Results.Json(new { error = "Access denied.", code = "api_key_revoked" }, statusCode: StatusCodes.Status401Unauthorized));
             _app.Map("/ws/v1/terminal", async context =>
             {
                 Interlocked.Increment(ref _handshakes);
-                if (context.Request.Headers["X-Api-Key"] != "synthetic-relay-key")
+                if (!Accounts.ContainsKey(context.Request.Headers["X-Api-Key"].ToString()))
                 {
                     context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                     return;

@@ -88,18 +88,87 @@ public sealed partial class BoardSyncServiceTests
         Assert.Null(await store.GetPendingSyncRebuildAsync(card.BoardId, Ct));
     }
 
+    // VIBE-88: every Link account mints a new key, so the destination a rebuild started under changes
+    // while the account does not. It used to fail every minute asking for a key that no longer existed.
     [Fact]
-    public async Task ChangedAccountCannotResumeAnUnfinishedRebuild()
+    public async Task ARelinkedKeyForTheSameAccountFinishesAnUnfinishedRebuild()
     {
         var card = await ConflictingOwnedBoard();
         client.LoseDeleteAck = true;
         await service.SyncNowAsync(root, card.BoardId, Ct);
-        client.DestinationKey = "another-account";
-        await Assert.ThrowsAsync<BoardValidationException>(() => service.SyncNowAsync(root, card.BoardId, Ct));
+        var pending = (await store.GetPendingSyncRebuildAsync(card.BoardId, Ct))!;
+        Assert.Equal("delete", pending.Phase);
+
+        client.DestinationKey = "same-account-new-key";
+        var status = await service.SyncNowAsync(root, card.BoardId, Ct);
+
+        Assert.Null(status!.LastError);
+        Assert.Equal(0, status.Unsent);
         Assert.Equal(1, client.RemoteDeletes);
-        Assert.Equal(1, client.Publications);
-        Assert.Equal("delete", (await store.GetPendingSyncRebuildAsync(card.BoardId, Ct))!.Phase);
+        Assert.Equal(client.RemoteId.ToString("D"), status.RemoteBoardId);
+        Assert.Null(await store.GetPendingSyncRebuildAsync(card.BoardId, Ct));
+        Assert.Equal("complete", await RebuildPhaseAsync(pending.Id));
+        Assert.Equal("same-account-new-key", (await store.GetSyncLinkAsync(root, card.BoardId, Ct))!.DestinationKey);
         Assert.Equal("Local host wins", (await store.FindCardAsync(root, card.Id, Ct))!.Title);
+        Assert.Contains(client.Entries, e => e.Kind == "comment" && e.Body == "Retain local discussion");
+    }
+
+    // VIBE-88: another account cannot see the previous account's copy, so it is never deleted; that
+    // account publishes its own copy, exactly as any owned board does when it is linked.
+    [Fact]
+    public async Task AnotherAccountNeverDeletesThePreviousAccountsCopy()
+    {
+        var card = await ConflictingOwnedBoard();
+        var link = (await store.GetSyncLinkAsync(root, card.BoardId, Ct))!;
+        Assert.NotNull(await store.BeginSyncRebuildAsync(link, Ct));
+        var previousCopy = client.RemoteId;
+
+        client.DestinationKey = "another-account";
+        client.HiddenFromCurrentKey = true;
+        var status = await service.SyncNowAsync(root, card.BoardId, Ct);
+
+        Assert.Null(status!.LastError);
+        Assert.Equal(0, client.RemoteDeletes);
+        Assert.NotEqual(previousCopy.ToString("D"), status.RemoteBoardId);
+        Assert.Equal(client.RemoteId.ToString("D"), status.RemoteBoardId);
+        Assert.Equal(0, status.Unsent);
+        Assert.Null(await store.GetPendingSyncRebuildAsync(card.BoardId, Ct));
+        Assert.Equal("Local host wins", (await store.FindCardAsync(root, card.Id, Ct))!.Title);
+    }
+
+    // VIBE-88: a replacement that is already filling waits for the account that owns it; a different
+    // account neither uploads into it nor republishes, and a new key for the owner resumes it.
+    [Fact]
+    public async Task AnUploadingRebuildWaitsForTheAccountThatOwnsItsReplacement()
+    {
+        var card = await ConflictingOwnedBoard();
+        var rows = string.Join(",", Enumerable.Range(0, 505).Select(i =>
+            $"('cm_relink_{i}', '{card.Id}', 'user', 'Owner', 'Pending {i}', '2026-11-29T00:00:00Z', 'comment')"));
+        await ExecuteAsync("INSERT INTO BoardComments (Id,CardId,AuthorKind,AuthorLabel,Body,CreatedUTC,Kind) VALUES " + rows + ";");
+        var first = await service.SyncNowAsync(root, card.BoardId, Ct);
+        Assert.Equal("upload", (await store.GetPendingSyncRebuildAsync(card.BoardId, Ct))!.Phase);
+        var publications = client.Publications;
+
+        client.DestinationKey = "another-account";
+        client.RemoteIsOwner = false;
+        var refused = await Assert.ThrowsAsync<BoardValidationException>(() => service.SyncNowAsync(root, card.BoardId, Ct));
+        Assert.Equal(BoardSyncService.RebuildAccountMessage, refused.Message);
+        await service.SyncDueAsync(Ct);
+        var waiting = (await service.GetStatusAsync(root, card.BoardId, Ct))!;
+        Assert.Equal(BoardSyncService.RebuildAccountMessage, waiting.LastError);
+        Assert.Equal(first!.Unsent, waiting.Unsent);
+        Assert.Equal(publications, client.Publications);
+        Assert.Equal(1, client.RemoteDeletes);
+        Assert.Equal("upload", (await store.GetPendingSyncRebuildAsync(card.BoardId, Ct))!.Phase);
+
+        client.DestinationKey = "first-account-relinked";
+        client.RemoteIsOwner = true;
+        var resumed = await service.SyncNowAsync(root, card.BoardId, Ct);
+        Assert.Null(resumed!.LastError);
+        Assert.Equal(0, resumed.Unsent);
+        Assert.Equal(publications, client.Publications);
+        Assert.Equal(1, client.RemoteDeletes);
+        Assert.Null(await store.GetPendingSyncRebuildAsync(card.BoardId, Ct));
     }
 
     // VIBE-213 item 6 (Rob, 2026-10-25): the refusal is terminal. Sync pauses, so the 60-second tick

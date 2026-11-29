@@ -35,6 +35,45 @@ public sealed class RemoteSafetyClientTests
         }
         finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
     }
+    // VIBE-88: an expired or revoked key is not "temporarily unavailable": the caller asks to link again
+    // (Board sync stops retrying it, a remote terminal stays local). An unexplained 401 keeps the old answer.
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, """{"error":"Access denied.","code":"api_key_expired"}""", "api_key_expired")]
+    [InlineData(HttpStatusCode.Unauthorized, """{"error":"Access denied.","code":"api_key_revoked"}""", "api_key_revoked")]
+    [InlineData(HttpStatusCode.Unauthorized, """{"error":"Access denied.","code":"unauthorized"}""", "account_remote_access_unavailable")]
+    [InlineData(HttpStatusCode.Unauthorized, "not json", "account_remote_access_unavailable")]
+    [InlineData(HttpStatusCode.InternalServerError, """{"code":"api_key_expired"}""", "account_remote_access_unavailable")]
+    public async Task AKeyTheHostRefusesForGoodSaysSo(HttpStatusCode status, string body, string expectedCode)
+    {
+        using var handler = new Refusing(status, body);
+        var client = new RemoteSafetyClient(() => new HttpClient(handler, false), () => new Uri("https://server.invalid"), () => "old-key",
+            stateDirectory: Path.Combine(Path.GetTempPath(), "safety-test-" + Guid.NewGuid().ToString("N")));
+
+        var error = await Assert.ThrowsAsync<BoardSyncClientException>(() => client.EnsureAsync(true, false, TestContext.Current.CancellationToken));
+
+        Assert.Equal(expectedCode, error.Code);
+    }
+
+    [Fact]
+    public async Task EnsureStatusNamesTheKeysAccount()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "safety-test-" + Guid.NewGuid().ToString("N"));
+        using var handler = new Handler(() => """{"accountId":42,"generation":"0","remoteWork":{"state":"enabled","unlockUtc":null},"uploadsBlocked":false}""");
+        try
+        {
+            var status = await new RemoteSafetyClient(() => new HttpClient(handler, false), () => new Uri("https://server.invalid"), () => "key",
+                stateDirectory: folder).EnsureStatusAsync(true, false, TestContext.Current.CancellationToken);
+            Assert.Equal((42, "0"), (status.AccountId, status.Generation));
+        }
+        finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+    }
+
+    private sealed class Refusing(HttpStatusCode status, string body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body) });
+    }
+
     private sealed class Handler(Func<string> response, bool terminalOnly = false) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

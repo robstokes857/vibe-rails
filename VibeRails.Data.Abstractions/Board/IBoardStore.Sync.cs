@@ -82,6 +82,14 @@ public partial interface IBoardStore
     Task<int> ConfirmRejectedLogEntriesAsync(string boardId, IReadOnlyList<BoardSyncHistoryEntry> stored, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// VIBE-88: records as sent each queued entry the hosted board already stores under the same card and kind,
+    /// at a sequence no other entry of the board holds. Used when a board is published again to a hosted copy
+    /// that holds its history (linking an account it used before), so only entries that copy lacks are pushed.
+    /// Returns how many were recorded.
+    /// </summary>
+    Task<int> AdoptHostedLogEntriesAsync(string boardId, IReadOnlyList<BoardSyncHistoryEntry> stored, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Records a pulled entry the pull moved past because <paramref name="version"/>, the desktop
     /// version that tried it, cannot apply it. A later attempt at the same entry records its own
     /// version and reason. False when the board is gone. A stamped write that applies the entry later
@@ -138,6 +146,16 @@ public partial interface IBoardStore
     /// the host no longer confirms this account's ownership, so re-enabling sync publishes afresh.
     /// </summary>
     Task AbandonSyncRebuildAsync(string rebuildId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// VIBE-88: moves an unfinished replacement and its sync link to <paramref name="destinationKey"/> in one
+    /// transaction, after the caller has shown that the new key belongs to the account that started it
+    /// (every account link mints a new key). Compare-and-swap on the rebuild's id, phase and destination and
+    /// on the link's remote board and destination; null when either changed meanwhile. Cursor, sent marks and
+    /// the rejected and skipped ledgers are untouched.
+    /// </summary>
+    Task<BoardSyncLinkRecord?> RebindSyncRebuildAsync(BoardSyncRebuildRecord expected, string destinationKey,
+        CancellationToken cancellationToken = default);
 
     /// <summary>Atomically binds the replacement and queues retained history plus final local snapshots.</summary>
     Task<BoardSyncLinkRecord?> PrepareSyncRebuildUploadAsync(BoardSyncRebuildRecord expected,
