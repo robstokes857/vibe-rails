@@ -68,19 +68,23 @@ alone cannot prove the current account already has it. If upload is required, ad
 SQLite migration `session-sharing/1` creates a durable request in `SessionShareUploads` keyed by
 session id and SHA-256 of the API key used for creation. It stores no raw key or sharing URL.
 Repeated links under that key reuse the request. Account changes during creation are reported;
-the request remains pinned to the original key until that key is configured again.
+the request remains pinned to the original key's hosted account. Every "Link account" mints a new
+key, so a later key of the same account completes it: the drain job, the eligibility check and the
+acknowledgement take the key in use plus every earlier key `HostedAccountKeys` has recorded for the
+same origin and account id (VIBE-377). Another account's key never does.
 
 `SessionDataDrainJob` selects completed requests for the current key before the normal queue,
 bypassing the ordinary one-minute settle delay. The existing one-minute cadence, low-resource
 scheduling, one-upload-at-a-time locks and exponential retry backoff remain. Live recordings
 never upload. Root backends must stay open; reopening resumes durable work, without a daemon.
 Ordinary selection excludes sessions with pending explicit shares. The exporter independently
-checks eligibility against the key it captured before payload I/O, and uses the unchanged
-immutable Brotli/chunk/ACK protocol. A changed account cannot complete another key's request.
+checks eligibility against the key it captured (and that key's recorded same-account keys) before
+payload I/O, and uses the unchanged immutable Brotli/chunk/ACK protocol. A changed account cannot
+complete another account's request.
 
 Previously exported recordings can be explicitly re-exported for a different account.
 `AcknowledgeSessionExportAsync` atomically records successful delivery and completes only
-requests matching the captured key fingerprint; prior retention evidence is preserved. Spools
+requests of the captured key's account; prior retention evidence is preserved. Spools
 remain while other requests need the same immutable bytes. Retention skips pending share
 requests; explicit recording deletion still cascades them. Requests for unavailable keys wait
 instead of silently switching accounts. Links themselves expire after one month and can be

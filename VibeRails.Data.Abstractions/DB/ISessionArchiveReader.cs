@@ -10,14 +10,18 @@ public interface ISessionArchiveReader
     /// <summary>Ensures a server-requested upload exists, preserving retry backoff when already pending.</summary>
     Task<bool> EnsureSessionShareUploadAsync(string sessionId, string keyFingerprint, DateTime requestedUtc, CancellationToken cancellationToken);
 
-    /// <summary>Next completed shared session for this destination key, including previously exported sessions.</summary>
-    Task<UnexportedSessionRef?> GetNextSharedSessionAsync(string keyFingerprint, DateTime nowUtc, CancellationToken cancellationToken);
+    /// <summary>
+    /// Next completed shared session for this destination, including previously exported sessions.
+    /// <paramref name="keyFingerprints"/> is the key in use followed by earlier keys proven to be the same
+    /// hosted account (VIBE-377); a request pinned to any of them is this destination's work.
+    /// </summary>
+    Task<UnexportedSessionRef?> GetNextSharedSessionAsync(IReadOnlyList<string> keyFingerprints, DateTime nowUtc, CancellationToken cancellationToken);
 
-    /// <summary>Checks completion, pending work and the explicit share's destination before any payload is sent.</summary>
-    Task<bool> CanExportSessionToKeyAsync(string sessionId, string keyFingerprint, CancellationToken cancellationToken);
+    /// <summary>Checks completion, pending work and the explicit share's destination (that account's keys) before any payload is sent.</summary>
+    Task<bool> CanExportSessionToKeyAsync(string sessionId, IReadOnlyList<string> keyFingerprints, CancellationToken cancellationToken);
 
-    /// <summary>Atomically saves archive evidence and completes only share requests for the key that received it.</summary>
-    Task<bool> AcknowledgeSessionExportAsync(string keyFingerprint, string sessionId, DateTime exportedUtc,
+    /// <summary>Atomically saves archive evidence and completes only share requests of the account that received it.</summary>
+    Task<bool> AcknowledgeSessionExportAsync(IReadOnlyList<string> keyFingerprints, string sessionId, DateTime exportedUtc,
         string? proxyCoverage, long? proxyMaxRowId, CancellationToken cancellationToken);
 
     /// <summary>

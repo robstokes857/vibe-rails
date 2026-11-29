@@ -113,7 +113,7 @@ public sealed class BoardRemoteLaunchHostedService(IServiceScopeFactory scopes, 
             // noted it; repeating it is harmless), so the next polls are skipped without a request.
             // Any other payer waits here before it is asked again.
             if (ex.Payer == ProDenial.BoardOwnerPayer || entitlements is null) proRecheckUtc = DateTime.UtcNow + BoardSyncProPause.OwnerRecheck;
-            else entitlements.NoteDenied(ex.Feature ?? ProFeatures.RemoteBoards);
+            else if (!ex.PlanDenialNoted) entitlements.NoteDenied(ex.Feature ?? ProFeatures.RemoteBoards);
             if (!proPauseLogged) Log.Information("[BoardRemoteLaunch] Remote Start work is paused: Vibe Rails Pro is required ({Payer})", ex.Payer);
             proPauseLogged = true;
         }

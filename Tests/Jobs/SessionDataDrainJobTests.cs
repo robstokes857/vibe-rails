@@ -17,7 +17,7 @@ public sealed class SessionDataDrainJobTests
     public async Task ExecuteJob_PrioritizesSharedSession_WithoutReadingOrdinaryQueue()
     {
         var repository = new Mock<IRepository>(MockBehavior.Strict);
-        repository.Setup(repo => repo.GetNextSharedSessionAsync(It.IsAny<string>(), Now.UtcDateTime,
+        repository.Setup(repo => repo.GetNextSharedSessionAsync(It.IsAny<IReadOnlyList<string>>(), Now.UtcDateTime,
             It.IsAny<CancellationToken>())).ReturnsAsync(new UnexportedSessionRef("shared", 0));
         var exporter = ConfiguredExportService();
         exporter.Setup(e => e.ExportSessionAsync("shared", It.IsAny<CancellationToken>()))
@@ -237,7 +237,7 @@ public sealed class SessionDataDrainJobTests
 
     private static void SetupSelection(Mock<IRepository> repository, UnexportedSessionRef? selected)
     {
-        repository.Setup(repo => repo.GetNextSharedSessionAsync(It.IsAny<string>(), Now.UtcDateTime,
+        repository.Setup(repo => repo.GetNextSharedSessionAsync(It.IsAny<IReadOnlyList<string>>(), Now.UtcDateTime,
             It.IsAny<CancellationToken>())).ReturnsAsync((UnexportedSessionRef?)null);
         repository
             .Setup(repo => repo.GetOldestUnexportedSessionAsync(

@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using VibeRails.Services.Integrations.VibeCodeRemote;
 using VibeRails.Utils;
 
 namespace VibeRails.Services.Board.Sync;
@@ -27,6 +28,24 @@ public sealed class RemoteSafetyClient(Func<HttpClient> openClient, Func<Uri?> e
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(status.Destination + "\n" + status.AccountId))) + ".json");
     public async Task<RemoteSafetyStatus> StatusAsync(CancellationToken ct)
     {
+        var status = await IdentifyAsync(ct);
+        Directory.CreateDirectory(DirectoryPath);
+        var path = StatePath(status);
+        using var held = CrossProcessFileLock.Acquire(path + ".lock", TimeSpan.FromSeconds(3));
+        var saved = Read(path);
+        var hold = saved?.Hold == true || saved?.Generation != status.Generation && status.Generation != "0" || status.RemoteWork.State != "enabled";
+        var uploadHold = hold || saved?.UploadHold == true;
+        Save(path, new(status.Generation, hold, uploadHold));
+        return status with { LocalReviewRequired = hold, UploadReviewRequired = uploadHold };
+    }
+
+    /// <summary>
+    /// The status alone: which account the key belongs to and what the host says, without reading or
+    /// changing the local approval hold (its hold fields are false). Records the key's account for
+    /// <see cref="HostedAccountKeys"/> (VIBE-377), as <see cref="StatusAsync"/> does through it.
+    /// </summary>
+    public async Task<RemoteSafetyStatus> IdentifyAsync(CancellationToken ct)
+    {
         var origin = endpoint() ?? throw Failure("account_remote_access_unavailable");
         var key = credential();
         if (string.IsNullOrWhiteSpace(key)) throw Failure("account_remote_access_unavailable");
@@ -48,15 +67,13 @@ public sealed class RemoteSafetyClient(Func<HttpClient> openClient, Func<Uri?> e
         if (status is null || status.AccountId <= 0 || !long.TryParse(status.Generation, NumberStyles.None, CultureInfo.InvariantCulture, out var generation)
             || generation < 0 || status.Generation != generation.ToString(CultureInfo.InvariantCulture)
             || status.RemoteWork.State is not ("enabled" or "locked" or "recovery_required")) throw Failure("account_remote_access_unavailable");
-        status = status with { Destination = origin.GetLeftPart(UriPartial.Authority) };
-        Directory.CreateDirectory(DirectoryPath);
-        var path = StatePath(status);
-        using var held = CrossProcessFileLock.Acquire(path + ".lock", TimeSpan.FromSeconds(3));
-        var saved = Read(path);
-        var hold = saved?.Hold == true || saved?.Generation != status.Generation && status.Generation != "0" || status.RemoteWork.State != "enabled";
-        var uploadHold = hold || saved?.UploadHold == true;
-        Save(path, new(status.Generation, hold, uploadHold));
-        return status with { LocalReviewRequired = hold, UploadReviewRequired = uploadHold };
+        status = status with { Destination = origin.GetLeftPart(UriPartial.Authority), LocalReviewRequired = false, UploadReviewRequired = false };
+        // A key belongs to one account for good. Remembering which one lets ledgers pinned to an
+        // earlier key of the same account carry on after the account is linked again.
+        // The record never decides this answer: a state folder that cannot be resolved only skips it.
+        try { new HostedAccountKeys(HostedAccountKeys.In(DirectoryPath)).RecordKey(key, new HostedAccount(status.Destination, status.AccountId)); }
+        catch (ArgumentException) { }
+        return status;
     }
     private async Task<HttpResponseMessage> ReadStatusResponseAsync(HttpClient client, Uri origin, string key, CancellationToken ct)
     {

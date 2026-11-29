@@ -23,7 +23,8 @@ public sealed class ReviewRequestSender(
     IAppEventBus events,
     ReviewRequestPollState polls,
     Func<string?> apiKey,
-    TimeProvider? clock = null)
+    TimeProvider? clock = null,
+    HostedAccountKeys? accounts = null)
 {
     /// <summary>What a reviewer gets from an attached session; shown beside each session name before the send.</summary>
     public const string SessionDisclosure =
@@ -111,6 +112,10 @@ public sealed class ReviewRequestSender(
         // The key is captured once: polling, uploads and cancellation stay bound to the account that
         // actually received the request, even if Settings change while this call is in flight.
         var fingerprint = SessionSharingService.KeyFingerprint(key);
+        // A retry under an earlier key's pin is this account's own retry when both keys are the same
+        // hosted account (VIBE-377): learn the current key's account before the claim decides.
+        if (record.SentKeyFingerprint is { } earlierPin && earlierPin != fingerprint && accounts is not null)
+            await accounts.ResolveAsync(key, ct);
 
         // The person confirmed: from here the transfer, its persistence and any recovery run to
         // completion on the transport's own deadlines, never the caller's token. A browser that
@@ -127,14 +132,22 @@ public sealed class ReviewRequestSender(
         // the host, and stay readable by its reviewers until expiry. The claim also pins the account: a
         // retry under the same key posts again (the host answers an exact retry with the stored request),
         // while a send under another key is refused so it cannot create a second hosted copy.
-        if (!await store.MarkSendAttemptAsync(record.Id, fingerprint, now, none))
+        // The pin the attempt is claimed and cleared under: this key's, or an earlier key of the same
+        // account that already holds the attempt (the account was linked again since). The POST and
+        // what follows it use this key.
+        var claim = fingerprint;
+        if (!await store.MarkSendAttemptAsync(record.Id, claim, now, none))
         {
             var current = await store.GetAsync(record.Id, none)
                 ?? throw new ReviewRequestException("not_found", "Review request not found.", 404);
             if (current.RemoteId is not null) return await AlreadySentAsync(current, bundle, none);
-            throw new ReviewRequestException("send_pending",
-                "A send of this review request with a different account key has not been confirmed or refused by viberails.ai yet. "
-                + "Sign in with that account to retry it, or wait for the automatic check. Nothing was sent.", 409);
+            if (current.SentKeyFingerprint is not { } pinned || !SameAccount(pinned, fingerprint)
+                || !await store.MarkSendAttemptAsync(record.Id, pinned, now, none))
+                throw new ReviewRequestException("send_pending",
+                    "A send of this review request with a different account key has not been confirmed or refused by viberails.ai yet. "
+                    + "Sign in with that account to retry it, or wait for the automatic check. Nothing was sent.", 409);
+            claim = pinned;
+            earlierAttempt = current.SendAttemptedUTC;
         }
         ReviewRequestHostedStatus remote;
         try { remote = await transport.SendAsync(key, record.Id, record.TreeId, Encoding.UTF8.GetBytes(record.BundleJson), none); }
@@ -142,7 +155,7 @@ public sealed class ReviewRequestSender(
         {
             // The host answered and did not take the bundle: the request is an unsent one again. Only
             // the attempt this call answered for is cleared; one another send claimed first stays.
-            if (await store.ClearSendAttemptAsync(record.Id, fingerprint, earlierAttempt ?? now, _clock.GetUtcNow().UtcDateTime, none))
+            if (await store.ClearSendAttemptAsync(record.Id, claim, earlierAttempt ?? now, _clock.GetUtcNow().UtcDateTime, none))
                 throw new ReviewRequestException(ex.Code, ex.Message, 502);
             throw Unconfirmed(record, fingerprint, ex);
         }
@@ -245,8 +258,9 @@ public sealed class ReviewRequestSender(
             if (record.Status != ReviewRequestStatus.Cancelled) await reviews.CancelAsync(projectPath, id, ct);
             var pinned = record.SentKeyFingerprint!;
             var currentKey = apiKey();
-            var sameAccount = !string.IsNullOrWhiteSpace(currentKey) && SessionSharingService.KeyFingerprint(currentKey) == pinned;
-            if (sameAccount) polls.Prompt(pinned);
+            var sameAccount = await IsSameAccountAsync(currentKey, pinned, ct);
+            // The poll state follows the key in use; the poller then treats the pin as this account's.
+            if (sameAccount) polls.Prompt(SessionSharingService.KeyFingerprint(currentKey!));
             Publish(record.Id, ReviewRequestStatus.Cancelled, record.CardKey, false);
             throw new ReviewRequestException("send_pending",
                 "This review request was sent but the answer from viberails.ai was lost, so it may hold a copy. The request is kept here, "
@@ -395,7 +409,7 @@ public sealed class ReviewRequestSender(
         var record = await store.GetAsync(id, ct);
         if (record is not { RemoteId: { } remoteId, RemoteCancelledUTC: null }) return null;
         var key = apiKey();
-        if (string.IsNullOrWhiteSpace(key) || SessionSharingService.KeyFingerprint(key) != record.SentKeyFingerprint) return "other_account";
+        if (!await IsSameAccountAsync(key, record.SentKeyFingerprint, ct)) return "other_account";
         try
         {
             await transport.CancelAsync(key, remoteId, ct);
@@ -407,6 +421,24 @@ public sealed class ReviewRequestSender(
             return ex.Code; // Fixed local wording only; the poller retries on its cadence.
         }
     }
+
+    /// <summary>
+    /// Whether <paramref name="key"/> may act for a request pinned to <paramref name="pinned"/>: the same
+    /// key, or another key of the same hosted account (VIBE-377). The hosted copy belongs to the account,
+    /// so a later key of that account polls, cancels and settles it; another account's key never does.
+    /// </summary>
+    private async Task<bool> IsSameAccountAsync(string? key, string? pinned, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(key) || string.IsNullOrEmpty(pinned)) return false;
+        var fingerprint = SessionSharingService.KeyFingerprint(key);
+        if (fingerprint == pinned) return true;
+        if (accounts is null) return false;
+        await accounts.ResolveAsync(key, ct);
+        return accounts.SameAccount(pinned, fingerprint);
+    }
+
+    private bool SameAccount(string pinned, string fingerprint) =>
+        accounts?.SameAccount(pinned, fingerprint) ?? pinned == fingerprint;
 
     private void Publish(string id, string status, string? cardKey, bool sent) =>
         events.Publish(ReviewRequestEvents.Updated, new ReviewRequestChanged(id, status, cardKey, sent), ReviewRequestJsonContext.Default.ReviewRequestChanged);

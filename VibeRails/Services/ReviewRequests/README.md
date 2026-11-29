@@ -291,8 +291,12 @@ the design decisions for the rest.
   the bundle leaves, `SendAsync` claims the attempt on the ledger row
   (`IReviewRequestStore.MarkSendAttemptAsync`: `SendAttemptedUTC`, `review-requests/5`, written
   together with `SentKeyFingerprint`); the claim is refused for a request already sent or pinned to
-  another key's fingerprint, so a second send under a different account answers 409 `send_pending`
-  and can never create a second hosted copy. On a first attempt a refusal the host confirmed (any 4xx:
+  another account's key fingerprint, so a second send under a different account answers 409 `send_pending`
+  and can never create a second hosted copy. A later key of the same hosted account (the account
+  was linked again; `HostedAccountKeys` recorded both keys with the same origin and account id,
+  VIBE-377) claims the attempt under the existing pin and posts the stored bundle again; the host
+  answers an exact retry with the stored request. The poller, Cancel and Delete treat such a key
+  the same way: the hosted copy belongs to the account, not to the key that created it. On a first attempt a refusal the host confirmed (any 4xx:
   `server_update_required`, `invalid_api_key`, `permission_denied`, `invalid_request`, `too_large`,
   `rate_limited`, `request_conflict`) clears the attempt (`ClearSendAttemptAsync`) and answers 502
   as before. A send of a row that already carries an attempt is a retry, and its refusal clears the

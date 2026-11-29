@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using VibeRails.Services.Board;
 using VibeRails.Services.Board.Backup;
+using VibeRails.Services.Integrations.VibeCodeRemote;
 using Xunit;
 
 namespace Tests.Services;
@@ -141,6 +142,53 @@ public sealed class BoardDataBackupTests : IDisposable
         Assert.Equal(2, cloud.CommitVersions.Count);
     }
 
+    /// <summary>
+    /// VIBE-377: linking the same account again mints a new key, and the spool folder is named by the key.
+    /// A key whose account is known continues the earlier folder (its receipt names this account, so an
+    /// unchanged board is not sent again); one learned only from the backup service's own account check
+    /// starts a folder, and the superseded folder of that account is reclaimed on the next tick.
+    /// </summary>
+    [Fact]
+    public async Task TheSameAccountLinkedAgainContinuesItsBackupFolder_AndSupersededFoldersAreReclaimed()
+    {
+        await store.EnsureDefaultColumnsAsync(root, Ct);
+        await store.CreateCardAsync(root, new(null, "Card", "", null, "medium", null, [], false), Ct);
+        var accounts = new HostedAccountKeys(Path.Combine(root, "account-keys"));
+        var spool = Path.Combine(root, "board-data-backups");
+        string Folder(string credential) => Path.Combine(spool, HostedAccountKeys.Fingerprint(credential));
+        using var cloud = new Cloud(); var service = Service(cloud, accounts);
+        await service.TickAsync(Ct);
+        Assert.Single(cloud.CommitVersions);
+        Assert.Equal(new HostedAccount("https://viberails.ai", 1), accounts.Find(HostedAccountKeys.Fingerprint("first-account")));
+
+        key = "first-account-relinked";
+        accounts.RecordKey(key, new("https://viberails.ai", 1)); // as the remote-access status records it
+        now = now.AddMinutes(16);
+        await service.TickAsync(Ct);
+        Assert.Single(cloud.CommitVersions); // nothing sent again
+        Assert.Equal(1, service.GetStatus().Receipt!.AccountId);
+        Assert.False(Directory.Exists(Folder("first-account")));
+        Assert.True(Directory.Exists(Folder(key)));
+
+        // Not yet known when the tick starts: a new folder, then the earlier one goes once the account is learned.
+        var earlier = key;
+        key = "first-account-third";
+        now = now.AddMinutes(16);
+        await service.TickAsync(Ct);
+        Assert.Equal(2, cloud.CommitVersions.Count);
+        Assert.True(Directory.Exists(Folder(earlier)));
+        now = now.AddMinutes(16);
+        await service.TickAsync(Ct);
+        Assert.False(Directory.Exists(Folder(earlier)));
+        Assert.Equal(2, cloud.CommitVersions.Count);
+
+        // Another account's folder is never touched.
+        key = "second-account";
+        await service.TickAsync(Ct);
+        Assert.True(Directory.Exists(Folder("first-account-third")));
+        Assert.True(Directory.Exists(Folder("second-account")));
+    }
+
     [Fact]
     public async Task AnUnchangedBoardStagesNoFilesAndASingleChangeStagesAgain()
     {
@@ -205,7 +253,8 @@ public sealed class BoardDataBackupTests : IDisposable
         Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!, "checkpoint.json.corrupt-*"));
     }
 
-    private BoardDataBackupService Service(Cloud cloud) => new(store, new(new HttpClient(cloud, disposeHandler: false)), () => root, () => key, () => now);
+    private BoardDataBackupService Service(Cloud cloud, HostedAccountKeys? accounts = null) =>
+        new(store, new(new HttpClient(cloud, disposeHandler: false)), () => root, () => key, () => now, null, accounts);
     private static string? Table(JsonDocument row) => row.RootElement.GetProperty("table").GetString();
     private static JsonElement Values(JsonDocument row) => row.RootElement.GetProperty("values");
     private static byte[] Restore(JsonElement value, Dictionary<string, byte[]> parts) => value.GetProperty("parts")
@@ -221,7 +270,8 @@ public sealed class BoardDataBackupTests : IDisposable
         {
             Assert.Equal("viberails.ai", request.RequestUri!.Host);
             Assert.StartsWith("/api/v1/data-exports/board/", request.RequestUri.AbsolutePath);
-            var owner = request.Headers.GetValues("X-Api-Key").Single() == "first-account" ? 1 : 2;
+            // "first-account-..." keys are the same account linked again (VIBE-377).
+            var owner = request.Headers.GetValues("X-Api-Key").Single().StartsWith("first-account", StringComparison.Ordinal) ? 1 : 2;
             var path = request.RequestUri.AbsolutePath;
             object reply;
             if (path.EndsWith("/account")) reply = new BoardBackupAccount(owner);

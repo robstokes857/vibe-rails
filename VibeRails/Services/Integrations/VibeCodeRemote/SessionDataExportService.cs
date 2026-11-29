@@ -60,18 +60,21 @@ public sealed class SessionDataExportService : ISessionDataExportService
     private readonly ILogger<SessionDataExportService> _logger;
     private readonly Func<string> _computerNameFactory;
     private readonly IFeatureLog _featureLog;
+    private readonly HostedAccountKeys? _accounts;
 
     public SessionDataExportService(
         HttpClient httpClient,
         IServiceScopeFactory scopeFactory,
         ILogger<SessionDataExportService> logger,
-        IFeatureLog? featureLog = null)
+        IFeatureLog? featureLog = null,
+        HostedAccountKeys? accounts = null)
         : this(
             httpClient,
             scopeFactory,
             logger,
             ResolveComputerName,
-            featureLog)
+            featureLog,
+            accounts)
     {
     }
 
@@ -80,13 +83,15 @@ public sealed class SessionDataExportService : ISessionDataExportService
         IServiceScopeFactory scopeFactory,
         ILogger<SessionDataExportService> logger,
         Func<string> computerNameFactory,
-        IFeatureLog? featureLog = null)
+        IFeatureLog? featureLog = null,
+        HostedAccountKeys? accounts = null)
     {
         _httpClient = httpClient;
         _scopeFactory = scopeFactory;
         _logger = logger;
         _computerNameFactory = computerNameFactory;
         _featureLog = featureLog ?? NullFeatureLog.Instance;
+        _accounts = accounts;
     }
 
     public bool IsConfigured => TryResolveConfiguration(out _, out _);
@@ -170,7 +175,10 @@ public sealed class SessionDataExportService : ISessionDataExportService
         if (string.IsNullOrWhiteSpace(apiKey))
             return Failure(SessionDataExportStatus.NoApiKey, sessionId, detail: "No API key is configured.");
         var baseUri = DataExportEndpointConfiguration.ExportUri;
-        var keyFingerprint = SessionSharingService.KeyFingerprint(apiKey);
+        // The destination is the account the captured key belongs to: a share requested under an
+        // earlier key of that same account is eligible and completed by this upload (VIBE-377).
+        var current = SessionSharingService.KeyFingerprint(apiKey);
+        var keyFingerprint = _accounts?.SameAccountFingerprints(current) ?? [current];
 
         if (!ExportGate.Wait(0))
             return Failure(SessionDataExportStatus.Busy, sessionId, detail: "Another data export is running.");

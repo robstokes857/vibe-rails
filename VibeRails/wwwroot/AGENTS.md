@@ -436,7 +436,8 @@ preserve unrelated Settings drafts and must not call `_markSettingsClean` on the
 
 Another VibeRails window can sign in, switch accounts or remove the key. The root then sends
 `account_settings_changed` (no payload), and `app.refreshSavedAccount` reads `/api/v1/settings`
-again; opening the account dialog does the same read. Only a changed mask or email redraws the
+again; opening the account dialog does the same read. The same event reads the account's plan
+again (`refreshEntitlements`), as `remote-account-linked` and `account_key_changed` do. Only a changed mask or email redraws the
 open dialog. A key removed elsewhere clears the Settings box and its baseline through
 `_applyRemovedApiKey`, unless the user is typing a replacement. Never show sign-in or an account
 from this page's own copy of the settings when the saved file may be newer.

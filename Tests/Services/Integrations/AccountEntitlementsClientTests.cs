@@ -241,6 +241,32 @@ public sealed class AccountEntitlementsClientTests
         Assert.Equal(["plans.example.test first-account-key", "plans.example.test second-account-key", "other.example.test first-account-key"], seen);
     }
 
+    /// <summary>
+    /// VIBE-377: a refusal of a request sent with the earlier key, arriving after another account was
+    /// linked, is noted for the key it refused. The account linked since keeps its own plan.
+    /// </summary>
+    [Fact]
+    public async Task ALateDenialOfAnEarlierKeysRequestNeverMarksTheAccountLinkedSince()
+    {
+        var current = "account-b-key";
+        var handler = new Handler(_ => Json(Body("pro", "pro", true, true)));
+        var entitlements = Client(handler, () => current);
+        Assert.True(await entitlements.AllowsAsync(ProFeatures.RemoteBoards, Ct));
+
+        entitlements.NoteDenied(ProFeatures.RemoteBoards, "account-a-key");
+
+        var snapshot = await entitlements.GetAsync(Ct);
+        Assert.Equal(AccountEntitlements.Pro, snapshot.State);
+        Assert.True(snapshot.Allows(ProFeatures.RemoteBoards));
+        current = "account-a-key"; // the refused key's own entry carries the denial
+        Assert.False(await entitlements.AllowsAsync(ProFeatures.RemoteBoards, Ct));
+        Assert.Equal(1, handler.Calls);
+
+        current = "account-b-key";
+        entitlements.NoteDenied(ProFeatures.RemoteBoards, "account-b-key");
+        Assert.False(await entitlements.AllowsAsync(ProFeatures.RemoteBoards, Ct));
+    }
+
     [Fact]
     public async Task ADenialIsNotedAtOnce_ForThatFeatureOnly_UntilTheNextRead()
     {

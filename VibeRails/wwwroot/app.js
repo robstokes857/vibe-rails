@@ -82,7 +82,8 @@ export class VibeControlApp {
             void this.refreshAccountSettings();
         });
         // A changed account needs a new plan read: the backend keeps one answer per account key.
-        for (const event of ['remote-account-linked', 'account_key_changed']) {
+        // account_settings_changed is another window's switch: this page would keep the old plan (VIBE-377).
+        for (const event of ['remote-account-linked', 'account_key_changed', 'account_settings_changed']) {
             this.appEventClient.on(event, () => void this.refreshEntitlements());
         }
         // Returning from the Billing page in a browser: read the plan again once the copy is a minute old.

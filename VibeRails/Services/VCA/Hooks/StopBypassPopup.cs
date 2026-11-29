@@ -1,5 +1,6 @@
 using VibeRails.DTOs;
 using VibeRails.Services.GitPreflight;
+using VibeRails.Services.Integrations.VibeCodeRemote;
 using VibeRails.Services.SigningKeys;
 using VibeRails.Utils;
 
@@ -83,7 +84,8 @@ public sealed class StopBypassPopup(TextWriter output, IHumanSignatureConsole co
             return 1;
         }
         using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
-        var keys = new SigningKeyService(http, new SigningKeyStore(), () => Config.LoadFresh().ApiKey);
+        var keys = new SigningKeyService(http, new SigningKeyStore(), () => Config.LoadFresh().ApiKey,
+            accounts: HostedAccountKeys.BesideStateDatabase());
         var popup = new StopBypassPopup(output, new ConsoleHumanSignatureConsole(output, HumanSignaturePopup.IdleTimeout),
             scope => new ScopeSigner(keys, scope), new StopBypassVerifier(), new GitStagedSnapshotProvider());
         return await popup.RunAsync(invocation.WorkingDirectory ?? Directory.GetCurrentDirectory(), invocation.BypassRequest, ct);

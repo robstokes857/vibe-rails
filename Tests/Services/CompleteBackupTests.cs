@@ -7,6 +7,7 @@ using Microsoft.Data.Sqlite;
 using VibeRails.Data.Sqlite;
 using VibeRails.Services.Backups;
 using VibeRails.Services.Board;
+using VibeRails.Services.Integrations.VibeCodeRemote;
 using Xunit;
 
 namespace Tests.Services;
@@ -21,8 +22,8 @@ public sealed class CompleteBackupTests : IDisposable
     private Func<CancellationToken, Task<List<BackupFileSource>>>? enumerate;
     private CancellationToken Ct => TestContext.Current.CancellationToken;
     public CompleteBackupTests() => Directory.CreateDirectory(root);
-    private CompleteBackupService Service() => new(new SqliteDatabaseSnapshotStore(), new BackupTransport(new HttpClient(cloud)),
-        ct => enumerate?.Invoke(ct) ?? Task.FromResult(files), () => root, () => key, () => now);
+    private CompleteBackupService Service(HostedAccountKeys? accounts = null) => new(new SqliteDatabaseSnapshotStore(), new BackupTransport(new HttpClient(cloud)),
+        ct => enumerate?.Invoke(ct) ?? Task.FromResult(files), () => root, () => key, () => now, null, accounts);
     private string DatasetPath(string dataset) => Path.Combine(root, "complete-backups", BackupFormat.Hash("account-a"u8), dataset);
     private BackupCheckpoint State(CompleteBackupService service, string dataset) => service.GetCoverage().Datasets.Single(d => d.Dataset == dataset).State;
     private Task WriteCheckpoint(string dataset, BackupCheckpoint state) => File.WriteAllTextAsync(Path.Combine(DatasetPath(dataset), "checkpoint.json"),
@@ -125,6 +126,38 @@ public sealed class CompleteBackupTests : IDisposable
         Assert.All(service.GetCoverage().Datasets, d => Assert.Null(d.State.Receipt));
         await service.TickAsync(Ct);
         Assert.Equal(2, service.GetCoverage().Datasets.Single(d => d.Dataset == "board").State.Receipt!.AccountId);
+    }
+
+    /// <summary>
+    /// VIBE-377: linking the same account again mints a new key and the spool folder is named by the key.
+    /// The new key continues the earlier folder, so its receipts still cover an unchanged source and
+    /// nothing is uploaded again; the superseded folder is gone. Another account starts its own.
+    /// </summary>
+    [Fact]
+    public async Task TheSameAccountLinkedAgainContinuesItsBackupFolder_AnotherAccountStartsItsOwn()
+    {
+        CreateDatabase("board.db", "CREATE TABLE Durable(Value TEXT); INSERT INTO Durable VALUES('saved');");
+        var accounts = new HostedAccountKeys(Path.Combine(root, "account-keys"));
+        var service = Service(accounts);
+        await Drain(service, 8);
+        var receipt = State(service, "board").Receipt;
+        Assert.NotNull(receipt);
+        Assert.Equal(new HostedAccount("https://viberails.ai", 1), accounts.Find(HostedAccountKeys.Fingerprint("account-a"))); // from the account check
+        var delivered = cloud.Manifests.Count;
+
+        key = "account-a-relinked";
+        accounts.RecordKey(key, new("https://viberails.ai", 1)); // as the remote-access status records it
+        Assert.Null(State(service, "board").Receipt); // the folder is adopted by the next tick, not by a status read
+        await Drain(service, 8);
+
+        Assert.Equal(delivered, cloud.Manifests.Count);
+        Assert.Equal(receipt, State(service, "board").Receipt);
+        Assert.False(Directory.Exists(Path.Combine(root, "complete-backups", BackupFormat.Hash("account-a"u8))));
+
+        key = "account-b";
+        await Drain(service, 8);
+        Assert.Equal(2, State(service, "board").Receipt!.AccountId);
+        Assert.True(Directory.Exists(Path.Combine(root, "complete-backups", BackupFormat.Hash("account-a-relinked"u8))));
     }
 
     [Fact]
@@ -432,7 +465,8 @@ public sealed class CompleteBackupTests : IDisposable
         public int FailPartOnce, PartRequests;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
-            var account = request.Headers.GetValues("X-Api-Key").Single() == "account-a" ? 1 : 2;
+            // "account-a-..." keys are the same account linked again (VIBE-377).
+            var account = request.Headers.GetValues("X-Api-Key").Single().StartsWith("account-a", StringComparison.Ordinal) ? 1 : 2;
             var path = request.RequestUri!.AbsolutePath;
             if (path.EndsWith("/account"))
                 return AccountStatus is { } status ? new HttpResponseMessage(status) : Json(new BackupAccount(account), BackupJson.Default.BackupAccount);

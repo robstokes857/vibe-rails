@@ -65,7 +65,7 @@ public sealed class CardSharingRoundTripTests
             Assert.Equal(card.Id, result.Link!.LocalCardId);
             var publicKey = result.Link.SharePath.Split("#key=")[1];
             var fingerprint = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
-            Assert.Equal(sessionId, (await sessions.GetNextSharedSessionAsync(fingerprint, DateTime.UtcNow, ct))!.SessionId);
+            Assert.Equal(sessionId, (await sessions.GetNextSharedSessionAsync([fingerprint], DateTime.UtcNow, ct))!.SessionId);
 
             await using var readDb = remote();
             var access = new Hosted.CardSharingAccess(readDb, TimeProvider.System, new VibeRails_Front.Services.Sharing.ShareViewerResolver());

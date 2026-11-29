@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using VibeRails.Data.Abstractions;
 using VibeRails.Services.Diagnostics;
+using VibeRails.Services.Integrations.VibeCodeRemote;
 using VibeRails.Utils;
 
 namespace VibeRails.Services.Backups;
@@ -17,18 +18,23 @@ public sealed class CompleteBackupService
     private readonly Func<string> key;
     private readonly Func<DateTime> now;
     private readonly IFeatureLog log;
+    private readonly HostedAccountKeys? accounts;
     private readonly Dictionary<string, DateTime> checkpointRetryAfter = [];
     private static readonly SemaphoreSlim Gate = new(1, 1);
     internal const int PartsPerTick = 16;
 
-    public CompleteBackupService(IDatabaseSnapshotStore snapshots, BackupTransport transport, BackupFiles files, IFeatureLog log)
+    public CompleteBackupService(IDatabaseSnapshotStore snapshots, BackupTransport transport, BackupFiles files, IFeatureLog log,
+        HostedAccountKeys? accounts = null)
         : this(snapshots, transport, ct => files.EnumerateAsync(Path.GetDirectoryName(ParserConfigs.GetStatePath())!, ct),
-            () => Path.GetDirectoryName(ParserConfigs.GetStatePath())!, ParserConfigs.GetApiKey, () => DateTime.UtcNow, log) { }
+            () => Path.GetDirectoryName(ParserConfigs.GetStatePath())!, ParserConfigs.GetApiKey, () => DateTime.UtcNow, log, accounts) { }
 
     internal CompleteBackupService(IDatabaseSnapshotStore snapshots, BackupTransport transport,
         Func<CancellationToken, Task<List<BackupFileSource>>> files, Func<string> root, Func<string> key,
-        Func<DateTime> now, IFeatureLog? log = null)
-    { this.snapshots = snapshots; this.transport = transport; this.files = files; this.root = root; this.key = key; this.now = now; this.log = log ?? NullFeatureLog.Instance; }
+        Func<DateTime> now, IFeatureLog? log = null, HostedAccountKeys? accounts = null)
+    {
+        this.snapshots = snapshots; this.transport = transport; this.files = files; this.root = root; this.key = key; this.now = now;
+        this.log = log ?? NullFeatureLog.Instance; this.accounts = accounts;
+    }
 
     private string Spool => Path.Combine(root(), "complete-backups");
     private string AccountDirectory(string credential) => Path.Combine(Spool, BackupFormat.Hash(Encoding.UTF8.GetBytes(credential)));
@@ -61,6 +67,9 @@ public sealed class CompleteBackupService
             using var machineLock = CrossProcessFileLock.TryAcquire(Path.Combine(Spool, ".backup.lock"));
             if (machineLock is null) return;
             var account = AccountDirectory(credential);
+            // The same account linked again continues its earlier folder rather than starting over (VIBE-377).
+            if (accounts is not null && !Directory.Exists(account)) await accounts.ResolveAsync(credential, ct);
+            AccountSpool.Adopt(Spool, credential, accounts, HasReceipt);
             PrivateFilePermissions.EnsureDirectory(account);
             var candidates = new List<(string Dataset, BackupCheckpoint State)>();
             foreach (var candidate in BackupFormat.Datasets)
@@ -112,6 +121,7 @@ public sealed class CompleteBackupService
                     // The account service is contacted before anything is staged: a rejected key or a server without
                     // complete backups must not leave multi-gigabyte archives behind that nothing will accept.
                     accountId = await transport.AccountAsync(credential, ct);
+                    accounts?.RecordKey(credential, new HostedAccount(DataExportEndpointConfiguration.Host, accountId.Value));
                     if (key() != credential) return;
                     // The version is recorded before staging, so a crash after its manifest is written resumes delivery
                     // instead of orphaning a complete archive that neither reclaim path would touch.
@@ -348,6 +358,12 @@ public sealed class CompleteBackupService
             return null;
         }
     }
+    /// <summary>Whether an account folder holds a delivered receipt for any dataset; unreadable checkpoints count as none.</summary>
+    private static bool HasReceipt(string account) => BackupFormat.Datasets.Any(dataset =>
+    {
+        try { return ReadState(account, dataset).Receipt is not null; }
+        catch (Exception e) when (e is IOException or InvalidDataException or JsonException or UnauthorizedAccessException) { return false; }
+    });
     private static void WriteState(string account, string dataset, BackupCheckpoint state) => AtomicFile.WriteAllText(
         Path.Combine(account, dataset, "checkpoint.json"), JsonSerializer.Serialize(state, BackupJson.Default.BackupCheckpoint));
 }

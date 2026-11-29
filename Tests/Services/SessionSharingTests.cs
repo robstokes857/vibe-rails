@@ -62,6 +62,35 @@ public sealed class SessionSharingTests : IDisposable
             uploadRequired ? Times.Once : Times.Never);
     }
 
+    /// <summary>VIBE-377: the same account linked again during creation uploads the session; it is not an account change.</summary>
+    [Fact]
+    public async Task TheSameAccountLinkedAgainDuringCreationIsNotAnAccountChange()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "session-share-accounts-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var accounts = new HostedAccountKeys(directory);
+            accounts.RecordKey(ApiKey, new HostedAccount("https://viberails.ai", 7));
+            accounts.RecordKey("relinked-fixture-key", new HostedAccount("https://viberails.ai", 7));
+            using var client = new HttpClient(new Handler(_ =>
+            {
+                ParserConfigs.SetApiKey("relinked-fixture-key");
+                return Task.FromResult(Success(uploadRequired: true));
+            }));
+
+            var result = await new SessionSharingService(client, _repository.Object, _repository.Object, accounts: accounts)
+                .CreateAsync(_id, "Demo", Ct);
+
+            Assert.Equal("pending_upload", result.Status);
+            _repository.Verify(r => r.QueueSessionShareUploadAsync(_id.ToString("D"),
+                SessionSharingService.KeyFingerprint(ApiKey), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()), Times.Once);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("foreign_session")]
     [InlineData("external_url")]

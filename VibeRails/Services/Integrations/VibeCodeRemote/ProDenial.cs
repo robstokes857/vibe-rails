@@ -34,6 +34,14 @@ public sealed record ProDenial(string Feature, string Payer)
     /// <summary>True when this account's own plan refused the call, so its loops stop until the plan changes.</summary>
     public bool AccountPays => Payer == AccountPayer;
 
+    /// <summary>
+    /// The API key the refused request carried, or null when the response does not say. A refusal is
+    /// noted for that key (VIBE-377): a late answer to an earlier key's request must not mark the
+    /// account linked since as Free.
+    /// </summary>
+    public static string? RequestKey(HttpResponseMessage response) =>
+        response.RequestMessage?.Headers.TryGetValues("X-Api-Key", out var values) == true ? values.FirstOrDefault() : null;
+
     public static bool HasHeader(HttpResponseMessage response) =>
         response.StatusCode == HttpStatusCode.Forbidden
         && response.Headers.TryGetValues(HeaderName, out var values) && values.Contains(Code);

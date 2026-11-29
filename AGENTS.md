@@ -186,6 +186,11 @@ file; it is reference material, not instructions.
   viewer answers no terminal query and nothing repaints after a resize. Read
   [the Terminal guide](VibeRails/Services/Terminal/AGENTS.md#windows-console-host-vibe-354)
   before touching query replies, resize handling or the viewer's xterm.js options.
+- **Work pinned to an API key compares accounts, not keys.** Every "Link account" mints a new key
+  and keys expire, so a ledger keyed by a key fingerprint (share uploads, review requests, signing
+  keys, backup spools) must ask `HostedAccountKeys.SameAccount` / `SameAccountFingerprints` where it
+  would compare fingerprints. Only a recorded (origin, account id) proves "same account"; never
+  presume it for an unrecorded key. VIBE-377.
 - **Paths recorded for other programs to call `vb` back point at the install.** MCP
   registrations and git hooks go through `InstalledVibeRails.ExecutableForCallbacks`, which
   prefers `~/.vibe_rails/vb[.exe]` whenever it exists. Never record `Environment.ProcessPath`

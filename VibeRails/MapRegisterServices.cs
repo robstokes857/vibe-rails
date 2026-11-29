@@ -108,7 +108,8 @@ namespace VibeRails
                 serviceCollection.AddSingleton<Services.SigningKeys.SigningKeyStore>();
                 serviceCollection.AddSingleton(sp => new Services.SigningKeys.SigningKeyService(
                     sp.GetRequiredService<IHttpClientFactory>().CreateClient("signing-key-registration"),
-                    sp.GetRequiredService<Services.SigningKeys.SigningKeyStore>(), () => Config.LoadFresh().ApiKey));
+                    sp.GetRequiredService<Services.SigningKeys.SigningKeyStore>(), () => Config.LoadFresh().ApiKey,
+                    accounts: sp.GetRequiredService<HostedAccountKeys>()));
                 // Review requests before a commit (VB-50): the staged-snapshot reader and the commit
                 // signature verifier come from AddGitPreflight below; the store from AddSqliteStorage.
                 serviceCollection.AddSingleton(sp => new Services.ReviewRequests.ReviewRequestService(
@@ -129,7 +130,8 @@ namespace VibeRails
                     sp.GetRequiredService<DB.ISessionArchiveReader>(),
                     sp.GetRequiredService<IAppEventBus>(),
                     sp.GetRequiredService<Services.ReviewRequests.ReviewRequestPollState>(),
-                    ParserConfigs.GetApiKey));
+                    ParserConfigs.GetApiKey,
+                    accounts: sp.GetRequiredService<HostedAccountKeys>()));
                 serviceCollection.AddScoped(sp => new Services.ReviewRequests.ReviewRequestPoller(
                     sp.GetRequiredService<DB.IReviewRequestStore>(),
                     sp.GetRequiredService<Services.ReviewRequests.ReviewRequestService>(),
@@ -137,7 +139,8 @@ namespace VibeRails
                     sp.GetRequiredService<DB.ISessionArchiveReader>(),
                     sp.GetRequiredService<IAppEventBus>(),
                     sp.GetRequiredService<Services.ReviewRequests.ReviewRequestPollState>(),
-                    ParserConfigs.GetApiKey));
+                    ParserConfigs.GetApiKey,
+                    accounts: sp.GetRequiredService<HostedAccountKeys>()));
                 // Slice E: the Rules page reads the ledger the commit hook reads, through the same quiet,
                 // bounded source (resolved only when a signature finding is deferred). Read-only.
                 serviceCollection.AddSingleton<Services.VCA.Hooks.IStoredCommitApprovalSource>(sp =>
@@ -532,6 +535,11 @@ namespace VibeRails
 
             serviceCollection.AddSingleton<IAppEventBus, AppEventBus>();
             serviceCollection.AddSingleton<AppEventWebSocketHandler>();
+
+            // Which hosted account each API key belongs to (VIBE-377), so work pinned to an earlier key
+            // of the same account (share uploads, review requests, signing keys, backup spools) carries
+            // on after the account is linked again. Small files beside state.db; no key is stored.
+            serviceCollection.AddSingleton(_ => HostedAccountKeys.BesideStateDatabase());
 
             // The account's hosted plan (Pro features): one small GET of the frontend origin with
             // X-Api-Key, bounded by this client (10 s, 16 KiB, no redirects) and cached in memory per

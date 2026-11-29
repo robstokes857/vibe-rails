@@ -60,6 +60,8 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
     private string? _safetyGeneration;
     // The hosted account this terminal first connected under (VIBE-88).
     private int? _accountId;
+    // The key the live socket connected with: a Pro close is noted for that key, not one linked since.
+    private string? _connectedKey;
     internal const string AccountChangedCode = "account_changed";
     private readonly string? _safetyStateDirectory;
     // Cancelled only by DisposeAsync; survives across reconnects.
@@ -240,6 +242,7 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
             await socket.ConnectAsync(new Uri(wsUri), connectCts.Token);
 
             _socket = socket;
+            _connectedKey = apiKey;
             Volatile.Write(ref _overflowTriggered, 0);
             Log.Information("[Remote] WebSocket connected to server for session {SessionId}...", _sessionId[..8]);
             return new(HandshakeOutcome.Connected);
@@ -258,7 +261,7 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
             if (proRequired)
             {
                 // 403 is already a rejection, so this terminal makes no further attempt.
-                NoteProRequired();
+                NoteProRequired(apiKey);
                 return new(outcome, status, retryAfter, ProRequired: true);
             }
             if (ex is BoardSyncClientException { Code: AccountChangedCode or BoardSyncCredentials.CodeKeyExpired or BoardSyncCredentials.CodeKeyRevoked })
@@ -285,9 +288,9 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
     /// The relay said remote terminals need Pro. Recorded so later terminals skip the relay, and
     /// logged as information: the local terminal is untouched and nothing is written to its screen.
     /// </summary>
-    private void NoteProRequired()
+    private void NoteProRequired(string? requestKey)
     {
-        _entitlements?.NoteDenied(ProFeatures.RemoteTerminals);
+        _entitlements?.NoteDenied(ProFeatures.RemoteTerminals, requestKey);
         Log.Information("[Remote] Remote access for session {SessionId} is off: remote terminals need Vibe Rails Pro. The local terminal keeps running",
             _sessionId is { Length: >= 8 } id ? id[..8] : _sessionId);
     }
@@ -341,7 +344,7 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
             // A live relay whose owner lost Pro is closed with 1008 and this exact reason. Any
             // policy close already ends the loop below; this one also tells the entitlement snapshot.
             if (policyClosed && socket.CloseStatusDescription == ProDenial.CloseReason)
-                NoteProRequired();
+                NoteProRequired(_connectedKey);
             // Say why, so a relay close such as 1007 "Message too large" is in the log (VIBE-177).
             // No close status means the connection broke without a close frame.
             if (!lifetime.IsCancellationRequested)

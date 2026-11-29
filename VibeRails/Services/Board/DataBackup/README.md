@@ -63,7 +63,9 @@ it never truncates a backup or deletes an old one.
 Private staging under `~/.vibe_rails/board-data-backups` is partitioned by account-key
 fingerprint, with one stable computer ID, a cross-process lock and atomic checkpoints.
 Failed uploads retain their prepared snapshot and resume with backoff. Lost commit replies
-retry the same immutable version. New account keys cannot reuse another key's checkpoint.
+retry the same immutable version. Another account's key cannot reuse a checkpoint. A new key of
+the same account (linked again; proven by `HostedAccountKeys`, VIBE-377) continues the earlier
+partition through `AccountSpool`, and that account's superseded partitions are reclaimed.
 Only hash-named local transport files are cleaned after a matching durable receipt; source
 data and old remote versions are retained. An unchanged capture needs no new snapshot.
 

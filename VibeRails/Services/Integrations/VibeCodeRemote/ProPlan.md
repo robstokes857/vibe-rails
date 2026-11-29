@@ -55,9 +55,12 @@ header, plus a bounded read of the body (4 KiB; session sharing keeps its existi
 bound) for `code`, `feature` and `payer`. A missing or unrecognised
 feature is the caller's own, and a missing payer is `account`. Remote prose and `upgradePath` are
 never used: every message and link is the desktop's own, and the billing link is always
-`{origin}/Billing`. A denial with `payer: "account"` calls `NoteDenied(feature)`, which turns that
-feature off in the cached answer for at least five minutes; an account that was `pro` or `unknown`
-is then reported as `free`. `board_owner` denials never touch the account's own answer.
+`{origin}/Billing`. A denial with `payer: "account"` calls `NoteDenied(feature, requestKey)`, which
+turns that feature off in the cached answer for at least five minutes; an account that was `pro` or
+`unknown` is then reported as `free`. `requestKey` is the key the refused request carried
+(`ProDenial.RequestKey(response)`, or the key a terminal connected with), so a refusal that arrives
+after another account was linked marks only the key it refused (VIBE-377). Board sync's scheduler
+and launch poll do not note a denial the HTTP client already noted (`PlanDenialNoted`). `board_owner` denials never touch the account's own answer.
 
 Each terminal tab is its own process with its own cache. A denial noted in a tab reaches the
 dashboard when the root's own answer is next read from the server.

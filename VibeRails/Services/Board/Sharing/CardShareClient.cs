@@ -174,7 +174,7 @@ public sealed class CardShareClient(HttpClient client, IAccountEntitlements? ent
     private async Task<CardShareTransportException> FailureAsync(HttpResponseMessage response, CancellationToken ct)
     {
         if (await ProDenial.ReadAsync(response, ProFeatures.CardSharing, ct) is not { } denial) return Failure(response.StatusCode);
-        if (denial.AccountPays) entitlements?.NoteDenied(denial.Feature);
+        if (denial.AccountPays) entitlements?.NoteDenied(denial.Feature, ProDenial.RequestKey(response));
         return new(ProRequiredMessage, ProDenial.Code, denial.Feature);
     }
     private static CardShareTransportException Failure(HttpStatusCode status) => new(status switch

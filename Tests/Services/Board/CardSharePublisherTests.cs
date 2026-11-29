@@ -84,6 +84,45 @@ public sealed class CardSharePublisherTests : IDisposable
         Assert.False(handler.AllowAutoRedirect); Assert.False(handler.UseCookies);
     }
 
+    /// <summary>
+    /// VIBE-377: the same account linked again during the call still owns the link and uploads its
+    /// recordings, so it is not "the previous account"; and a card whose links all predate the relink
+    /// says so instead of asking for an original key nobody can sign in with any more.
+    /// </summary>
+    [Fact]
+    public async Task TheSameAccountLinkedAgainIsNotThePreviousAccount_AndOlderLinksAreExplained()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "card-share-accounts-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var accounts = new HostedAccountKeys(directory);
+            accounts.RecordKey(Key, new HostedAccount("https://viberails.ai", 7));
+            accounts.RecordKey("relinked-fixture-key", new HostedAccount("https://viberails.ai", 7));
+            using var http = new HttpClient(new Handler(request =>
+            {
+                if (request.Method == HttpMethod.Get) // the sources of the key in use: none, its links predate the relink
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                    { Content = JsonContent.Create(new List<CardShareSource>(), CardSharingJsonContext.Default.ListCardShareSource) });
+                ParserConfigs.SetApiKey("relinked-fixture-key");
+                return Task.FromResult(Published());
+            }));
+            var publisher = new CardSharePublisher(_boards.Object, Capture(), new(http), _archives.Object, new(_lockPath), _state, accounts: accounts);
+
+            var created = await publisher.CreateAsync("project", "card_test", "Demo", Ct);
+            Assert.True(created.Success);
+            Assert.DoesNotContain("previous account", created.Message);
+
+            var refreshed = await publisher.RefreshAsync("project", "card_test", Ct);
+            Assert.False(refreshed.Success);
+            Assert.Contains("linked again keep their last shared version", refreshed.Message);
+            Assert.DoesNotContain("original key", refreshed.Message);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("foreign_session")]
     [InlineData("foreign_card")]

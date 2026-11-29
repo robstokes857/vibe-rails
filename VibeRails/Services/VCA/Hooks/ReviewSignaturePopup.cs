@@ -346,7 +346,8 @@ public sealed class ReviewSignaturePopup
         using var hosted = new HttpClient(ReviewRequestTransport.CreateHandler()) { Timeout = ReviewRequestTransport.SendDeadline };
         var transport = new ReviewRequestTransport(hosted);
         using var registration = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
-        var keys = new SigningKeyService(registration, new SigningKeyStore(), () => Config.LoadFresh().ApiKey);
+        var keys = new SigningKeyService(registration, new SigningKeyStore(), () => Config.LoadFresh().ApiKey,
+            accounts: HostedAccountKeys.BesideStateDatabase());
         var popup = new ReviewSignaturePopup(
             output,
             new ConsoleHumanSignatureConsole(output, HumanSignaturePopup.IdleTimeout),

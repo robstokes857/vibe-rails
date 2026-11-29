@@ -287,8 +287,14 @@ public sealed class BoardSyncHttpClient(IHttpClientFactory httpClientFactory, Fu
         if (response.StatusCode != HttpStatusCode.Forbidden
             || ProDenial.From(ProDenial.HasHeader(response), error.Code, error.Feature, error.Payer, ProFeatures.RemoteBoards) is not { } denial)
             return null;
-        if (denial.AccountPays) entitlements?.NoteDenied(denial.Feature);
-        return BoardSyncProPause.Failure(denial);
+        var failure = BoardSyncProPause.Failure(denial);
+        if (denial.AccountPays && entitlements is not null)
+        {
+            // Noted for the key this request carried; the scheduler and the launch poll do not repeat it.
+            entitlements.NoteDenied(denial.Feature, ProDenial.RequestKey(response));
+            failure.PlanDenialNoted = true;
+        }
+        return failure;
     }
 
     private readonly record struct BoardSyncError(string? Code, string? EntryId, string? Feature = null, string? Payer = null);

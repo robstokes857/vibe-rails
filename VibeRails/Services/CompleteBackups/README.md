@@ -133,7 +133,11 @@ data. Credentials must be re-established after recovery.
 Private staging lives in `complete-backups/{key-fingerprint}/{dataset}/{version}`. A stable
 computer ID distinguishes machines with identical names. Account identity comes from the
 authenticated fixed `https://viberails.ai` service. Key changes use a fresh local partition;
-old-account receipts are never reused. Key rotation can create redundant versions.
+old-account receipts are never reused. Linking the same account again mints a new key: when
+`HostedAccountKeys` proves the new key is the same account (VIBE-377), `AccountSpool` moves that
+account's earlier partition into place before the tick (or replaces a new partition that has no
+receipt yet) and deletes the account's other superseded partitions, so an unchanged source is not
+uploaded again. Another account's partition is never touched.
 
 The archive consists of ordered 4 MiB content-addressed parts. The server hashes every
 part before its receipt, then validates an immutable UTF-8 manifest containing part hashes,

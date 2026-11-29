@@ -33,7 +33,8 @@ public sealed class ReviewRequestPoller(
     IAppEventBus events,
     ReviewRequestPollState state,
     Func<string?> apiKey,
-    TimeProvider? clock = null)
+    TimeProvider? clock = null,
+    HostedAccountKeys? accounts = null)
 {
     /// <summary>Bounds one pass over every pending request.</summary>
     public static readonly TimeSpan PassDeadline = TimeSpan.FromMinutes(2);
@@ -52,6 +53,9 @@ public sealed class ReviewRequestPoller(
         if (string.IsNullOrWhiteSpace(key)) return;
         var account = SessionSharingService.KeyFingerprint(key);
         if (!state.TryBegin(account)) return;
+        // A request sent with an earlier key of this account (linked again since) is still this
+        // account's to poll and cancel (VIBE-377): learn the current key's account once.
+        if (accounts is not null) await accounts.ResolveAsync(key, ct);
         var now = _clock.GetUtcNow().UtcDateTime;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(PassDeadline);
@@ -68,7 +72,7 @@ public sealed class ReviewRequestPoller(
             foreach (var request in pending)
             {
                 // Sent with another account's key: that account polls and cancels it, never this one.
-                if (!string.Equals(request.SentKeyFingerprint, account, StringComparison.Ordinal)) continue;
+                if (!SameAccount(request.SentKeyFingerprint, account)) continue;
                 if (request.Status == ReviewRequestStatus.Cancelled)
                 {
                     reachable &= await CancelRemoteAsync(key, request, token);
@@ -111,7 +115,8 @@ public sealed class ReviewRequestPoller(
         foreach (var request in await store.ListSendAttemptsPendingAsync(ct))
         {
             // Pinned to another account's key: only that account may post it again or clear it.
-            if (!string.Equals(request.SentKeyFingerprint, account, StringComparison.Ordinal)) continue;
+            // An earlier key of this same account is this account (VIBE-377).
+            if (!SameAccount(request.SentKeyFingerprint, account)) continue;
             ReviewRequestHostedStatus remote;
             try { remote = await transport.SendAsync(key, request.Id, request.TreeId, Encoding.UTF8.GetBytes(request.BundleJson), ct); }
             catch (ReviewRequestTransportException ex) when (ex.IsUnreachable)
@@ -123,7 +128,8 @@ public sealed class ReviewRequestPoller(
             {
                 // The host refuses this bundle, so the first POST never landed either: unsent again.
                 Log.Warning("[ReviewRequests] viberails.ai refused the unconfirmed send of request {Id} ({Code}); the request is unsent", request.Id, ex.Code);
-                await store.ClearSendAttemptAsync(request.Id, account, request.SendAttemptedUTC!.Value, _clock.GetUtcNow().UtcDateTime, ct);
+                // The attempt is cleared against its own pin, which may be an earlier key of this account.
+                await store.ClearSendAttemptAsync(request.Id, request.SentKeyFingerprint!, request.SendAttemptedUTC!.Value, _clock.GetUtcNow().UtcDateTime, ct);
                 Publish(request, request.Status, sent: false);
                 continue;
             }
@@ -229,6 +235,10 @@ public sealed class ReviewRequestPoller(
             return true;
         }
     }
+
+    /// <summary>The same hosted account: the same key, or an earlier key recorded for the same account.</summary>
+    private bool SameAccount(string? pinned, string current) =>
+        accounts?.SameAccount(pinned, current) ?? string.Equals(pinned, current, StringComparison.Ordinal);
 
     private void Publish(ReviewRequestRecord request, string status, bool sent = true) =>
         events.Publish(ReviewRequestEvents.Updated, new ReviewRequestChanged(request.Id, status, request.CardKey, sent),

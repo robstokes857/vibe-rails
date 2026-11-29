@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using VibeRails.DTOs;
+using VibeRails.Services.Integrations.VibeCodeRemote;
 using VibeRails.Services.SigningKeys;
 using VibeRails.Services.VCA;
 using Xunit;
@@ -288,6 +289,50 @@ public sealed class SigningKeyServiceTests : IDisposable
         Assert.False(noCredential.ApiKeyConfigured);
         Assert.Null(Assert.Single(noCredential.Keys).CloudKeyId);
         Assert.Null(Assert.Single(noCredential.Keys).CloudSyncedUtc);
+    }
+
+    /// <summary>
+    /// VIBE-377: linking the same account again mints a new API key. The registration belongs to the
+    /// account, so the key stays synced and Git Guard signing keeps working without a password re-sync;
+    /// the new key's account is asked once. Another account's key still sees the key as unsynced.
+    /// </summary>
+    [Fact]
+    public async Task ANewKeyOfTheSameAccountKeepsTheRegistration_AnotherAccountsKeyDoesNot()
+    {
+        var accountsDirectory = Path.Combine(Path.GetTempPath(), "vb-signing-accounts-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var asked = new List<string>();
+            var accounts = new HostedAccountKeys(accountsDirectory, (key, _) =>
+            {
+                asked.Add(key);
+                return Task.FromResult<HostedAccount?>(new("https://viberails.ai", key == "relinked-account-key" ? 7 : 8));
+            });
+            accounts.RecordKey("first-account-key", new("https://viberails.ai", 7));
+            var service = new SigningKeyService(_client, _store, () => _apiKey, _clock, accounts);
+            _apiKey = "first-account-key";
+            var cloudId = Guid.NewGuid();
+            _handler.Respond = captured => RegistrationReply(captured, cloudId);
+            var created = await service.CreateAsync(new("Work key", Password), Ct);
+            Assert.Equal(cloudId, created.Key.CloudKeyId);
+            const string tree = "0123456789abcdef0123456789abcdef01234567";
+
+            _apiKey = "relinked-account-key";
+            Assert.Equal(cloudId, Assert.Single((await service.ListAsync(Ct)).Keys).CloudKeyId);
+            Assert.Equal(cloudId, (await service.SignCommitTreeAsync(created.Key.Id, Password, tree, Ct)).KeyId);
+            Assert.Equal(["relinked-account-key"], asked); // asked once, then recorded
+            Assert.Equal(2, _handler.Requests.Count); // no second registration
+
+            _apiKey = "another-account-key";
+            Assert.Null(Assert.Single((await service.ListAsync(Ct)).Keys).CloudKeyId);
+            var refused = await Assert.ThrowsAsync<ArgumentException>(() => service.SignCommitTreeAsync(created.Key.Id, Password, tree, Ct));
+            Assert.Contains("Sync this key", refused.Message);
+            Assert.Equal(["relinked-account-key", "another-account-key"], asked);
+        }
+        finally
+        {
+            if (Directory.Exists(accountsDirectory)) Directory.Delete(accountsDirectory, recursive: true);
+        }
     }
 
     [Fact]

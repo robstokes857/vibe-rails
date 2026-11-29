@@ -424,10 +424,58 @@ public sealed class ReviewRequestPollerTests : IDisposable
         Assert.Single(await _store.ListSendAttemptsPendingAsync(Ct));
     }
 
+    /// <summary>
+    /// VIBE-377: linking the same account again mints a new key. The hosted requests belong to the account,
+    /// so the new key collects decisions on requests sent with the earlier one, cancels their hosted copies
+    /// and reconciles their unconfirmed sends. A request sent with another account's key stays that account's.
+    /// </summary>
+    [Fact]
+    public async Task TheSameAccountLinkedAgainPollsCancelsAndReconcilesTheEarlierKeysRequests_AnotherAccountsStayUntouched()
+    {
+        const string relinked = "review-poller-relinked-key";
+        var accounts = new HostedAccountKeys(Path.Combine(_directory, "keys"));
+        accounts.Record(Fingerprint, new HostedAccount("https://viberails.ai", 7));
+        accounts.RecordKey(relinked, new HostedAccount("https://viberails.ai", 7));
+        var other = SessionSharingService.KeyFingerprint("another-account-key");
+        accounts.Record(other, new HostedAccount("https://viberails.ai", 8));
+        var reviews = Reviews(FakeCommitSignatureVerifier.ValidFor("lead@example.com"));
+        var state = new ReviewRequestPollState(null, () => _clock.Now);
+        var mine = await SentAsync(reviews, Reference);
+        _hosted[Reference] = Hosted(mine.Id, created: Start, decisions: [Approved(1, "lead@example.com")]);
+        var cancelled = await SentAsync(reviews, "rvw_" + new string('9', 32));
+        await reviews.CancelAsync(_project, cancelled.Id, Ct);
+        var unconfirmed = await reviews.CreateAsync(_project, new CreateReviewRequest(Reviewers: ["lead@example.com"]), null, Ct);
+        Assert.True(await _store.MarkSendAttemptAsync(unconfirmed.Id, Fingerprint, Start.AddMinutes(-5), Ct));
+        var recovered = "rvw_" + new string('7', 32);
+        _hosted[recovered] = Hosted(unconfirmed.Id, reference: recovered, created: Start.AddMinutes(-5));
+        var theirs = await SentAsync(reviews, "rvw_" + new string('e', 32), fingerprint: other);
+        var theirsAttempt = await reviews.CreateAsync(_project, new CreateReviewRequest(Reviewers: ["lead@example.com"]), null, Ct);
+        Assert.True(await _store.MarkSendAttemptAsync(theirsAttempt.Id, other, Start, Ct));
+
+        await Poller(reviews, state, relinked, accounts).PollDueAsync(Ct);
+
+        Assert.Equal([
+            "DELETE /api/v1/review-requests/rvw_" + new string('9', 32),
+            "GET /api/v1/review-requests/" + Reference + "/decisions",
+            "GET /api/v1/review-requests/" + recovered + "/decisions",
+            "POST /api/v1/review-requests"
+        ], _requests.Select(r => r.Method + " " + r.RequestUri!.AbsolutePath).Order());
+        Assert.All(_requests, r => Assert.Equal(relinked, Assert.Single(r.Headers.GetValues("X-Api-Key"))));
+        Assert.Equal("approved", (await _store.GetAsync(mine.Id, Ct))!.Status); // the decision is collected
+        Assert.Equal(_clock.Now, (await _store.GetAsync(cancelled.Id, Ct))!.RemoteCancelledUTC); // the cancellation reaches the host
+        var reconciled = await _store.GetAsync(unconfirmed.Id, Ct);
+        Assert.Equal(recovered, reconciled!.RemoteId); // the unconfirmed send is reconciled
+        Assert.False(reconciled.SendUncertain);
+        Assert.Equal(("open", (DateTime?)null), ((await _store.GetAsync(theirs.Id, Ct))!.Status, (await _store.GetAsync(theirs.Id, Ct))!.RemoteCancelledUTC));
+        var theirsStored = await _store.GetAsync(theirsAttempt.Id, Ct);
+        Assert.Equal((other, (string?)null), (theirsStored!.SentKeyFingerprint, theirsStored.RemoteId));
+    }
+
     private ReviewRequestService Reviews(ICommitSignatureVerifier verifier) => new(_store, Snapshots(_project).Object, verifier, _clock);
 
-    private ReviewRequestPoller Poller(ReviewRequestService reviews, ReviewRequestPollState state) =>
-        new(_store, reviews, Transport(Answer), _archives.Object, _events, state, () => ApiKey, _clock);
+    private ReviewRequestPoller Poller(ReviewRequestService reviews, ReviewRequestPollState state, string key = ApiKey,
+        HostedAccountKeys? accounts = null) =>
+        new(_store, reviews, Transport(Answer), _archives.Object, _events, state, () => key, _clock, accounts);
 
     private Task<HttpResponseMessage> Answer(HttpRequestMessage request)
     {

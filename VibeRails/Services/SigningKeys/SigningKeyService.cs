@@ -3,12 +3,19 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using VibeRails.DTOs;
+using VibeRails.Services.Integrations.VibeCodeRemote;
 using VibeRails.Services.VCA;
 using VibeRails.Utils;
 
 namespace VibeRails.Services.SigningKeys;
 
-public sealed class SigningKeyService(HttpClient cloudClient, SigningKeyStore store, Func<string> apiKey, TimeProvider? timeProvider = null)
+/// <summary>
+/// Local signing keys and their public-key registration at viberails.ai. A key is registered for the
+/// hosted account of the API key that synced it; another key of that same account (the account was
+/// linked again, VIBE-377) keeps using the registration, recognised through <see cref="HostedAccountKeys"/>.
+/// </summary>
+public sealed class SigningKeyService(HttpClient cloudClient, SigningKeyStore store, Func<string> apiKey, TimeProvider? timeProvider = null,
+    HostedAccountKeys? accounts = null)
 {
     public const int KeySize = 4096;
     public const int MaxKeys = 50;
@@ -27,9 +34,11 @@ public sealed class SigningKeyService(HttpClient cloudClient, SigningKeyStore st
 
     public async Task<SigningKeyListResponse> ListAsync(CancellationToken ct = default)
     {
-        using var lease = await store.LockAsync(ct);
         var credential = apiKey();
-        var listing = store.ReadAll();
+        SigningKeyListing listing;
+        using (await store.LockAsync(ct)) listing = store.ReadAll();
+        // Learned outside the store lock: the account question is a network call at most once per key.
+        if (listing.Keys.Any(key => MayBeRelinked(key, credential))) await ResolveAsync(credential, ct);
         return new(listing.Keys.Select(key => PublicInfo(key, credential)).ToArray(),
             !string.IsNullOrWhiteSpace(credential), listing.Warnings);
     }
@@ -84,7 +93,9 @@ public sealed class SigningKeyService(HttpClient cloudClient, SigningKeyStore st
         var key = store.Read(id);
         using var rsa = Unlock(key, request.Password);
         var signature = rsa.SignData(payload, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
-        return new(PublicInfo(key, apiKey()).CloudKeyId, key.Fingerprint, key.PublicKeyPem, Algorithm,
+        var credential = apiKey();
+        if (MayBeRelinked(key, credential)) await ResolveAsync(credential, ct);
+        return new(PublicInfo(key, credential).CloudKeyId, key.Fingerprint, key.PublicKeyPem, Algorithm,
             Convert.ToBase64String(payload), Convert.ToBase64String(signature));
     }
 
@@ -109,7 +120,11 @@ public sealed class SigningKeyService(HttpClient cloudClient, SigningKeyStore st
     {
         using var lease = await store.LockAsync(ct);
         var key = store.Read(id);
-        var cloudKeyId = PublicInfo(key, apiKey()).CloudKeyId
+        var credential = apiKey();
+        // Linking the same account again mints a new API key; the key's registration still belongs to
+        // that account, so commit signing carries on without a password-protected re-sync (VIBE-377).
+        if (MayBeRelinked(key, credential)) await ResolveAsync(credential, ct);
+        var cloudKeyId = PublicInfo(key, credential).CloudKeyId
             ?? throw new ArgumentException("Sync this key to viberails.ai in Account settings > Keys before signing commits with it.");
         using var rsa = Unlock(key, password);
         var signature = rsa.SignData(payload, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
@@ -210,7 +225,7 @@ public sealed class SigningKeyService(HttpClient cloudClient, SigningKeyStore st
         }
     }
 
-    private static SigningKeyMutationResponse UploadFailure(StoredSigningKey key, string credential, System.Net.HttpStatusCode status) =>
+    private SigningKeyMutationResponse UploadFailure(StoredSigningKey key, string credential, System.Net.HttpStatusCode status) =>
         new(PublicInfo(key, credential), "failed", status == System.Net.HttpStatusCode.Forbidden
             ? "Verify your account email on viberails.ai before syncing this public key. Your encrypted key is saved locally."
             : $"Public-key upload failed (HTTP {(int)status}). Your encrypted key is saved locally; check your API key and retry.");
@@ -235,11 +250,26 @@ public sealed class SigningKeyService(HttpClient cloudClient, SigningKeyStore st
         return payload;
     }
 
-    private static SigningKeyInfo PublicInfo(StoredSigningKey key, string credential)
+    private SigningKeyInfo PublicInfo(StoredSigningKey key, string credential)
     {
-        var sameAccountCredential = !string.IsNullOrWhiteSpace(credential) && key.CloudCredentialHash == CredentialHash(credential);
+        var sameAccountCredential = !string.IsNullOrWhiteSpace(credential) && key.CloudCredentialHash is { } synced
+            && (synced == CredentialHash(credential) || accounts?.SameAccount(synced, CredentialHash(credential)) == true);
         return new(key.Id, key.Name, key.PublicKeyPem, key.Fingerprint, key.CreatedUtc,
             sameAccountCredential ? key.CloudKeyId : null, sameAccountCredential ? key.CloudSyncedUtc : null);
+    }
+
+    /// <summary>
+    /// Synced under another API key whose account is recorded: the current key may be the same account
+    /// linked again. Only then is the current key's account worth learning; an unrecorded earlier key
+    /// can never be proven the same account, so nothing is asked for it.
+    /// </summary>
+    private bool MayBeRelinked(StoredSigningKey key, string credential) =>
+        accounts is not null && !string.IsNullOrWhiteSpace(credential) && key is { CloudKeyId: not null, CloudCredentialHash: { } synced }
+        && synced != CredentialHash(credential) && accounts.Find(synced) is not null;
+
+    private async Task ResolveAsync(string credential, CancellationToken ct)
+    {
+        if (accounts is not null) await accounts.ResolveAsync(credential, ct);
     }
 
     private static string CredentialHash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));

@@ -336,9 +336,13 @@ public sealed class BoardSyncHttpClientTests
     public async Task ProRequiredIsATypedDenial_NotARejectedKey_AndOnlyTheAccountPayerIsNoted(string payer, string message, bool noted)
     {
         var entitlements = new FakeAccountEntitlements();
-        var client = Client(new Handler(_ => Denied(
-            $$"""{"error":"SECRET upgrade prose","code":"pro_required","feature":"remote_boards","payer":"{{payer}}","upgradePath":"/Billing?feature=remote-boards"}""")),
-            entitlements);
+        var client = Client(new Handler(request =>
+        {
+            var denied = Denied(
+                $$"""{"error":"SECRET upgrade prose","code":"pro_required","feature":"remote_boards","payer":"{{payer}}","upgradePath":"/Billing?feature=remote-boards"}""");
+            denied.RequestMessage = request; // as the real handler answers
+            return denied;
+        }), entitlements);
 
         var error = await Assert.ThrowsAsync<BoardSyncClientException>(() => client.PushAsync("id", new(null, null, null, []), Ct));
 
@@ -352,6 +356,9 @@ public sealed class BoardSyncHttpClientTests
         Assert.DoesNotContain("/Billing", error.Message);
         // An invited member of a Board whose owner is not Pro is never treated as a Free account.
         Assert.Equal(noted ? new[] { "remote_boards" } : [], entitlements.Noted);
+        // VIBE-377: noted for the key this request carried, and the scheduler does not note it again.
+        Assert.Equal(noted ? new[] { "test-key" } : [], entitlements.NotedKeys);
+        Assert.Equal(noted, error.PlanDenialNoted);
     }
 
     [Theory]

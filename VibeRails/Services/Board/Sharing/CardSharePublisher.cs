@@ -11,7 +11,7 @@ namespace VibeRails.Services.Board.Sharing;
 /// <summary>Publishes only explicitly selected saved cards and refreshes existing, creator-key-bound publications.</summary>
 public sealed class CardSharePublisher(IBoardStore boards, CardShareCapture capture, CardShareClient client,
     ISessionArchiveReader archives, BoardSyncLock syncLock, CardShareRefreshState refreshState,
-    IAccountEntitlements? entitlements = null)
+    IAccountEntitlements? entitlements = null, HostedAccountKeys? accounts = null)
 {
     /// <summary>Bounds one discovery sweep, including every capture and transfer it performs.</summary>
     public static readonly TimeSpan SweepDeadline = TimeSpan.FromMinutes(2);
@@ -57,7 +57,12 @@ public sealed class CardSharePublisher(IBoardStore boards, CardShareCapture capt
         var queued = await QueueAsync(key, result.UploadSessions, ct);
         // The new publication holds exactly this snapshot, so the next sweep must not resend it.
         refreshState.Confirm(SessionSharingService.KeyFingerprint(key), card.Id, document.Hash, null);
-        var changed = !string.Equals(key, ParserConfigs.GetApiKey(), StringComparison.Ordinal);
+        // The same account linked again during the call still owns the link and uploads its recordings
+        // (the queued uploads follow the account, VIBE-377); only another account is a real change.
+        var current = ParserConfigs.GetApiKey();
+        var changed = !string.Equals(key, current, StringComparison.Ordinal)
+            && !(accounts is not null && !string.IsNullOrWhiteSpace(current)
+                && accounts.SameAccount(SessionSharingService.KeyFingerprint(key), SessionSharingService.KeyFingerprint(current)));
         return new(true, changed ? "Link created with the previous account. Switch back to that account to upload recordings and manage it."
             : !queued ? "Link created. Some recordings are unavailable locally; refresh after restoring them."
             : result.UploadSessions.Count > 0 ? "Link created. Recordings become playable after the sessions end and upload. Keep VibeRails open."
@@ -110,7 +115,11 @@ public sealed class CardSharePublisher(IBoardStore boards, CardShareCapture capt
             if (sources.Count < 100) break;
             after = sources[^1].Id;
         }
-        return new(count > 0, count == 0 ? "No active shares were created with this account key. Create a link or sign in with its original key."
+        // viberails.ai updates a publication only for the key that created it. Linking the account again
+        // mints a new key, so an earlier link keeps its last shared version (VIBE-377); there is no
+        // "original key" left to sign in with.
+        return new(count > 0, count == 0 ? "No active links on this card were created with the current account key. "
+                + "Links created before the account was linked again keep their last shared version; create a new link to share later changes."
             : allQueued ? "Shared card updated. Linked recordings become playable after they end and upload."
             : "Shared card updated, but some recordings are unavailable on this computer.");
     }, ct);

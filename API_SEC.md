@@ -1076,8 +1076,10 @@ fixed-origin public URL is returned; raw credentials and remote error prose neve
 Bounded, recognized error codes select fixed local messages; failure JSON may include the numeric
 upstream HTTP status. Unknown codes, SQL, headers and exception text are never reflected or logged.
 The sharing URL is itself a public-read capability; do not log it. Persistent upload requests
-store a key fingerprint, and uploads/ACKs stay bound to that exact captured key when settings
-change. They reuse the existing export protocol and locks. See the
+store a key fingerprint, and uploads/ACKs stay bound to that key's hosted account when settings
+change: a later key completes the request only when `HostedAccountKeys` has recorded both keys under the same origin and account id, from the authenticated remote-access status or a backup account check (VIBE-377). Another account's key never
+does, and an unrecorded key is never presumed to be the same account. They reuse the existing
+export protocol and locks. See the
 [component contract](VibeRails/Services/Integrations/VibeCodeRemote/SessionSharing.md).
 
 ### Public card sharing
@@ -1137,10 +1139,10 @@ A confirmed send records the hosted reference, the send time, the hosted expiry 
 fingerprint of the key that sent it (`review-requests/2`, additive nullable columns). Attached
 sessions are queued through the existing `SessionShareUploads` table under that fingerprint and
 uploaded by `SessionDataDrainJob` through the existing session ingest after each session ends: no
-new upload path, the archive stays immutable, and a later account change cannot retarget them. The
-queue is receipted (`SessionsQueuedUTC`, `review-requests/3`), so a send interrupted after the hosted
-confirmation is finished by a retry or by the poller under the original key, never by posting the
-bundle again. Reviewers are always listed email addresses; a request is never a public link.
+new upload path, the archive stays immutable, and a later change to another account cannot retarget
+them. The queue is receipted (`SessionsQueuedUTC`, `review-requests/3`), so a send interrupted after
+the hosted confirmation is finished by a retry or by the poller under a key of the same account (the
+original key, or a later one when `HostedAccountKeys` has recorded both keys under the same origin and account id, from the authenticated remote-access status or a backup account check (VIBE-377)), never by posting the bundle again. Reviewers are always listed email addresses; a request is never a public link.
 Cancelling locally also `DELETE`s the hosted copy under the same key; a failed or deferred hosted
 cancellation is retried by the poller and never blocks the local cancel. A local delete cancels the
 hosted copy first and is refused (409 `remote_pending`) while it cannot, because the row is the only

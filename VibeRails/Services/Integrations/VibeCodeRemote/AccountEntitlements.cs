@@ -62,9 +62,11 @@ public interface IAccountEntitlements
 
     /// <summary>
     /// Records a <c>pro_required</c> answer for this account's own plan, so background loops and the
-    /// dashboard stop at once instead of waiting for the next read.
+    /// dashboard stop at once instead of waiting for the next read. <paramref name="requestKey"/> is
+    /// the key the refused request carried; omitted, the current key. A refusal that arrives after the
+    /// key changed is recorded for the key it refused, never for the account linked since (VIBE-377).
     /// </summary>
-    void NoteDenied(string feature);
+    void NoteDenied(string feature, string? requestKey = null);
 
     void Invalidate();
 }
@@ -133,10 +135,10 @@ public sealed class AccountEntitlementsClient(IHttpClientFactory clients, Func<U
 
     public async Task<bool> AllowsAsync(string feature, CancellationToken ct) => (await GetAsync(ct)).Allows(feature);
 
-    public void NoteDenied(string feature)
+    public void NoteDenied(string feature, string? requestKey = null)
     {
         var target = origin();
-        var key = apiKey();
+        var key = string.IsNullOrWhiteSpace(requestKey) ? apiKey() : requestKey;
         if (target is null || string.IsNullOrWhiteSpace(key)) return;
         var identity = Identity(target, key);
         var now = _time.GetUtcNow();

@@ -114,7 +114,7 @@ public class RemoteStateService : IRemoteStateService
             // Noted so later terminals skip the registration instead of being refused one by one.
             if (await ProDenial.ReadAsync(response, ProFeatures.RemoteTerminals, timeout.Token) is { } denial)
             {
-                if (denial.AccountPays) _entitlements?.NoteDenied(denial.Feature);
+                if (denial.AccountPays) _entitlements?.NoteDenied(denial.Feature, apiKey);
                 if (Interlocked.Exchange(ref s_proPauseLogged, 1) == 0)
                     Log.Information("[Remote] Remote terminals need Vibe Rails Pro; terminals keep running locally without the relay");
                 return false;

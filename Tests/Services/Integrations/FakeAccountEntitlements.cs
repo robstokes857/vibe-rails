@@ -24,8 +24,12 @@ internal sealed class FakeAccountEntitlements : IAccountEntitlements
 
     public async Task<bool> AllowsAsync(string feature, CancellationToken ct) => (await GetAsync(ct)).Allows(feature);
 
-    public void NoteDenied(string feature)
+    /// <summary>The key passed with each <see cref="NoteDenied"/> call, in order; null when none was given.</summary>
+    public List<string?> NotedKeys { get; } = [];
+
+    public void NoteDenied(string feature, string? requestKey = null)
     {
+        NotedKeys.Add(requestKey);
         Noted.Add(feature);
         Off.Add(feature);
     }

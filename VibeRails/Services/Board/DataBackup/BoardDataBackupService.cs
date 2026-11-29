@@ -1,6 +1,8 @@
 using System.Text;
 using System.Text.Json;
+using VibeRails.Services.Backups;
 using VibeRails.Services.Diagnostics;
+using VibeRails.Services.Integrations.VibeCodeRemote;
 using VibeRails.Utils;
 
 namespace VibeRails.Services.Board.Backup;
@@ -14,19 +16,23 @@ public sealed class BoardDataBackupService
     private readonly Func<string> key;
     private readonly Func<DateTime> now;
     private readonly IFeatureLog log;
+    private readonly HostedAccountKeys? accounts;
     private static readonly SemaphoreSlim Gate = new(1, 1);
     internal static readonly TimeSpan CaptureInterval = TimeSpan.FromMinutes(15);
     private string Spool => Path.Combine(root(), "board-data-backups");
     /// <summary>Row and content files this instance has staged for upload; an unchanged board adds none.</summary>
     internal long StagedFiles { get; private set; }
 
-    public BoardDataBackupService(IBoardStore store, BoardBackupTransport transport, IFeatureLog log)
+    public BoardDataBackupService(IBoardStore store, BoardBackupTransport transport, IFeatureLog log, HostedAccountKeys? accounts = null)
         : this(store, transport, () => Path.GetDirectoryName(ParserConfigs.GetStatePath())!, ParserConfigs.GetApiKey,
-            () => DateTime.UtcNow, log) { }
+            () => DateTime.UtcNow, log, accounts) { }
 
     internal BoardDataBackupService(IBoardStore store, BoardBackupTransport transport, Func<string> root,
-        Func<string> key, Func<DateTime> now, IFeatureLog? log = null)
-    { this.store = store; this.transport = transport; this.root = root; this.key = key; this.now = now; this.log = log ?? NullFeatureLog.Instance; }
+        Func<string> key, Func<DateTime> now, IFeatureLog? log = null, HostedAccountKeys? accounts = null)
+    {
+        this.store = store; this.transport = transport; this.root = root; this.key = key; this.now = now;
+        this.log = log ?? NullFeatureLog.Instance; this.accounts = accounts;
+    }
 
     /// <summary>Reads durable status without starting an upload.</summary>
     public BoardBackupState GetStatus()
@@ -48,7 +54,11 @@ public sealed class BoardDataBackupService
             PrivateFilePermissions.EnsureDirectory(Spool);
             using var machineLock = CrossProcessFileLock.TryAcquire(Path.Combine(Spool, ".lock"));
             if (machineLock is null) return;
-            var account = AccountPath(credential); PrivateFilePermissions.EnsureDirectory(account);
+            var account = AccountPath(credential);
+            // The same account linked again continues its earlier folder rather than starting over (VIBE-377).
+            if (accounts is not null && !Directory.Exists(account)) await accounts.ResolveAsync(credential, ct);
+            AccountSpool.Adopt(Spool, credential, accounts, HasReceipt);
+            PrivateFilePermissions.EnsureDirectory(account);
             BoardBackupState state;
             try { state = ReadState(account); }
             catch (Exception e) when (e is JsonException or InvalidDataException)
@@ -66,6 +76,7 @@ public sealed class BoardDataBackupService
             try
             {
                 var owner = await transport.AccountAsync(credential, ct);
+                accounts?.RecordKey(credential, new HostedAccount(DataExportEndpointConfiguration.Host, owner));
                 if (key() != credential) return;
                 if (state.PendingVersion is null)
                 {
@@ -207,6 +218,12 @@ public sealed class BoardDataBackupService
     private static string VersionPath(string account, string? version) => BoardBackupProtocol.IsVersion(version)
         ? Path.Combine(account, version!) : throw new InvalidDataException("Invalid Board backup version.");
     private static string Fingerprint(BoardBackupManifest m) => BoardBackupProtocol.Hash(Encoding.UTF8.GetBytes(string.Join('\n', m.Records) + "\ncontents\n" + string.Join('\n', m.Contents)));
+    /// <summary>Whether an account folder holds a delivered receipt; an unreadable checkpoint counts as none.</summary>
+    private static bool HasReceipt(string account)
+    {
+        try { return ReadState(account).Receipt is not null; }
+        catch (Exception e) when (e is IOException or JsonException or InvalidDataException or UnauthorizedAccessException) { return false; }
+    }
     private static BoardBackupState ReadState(string directory)
     {
         var path = Path.Combine(directory, "checkpoint.json");

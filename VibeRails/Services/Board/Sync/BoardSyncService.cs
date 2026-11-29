@@ -292,7 +292,7 @@ public sealed partial class BoardSyncService(
     {
         if (ex is not BoardSyncClientException { Code: ProDenial.Code } denied) return;
         if (denied.Payer == ProDenial.BoardOwnerPayer || entitlements is null) proPause?.PauseOwner(boardId);
-        else entitlements.NoteDenied(denied.Feature ?? ProFeatures.RemoteBoards);
+        else if (!denied.PlanDenialNoted) entitlements.NoteDenied(denied.Feature ?? ProFeatures.RemoteBoards);
     }
 
     // ------------------------------------------------------------------ one board

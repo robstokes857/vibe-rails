@@ -146,7 +146,8 @@ test('the latest entitlement read wins even when an older one answers last', asy
 });
 
 test('account events and a returning window read the entitlement again', () => {
-    assert.match(source, /for \(const event of \['remote-account-linked', 'account_key_changed'\]\) \{\s*this\.appEventClient\.on\(event, \(\) => void this\.refreshEntitlements\(\)\);/);
+    // VIBE-377: another window's switch (account_settings_changed) reads the plan again here too.
+    assert.match(source, /for \(const event of \['remote-account-linked', 'account_key_changed', 'account_settings_changed'\]\) \{\s*this\.appEventClient\.on\(event, \(\) => void this\.refreshEntitlements\(\)\);/);
     assert.match(source, /onUiVisible\(\(\) => \{\s*if \(Date\.now\(\) - this\.entitlementsReadAt > 60_000\) void this\.refreshEntitlements\(\);/);
     assert.match(source, /void this\.refreshEntitlements\(\);\s*await this\.fetchConfigs\(\);/, 'startup never waits for it');
 });

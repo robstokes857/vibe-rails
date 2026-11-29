@@ -163,6 +163,12 @@ public sealed class BoardSyncClientException(string message, string code, int st
     public string? Feature { get; } = feature;
     /// <summary><c>account</c> or <c>board_owner</c> for a <c>pro_required</c> denial.</summary>
     public string? Payer { get; } = payer;
+    /// <summary>
+    /// The HTTP client already noted this <c>pro_required</c> denial on the entitlement snapshot, for the
+    /// key the request carried. Callers that would note it again skip it: by then the current key may
+    /// be another account's (VIBE-377).
+    /// </summary>
+    public bool PlanDenialNoted { get; internal set; }
 }
 
 /// <summary>

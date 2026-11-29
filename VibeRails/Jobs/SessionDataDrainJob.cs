@@ -24,18 +24,21 @@ public sealed class SessionDataDrainJob : JobBase
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ISessionDataExportService _exportService;
     private readonly TimeProvider _timeProvider;
+    private readonly HostedAccountKeys? _accounts;
 
     public SessionDataDrainJob(
         ILogger<SessionDataDrainJob> logger,
         ISystemResourceService resources,
         IServiceScopeFactory scopeFactory,
-        ISessionDataExportService exportService)
+        ISessionDataExportService exportService,
+        HostedAccountKeys? accounts = null)
         : this(
             logger,
             resources,
             scopeFactory,
             exportService,
-            TimeProvider.System)
+            TimeProvider.System,
+            accounts)
     {
     }
 
@@ -44,12 +47,14 @@ public sealed class SessionDataDrainJob : JobBase
         ISystemResourceService resources,
         IServiceScopeFactory scopeFactory,
         ISessionDataExportService exportService,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        HostedAccountKeys? accounts = null)
         : base(logger, resources)
     {
         _scopeFactory = scopeFactory;
         _exportService = exportService;
         _timeProvider = timeProvider;
+        _accounts = accounts;
     }
 
     protected override TimeSpan Interval => DrainInterval;
@@ -71,8 +76,13 @@ public sealed class SessionDataDrainJob : JobBase
         var repository = scope.ServiceProvider.GetRequiredService<IRepository>();
         var nowUtc = _timeProvider.GetUtcNow().UtcDateTime;
         var endedBeforeUtc = nowUtc - SessionSettleDelay;
-        var fingerprint = SessionSharingService.KeyFingerprint(ParserConfigs.GetApiKey());
-        var pending = await repository.GetNextSharedSessionAsync(fingerprint, nowUtc, cancellationToken)
+        var key = ParserConfigs.GetApiKey();
+        var fingerprint = SessionSharingService.KeyFingerprint(key);
+        // A share requested under an earlier key of this same account (linked again since) is this
+        // account's work too (VIBE-377). The current key's account is asked once and then recorded.
+        if (_accounts is not null) await _accounts.ResolveAsync(key, cancellationToken);
+        var fingerprints = _accounts?.SameAccountFingerprints(fingerprint) ?? [fingerprint];
+        var pending = await repository.GetNextSharedSessionAsync(fingerprints, nowUtc, cancellationToken)
             ?? await repository.GetOldestUnexportedSessionAsync(
             endedBeforeUtc,
             nowUtc,

@@ -31,7 +31,7 @@ internal partial class SessionSharingJsonContext : JsonSerializerContext;
 
 /// <summary>Creates sharing capabilities at the pinned export origin and persists their upload intent.</summary>
 public sealed class SessionSharingService(HttpClient client, ISessionStore sessions, ISessionArchiveReader archives,
-    IAccountEntitlements? entitlements = null)
+    IAccountEntitlements? entitlements = null, HostedAccountKeys? accounts = null)
 {
     public const string ProRequiredMessage = "Session sharing needs Vibe Rails Pro. Upgrade to create links; existing links work again once Pro is active.";
     /// <summary>Where the plan is changed for this feature; built from the pinned sharing origin, never from a response.</summary>
@@ -94,12 +94,17 @@ public sealed class SessionSharingService(HttpClient client, ISessionStore sessi
             if (remote.UploadRequired.Value && !await archives.QueueSessionShareUploadAsync(
                 session.Id, KeyFingerprint(apiKey), DateTime.UtcNow, ct))
                 return Failure("not_found", "This session recording was removed before its upload could be queued.");
-            var changed = !string.Equals(apiKey, ParserConfigs.GetApiKey(), StringComparison.Ordinal);
+            // The same account linked again meanwhile uploads the session (the request follows the
+            // account, VIBE-377); only a switch to another account leaves it waiting.
+            var current = ParserConfigs.GetApiKey();
+            var changed = !string.Equals(apiKey, current, StringComparison.Ordinal)
+                && !(accounts is not null && !string.IsNullOrWhiteSpace(current)
+                    && accounts.SameAccount(KeyFingerprint(apiKey), KeyFingerprint(current)));
             var status = !remote.UploadRequired.Value ? "ready" : changed ? "account_changed" : "pending_upload";
             var message = status switch
             {
                 "ready" => "Your replay is ready to share.",
-                "account_changed" => "Link created. Switch back to the account key used to create it so the session can upload.",
+                "account_changed" => "Link created. Switch back to the account used to create it so the session can upload.",
                 _ when session.EndedUTC is not null => "Your session is at the front of the upload queue. Keep VibeRails open until it uploads.",
                 _ => "Available after the session ends and uploads. Keep VibeRails open to finish the upload."
             };
@@ -169,7 +174,7 @@ public sealed class SessionSharingService(HttpClient client, ISessionStore sessi
         if (response.StatusCode == HttpStatusCode.Forbidden
             && ProDenial.From(ProDenial.HasHeader(response), code, error?.Feature, error?.Payer, ProFeatures.SessionSharing) is { } denial)
         {
-            if (denial.AccountPays) entitlements?.NoteDenied(denial.Feature);
+            if (denial.AccountPays) entitlements?.NoteDenied(denial.Feature, ProDenial.RequestKey(response));
             return new(false, ProDenial.Code, ProRequiredMessage, HttpStatus: status, Feature: ProFeatures.SessionSharing);
         }
         return response.StatusCode switch

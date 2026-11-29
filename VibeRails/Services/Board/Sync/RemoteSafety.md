@@ -14,6 +14,11 @@ Files contain only the generation and hold bit, use private permissions, and are
 under the existing cross-process file lock. Account/destination changes cannot approve
 another account's hold. Network or malformed status responses fail closed.
 
+Every status read also records which account the key belongs to (`HostedAccountKeys`, files
+named by key fingerprint under `remote-safety/keys/` holding only origin and account id;
+VIBE-377). `IdentifyAsync` reads the status for that purpose without touching the hold. Ledgers
+pinned to an earlier key of the same account use the record to carry on after a relink.
+
 The generation is a canonical decimal string, not a credential. Generation 0 supports old
 clients; after recovery, `X-VibeRails-Safety-Protocol: 1` and
 `X-VibeRails-Safety-Generation` are required. A missing protocol receives

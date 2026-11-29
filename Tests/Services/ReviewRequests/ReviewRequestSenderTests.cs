@@ -763,11 +763,76 @@ public sealed class ReviewRequestSenderTests : IDisposable
         Assert.Equal(variant != "unsent", evt.Payload.GetProperty("sent").GetBoolean());
     }
 
+    /// <summary>
+    /// VIBE-377: linking the same account again mints a new key. A retry under it settles the attempt the
+    /// earlier key pinned (one POST, the same hosted copy, sessions queued under the key in use), while a key
+    /// of another account is still refused.
+    /// </summary>
+    [Fact]
+    public async Task ARetryUnderANewKeyOfTheSameAccountSettlesThePinnedAttempt_AnotherAccountsKeyIsStillRefused()
+    {
+        const string relinked = "review-sender-relinked-key";
+        _accounts = new HostedAccountKeys(Path.Combine(_directory, "keys"));
+        _accounts.RecordKey(ApiKey, new HostedAccount("https://viberails.ai", 7));
+        _accounts.RecordKey(relinked, new HostedAccount("https://viberails.ai", 7));
+        _accounts.RecordKey("a-different-account-key", new HostedAccount("https://viberails.ai", 8));
+        var created = await CreateAsync();
+        var posts = 0;
+        _answer = request => ++posts == 1
+            ? throw new HttpRequestException("connection reset after the hosted commit")
+            : Task.FromResult(Json(HttpStatusCode.OK, Hosted(RequestIdOf(request), created: _clock.Now))); // 200: the stored request
+        await Assert.ThrowsAsync<ReviewRequestException>(() => Sender().SendAsync(_project, created.Id, new SendReviewRequest(true), Ct));
+        _requests.Clear();
+
+        _key = "a-different-account-key";
+        var refused = await Assert.ThrowsAsync<ReviewRequestException>(() => Sender().SendAsync(_project, created.Id, new SendReviewRequest(true), Ct));
+        Assert.Equal(("send_pending", 409), (refused.Code, refused.Status));
+        Assert.Empty(_requests);
+
+        _key = relinked;
+        var relinkedFingerprint = SessionSharingService.KeyFingerprint(relinked);
+        _archives.Setup(a => a.EnsureSessionShareUploadAsync(It.IsAny<string>(), relinkedFingerprint, It.IsAny<DateTime>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        var sent = await Sender().SendAsync(_project, created.Id, new SendReviewRequest(true), Ct);
+
+        Assert.StartsWith("Sent.", sent.Message);
+        var post = Assert.Single(_requests);
+        Assert.Equal(relinked, Assert.Single(post.Headers.GetValues("X-Api-Key")));
+        var stored = await _store.GetAsync(created.Id, Ct);
+        Assert.Equal((Reference, relinkedFingerprint), (stored!.RemoteId, stored.SentKeyFingerprint));
+        Assert.False(stored.SendUncertain);
+        _archives.Verify(a => a.EnsureSessionShareUploadAsync(It.IsAny<string>(), relinkedFingerprint, It.IsAny<DateTime>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    /// <summary>VIBE-377: after the same account is linked again, cancel and delete reach the hosted copy the earlier key created.</summary>
+    [Fact]
+    public async Task CancelAndDeleteUnderANewKeyOfTheSameAccountReachTheHostedCopy()
+    {
+        const string relinked = "review-sender-relinked-key";
+        _accounts = new HostedAccountKeys(Path.Combine(_directory, "keys"));
+        _accounts.RecordKey(ApiKey, new HostedAccount("https://viberails.ai", 7));
+        _accounts.RecordKey(relinked, new HostedAccount("https://viberails.ai", 7));
+        var created = await SentAsync();
+        _requests.Clear();
+        _answer = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        _key = relinked;
+
+        var summary = await Sender().CancelAsync(_project, created.Id, Ct);
+        Assert.Equal("cancelled", summary.Status);
+        var cancel = Assert.Single(_requests);
+        Assert.Equal((HttpMethod.Delete, relinked), (cancel.Method, Assert.Single(cancel.Headers.GetValues("X-Api-Key"))));
+        Assert.Equal(_clock.Now, (await _store.GetAsync(created.Id, Ct))!.RemoteCancelledUTC);
+
+        await Sender().DeleteAsync(_project, created.Id, Ct);
+        Assert.Null(await _store.GetAsync(created.Id, Ct));
+    }
+
+    private HostedAccountKeys? _accounts;
+
     private ReviewRequestSender Sender() => new(_store, _reviews, Transport(request =>
     {
         _requests.Add(request);
         return _answer(request);
-    }), _archives.Object, _events, _polls, () => _key, _clock);
+    }), _archives.Object, _events, _polls, () => _key, _clock, _accounts);
 
     private async Task<ReviewRequestSummary> CreateAsync() => await _reviews.CreateAsync(_project,
         new CreateReviewRequest(Reviewers: ["lead@example.com"], Sessions: [EndedSession, LiveSession], CardKey: "VB-50", Note: "Check the retry bound."),

@@ -53,7 +53,7 @@ public sealed class SessionDataExportServiceTests : IDisposable
             sourceId,
             () => envelope);
         repository
-            .Setup(repo => repo.AcknowledgeSessionExportAsync(SessionSharingService.KeyFingerprint(ApiKey),
+            .Setup(repo => repo.AcknowledgeSessionExportAsync(CurrentKeys(),
                 sessionId,
                 It.Is<DateTime>(value => value.Kind == DateTimeKind.Utc),
                 It.IsAny<string?>(),
@@ -89,10 +89,10 @@ public sealed class SessionDataExportServiceTests : IDisposable
         Assert.False(File.Exists(SpoolPath(sourceId)));
         repository.Verify(repo => repo.WriteSessionExportAsync(
             sessionId, It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Once);
-        repository.Verify(repo => repo.AcknowledgeSessionExportAsync(SessionSharingService.KeyFingerprint(ApiKey),
+        repository.Verify(repo => repo.AcknowledgeSessionExportAsync(CurrentKeys(),
             sessionId, It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()), Times.Once);
         repository.Verify(repo => repo.CanExportSessionToKeyAsync(It.IsAny<string>(),
-            SessionSharingService.KeyFingerprint(ApiKey), It.IsAny<CancellationToken>()), Times.AtMostOnce);
+            CurrentKeys(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
         repository.Verify(repo => repo.SessionAwaitsExportAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
         repository.VerifyNoOtherCalls();
     }
@@ -103,7 +103,7 @@ public sealed class SessionDataExportServiceTests : IDisposable
         var id = Guid.NewGuid().ToString("D");
         var repo = new Mock<ISessionArchiveReader>(MockBehavior.Strict);
         using var services = BuildServices(repo.Object);
-        repo.Setup(r => r.CanExportSessionToKeyAsync(id, SessionSharingService.KeyFingerprint(ApiKey),
+        repo.Setup(r => r.CanExportSessionToKeyAsync(id, CurrentKeys(),
             It.IsAny<CancellationToken>())).ReturnsAsync(false);
         using var client = new HttpClient(new UnreachableHandler());
         Assert.Equal(SessionDataExportStatus.NotFound,
@@ -120,7 +120,7 @@ public sealed class SessionDataExportServiceTests : IDisposable
         var repo = new Mock<ISessionArchiveReader>(MockBehavior.Strict);
         SetupEnvelopeWrite(repo, sessionId, id, () => Encoding.UTF8.GetBytes("shared replay"),
             () => ParserConfigs.SetApiKey("replacement-fixture-key"));
-        repo.Setup(r => r.AcknowledgeSessionExportAsync(SessionSharingService.KeyFingerprint(ApiKey),
+        repo.Setup(r => r.AcknowledgeSessionExportAsync(CurrentKeys(),
             sessionId, It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
         repo.Setup(r => r.SessionAwaitsExportAsync(sessionId, It.IsAny<CancellationToken>())).ReturnsAsync(true);
         using var services = BuildServices(repo.Object);
@@ -132,7 +132,7 @@ public sealed class SessionDataExportServiceTests : IDisposable
         Assert.Equal(ApiKey, handler.Request!.ApiKey);
         Assert.True(File.Exists(SpoolPath(id)));
         Assert.Equal(0, await service.SweepOrphanedSpoolAsync(TestContext.Current.CancellationToken));
-        repo.Verify(r => r.AcknowledgeSessionExportAsync(SessionSharingService.KeyFingerprint(ApiKey),
+        repo.Verify(r => r.AcknowledgeSessionExportAsync(CurrentKeys(),
             sessionId, It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -152,7 +152,7 @@ public sealed class SessionDataExportServiceTests : IDisposable
             proxyCoverage: "included",
             proxyMaxRowId: 7);
         repository
-            .Setup(repo => repo.AcknowledgeSessionExportAsync(SessionSharingService.KeyFingerprint(ApiKey),
+            .Setup(repo => repo.AcknowledgeSessionExportAsync(CurrentKeys(),
                 sessionId, It.IsAny<DateTime>(), "included", 7L, It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
         using var services = BuildServices(repository.Object);
@@ -169,10 +169,10 @@ public sealed class SessionDataExportServiceTests : IDisposable
             sessionId, It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Once);
         // Retention may prune exactly what this envelope carried: its coverage and the snapshot's
         // largest rowid, as reported by the repository that streamed it.
-        repository.Verify(repo => repo.AcknowledgeSessionExportAsync(SessionSharingService.KeyFingerprint(ApiKey),
+        repository.Verify(repo => repo.AcknowledgeSessionExportAsync(CurrentKeys(),
             sessionId, It.IsAny<DateTime>(), "included", 7L, It.IsAny<CancellationToken>()), Times.Once);
         repository.Verify(repo => repo.CanExportSessionToKeyAsync(It.IsAny<string>(),
-            SessionSharingService.KeyFingerprint(ApiKey), It.IsAny<CancellationToken>()), Times.AtMostOnce);
+            CurrentKeys(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
         repository.Verify(repo => repo.SessionAwaitsExportAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
         repository.VerifyNoOtherCalls();
     }
@@ -189,7 +189,7 @@ public sealed class SessionDataExportServiceTests : IDisposable
             sourceId,
             () => Encoding.UTF8.GetBytes("{\"kind\":\"session\",\"value\":\"row-gone\"}"));
         repository
-            .Setup(repo => repo.AcknowledgeSessionExportAsync(SessionSharingService.KeyFingerprint(ApiKey),
+            .Setup(repo => repo.AcknowledgeSessionExportAsync(CurrentKeys(),
                 sessionId,
                 It.Is<DateTime>(value => value.Kind == DateTimeKind.Utc),
                 It.IsAny<string?>(),
@@ -216,10 +216,10 @@ public sealed class SessionDataExportServiceTests : IDisposable
         Assert.False(File.Exists(SpoolPath(sourceId)));
         repository.Verify(repo => repo.WriteSessionExportAsync(
             sessionId, It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Once);
-        repository.Verify(repo => repo.AcknowledgeSessionExportAsync(SessionSharingService.KeyFingerprint(ApiKey),
+        repository.Verify(repo => repo.AcknowledgeSessionExportAsync(CurrentKeys(),
             sessionId, It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()), Times.Once);
         repository.Verify(repo => repo.CanExportSessionToKeyAsync(It.IsAny<string>(),
-            SessionSharingService.KeyFingerprint(ApiKey), It.IsAny<CancellationToken>()), Times.AtMostOnce);
+            CurrentKeys(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
         repository.Verify(repo => repo.SessionAwaitsExportAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
         repository.VerifyNoOtherCalls();
     }
@@ -254,10 +254,10 @@ public sealed class SessionDataExportServiceTests : IDisposable
         Assert.True(File.Exists(SpoolPath(sourceId)));
         repository.Verify(repo => repo.WriteSessionExportAsync(
             sessionId, It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Once);
-        repository.Verify(repo => repo.AcknowledgeSessionExportAsync(SessionSharingService.KeyFingerprint(ApiKey),
+        repository.Verify(repo => repo.AcknowledgeSessionExportAsync(CurrentKeys(),
             It.IsAny<string>(), It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()), Times.Never);
         repository.Verify(repo => repo.CanExportSessionToKeyAsync(It.IsAny<string>(),
-            SessionSharingService.KeyFingerprint(ApiKey), It.IsAny<CancellationToken>()), Times.AtMostOnce);
+            CurrentKeys(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
         repository.Verify(repo => repo.SessionAwaitsExportAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
         repository.VerifyNoOtherCalls();
     }
@@ -275,9 +275,9 @@ public sealed class SessionDataExportServiceTests : IDisposable
         using var cancellationSource = CancellationTokenSource.CreateLinkedTokenSource(
             TestContext.Current.CancellationToken);
         repository
-            .Setup(repo => repo.AcknowledgeSessionExportAsync(SessionSharingService.KeyFingerprint(ApiKey),
+            .Setup(repo => repo.AcknowledgeSessionExportAsync(CurrentKeys(),
                 sessionId, It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()))
-            .Returns((string _, string _, DateTime _, string? _, long? _, CancellationToken token) =>
+            .Returns((IReadOnlyList<string> _, string _, DateTime _, string? _, long? _, CancellationToken token) =>
             {
                 if (cancelled)
                 {
@@ -394,10 +394,10 @@ public sealed class SessionDataExportServiceTests : IDisposable
         Assert.True(File.Exists(SpoolPath(sourceId)));
         repository.Verify(repo => repo.WriteSessionExportAsync(
             sessionId, It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Once);
-        repository.Verify(repo => repo.AcknowledgeSessionExportAsync(SessionSharingService.KeyFingerprint(ApiKey),
+        repository.Verify(repo => repo.AcknowledgeSessionExportAsync(CurrentKeys(),
             It.IsAny<string>(), It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()), Times.Never);
         repository.Verify(repo => repo.CanExportSessionToKeyAsync(It.IsAny<string>(),
-            SessionSharingService.KeyFingerprint(ApiKey), It.IsAny<CancellationToken>()), Times.AtMostOnce);
+            CurrentKeys(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
         repository.Verify(repo => repo.SessionAwaitsExportAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
         repository.VerifyNoOtherCalls();
     }
@@ -418,7 +418,7 @@ public sealed class SessionDataExportServiceTests : IDisposable
             () => currentEnvelope,
             () => writeCount++);
         repository
-            .Setup(repo => repo.AcknowledgeSessionExportAsync(SessionSharingService.KeyFingerprint(ApiKey),
+            .Setup(repo => repo.AcknowledgeSessionExportAsync(CurrentKeys(),
                 sessionId,
                 It.IsAny<DateTime>(),
                 It.IsAny<string?>(),
@@ -470,10 +470,10 @@ public sealed class SessionDataExportServiceTests : IDisposable
         Assert.False(File.Exists(SpoolPath(sourceId)));
         repository.Verify(repo => repo.WriteSessionExportAsync(
             sessionId, It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Once);
-        repository.Verify(repo => repo.AcknowledgeSessionExportAsync(SessionSharingService.KeyFingerprint(ApiKey),
+        repository.Verify(repo => repo.AcknowledgeSessionExportAsync(CurrentKeys(),
             sessionId, It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()), Times.Once);
         repository.Verify(repo => repo.CanExportSessionToKeyAsync(It.IsAny<string>(),
-            SessionSharingService.KeyFingerprint(ApiKey), It.IsAny<CancellationToken>()), Times.Exactly(2));
+            CurrentKeys(), It.IsAny<CancellationToken>()), Times.Exactly(2));
         repository.Verify(repo => repo.SessionAwaitsExportAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
         repository.VerifyNoOtherCalls();
     }
@@ -488,7 +488,7 @@ public sealed class SessionDataExportServiceTests : IDisposable
         var repository = new Mock<ISessionArchiveReader>(MockBehavior.Strict);
         SetupEnvelopeWrite(repository, sessionId, sourceId, () => envelope);
         repository
-            .Setup(repo => repo.AcknowledgeSessionExportAsync(SessionSharingService.KeyFingerprint(ApiKey),
+            .Setup(repo => repo.AcknowledgeSessionExportAsync(CurrentKeys(),
                 sessionId,
                 It.IsAny<DateTime>(),
                 It.IsAny<string?>(),
@@ -565,10 +565,10 @@ public sealed class SessionDataExportServiceTests : IDisposable
         Assert.False(File.Exists(SpoolPath(sourceId)));
         repository.Verify(repo => repo.WriteSessionExportAsync(
             sessionId, It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Once);
-        repository.Verify(repo => repo.AcknowledgeSessionExportAsync(SessionSharingService.KeyFingerprint(ApiKey),
+        repository.Verify(repo => repo.AcknowledgeSessionExportAsync(CurrentKeys(),
             sessionId, It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()), Times.Once);
         repository.Verify(repo => repo.CanExportSessionToKeyAsync(It.IsAny<string>(),
-            SessionSharingService.KeyFingerprint(ApiKey), It.IsAny<CancellationToken>()), Times.AtMostOnce);
+            CurrentKeys(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
         repository.Verify(repo => repo.SessionAwaitsExportAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
         repository.VerifyNoOtherCalls();
     }
@@ -655,7 +655,7 @@ public sealed class SessionDataExportServiceTests : IDisposable
         var sessionId = sourceId.ToString("D");
         var frozen = await WriteFrozenSpoolAsync(sourceId, schemaVersion, chunked);
         var repository = new Mock<ISessionArchiveReader>(MockBehavior.Strict);
-        repository.Setup(repo => repo.AcknowledgeSessionExportAsync(SessionSharingService.KeyFingerprint(ApiKey), sessionId, It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()))
+        repository.Setup(repo => repo.AcknowledgeSessionExportAsync(CurrentKeys(), sessionId, It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
         using var services = BuildServices(repository.Object);
         using var handler = new ChunkUploadHandler(sourceId);
@@ -670,9 +670,9 @@ public sealed class SessionDataExportServiceTests : IDisposable
         if (!chunked) Assert.Equal(frozen, Assert.Single(handler.Requests).Body);
         Assert.False(File.Exists(SpoolPath(sourceId, schemaVersion)));
         repository.Verify(repo => repo.WriteSessionExportAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Never);
-        repository.Verify(repo => repo.AcknowledgeSessionExportAsync(SessionSharingService.KeyFingerprint(ApiKey), sessionId, It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()), Times.Once);
+        repository.Verify(repo => repo.AcknowledgeSessionExportAsync(CurrentKeys(), sessionId, It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()), Times.Once);
         repository.Verify(repo => repo.CanExportSessionToKeyAsync(It.IsAny<string>(),
-            SessionSharingService.KeyFingerprint(ApiKey), It.IsAny<CancellationToken>()), Times.AtMostOnce);
+            CurrentKeys(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
         repository.Verify(repo => repo.SessionAwaitsExportAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
         repository.VerifyNoOtherCalls();
     }
@@ -699,7 +699,7 @@ public sealed class SessionDataExportServiceTests : IDisposable
                 "already_exists", int.Parse(request.SchemaVersion!));
         });
         var repository = new Mock<ISessionArchiveReader>(MockBehavior.Strict);
-        repository.Setup(repo => repo.AcknowledgeSessionExportAsync(SessionSharingService.KeyFingerprint(ApiKey), sessionId, It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()))
+        repository.Setup(repo => repo.AcknowledgeSessionExportAsync(CurrentKeys(), sessionId, It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
         using var services = BuildServices(repository.Object);
         using var client = new HttpClient(handler);
@@ -718,9 +718,9 @@ public sealed class SessionDataExportServiceTests : IDisposable
             await File.ReadAllBytesAsync(reconciliation, TestContext.Current.CancellationToken));
         Assert.Equal(0, await service.SweepOrphanedSpoolAsync(TestContext.Current.CancellationToken));
         Assert.True(File.Exists(reconciliation));
-        repository.Verify(repo => repo.AcknowledgeSessionExportAsync(SessionSharingService.KeyFingerprint(ApiKey), sessionId, It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()), Times.Once);
+        repository.Verify(repo => repo.AcknowledgeSessionExportAsync(CurrentKeys(), sessionId, It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()), Times.Once);
         repository.Verify(repo => repo.CanExportSessionToKeyAsync(It.IsAny<string>(),
-            SessionSharingService.KeyFingerprint(ApiKey), It.IsAny<CancellationToken>()), Times.AtMostOnce);
+            CurrentKeys(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
         repository.Verify(repo => repo.SessionAwaitsExportAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
         repository.VerifyNoOtherCalls();
     }
@@ -736,7 +736,7 @@ public sealed class SessionDataExportServiceTests : IDisposable
         await WriteFrozenSpoolAsync(sourceId, 1, true);
         var v2 = await WriteFrozenSpoolAsync(sourceId, 2, false);
         var repository = new Mock<ISessionArchiveReader>(MockBehavior.Strict);
-        repository.Setup(repo => repo.AcknowledgeSessionExportAsync(SessionSharingService.KeyFingerprint(ApiKey), sessionId, It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()))
+        repository.Setup(repo => repo.AcknowledgeSessionExportAsync(CurrentKeys(), sessionId, It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
         using var services = BuildServices(repository.Object);
         using var handler = new ChunkUploadHandler(sourceId, conflictAt);
@@ -750,9 +750,9 @@ public sealed class SessionDataExportServiceTests : IDisposable
         Assert.Equal(v2, handler.Requests[^1].Body);
         Assert.False(File.Exists(SpoolPath(sourceId, 2)));
         Assert.Single(Directory.EnumerateFiles(_testRoot, "*.reconcile", SearchOption.AllDirectories));
-        repository.Verify(repo => repo.AcknowledgeSessionExportAsync(SessionSharingService.KeyFingerprint(ApiKey), sessionId, It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()), Times.Once);
+        repository.Verify(repo => repo.AcknowledgeSessionExportAsync(CurrentKeys(), sessionId, It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()), Times.Once);
         repository.Verify(repo => repo.CanExportSessionToKeyAsync(It.IsAny<string>(),
-            SessionSharingService.KeyFingerprint(ApiKey), It.IsAny<CancellationToken>()), Times.AtMostOnce);
+            CurrentKeys(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
         repository.Verify(repo => repo.SessionAwaitsExportAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
         repository.VerifyNoOtherCalls();
     }
@@ -772,7 +772,7 @@ public sealed class SessionDataExportServiceTests : IDisposable
         Assert.Equal(SessionDataExportStatus.UploadFailed, result.Status);
         Assert.True(File.Exists(SpoolPath(sourceId, 1)));
         repository.Verify(repo => repo.CanExportSessionToKeyAsync(It.IsAny<string>(),
-            SessionSharingService.KeyFingerprint(ApiKey), It.IsAny<CancellationToken>()), Times.AtMostOnce);
+            CurrentKeys(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
         repository.Verify(repo => repo.SessionAwaitsExportAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
         repository.VerifyNoOtherCalls();
     }
@@ -792,7 +792,7 @@ public sealed class SessionDataExportServiceTests : IDisposable
         Assert.True(File.Exists(SpoolPath(sourceId, 1)));
         Assert.True(File.Exists(SpoolPath(sourceId, 2)));
         repository.Verify(repo => repo.CanExportSessionToKeyAsync(It.IsAny<string>(),
-            SessionSharingService.KeyFingerprint(ApiKey), It.IsAny<CancellationToken>()), Times.AtMostOnce);
+            CurrentKeys(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
         repository.Verify(repo => repo.SessionAwaitsExportAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
         repository.VerifyNoOtherCalls();
     }
@@ -839,20 +839,61 @@ public sealed class SessionDataExportServiceTests : IDisposable
     private SessionDataExportService CreateService(
         HttpClient client,
         ServiceProvider services,
-        ILogger<SessionDataExportService>? logger = null)
+        ILogger<SessionDataExportService>? logger = null,
+        HostedAccountKeys? accounts = null)
     {
         return new SessionDataExportService(
             client,
             services.GetRequiredService<IServiceScopeFactory>(),
             logger ?? NullLogger<SessionDataExportService>.Instance,
             () => ComputerName,
-            _featureLog);
+            _featureLog,
+            accounts);
     }
+
+    /// <summary>
+    /// VIBE-377: a share requested under an earlier key of this account (linked again since) is this
+    /// account's work. The upload checks eligibility and completes the request with every recorded key of
+    /// the account, the key in use first; another account's key is never included.
+    /// </summary>
+    [Fact]
+    public async Task ExportSessionAsync_AfterTheSameAccountIsLinkedAgain_CompletesTheEarlierKeysShareRequest()
+    {
+        var accounts = new HostedAccountKeys(Path.Combine(_testRoot, "account-keys"));
+        accounts.RecordKey(ApiKey, new HostedAccount("https://viberails.ai", 7));
+        accounts.RecordKey("earlier-key-of-this-account", new HostedAccount("https://viberails.ai", 7));
+        accounts.RecordKey("another-accounts-key", new HostedAccount("https://viberails.ai", 8));
+        IReadOnlyList<string> expected = [SessionSharingService.KeyFingerprint(ApiKey), SessionSharingService.KeyFingerprint("earlier-key-of-this-account")];
+        var sourceId = Guid.NewGuid();
+        var sessionId = sourceId.ToString("D");
+        var repository = new Mock<ISessionArchiveReader>(MockBehavior.Strict);
+        SetupEnvelopeWrite(repository, sessionId, sourceId, () => Encoding.UTF8.GetBytes("{\"kind\":\"session\"}"));
+        repository.Setup(repo => repo.AcknowledgeSessionExportAsync(It.Is<IReadOnlyList<string>>(keys => keys.SequenceEqual(expected)),
+                sessionId, It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        using var services = BuildServices(repository.Object);
+        using var client = new HttpClient(new SingleUploadHandler(HttpStatusCode.Created, sourceId, "stored"));
+
+        var result = await CreateService(client, services, accounts: accounts).ExportSessionAsync(sessionId, TestContext.Current.CancellationToken);
+
+        Assert.Equal(SessionDataExportStatus.Success, result.Status);
+        repository.Verify(repo => repo.CanExportSessionToKeyAsync(sessionId,
+            It.Is<IReadOnlyList<string>>(keys => keys.SequenceEqual(expected)), It.IsAny<CancellationToken>()), Times.Once);
+        repository.Verify(repo => repo.AcknowledgeSessionExportAsync(It.Is<IReadOnlyList<string>>(keys => keys.SequenceEqual(expected)),
+            sessionId, It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    /// <summary>
+    /// Matches the destination key set of an upload: the configured key first. Earlier keys of the same
+    /// account may follow it (VIBE-377); none are recorded in these tests.
+    /// </summary>
+    private static IReadOnlyList<string> CurrentKeys() => Match.Create<IReadOnlyList<string>>(keys =>
+        keys.Count > 0 && keys[0] == SessionSharingService.KeyFingerprint(ApiKey));
 
     private static ServiceProvider BuildServices(ISessionArchiveReader repository)
     {
         Mock.Get(repository).Setup(r => r.CanExportSessionToKeyAsync(It.IsAny<string>(),
-            It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+            It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
         // ACK cleanup keeps spools only while another explicit destination still needs them.
         // Sweeper tests override this default for their individual sessions below.
         if (!Mock.Get(repository).Setups.Any(setup => setup.Expression.Body is System.Linq.Expressions.MethodCallExpression call

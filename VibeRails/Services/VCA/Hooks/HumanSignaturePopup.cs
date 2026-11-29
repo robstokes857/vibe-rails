@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using VibeRails.DTOs;
 using VibeRails.Services.Git;
+using VibeRails.Services.Integrations.VibeCodeRemote;
 using VibeRails.Services.SigningKeys;
 using VibeRails.Utils;
 
@@ -390,7 +391,8 @@ public sealed class HumanSignaturePopup
         }
 
         using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
-        var keys = new SigningKeyService(http, new SigningKeyStore(), () => Config.LoadFresh().ApiKey);
+        var keys = new SigningKeyService(http, new SigningKeyStore(), () => Config.LoadFresh().ApiKey,
+            accounts: HostedAccountKeys.BesideStateDatabase());
         var popup = new HumanSignaturePopup(
             output,
             new ConsoleHumanSignatureConsole(output, IdleTimeout),
