@@ -46,6 +46,16 @@ This will:
 - Update your shell configuration (`.bashrc`, `.zshrc`, `.zprofile`, or `.profile`),
   appending `~/.vibe_rails` to the end of `PATH`
 
+## Verifying a Download
+
+Releases published since November 2026 are immutable: their files and tag cannot change after
+publication, and GitHub signs an attestation over every file (earlier releases have none). To
+check a file you downloaded yourself, use the [GitHub CLI](https://cli.github.com/):
+
+```bash
+gh release verify-asset <tag> vb-linux-x64.tar.gz
+```
+
 ## After Installation
 
 Restart your terminal or run:

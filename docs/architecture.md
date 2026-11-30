@@ -1812,16 +1812,25 @@ update the measured baseline and verification ceiling together if the floor is r
 Every workflow action is pinned to a commit SHA with a version comment. The release token
 is read-only except in the `upload` job. Signing (`build`) and Marketplace publishing
 (`publish_extension`) run in the `release-signing` and `vscode-marketplace` environments,
-which the owner can gate with reviewers and environment-scoped secrets.
-`Tests/Deployment/ReleaseSupplyChainTests.cs` enforces the pins and the write scope.
+which admit only `v*` tags. Keep `AZURE_*` in `release-signing` and `VS_PAT` in
+`vscode-marketplace`, never as repository secrets: any workflow pushed to any branch, by a
+person or an agent, can read a repository secret, and this public repository's logs mask only
+its exact value, not an encoded copy. The environments have no required reviewer: anyone able
+to approve a run could also push a tag.
+`Tests/Deployment/ReleaseSupplyChainTests.cs` enforces the pins and the write scope. The
+repository's `sha_pinning_required` setting stays off: the test already covers this
+repository's workflows, and GitHub-managed workflows such as Dependabot's may stall under it.
 `.github/dependabot.yml` opens one grouped pull request a month for the action pins, with a
 seven-day cooldown on new versions. Windows signing uses `Azure/artifact-signing-action`;
 `deploy/installer/sign.ps1` imports the ArtifactSigning module version that action installs,
 so the two are bumped together (the test maps each pinned commit to its module version).
 
 The `upload` job creates the GitHub release as a draft, uploads every asset, then publishes
-it, so the repository's immutable-releases setting can lock a release only once it is
-complete.
+it, so the repository's immutable-releases setting locks a release only once it is complete.
+That setting is on (VIBE-379, November 2026): a published release's assets and tag cannot
+change, and GitHub signs a release attestation over its assets, which
+`gh release verify-asset <tag> <file>` checks. Releases published before it was turned on have
+no attestation.
 
 A release carries a `.sha256` for every archive, the Windows Setup EXE and each VSIX, plus `install.ps1` and
 `install.sh` with that release's tag stamped into `$ReleaseTag` / `RELEASE_TAG`. A stamped
@@ -1840,8 +1849,13 @@ identity as `vb.exe`. `install.ps1` checks the catalog's publisher before extrac
 (`Assert-PayloadMatchesCatalog`), and finally checks `vb.exe`'s own publisher. A release newer
 than `$LastReleaseIdWithoutCatalog` (v10.13.2) that lacks the catalog is refused. The Windows
 archive verification step runs these same functions on what users will download, so a signing
-identity change fails the release rather than users' installs. The Linux and macOS archives
-are covered only by their checksums until a signing decision is made (VB-58XPR-306).
+identity change fails the release rather than users' installs.
+
+The Linux and macOS archives carry no publisher signature of their own; the owner declined a
+self-managed signing key and build-provenance attestations (VIBE-379). The one-line installer
+downloads `install.sh` from the same release as the archive, so anyone able to replace the
+archive could replace the check along with it. They rely on the checksum, the immutable release
+and its attestation.
 
 ### Cross-Platform Builds
 ```powershell

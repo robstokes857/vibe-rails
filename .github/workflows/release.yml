@@ -48,8 +48,8 @@ jobs:
     name: Build ${{ matrix.rid }}
     runs-on: ${{ matrix.os }}
     needs: test
-    # The Windows leg signs with the AZURE_* credentials. Moved into this environment's
-    # secrets (with a reviewer and a v* tag rule), they stay out of every other job.
+    # The Windows leg signs with the AZURE_* credentials, stored as this environment's
+    # secrets. The environment admits only v* tags, so no branch workflow can read them.
     environment: release-signing
     strategy:
       fail-fast: false
@@ -544,8 +544,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     needs: package_extension
-    # Marketplace publishing is its own environment so VS_PAT can be scoped (and gated by a
-    # reviewer) separately from the signing credentials.
+    # Marketplace publishing has its own environment (v* tags only), so VS_PAT is scoped
+    # separately from the signing credentials.
     environment: vscode-marketplace
     # VSCE_PAT is deliberately NOT job-wide: only the publish step below sees the Marketplace
     # token, so dependency installation (and its install scripts) runs without it in scope.
