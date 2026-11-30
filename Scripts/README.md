@@ -48,8 +48,8 @@ This will:
 
 ## Verifying a Download
 
-Releases published since November 2026 are immutable: their files and tag cannot change after
-publication, and GitHub signs an attestation over every file (earlier releases have none). To
+Releases published after v10.14.7 are immutable: their files and tag cannot change after
+publication, and GitHub signs an attestation over every file (v10.14.7 and earlier have none). To
 check a file you downloaded yourself, use the [GitHub CLI](https://cli.github.com/):
 
 ```bash

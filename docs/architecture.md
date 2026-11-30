@@ -1827,10 +1827,10 @@ so the two are bumped together (the test maps each pinned commit to its module v
 
 The `upload` job creates the GitHub release as a draft, uploads every asset, then publishes
 it, so the repository's immutable-releases setting locks a release only once it is complete.
-That setting is on (VIBE-379, November 2026): a published release's assets and tag cannot
+That setting is on (VIBE-379, 2026-11-30): a published release's assets and tag cannot
 change, and GitHub signs a release attestation over its assets, which
-`gh release verify-asset <tag> <file>` checks. Releases published before it was turned on have
-no attestation.
+`gh release verify-asset <tag> <file>` checks. It does not apply retroactively: v10.14.7 and
+earlier stay mutable and have no attestation.
 
 A release carries a `.sha256` for every archive, the Windows Setup EXE and each VSIX, plus `install.ps1` and
 `install.sh` with that release's tag stamped into `$ReleaseTag` / `RELEASE_TAG`. A stamped
