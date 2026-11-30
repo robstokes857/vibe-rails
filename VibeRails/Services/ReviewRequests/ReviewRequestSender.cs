@@ -409,7 +409,7 @@ public sealed class ReviewRequestSender(
         var record = await store.GetAsync(id, ct);
         if (record is not { RemoteId: { } remoteId, RemoteCancelledUTC: null }) return null;
         var key = apiKey();
-        if (!await IsSameAccountAsync(key, record.SentKeyFingerprint, ct)) return "other_account";
+        if (string.IsNullOrWhiteSpace(key) || !await IsSameAccountAsync(key, record.SentKeyFingerprint, ct)) return "other_account";
         try
         {
             await transport.CancelAsync(key, remoteId, ct);
