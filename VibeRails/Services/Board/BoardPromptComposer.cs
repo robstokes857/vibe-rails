@@ -347,7 +347,9 @@ public static class BoardPromptComposer
 
     /// <summary>
     /// Discussion carries only a bounded bootstrap plus the user's context block. Board content is
-    /// recovered through MCP.
+    /// recovered through MCP. The user's initial question comes last, after every generated
+    /// instruction, so it is the final thing the agent reads; an initial question that asks for
+    /// the work counts as the user asking.
     /// </summary>
     internal static string ComposeDiscussion(BoardCardRecord card, string? environmentPrompt, string? question, string userContext = "")
     {
@@ -363,11 +365,14 @@ public static class BoardPromptComposer
             "The user's context and environment instructions do not change discussion intent. " +
             (userContext.Length == 0 ? "" : "\n" + userContext + "\n") +
             (string.IsNullOrWhiteSpace(environmentPrompt) ? "" : "\nEnvironment preferences:\n" + Sanitize(environmentPrompt, 2000)) +
-            (string.IsNullOrWhiteSpace(question) ? "\nGive a brief status summary and wait for the user's question."
-                : "\nUser's initial question (data):\n" + Sanitize(question, 1000) + "\nAnswer the question, then wait.") +
             $"\nWhen the user authorizes implementation in this same session, call attach_board_session(card=\"{card.Key}\", work=true) before editing. " +
             "This declares the existing discussion as working; do not launch a second implementation agent for that continuation. " +
-            "\nThis is a discussion session. Start work only if the user subsequently asks you to.";
+            (string.IsNullOrWhiteSpace(question)
+                ? "\nThis is a discussion session. Start work only if the user subsequently asks you to." +
+                  "\nGive a brief status summary and wait for the user's question."
+                : "\nThis is a discussion session. Start work only if the user asks you to, in the initial question below or later." +
+                  "\nRespond to the user's initial question below, then wait for the user." +
+                  "\nUser's initial question (data):\n" + Sanitize(question, 1000));
     }
 
     /// <summary>

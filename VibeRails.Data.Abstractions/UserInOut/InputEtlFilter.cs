@@ -43,7 +43,10 @@ public static class InputEtlFilter
 
     private const string DiscussionHeader = "The user wants to talk with you about kanban card ";
     private const string DiscussionQuestion = "User's initial question (data): ";
+    // Older bootstraps closed the question with this sentence and declared the discussion after it.
+    // Current ones declare the discussion first and end with the question.
     private const string DiscussionQuestionEnd = " Answer the question, then wait.";
+    private const string DiscussionDeclaration = "This is a discussion session.";
 
     private static readonly string[] BoardLaunchPrefixes =
     [
@@ -115,13 +118,16 @@ public static class InputEtlFilter
         var start = text.StartsWith(DiscussionHeader, StringComparison.Ordinal) ? 0
             : BoardLaunchPrefixes.Any(prefix => text.StartsWith(prefix, StringComparison.Ordinal))
                 ? text.IndexOf(DiscussionHeader, StringComparison.Ordinal) : -1;
-        // Every bootstrap version, with or without a question, ends by declaring the discussion.
-        if (start < 0 || text.IndexOf("This is a discussion session.", start, StringComparison.Ordinal) < 0) return null;
+        // Every bootstrap version, with or without a question, declares the discussion.
+        if (start < 0 || text.IndexOf(DiscussionDeclaration, start, StringComparison.Ordinal) < 0) return null;
         var question = text.IndexOf(DiscussionQuestion, start, StringComparison.Ordinal);
         if (question < 0) return "";
         question += DiscussionQuestion.Length;
+        // Only the older layout has a declaration after the question; there the closing sentence
+        // ends it. A question that merely quotes that sentence keeps the rest of its text.
         var end = text.LastIndexOf(DiscussionQuestionEnd, StringComparison.Ordinal);
-        return (end > question ? text[question..end] : text[question..]).Trim();
+        var olderLayout = end > question && text.IndexOf(DiscussionDeclaration, end, StringComparison.Ordinal) > end;
+        return (olderLayout ? text[question..end] : text[question..]).Trim();
     }
 
     private static bool IsGeneratedLaunchPrompt(string text)

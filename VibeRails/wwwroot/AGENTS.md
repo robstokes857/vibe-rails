@@ -799,7 +799,9 @@ primary button. It defaults to the card's assignee (or the first enabled
 target for an unassigned card); its selection is independent of the saved assignment. It saves
 the card and uses the same launch route with the selected target and `intent: 'chat'`,
 then adopts/focuses the returned tab (or navigates to `terminal-focus`). The prompt asks for a
-status/history review and discussion, waiting for the user before implementation. Both launch
+status/history review and discussion, waiting for the user before implementation. The initial
+question comes last, after every generated instruction, and a question that asks for the work
+counts as the user asking. Both launch
 actions share the in-flight guard. A known running session changes Start work to Go to agent; Chat stays disabled. The
 server composes the LLM's first message from the card and prepends it to the selected environment's
 Initial Message (`Services/Board/BoardPromptComposer.cs`), then links the session to the card.

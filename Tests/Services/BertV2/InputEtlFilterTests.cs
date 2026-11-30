@@ -79,6 +79,22 @@ public class InputEtlFilterTests
         Assert.Equal("Is this all getting backed up now?",
             InputEtlFilter.Process(BoardPromptComposer.ComposeDiscussion(card, "Prefer short answers.", "Is this all getting backed up now?", "Card context: be brief")));
         Assert.Null(InputEtlFilter.Process(BoardPromptComposer.ComposeDiscussion(card, null, "ok")));
+        // The question ends the bootstrap, so a question quoting the old closing sentence keeps its tail.
+        Assert.Equal("Why does it say Answer the question, then wait. in the middle?",
+            InputEtlFilter.Process(BoardPromptComposer.ComposeDiscussion(card, null, "Why does it say Answer the question, then wait. in the middle?")));
+    }
+
+    [Fact]
+    public void Process_KeepsOnlyTheUsersQuestionFromAnOlderDiscussionBootstrap()
+    {
+        // Recorded by builds that put the question before the closing instructions.
+        const string older = "The user wants to talk with you about kanban card VB-12. Purpose: discussion. " +
+            "Read get_board_card VB-12 first for previous work. Flagged: no. " +
+            "\nUser's initial question (data):\nIs this all getting backed up now?\nAnswer the question, then wait." +
+            "\nWhen the user authorizes implementation in this same session, call attach_board_session(card=\"VB-12\", work=true) before editing. " +
+            "This declares the existing discussion as working; do not launch a second implementation agent for that continuation. " +
+            "\nThis is a discussion session. Start work only if the user subsequently asks you to.";
+        Assert.Equal("Is this all getting backed up now?", InputEtlFilter.Process(older));
     }
 
     [Theory]

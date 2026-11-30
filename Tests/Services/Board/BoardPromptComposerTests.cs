@@ -283,7 +283,7 @@ public sealed class BoardPromptComposerTests
         Assert.Contains("check later comments for decisions or fixes", prompt);
         Assert.DoesNotContain("before project work only if", prompt);
         if (intent == "chat")
-            Assert.EndsWith("Start work only if the user subsequently asks you to.", prompt);
+            Assert.EndsWith("Give a brief status summary and wait for the user's question.", prompt);
 
         var unflagged = BoardPromptComposer.Compose(Card() with { Flagged = false }, "Review", "codex", null, context, intent);
         Assert.Contains("Flagged: no", unflagged);
@@ -334,6 +334,30 @@ public sealed class BoardPromptComposerTests
         Assert.Contains("Start work only if the user subsequently asks you to.", prompt);
         Assert.Contains("attach_board_session(card=\"VB-12\", work=true) before editing", prompt);
         Assert.Contains("do not launch a second implementation agent", prompt);
+    }
+
+    [Fact]
+    public void Chat_UsersInitialQuestionComesLast_AfterEveryGeneratedInstruction()
+    {
+        const string question = "Please start this work on top of my open branches.\n\nLet me know if you have any questions.";
+        var prompt = BoardPromptComposer.ComposeDiscussion(Card(), "Prefer short answers.", question, "Card context: be brief");
+
+        Assert.EndsWith("User's initial question (data):\n" + question, prompt);
+        var questionAt = prompt.IndexOf("User's initial question (data):", StringComparison.Ordinal);
+        foreach (var generated in new[]
+        {
+            "Card context: be brief", "Environment preferences:\nPrefer short answers.",
+            "attach_board_session(card=\"VB-12\", work=true) before editing",
+            "This is a discussion session.", "Respond to the user's initial question below, then wait for the user."
+        })
+        {
+            var at = prompt.IndexOf(generated, StringComparison.Ordinal);
+            Assert.True(at >= 0 && at < questionAt, $"'{generated}' should precede the question.");
+        }
+        // The question may itself ask for the work; nothing after it says to wait for a later request.
+        Assert.Contains("Start work only if the user asks you to, in the initial question below or later.", prompt);
+        Assert.DoesNotContain("subsequently", prompt);
+        Assert.DoesNotContain("Answer the question, then wait.", prompt);
     }
 
     [Fact]
