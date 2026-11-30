@@ -730,7 +730,10 @@ request only after its disclosure was confirmed (`ReviewRequestTransport`: fixed
 `BoardSyncScheduler` on a persisted 15-minute cadence that backs off to two hours and lands hosted
 decisions through the same verification, publishing `review_request_updated`. The reviewer desktop
 (slice D), the card UI (slice E) and line comments with the VS Code "Review requests" view (slice F,
-`review-requests/4`) followed. Contract and decisions:
+`review-requests/4`) followed.
+The signing popup checks omitted text against decoded staged bytes and local base blobs through
+`ReviewOmissionVerifier` before offering signing keys, and names every file whose text is omitted.
+False binary, size or bundle-limit labels cannot pass on a matching tree alone. Contract and decisions:
 [Review requests](../VibeRails/Services/ReviewRequests/README.md); security notes:
 [API_SEC.md](../API_SEC.md#review-requests-before-a-commit-vb-50-slice-a).
 

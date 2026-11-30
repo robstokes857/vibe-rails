@@ -41,7 +41,7 @@ public sealed record VcaHookConsoleOptions(
 /// step that warned or blocked expands, and then it expands fully: one entry per finding, tagged
 /// by severity, wrapped to the window instead of spilling into the left margin.
 ///
-/// Plain mode is the historical line-by-line transcript, byte for byte. It is what redirected
+/// Plain mode keeps the historical line-by-line transcript order. It is what redirected
 /// consumers (tests, the Rules page validator, VS Code's SCM log) read, and reordering output
 /// there would change their meaning, so every layout decision below is gated on
 /// <see cref="VcaConsoleStyle.Enabled"/>.
@@ -179,10 +179,38 @@ public sealed class VcaConsoleHookPresenter : IVcaHookPresenter
 
     public Task WritePreflightEventAsync(
         GitPreflightEvent preflightEvent,
-        CancellationToken cancellationToken) =>
-        _style.Enabled
+        CancellationToken cancellationToken)
+    {
+        // Escape data before adding our own ANSI styling, including in redirected transcripts
+        // that may later be replayed in a terminal. Never change the caller's validation records.
+        preflightEvent = preflightEvent with
+        {
+            Message = CleanLines(preflightEvent.Message),
+            Details = preflightEvent.Details?.ToDictionary(pair => pair.Key,
+                pair => pair.Key == "stagedFiles" ? CleanLines(pair.Value) : Clean(pair.Value)),
+            VcaSummary = preflightEvent.VcaSummary is { } summary ? summary with
+            {
+                Findings = summary.Findings?.Select(finding => finding with
+                {
+                    Rule = Clean(finding.Rule),
+                    Reason = CleanLines(finding.Reason),
+                    SourcePath = Clean(finding.SourcePath),
+                    Guidance = CleanLines(finding.Guidance),
+                    Acknowledgment = finding.Acknowledgment is { } ack ? Clean(ack) : null
+                }).ToList()
+            } : null
+        };
+        return _style.Enabled
             ? WriteStyledEventAsync(preflightEvent, cancellationToken)
             : WritePlainEventAsync(preflightEvent, cancellationToken);
+    }
+
+    private static string Clean(string text) => HumanSignaturePopup.Clean(text);
+
+    // Preserve the transcript's intentional line breaks; escape CR cursor movement and every
+    // other control/format character within each line. Individual paths and rules use Clean.
+    private static string CleanLines(string text) =>
+        string.Join('\n', text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').Select(Clean));
 
     // ---------------------------------------------------------------- styled progress list
 
@@ -599,6 +627,14 @@ public sealed class VcaConsoleHookPresenter : IVcaHookPresenter
         Func<CancellationToken, Task<T>> operation,
         CancellationToken cancellationToken)
     {
+        displayInfo = displayInfo with
+        {
+            Title = Clean(displayInfo.Title),
+            Subtitle = Clean(displayInfo.Subtitle),
+            Reason = CleanLines(displayInfo.Reason),
+            Files = displayInfo.Files.Select(Clean).ToList(),
+            RepositoryPath = displayInfo.RepositoryPath is { } path ? Clean(path) : null
+        };
         await WriteHeaderAsync(displayInfo);
 
         if (!_options.EnableSpinner)
@@ -639,32 +675,32 @@ public sealed class VcaConsoleHookPresenter : IVcaHookPresenter
 
         foreach (var line in validationOutput.TrimEnd().Split('\n'))
         {
-            await WriteOutputLineAsync(DecorateTranscriptLine(line.TrimEnd('\r')));
+            await WriteOutputLineAsync(DecorateTranscriptLine(Clean(line.TrimEnd('\r'))));
         }
     }
 
     public Task WriteSuccessAsync(string message) => _style.Enabled
-        ? WriteOutputLineAsync($"{Indent(Gutter)}{_style.Green}✓{_style.Reset}  {message}")
-        : WriteOutputLineAsync($"✓ [pass] {message}");
+        ? WriteOutputLineAsync($"{Indent(Gutter)}{_style.Green}✓{_style.Reset}  {CleanLines(message)}")
+        : WriteOutputLineAsync($"✓ [pass] {CleanLines(message)}");
 
     public Task WriteWarningAsync(string message) => _style.Enabled
-        ? WriteOutputLineAsync($"{Indent(Gutter)}{_style.Yellow}▲{_style.Reset}  {message}")
-        : WriteOutputLineAsync($"! [warn] {message}");
+        ? WriteOutputLineAsync($"{Indent(Gutter)}{_style.Yellow}▲{_style.Reset}  {CleanLines(message)}")
+        : WriteOutputLineAsync($"! [warn] {CleanLines(message)}");
 
     public Task WriteFailureAsync(string message) => _style.Enabled
-        ? WriteOutputLineAsync($"{Indent(Gutter)}{_style.Red}✕{_style.Reset}  {_style.Bold}{message}{_style.Reset}")
-        : WriteOutputLineAsync($"✕ [block] {message}");
+        ? WriteOutputLineAsync($"{Indent(Gutter)}{_style.Red}✕{_style.Reset}  {_style.Bold}{CleanLines(message)}{_style.Reset}")
+        : WriteOutputLineAsync($"✕ [block] {CleanLines(message)}");
 
     public Task WriteErrorAsync(string message) => _style.Enabled
-        ? WriteErrorLineAsync($"{Indent(Gutter)}{_style.Red}✕{_style.Reset}  {_style.Bold}{message}{_style.Reset}")
-        : WriteErrorLineAsync($"× [error] {message}");
+        ? WriteErrorLineAsync($"{Indent(Gutter)}{_style.Red}✕{_style.Reset}  {_style.Bold}{CleanLines(message)}{_style.Reset}")
+        : WriteErrorLineAsync($"× [error] {CleanLines(message)}");
 
     public async Task<string?> ReadLineAsync(string prompt)
     {
         await _writeLock.WaitAsync(CancellationToken.None);
         try
         {
-            await _options.Output.WriteAsync(prompt);
+            await _options.Output.WriteAsync(CleanLines(prompt));
             await _options.Output.FlushAsync();
         }
         finally

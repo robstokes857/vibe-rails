@@ -1314,11 +1314,9 @@ remain unmounted. Recordings have terminal/replay access and stay in Agent & Aut
 the review snapshot also classifies an early MCP-created link without rewriting its stored origin.
 The existing visible-page activity refresh updates loaded history without closing an open report;
 requests are cancelled and stale responses ignored on editor replacement/close/unload.
-Both launch prompts teach ten-second MCP polling and handling findings by severity.
-High (including critical) and medium-high findings block completion of reviewed work. Medium-low
-and low findings are non-blocking notes; the worker chooses to fix now or create/reuse a backlog
-card. Deferral references the original card and finding in the backlog card and links its key in
-an original-card comment, with the choice saved in the handoff. These notes alone do not require
+Reviewer launch prompts ask for a severity on each finding and separate blocking findings from
+non-blocking notes. High (including critical) and medium-high findings block completion of
+reviewed work. Medium-low and low findings are non-blocking notes; they alone do not require
 another review. Reviewer guidance prioritizes concrete impact and keeps style preferences,
 speculative concerns and optional refactors non-blocking. This is shared launch guidance for direct
 and Automation reviews and their workers; saved reports and user-edited recipes are not rewritten.

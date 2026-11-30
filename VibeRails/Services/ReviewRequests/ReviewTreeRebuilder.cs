@@ -12,7 +12,8 @@ namespace VibeRails.Services.ReviewRequests;
 /// </summary>
 /// <param name="Code"><c>matches</c>, <c>missing_content</c>, <c>unsupported_change</c>, <c>too_many_files</c>,
 /// <c>inconsistent_change</c>, <c>not_a_repository</c>, <c>base_commit_missing</c>, <c>base_tree_mismatch</c>,
-/// <c>base_mismatch</c>, <c>base_text_missing</c>, <c>hidden_change</c>, <c>tree_mismatch</c>, <c>git_failed</c>.</param>
+/// <c>base_mismatch</c>, <c>base_text_missing</c>, <c>invalid_omission</c>, <c>omission_unverified</c>,
+/// <c>hidden_change</c>, <c>tree_mismatch</c>, <c>git_failed</c>.</param>
 /// <param name="MissingContent">The paths listed without their content, for <c>missing_content</c>.</param>
 public sealed record ReviewTreeRebuildResult(
     bool Matches,
@@ -168,6 +169,8 @@ public static class ReviewTreeRebuilder
                 return new(false, "git_failed", "Git could not list the base tree's entries, so the base of each file is unknown.");
             if (VerifyAgainstBase(files, baseEntries, sha256) is { } refused)
                 return refused;
+            if (await ReviewOmissionVerifier.VerifyAsync(repositoryPath, files, baseEntries, cancellationToken) is { } omitted)
+                return omitted;
 
             var input = BuildIndexInfo(files, baseEntries, sha256);
             var update = await GitCli.RunAsync(repositoryPath, ["update-index", "-z", "--index-info"], cancellationToken, GitTimeout, 4096, environment, input);
@@ -287,6 +290,10 @@ public static class ReviewTreeRebuilder
         var renameSources = new HashSet<string>(StringComparer.Ordinal);
         foreach (var file in files)
         {
+            if (file.Omitted is not null and not (ReviewBundleOmission.Binary or ReviewBundleOmission.Oversized or ReviewBundleOmission.BundleLimit)
+                || file.Binary && file.Omitted != ReviewBundleOmission.Binary
+                || file.Omitted is not null && (file.Before is not null || file.After is not null))
+                return $"{file.Path} carries an inconsistent text omission.";
             var previous = file.PreviousPath;
             if (file.Change is "renamed" or "copied")
             {

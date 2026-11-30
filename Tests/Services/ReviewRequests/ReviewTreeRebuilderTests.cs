@@ -607,6 +607,132 @@ public sealed class ReviewTreeRebuilderTests : IAsyncLifetime
             Assert.Equal(length, ReviewBundleCapture.DecodedLength(Convert.ToBase64String(new byte[length])));
     }
 
+    [Theory]
+    [InlineData("bom.txt", "binary")]
+    [InlineData("bom.txt", "oversized")]
+    [InlineData("bom.txt", "bundle-limit")]
+    [InlineData("crlf.txt", "binary")]
+    [InlineData("crlf.txt", "oversized")]
+    [InlineData("crlf.txt", "bundle-limit")]
+    [InlineData("kept.cs", "binary")]
+    [InlineData("kept.cs", "oversized")]
+    [InlineData("kept.cs", "bundle-limit")]
+    [InlineData("old.md", "binary")]
+    [InlineData("old.md", "oversized")]
+    [InlineData("old.md", "bundle-limit")]
+    public async Task ReadableTextCannotBeHiddenBehindAnOmissionLabel(string path, string omission)
+    {
+        var (_, bundle) = await CaptureAsync();
+        // Preserve every staged byte and the requested tree. Only the reviewer's view changes.
+        var forged = bundle.Files.Select(file => file.Path != path ? file : file with
+        {
+            Before = null,
+            After = null,
+            AfterBytes = file.After is null ? null : Convert.ToBase64String(Encoding.UTF8.GetBytes(file.After)),
+            Binary = omission == ReviewBundleOmission.Binary,
+            Omitted = omission
+        }).ToList();
+
+        var result = await ReviewTreeRebuilder.RebuildAsync(Clone, bundle.TreeId, bundle.BaseTree, bundle.BaseCommit, forged, Ct);
+
+        Assert.False(result.Matches);
+        Assert.Equal("invalid_omission", result.Code);
+        Assert.Contains(path, result.Message);
+        Assert.Equal(string.Empty, (await Git(Clone, "status", "--porcelain")).Trim());
+    }
+
+    [Fact]
+    public async Task InvalidUtf8IsStillLegitimatelyBinary()
+    {
+        await File.WriteAllBytesAsync(Path.Combine(Repo, "invalid-utf8.bin"), [0xC3, 0x28], Ct);
+        await Git(Repo, "add", "--", "invalid-utf8.bin");
+        var (_, bundle) = await CaptureAsync();
+        Assert.Equal(ReviewBundleOmission.Binary, bundle.Files.Single(file => file.Path == "invalid-utf8.bin").Omitted);
+        var result = await ReviewTreeRebuilder.RebuildAsync(Clone, bundle.TreeId, bundle.BaseTree, bundle.BaseCommit, bundle.Files, Ct);
+        Assert.True(result.Matches, result.Message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OversizeIsMeasuredAcrossBothSidesIncludingDeletedFiles(bool deleted)
+    {
+        var path = Path.Combine(Repo, "sized.txt");
+        var size = deleted ? ReviewBundleCapture.MaxFileContentBytes + 1 : ReviewBundleCapture.MaxFileContentBytes / 2 + 1;
+        await File.WriteAllTextAsync(path, new string('a', size), Ct);
+        await Git(Repo, "add", "--", "sized.txt");
+        await Git(Repo, "-c", "core.hooksPath=", "commit", "-q", "-m", "sized baseline");
+        await Git(Clone, "fetch", "-q", Repo);
+        if (deleted) File.Delete(path);
+        else await File.WriteAllTextAsync(path, new string('b', size), Ct);
+        await Git(Repo, "add", "--", "sized.txt");
+        var (_, bundle) = await CaptureAsync();
+        Assert.Equal(ReviewBundleOmission.Oversized, Assert.Single(bundle.Files).Omitted);
+
+        var result = await ReviewTreeRebuilder.RebuildAsync(Clone, bundle.TreeId, bundle.BaseTree, bundle.BaseCommit, bundle.Files, Ct);
+        Assert.True(result.Matches, result.Message);
+    }
+
+    [Fact]
+    public async Task DeletedBinaryIsCheckedAgainstTheLocalBase()
+    {
+        await Git(Repo, "-c", "core.hooksPath=", "commit", "-q", "-m", "binary baseline");
+        await Git(Clone, "fetch", "-q", Repo);
+        await Git(Repo, "rm", "--", "logo.bin");
+        var (_, bundle) = await CaptureAsync();
+        Assert.Equal(ReviewBundleOmission.Binary, Assert.Single(bundle.Files).Omitted);
+
+        var result = await ReviewTreeRebuilder.RebuildAsync(Clone, bundle.TreeId, bundle.BaseTree, bundle.BaseCommit, bundle.Files, Ct);
+        Assert.True(result.Matches, result.Message);
+    }
+
+    [Theory]
+    [InlineData('x')]
+    [InlineData('<')]
+    public async Task GenuineBundleLimitsRebuildInCanonicalPathOrder(char character)
+    {
+        // The last file crosses the text/wire limit but its raw bytes still fit on the wire.
+        var count = character == '<' ? 14 : 18;
+        for (var i = 0; i < count; i++)
+            await File.WriteAllTextAsync(Path.Combine(Repo, $"z-{i:D2}.txt"), new string(character, ReviewBundleCapture.MaxFileContentBytes), Ct);
+        await Git(Repo, "add", "-A", "--", ".");
+        var (_, bundle) = await CaptureAsync();
+        Assert.Contains(bundle.Files, file => file.Omitted == ReviewBundleOmission.BundleLimit);
+
+        var result = await ReviewTreeRebuilder.RebuildAsync(Clone, bundle.TreeId, bundle.BaseTree, bundle.BaseCommit, bundle.Files.Reverse().ToList(), Ct);
+        Assert.True(result.Matches, result.Message);
+    }
+
+    [Fact]
+    public async Task AnUnavailableBaseBlobCannotBeAssumedBinary()
+    {
+        var files = new List<ReviewBundleFile>
+        {
+            new("missing.bin", "deleted", true, null, null, null, null, ReviewBundleOmission.Binary)
+        };
+        var entries = new Dictionary<string, ReviewBaseEntry>
+        {
+            ["missing.bin"] = new("100644", new string('0', 40))
+        };
+        var result = await ReviewOmissionVerifier.VerifyAsync(Clone, files, entries, Ct);
+        Assert.NotNull(result);
+        Assert.False(result.Matches);
+        Assert.Equal("omission_unverified", result.Code);
+    }
+
+    [Fact]
+    public async Task BinaryReplacedByOversizedTextStillRebuilds()
+    {
+        await Git(Repo, "-c", "core.hooksPath=", "commit", "-q", "-m", "binary baseline");
+        await Git(Clone, "fetch", "-q", Repo);
+        await File.WriteAllTextAsync(Path.Combine(Repo, "logo.bin"), new string('a', ReviewBundleCapture.MaxFileContentBytes + 1), Ct);
+        await Git(Repo, "add", "--", "logo.bin");
+        var (_, bundle) = await CaptureAsync();
+        Assert.Equal(ReviewBundleOmission.Oversized, Assert.Single(bundle.Files).Omitted);
+        var result = await ReviewTreeRebuilder.RebuildAsync(Clone, bundle.TreeId, bundle.BaseTree, bundle.BaseCommit, bundle.Files, Ct);
+        Assert.True(result.Matches, result.Message);
+    }
+
     private async Task<(string Tree, ReviewBundle Bundle)> CaptureAsync()
     {
         var tree = (await Git(Repo, "write-tree")).Trim();

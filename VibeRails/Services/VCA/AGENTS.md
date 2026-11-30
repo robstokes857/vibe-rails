@@ -327,6 +327,12 @@ key with echo off (redirected input refused, 10-minute idle timeout, three attem
 any scissors line. Appending also drops trailers over another tree and earlier ones from the same
 key, so signing rounds do not pile up.
 
+Git Guard's transcript before the signing prompt uses the same escaping at the presenter input
+boundary: rules, findings, reasons, guidance, paths, status messages and prompts cannot supply
+terminal controls. Escape data before adding the presenter's own ANSI styles, in plain mode too
+(redirected output may be replayed in a terminal). Preserve intentional transcript line breaks and
+the original validation records. `VcaConsoleHookPresenterTests` covers both output modes.
+
 A blocking popup closes itself after `VcaHookProcessHost.ConsolePauseTimeout` (30 s). Before
 VIBE-200 it never did: `Console.In` is a `SyncTextReader`, whose `ReadLineAsync` blocks until Enter,
 so the timeout race never started. Console reads that race a timer go through

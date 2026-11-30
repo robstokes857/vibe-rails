@@ -367,9 +367,8 @@ still require a scoped, durable report; Automation and delegated roles keep thei
 completion instructions. `get_board_agent_status` and `get_board_reviews` describe polling about
 once a minute while waiting, as does the card manager prompt. The board manager continues to use
 `await_board_events`. High (including critical) and medium-high findings block completion of reviewed
-work. Medium-low and low findings are non-blocking notes: the worker chooses to fix now or defer
-to a backlog card, referencing the originating card/finding there and linking the backlog key in
-an originating-card comment. These notes alone do not require another review. Judge severity by
+work. Medium-low and low findings are non-blocking notes; they alone do not require another
+review. Judge severity by
 concrete impact and keep optional refactors and style preferences non-blocking. Save evidence/handoff
 before any human/LLM-chosen movement; keep existing lane execution.
 

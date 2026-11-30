@@ -282,6 +282,55 @@ public sealed class ReviewSignaturePopupTests
         Assert.Equal("A new.txt (0 -> 2 lines)", ReviewSignaturePopup.DescribeFile(new ReviewBundleFile("new.txt", "added", false, null, null, null, "one\r\ntwo\r\n", null)));
     }
 
+    [Fact]
+    public async Task EveryOmittedFileIsNamedBeforeTheKeyPromptBeyondTheSummaryLimit()
+    {
+        var files = Enumerable.Range(0, 26).Select(i => File($"readable-{i}.cs", "added", after: "x"))
+            .Concat(Enumerable.Range(0, 30).Select(i => File($"hidden-{i}\u001b[2J.bin", "added", binary: true, omitted: "binary")
+                with { AfterBytes = "AA==" })).ToList();
+        var host = new FakeHost(Bundle() with { Files = files });
+        var output = new StringWriter();
+        await Popup(output, new ScriptedConsole(secrets: [null]), new FakeSigner(Key("Laptop")), Verifier("me@example.test"), host)
+            .RunAsync(new ReviewSignaturePopupRequest(Reference, Repo), Ct);
+
+        var transcript = output.ToString();
+        Assert.Contains("Text not shown", transcript);
+        for (var i = 0; i < 30; i++)
+        {
+            var position = transcript.IndexOf($@"hidden-{i}\u001B[2J.bin", StringComparison.Ordinal);
+            Assert.True(position >= 0 && position < transcript.IndexOf("Signing keys synced", StringComparison.Ordinal));
+        }
+        Assert.DoesNotContain('\u001b', transcript);
+    }
+
+    [Fact]
+    public async Task EveryMissingFileIsNamedEvenWhenApprovalIsRefused()
+    {
+        var files = Enumerable.Range(0, 40).Select(i => File($"missing-{i}.bin", "added", binary: true, omitted: "binary")).ToList();
+        var output = new StringWriter();
+        var signer = new FakeSigner(Key("Laptop"));
+        var exit = await Popup(output, new ScriptedConsole(), signer, Verifier("me@example.test"), new FakeHost(Bundle() with { Files = files }))
+            .RunAsync(new ReviewSignaturePopupRequest(Reference, Repo), Ct);
+        Assert.Equal(1, exit);
+        Assert.Equal(0, signer.ListCalls);
+        for (var i = 0; i < 40; i++) Assert.Contains($"missing-{i}.bin", output.ToString());
+    }
+
+    [Theory]
+    [InlineData("invalid_omission")]
+    [InlineData("omission_unverified")]
+    public async Task AnUnprovenOmissionNeverReachesTheSigningKeys(string code)
+    {
+        var signer = new FakeSigner(Key("Laptop"));
+        var host = new FakeHost(Bundle()) { Rebuild = new(false, code, "Text was withheld without proof.") };
+        var exit = await Popup(new StringWriter(), new ScriptedConsole(secrets: ["correct horse battery"]),
+            signer, Verifier("me@example.test"), host).RunAsync(new(Reference, Repo), Ct);
+        Assert.Equal(1, exit);
+        Assert.Equal(0, signer.ListCalls);
+        Assert.Empty(signer.Signed);
+        Assert.Empty(host.Posted);
+    }
+
     private static ReviewHostedBundle Bundle() => new(
         Reference, "vibe-rails", "dev@example.test", "open", Tree, BaseTree, BaseCommit, "VIBE-208", "Please check the retry path.",
         Created, Created.AddMonths(1), $"VibeRails human-verified commit v1\ntree {Tree}\n", true,

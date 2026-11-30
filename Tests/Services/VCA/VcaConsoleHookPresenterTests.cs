@@ -8,6 +8,60 @@ public class VcaConsoleHookPresenterTests
 {
     private const int TestWidth = 90;
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UntrustedTranscriptTextCannotControlTheConsole(bool styled)
+    {
+        var output = new StringWriter();
+        var error = new StringWriter();
+        var presenter = new VcaConsoleHookPresenter(new(output, error, new StringReader(""), false,
+            styled ? VcaConsoleStyle.Ansi : VcaConsoleStyle.Plain, TestWidth + 1));
+        const string unsafeText = "text\u001b[2J\u001b]0;fake\a\r\u202E\u200B";
+        const string escaped = @"text\u001B[2J\u001B]0;fake\u0007\u000D\u202E\u200B";
+        await presenter.WritePreflightEventAsync(Event(GitPreflightEventType.RunStarted,
+            GitPreflightStepStatus.Running, "Checking files", new Dictionary<string, string>
+            {
+                ["repositoryPath"] = unsafeText,
+                ["stagedFiles"] = unsafeText,
+                ["stagedFileCount"] = "1"
+            }), TestContext.Current.CancellationToken);
+        var finding = new VcaRuleFinding(VcaRuleFindingKind.Blocked, "STOP", unsafeText,
+            unsafeText + "\nsecond line", unsafeText, unsafeText, unsafeText);
+        await RunStepAsync(presenter, unsafeText, GitPreflightStepStatus.Blocked, unsafeText,
+            [unsafeText], new(false, true, false, [], Findings: [finding]));
+        await presenter.WriteValidationOutputAsync(unsafeText + "\nnext line");
+        await presenter.WriteSuccessAsync(unsafeText);
+        await presenter.WriteWarningAsync(unsafeText);
+        await presenter.WriteFailureAsync(unsafeText);
+        await presenter.WriteErrorAsync(unsafeText);
+        await presenter.ReadLineAsync(unsafeText);
+        await presenter.RunWithProgressAsync(new(unsafeText, unsafeText, unsafeText, [unsafeText], unsafeText),
+            _ => Task.FromResult(0), TestContext.Current.CancellationToken);
+
+        var raw = output.ToString() + error;
+        Assert.DoesNotContain("\u001b[2J", raw, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u001b]", raw, StringComparison.Ordinal);
+        Assert.DoesNotContain('\a', raw);
+        Assert.DoesNotContain('\u202E', raw);
+        Assert.DoesNotContain('\u200B', raw);
+        Assert.Contains(escaped, AnsiText.Strip(raw));
+        Assert.Contains("next line", raw);
+        Assert.Equal(unsafeText, finding.Rule); // Display cleaning must not change validation data.
+        if (styled) Assert.Contains("\u001b[", raw, StringComparison.Ordinal); // Our own styling survives.
+    }
+
+    [Fact]
+    public async Task DeferredRuleTextIsEscapedBeforeItIsWrapped()
+    {
+        var (presenter, output) = CreatePresenter(VcaConsoleStyle.Ansi);
+        await RunStepAsync(presenter, "VCA", GitPreflightStepStatus.Passed, "Passed", [],
+            new(false, false, false, [], Findings:
+            [new(VcaRuleFindingKind.Deferred, "STOP", "rule\u001b[2J", "later", "vc.rules.md", "later")]));
+        Assert.DoesNotContain("\u001b[2J", output.ToString(), StringComparison.Ordinal);
+        Assert.Contains(@"rule\u001B[2J", output.ToString());
+    }
+
     [Fact]
     public async Task WritePreflightEventAsync_AnsiRunStarted_RendersBrandHeaderAndRule()
     {

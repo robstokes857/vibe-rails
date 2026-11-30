@@ -165,10 +165,13 @@ the design decisions for the rest.
 - **The approval popup.** `ReviewSignaturePopup` (the `HumanSignaturePopup` family; both share
   `SigningKeyPrompt`) fetches the bundle itself with the account key, shows the repository and the
   local copy it will use, the requester, card and note (the requester's words, through
-  `HumanSignaturePopup.Clean`), the sessions, every file with its change kind, counts and omission
+  `HumanSignaturePopup.Clean`), the sessions, a summary of the first 25 files with their change
+  kinds, counts and omissions
   (and, since VIBE-211, how many bytes it carries instead of text, and its mode where it is not a
-  plain unchanged file), the tree, the base and the hosted page (file counts are computed from the
-  carried text, never taken from the requester's `changedLines`), then stops before any key prompt
+  plain unchanged file), the tree, the base and the hosted page. Every file whose text is omitted
+  is also named in full under **Text not shown**, including files past the summary limit; every
+  path with missing bytes is named on refusal. File counts are computed from the
+  carried text, never taken from the requester's `changedLines`. The popup stops before any key prompt
   when the request is cancelled or expired, the account is not a listed reviewer, this account
   already approved it, or a file is listed without content and without bytes ("cannot be
   approved"). Another reviewer's approval or rejection
@@ -202,8 +205,15 @@ the design decisions for the rest.
   base commit's blob there and its shown `previousMode` must be that entry's mode, and a file
   listed as added or the destination of a rename or copy must
   be absent from the base, or its overwritten content would never be shown (`base_mismatch`; a
-  changed file shown without base text and not marked omitted is `base_text_missing`). Last the
-  whole transition: `diff-tree --name-status --no-renames` between the base tree and the rebuilt
+  changed file shown without base text and not marked omitted is `base_text_missing`).
+  Before rebuilding, `ReviewOmissionVerifier` independently checks every omission against decoded
+  staged bytes and the local base blob. Binary means NUL-containing or invalid UTF-8 content;
+  oversized means the base plus staged bytes exceed 256 KiB; `bundle-limit` must exceed the
+  remaining text or escaped-wire budget in ordinal path order. Base blob sizes are read in one
+  bounded batch, and only base blobs within the text limit are loaded. A false label is
+  `invalid_omission`; an unreadable base is `omission_unverified`. Both stop before signing keys
+  are listed. The hosted parser's encoding and size checks alone do not prove an omission.
+  Last the whole transition: `diff-tree --name-status --no-renames` between the base tree and the rebuilt
   tree must equal, path by path and kind by kind, what the listed changes imply (a rename is a
   deletion and an addition, a copy an addition, a modification `M` when its staged blob id or mode
   differs from the base entry's, `T` when it changes type (a file becoming a symlink), nothing when
@@ -439,7 +449,8 @@ Slice D: `ReviewTreeRebuilderTests.cs` (a real repository plays the requester th
 capture and a real clone plays the reviewer: CRLF, a byte-order mark, a deletion, a rename, a
 modified executable, a binary file carried as bytes, an oversized text file carried as bytes, a new
 executable and a mode change rebuild; tampered text or bytes, a file without content or bytes, a
-forged base mode, a bundle stripped of modes, a submodule entry, a missing base commit and a plain
+forged base mode, false binary/size/bundle-limit labels (including deleted and renamed files),
+unreadable omitted base blobs, a bundle stripped of modes, a submodule entry, a missing base commit and a plain
 directory are refused; blob ids of text and bytes equal `git hash-object`; `ModifiedStatus` follows
 blob and mode against the base), `ReviewInboxServiceTests.cs`
 (the 15-minute cadence and two-hour backoff with a fake clock, the persisted list beside state.db, a key

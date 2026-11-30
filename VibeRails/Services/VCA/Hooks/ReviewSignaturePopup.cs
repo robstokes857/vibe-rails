@@ -29,7 +29,6 @@ public sealed record ReviewSignaturePopupRequest(string Reference, string Reposi
 public sealed class ReviewSignaturePopup
 {
     private const int MaxListedFiles = 25;
-    private const int MaxListedMissing = 10;
     private const int MaxNoteLines = 12;
     private const int MaxLineChars = 160;
 
@@ -132,10 +131,8 @@ public sealed class ReviewSignaturePopup
         {
             await _output.WriteLineAsync(
                 $"{s.Red}{missing.Count} file(s) are listed without their content (binary, oversized or over the bundle limit):{s.Reset}");
-            foreach (var path in missing.Take(MaxListedMissing))
+            foreach (var path in missing)
                 await _output.WriteLineAsync("  " + HumanSignaturePopup.Clean(path));
-            if (missing.Count > MaxListedMissing)
-                await _output.WriteLineAsync($"  ... and {missing.Count - MaxListedMissing} more");
             await _output.WriteLineAsync(
                 $"{s.Red}The tree cannot be rebuilt from this request, so it cannot be approved. Nothing was signed. "
                 + $"Ask the requester for a request whose files all carry their content.{s.Reset}");
@@ -150,7 +147,7 @@ public sealed class ReviewSignaturePopup
             return 1;
         }
 
-        await _output.WriteLineAsync($"Rebuilding the tree from your copy of the repository ({request.RepositoryPath})...");
+        await _output.WriteLineAsync($"Rebuilding the tree from your copy of the repository ({HumanSignaturePopup.Clean(request.RepositoryPath)})...");
         ReviewTreeRebuildResult rebuilt;
         try
         {
@@ -235,7 +232,7 @@ public sealed class ReviewSignaturePopup
     private async Task WriteSummaryAsync(ReviewHostedBundle bundle, string repositoryPath)
     {
         var s = _style;
-        await WriteFieldAsync("Repository", [HumanSignaturePopup.Clean(bundle.Repository), $"your copy: {repositoryPath}"]);
+        await WriteFieldAsync("Repository", [HumanSignaturePopup.Clean(bundle.Repository), $"your copy: {HumanSignaturePopup.Clean(repositoryPath)}"]);
         await WriteFieldAsync("Requested by", [HumanSignaturePopup.Clean(bundle.RequestedBy)]);
         await WriteFieldAsync("Card", [bundle.CardKey is { Length: > 0 } ? HumanSignaturePopup.Clean(bundle.CardKey, MaxLineChars) : "(none)"]);
 
@@ -253,6 +250,13 @@ public sealed class ReviewSignaturePopup
         if (files.Count > MaxListedFiles)
             listed.Add($"  ... and {files.Count - MaxListedFiles} more");
         await WriteFieldAsync("Files", [$"{files.Count} file(s)", .. listed]);
+        var withoutText = files.Where(file => file.Omitted is not null).ToList();
+        if (withoutText.Count > 0)
+        {
+            await WriteFieldAsync("Text not shown",
+                [$"{withoutText.Count} file(s); all are listed below. Their contents are part of what you sign.",
+                    .. withoutText.Select(file => "  " + DescribeFile(file))]);
+        }
 
         await WriteFieldAsync("Tree", [bundle.TreeId]);
         await WriteFieldAsync("Base", [bundle.BaseCommit is not null ? $"commit {bundle.BaseCommit}" : $"tree {bundle.BaseTree}"]);

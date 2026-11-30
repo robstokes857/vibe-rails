@@ -9,8 +9,8 @@ public static class BoardReviewDefaults
     public const string Description = "Code quality and VCA check unpushed commits, then the selected reviewer reviews the card. Choose the reviewer and edit provider mappings in Lane agents. Saves Checks evidence and a Code review report on the card. The agent follows your Board instructions to choose the next action.";
     public const string Prompt = """
         Review the originating card's code in the stated project checkout. Read its description, comments,
-        linked commits and explicit coding attribution. Use get_board_reviews to inspect earlier reviews;
-        poll pending reviews and follow the severity and follow-up policy in your launch instructions.
+        linked commits and explicit coding attribution. Use get_board_reviews to inspect earlier reviews
+        and poll pending ones.
         Use read_board_check to inspect saved Code quality and VCA evidence, including scope,
         coverage, failures and limitations.
         Review the intended changes and tests; record actionable findings with file/line references and
