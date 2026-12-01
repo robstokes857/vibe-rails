@@ -162,6 +162,7 @@ public partial class CommandServiceTests
     {
         var prepared = await CreateService().PrepareSessionAsync(llm, null, null);
         Assert.DoesNotContain("mcp(viberails-mcp/*)", prepared.Command);
-        Assert.DoesNotContain(prepared.Argv ?? [], arg => arg == "--settings" || arg.Contains("mcp(viberails-mcp/*)"));
+        Assert.DoesNotContain(prepared.Argv ?? [], arg => arg.Contains("mcp(viberails-mcp/*)"));
+        AssertOnlyClaudeAttributionSettings(llm, prepared.Argv);
     }
 }

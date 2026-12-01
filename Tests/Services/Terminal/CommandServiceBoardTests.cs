@@ -55,7 +55,9 @@ public partial class CommandServiceTests
 
         Assert.DoesNotContain(prepared.Argv!, arg => arg.Contains(".approval_mode=") || arg.StartsWith("--allowedTools")
             || arg.StartsWith("--allow-tool") || arg.StartsWith("--allow=")
-            || (llm != LLM.Antigravity && arg.StartsWith("--settings")));
+            || (llm is not (LLM.Antigravity or LLM.Claude) && arg.StartsWith("--settings")));
+        if (llm != LLM.Antigravity)
+            CommandServiceTests.AssertOnlyClaudeAttributionSettings(llm, prepared.Argv);
         if (llm == LLM.Antigravity)
         {
             var settingsIndex = Array.IndexOf(prepared.Argv!.ToArray(), "--settings");

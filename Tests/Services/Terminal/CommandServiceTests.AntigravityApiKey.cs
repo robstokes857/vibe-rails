@@ -98,7 +98,8 @@ public partial class CommandServiceTests
 
         Assert.False(prepared.Environment.ContainsKey(BoardMcpAntigravityAuthorization.GeminiApiKeyVariable));
         Assert.DoesNotContain(secret, prepared.Environment.Values);
-        Assert.DoesNotContain("--settings", prepared.LaunchCommand);
+        Assert.DoesNotContain("modelProvider", prepared.LaunchCommand);
+        AssertOnlyClaudeAttributionSettings(llm, prepared.Argv);
     }
 
     [Theory]

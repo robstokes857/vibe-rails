@@ -60,6 +60,14 @@ IBaseLlmCliLauncher (Interface)
 - **Executable**: `claude`
 - **Config Env Var**: `CLAUDE_CONFIG_DIR`
 - **Config Path**: `{envBasePath}/{envName}/claude`
+- **Attribution off** (2026-12-01): every Claude launch gets session-only
+  `--settings '{"attribution":{"commit":"","pr":"","sessionUrl":false}}'`
+  (`Terminal/Commands/ClaudeAttributionSettings.cs`, applied in `CommandService.PrepareLaunchSessionAsync`),
+  so Claude Code writes no "Generated with Claude Code" line into PR descriptions and no
+  co-author trailer. A PR body goes straight from `gh pr create` to GitHub, where no git hook can
+  reach it. Claude Code keeps only the last `--settings`, so inline JSON already in argv (a launch
+  preset's `fastMode`) gets the key merged in; a value that already sets `attribution`, or a
+  settings file path, is the caller's and is left alone. No settings file is written.
 
 ### CodexLlmCliLauncher
 - **Executable**: `codex`

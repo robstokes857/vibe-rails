@@ -188,6 +188,9 @@ public class CommandService : ICommandService
         }
         var useCodexProxy = await ShouldUseCodexProxyAsync(llm, envName, extraArgs, proxySettings);
         var launchArgs = BuildLaunchArgs(extraArgs, proxySettings, useCodexProxy, sessionId);
+        // No "Generated with Claude Code" in PR bodies and no co-author trailer: a git hook cannot
+        // reach a PR description, so Claude Code is told not to write either one.
+        launchArgs = ClaudeAttributionSettings.Apply(llm, launchArgs);
         if (llm == LLM.Codex)
         {
             // Trust our MCP server for app-managed sessions, including first-run installs.
