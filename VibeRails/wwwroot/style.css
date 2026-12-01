@@ -20127,6 +20127,10 @@ body.performance-mode .brand-text-sm {
 .launch-lane-number { display: grid; place-items: center; flex: 0 0 24px; height: 24px; border-radius: var(--radius-round); background: var(--tone-active-bg); color: var(--tone-active-fg); font-size: 12px; }
 .launch-lane-editor label { display: grid; gap: var(--space-2); min-width: 0; margin: 0; font-size: 14px; font-weight: 600; }
 .launch-lane-editor .launch-run-actions { margin: 0; }
+.launch-lane-card-types summary { width: fit-content; padding-block: var(--space-1); color: var(--color-accent); font-size: 14px; cursor: pointer; }
+.launch-lane-card-types fieldset { display: flex; flex-wrap: wrap; gap: 0 var(--space-4); padding: 0; border: 0; }
+.launch-lane-card-types label { display: inline-flex; align-items: center; min-height: 44px; font-weight: 400; cursor: pointer; }
+.launch-lane-card-types input { width: 17px; height: 17px; accent-color: var(--color-accent); }
 .launch-lane-empty { margin: 0; padding: var(--space-4); border: 1px dashed var(--control-border); border-radius: var(--radius-control); color: var(--color-text-muted); text-align: center; }
 .launch-lane-add { display: grid; gap: var(--space-2); min-width: 0; }
 .launch-lane-add .ts-wrapper { width: 100%; min-width: 0; font-weight: 400; }

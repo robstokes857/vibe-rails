@@ -1125,7 +1125,7 @@ test('lane picker offers a reused check once, through its built-in entry, and ne
         { id: 'card_vca', name: 'Card rules', kind: 'vca', enabled: true, revision: 1, check: { scope: 'card' } },
         { id: 'old_quality', name: 'Code quality check · Linked commits', kind: 'code-quality', enabled: true, revision: 1, check: { scope: 'card' } });
     let posts = 0;
-    await page.route('**/api/v1/board/columns/lane/launches', route => route.fulfill({ json: { revision: 1, selections: [] } }));
+    await routeLane(page);
     await page.route('**/api/v1/actions', route => { posts++; return route.fulfill({ status: 500, json: { error: 'unexpected' } }); });
     await page.evaluate(async () => {
         const { mountLaunchLane } = await import('/js/modules/launch-lane-editor.js');

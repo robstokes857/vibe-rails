@@ -810,6 +810,11 @@ an agent's saved description (else "Starts Codex with its saved prompt"), a scri
 path and interpreter, or a check's scope. Keep process outcomes and review results
 visible in run activity.
 
+Each run order row has a **Card types** disclosure with a checkbox for each Board card type.
+All types start selected, including on existing rows. Changes save immediately and apply when
+cards next enter the lane. Clearing every checkbox keeps the step in place and pauses its
+automatic runs in that lane.
+
 A Code quality scan's row also carries a labelled **Minimum passing grade** select
 under that line: None (findings are feedback only), A, B or C. It is the control
 people look for on the row, so do not make them remove the scan and add it again.

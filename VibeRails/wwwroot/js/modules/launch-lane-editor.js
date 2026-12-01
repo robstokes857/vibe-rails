@@ -2,6 +2,7 @@ import { escapeHtml, enhanceSelectWithTomSelect, focusTomSelectClosed, getCliBra
 import { LaunchApi } from './launch-api.js';
 import { launchPresentation } from './launch-presentation.js';
 import { boardBrandLogo } from './board-brand.js';
+import { CARD_TYPES } from './board-card-types.js';
 import { checkMinimumOptions, CHECK_MINIMUM_GRADES, CHECK_MINIMUM_HELP, CHECK_MINIMUM_LABEL } from './job-checks.js';
 
 /**
@@ -181,6 +182,17 @@ export function laneManageGroups(items) {
 
 const choiceLogo = item => LANE_CHECKS[item.kind] ? boardBrandLogo(null, '') : launchPresentation(item).logoHtml;
 
+const cardTypeCount = count => count === CARD_TYPES.length ? 'All selected'
+    : count === 0 ? 'None selected' : `${count} of ${CARD_TYPES.length} selected`;
+
+function cardTypeControls(selection, name) {
+    const types = selection.cardTypes ?? CARD_TYPES.map(type => type.value);
+    const choices = CARD_TYPES.map(({ value, label }) =>
+        `<label><input type="checkbox" data-lane-card-type value="${value}"${types.includes(value) ? ' checked' : ''}>${escapeHtml(label)}</label>`).join('');
+    return `<details class="launch-lane-card-types"><summary>Card types · <span data-lane-type-count>${cardTypeCount(types.length)}</span></summary>
+        <fieldset><legend class="visually-hidden">Card types that trigger ${name}</legend>${choices}</fieldset></details>`;
+}
+
 /**
  * Ordered definitions, shared by lane settings and the lane popup. Save adds the selected entry;
  * Remove and each move also save at once, leaving no order changes unsaved to discard.
@@ -219,7 +231,7 @@ export function mountLaunchLane(app, host, columnId, onSaved = () => {}) {
             const detail = item ? `<span class="launch-lane-row-detail">${escapeHtml(laneRowDetail(item))}</span>` : '';
             // VIBE-274: a lane-made Code quality scan sets its minimum passing grade here, in place.
             const grade = laneRowGradeMarkup(item);
-            return `<div class="launch-lane-row" data-lane-index="${index}"><div class="launch-lane-title"><span class="launch-lane-number" aria-hidden="true">${index + 1}</span><span class="launch-lane-row-text"><strong>${name}</strong>${detail}${grade}</span></div>${!item?.canRunAutomatically ? '<p class="text-warning">Unavailable for automatic runs. Remove or replace this selection.</p>' : ''}<div class="launch-run-actions"><button class="btn btn-sm btn-secondary" data-lane-move="-1"${index === 0 ? ' disabled' : ''} aria-label="Move ${escapeHtml(item?.name || 'entry')} up"><i class="fa-solid fa-arrow-up" aria-hidden="true"></i> Up</button><button class="btn btn-sm btn-secondary" data-lane-move="1"${index === selections.length - 1 ? ' disabled' : ''} aria-label="Move ${escapeHtml(item?.name || 'entry')} down"><i class="fa-solid fa-arrow-down" aria-hidden="true"></i> Down</button><button class="btn btn-sm btn-outline-danger" data-lane-remove><i class="fa-solid fa-trash" aria-hidden="true"></i> Remove</button></div></div>`;
+            return `<div class="launch-lane-row" data-lane-index="${index}"><div class="launch-lane-title"><span class="launch-lane-number" aria-hidden="true">${index + 1}</span><span class="launch-lane-row-text"><strong>${name}</strong>${detail}${grade}</span></div>${cardTypeControls(selection, name)}${!item?.canRunAutomatically ? '<p class="text-warning">Unavailable for automatic runs. Remove or replace this selection.</p>' : ''}<div class="launch-run-actions"><button class="btn btn-sm btn-secondary" data-lane-move="-1"${index === 0 ? ' disabled' : ''} aria-label="Move ${escapeHtml(item?.name || 'entry')} up"><i class="fa-solid fa-arrow-up" aria-hidden="true"></i> Up</button><button class="btn btn-sm btn-secondary" data-lane-move="1"${index === selections.length - 1 ? ' disabled' : ''} aria-label="Move ${escapeHtml(item?.name || 'entry')} down"><i class="fa-solid fa-arrow-down" aria-hidden="true"></i> Down</button><button class="btn btn-sm btn-outline-danger" data-lane-remove><i class="fa-solid fa-trash" aria-hidden="true"></i> Remove</button></div></div>`;
         })
         .join('') || '<p class="launch-lane-empty">No runs yet. Add an agent, script or check below.</p>';
     const render = () => {
@@ -391,7 +403,7 @@ export function mountLaunchLane(app, host, columnId, onSaved = () => {}) {
                 'PUT',
                 { selections: next, revision }
             );
-            selections = next;
+            selections = saved.selections;
             revision = saved.revision;
             onSaved(saved);
             return current();
@@ -468,6 +480,20 @@ export function mountLaunchLane(app, host, columnId, onSaved = () => {}) {
         say(laneGradeSavedText(target.name, change.failGrade));
         host.querySelector(`[data-lane-index="${index}"] [data-lane-row-grade]`)?.focus();
     };
+    const changeCardTypes = async (input, index) => {
+        const row = input.closest('[data-lane-index]');
+        const types = [...row.querySelectorAll('[data-lane-card-type]:checked')].map(box => box.value);
+        const next = [...selections];
+        next[index] = { ...next[index], cardTypes: types };
+        if (await saveOrder(next)) {
+            row.querySelector('[data-lane-type-count]').textContent = cardTypeCount(types.length);
+            say('Card types saved.');
+        } else {
+            input.checked = !input.checked;
+        }
+        if (input.isConnected) input.focus({ preventScroll: true });
+    };
+
     /** Up, Down or Remove on one row, saved at once; focus stays with that entry's controls. */
     const change = async (button, index) => {
         const removing = button.hasAttribute('data-lane-remove');
@@ -521,6 +547,10 @@ export function mountLaunchLane(app, host, columnId, onSaved = () => {}) {
     host.addEventListener(
         'change',
         (event) => {
+            if (event.target.hasAttribute('data-lane-card-type')) {
+                void changeCardTypes(event.target, Number(event.target.closest('[data-lane-index]').dataset.laneIndex));
+                return;
+            }
             if (event.target.hasAttribute('data-lane-manage-key')) {
                 void saveVisibility(event.target);
                 return;

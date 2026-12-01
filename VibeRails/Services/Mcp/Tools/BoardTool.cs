@@ -371,7 +371,8 @@ public sealed partial class BoardTool(
         // Lane entries and lane runs are stored by definition id; the reader gets the Agent's or Action's name.
         var laneLabels = new List<string>(lanes.Count);
         foreach (var column in lanes)
-            laneLabels.Add(LaneLabel(column.Name, await NameLaneEntriesAsync(automations[column.Id], launches, cancellationToken)));
+            laneLabels.Add(LaneLabel(column.Name, await NameLaneEntriesAsync(
+                automations[column.Id].Where(step => step.AppliesTo(detail.Type)).ToList(), launches, cancellationToken)));
         var runLabels = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var definitionId in entries.Select(e => e.DefinitionId).Distinct(StringComparer.Ordinal))
             runLabels[definitionId] = await LaneDefinitionLabelAsync(launches, definitionId, cancellationToken);
@@ -1095,8 +1096,16 @@ public sealed partial class BoardTool(
 
     private const string SettleSecondsText = "60";
 
-    internal static string LaneLabel(string name, IReadOnlyList<BoardLaneAutomationInfo>? automations) =>
-        automations is { Count: > 0 } ? $"{name} (on entry: {BoardService.QuotedNames(automations)})" : name;
+    internal static string LaneLabel(string name, IReadOnlyList<BoardLaneAutomationInfo>? automations)
+    {
+        if (automations is not { Count: > 0 }) return name;
+        var labels = automations.Select(step =>
+        {
+            var label = $"\"{step.Name}\"";
+            return step.CardTypes is null ? label : $"{label} for {string.Join(", ", step.CardTypes.Select(BoardCardTypes.Label))}";
+        });
+        return $"{name} (on entry: {string.Join(", ", labels)})";
+    }
 
     /// <summary>The planning-surface line: what the Automation is, where its output lands, and whether it can run right now.</summary>
     internal static string AutomationDetail(BoardLaneAutomationInfo automation)

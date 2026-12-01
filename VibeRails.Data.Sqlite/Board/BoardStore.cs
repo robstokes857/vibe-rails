@@ -2187,6 +2187,7 @@ public sealed partial class BoardStore : IBoardStore
             SqliteSchema.Execute(db, transaction, SyncEntryOrderSchemaSql));
         SqliteMigrationRunner.Apply(connection, "board-card-deletion", 3, MigrationKind.Additive, ApplyStoredDeletionKeyMigration);
         SqliteMigrationRunner.Apply(connection, "board-launches", 1, MigrationKind.Additive, ApplyLaunchSchema);
+        SqliteMigrationRunner.Apply(connection, "board-launches", 2, MigrationKind.Additive, ApplyLaunchCardTypeFilters);
         // board-change-stamp/1 (VIBE-322): one row the Board poll compares instead of refetching.
         SqliteMigrationRunner.Apply(connection, "board-change-stamp", 1, MigrationKind.Additive, ApplyChangeStampMigration);
         SqliteMigrationRunner.Apply(connection, "board-default-column", 1, MigrationKind.Additive, (db, transaction) =>

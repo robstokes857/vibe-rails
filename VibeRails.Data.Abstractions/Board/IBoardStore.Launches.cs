@@ -1,6 +1,8 @@
 namespace VibeRails.Services.Board;
 
-public sealed record BoardLaunchSelection(string DefinitionId, string DefinitionType, string Gate = "result");
+/// <summary>CardTypes selects which cards trigger this step on lane entry. Omission preserves an existing filter or defaults a new step to all types.</summary>
+public sealed record BoardLaunchSelection(string DefinitionId, string DefinitionType, string Gate = "result",
+    IReadOnlyList<string>? CardTypes = null);
 public sealed record BoardLaunchLane(IReadOnlyList<BoardLaunchSelection> Selections, long Revision);
 public sealed record BoardLaunchEvent(string Id, string ProjectPath, string CardId, string ColumnId, string? BoardId,
     string DefinitionId, string DefinitionType, string Gate, int Position, DateTime DueUtc, bool Current,

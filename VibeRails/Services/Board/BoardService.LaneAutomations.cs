@@ -19,9 +19,10 @@ public sealed record BoardLaneAutomationInfo(
     string? Unavailable,
     string? ActiveRunId,
     bool ActiveRunIsRunning,
-    string? Description = null, string? DefinitionId = null)
+    string? Description = null, string? DefinitionId = null, IReadOnlyList<string>? CardTypes = null)
 {
     public bool WouldQueue => Unavailable is null && ActiveRunId is null;
+    public bool AppliesTo(string cardType) => CardTypes is null || CardTypes.Contains(cardType);
 }
 
 /// <summary>A card's lane entry that the scheduler has not consumed yet.</summary>
@@ -87,7 +88,7 @@ public sealed partial class BoardService
         if (moved is null)
             return null;
         var automations = entering
-            ? await DescribeLaneAutomationsAsync(store, projectPath, column.Id, cancellationToken)
+            ? await DescribeLaneAutomationsAsync(store, projectPath, column.Id, cancellationToken, moved.Type)
             : [];
         if (entering && move.SkipLaneAutomations && automations.Count > 0 && move.Author is not null)
         {
@@ -111,7 +112,7 @@ public sealed partial class BoardService
             ?? throw new BoardValidationException($"Lane not found: {columnIdOrName}");
         var entering = !string.Equals(column.Id, existing.ColumnId, StringComparison.Ordinal);
         var automations = entering
-            ? await DescribeLaneAutomationsAsync(store, projectPath, column.Id, cancellationToken)
+            ? await DescribeLaneAutomationsAsync(store, projectPath, column.Id, cancellationToken, existing.Type)
             : [];
         return new BoardLaneEntryReport(column.Name, entering, skipLaneAutomations, automations, DateTime.UtcNow);
     }
@@ -148,20 +149,29 @@ public sealed partial class BoardService
     /// them as cancelled.
     /// </para>
     /// </summary>
-    internal static async Task<IReadOnlyList<BoardLaneAutomationInfo>> DescribeLaneAutomationsAsync(IBoardStore store, string projectPath, string columnId, CancellationToken cancellationToken)
+    internal static async Task<IReadOnlyList<BoardLaneAutomationInfo>> DescribeLaneAutomationsAsync(IBoardStore store, string projectPath,
+        string columnId, CancellationToken cancellationToken, string? cardType = null)
     {
         var result = new List<BoardLaneAutomationInfo>();
         var current = await store.GetLaunchLaneAsync(projectPath, columnId, cancellationToken);
         foreach (var selected in current?.Selections ?? [])
-            result.Add(new(0, selected.DefinitionId, $"Single {selected.DefinitionType}; {selected.Gate} gate", "Linked run evidence", null, null, false, DefinitionId: selected.DefinitionId));
+        {
+            var types = selected.CardTypes;
+            if (types is { Count: 0 } || cardType is not null && types is not null && !types.Contains(cardType)) continue;
+            var restricted = types is not null && types.Count < BoardCardTypes.All.Count ? types : null;
+            var summary = $"Single {selected.DefinitionType}; {selected.Gate} gate";
+            if (restricted is not null) summary += $"; card types: {string.Join(", ", restricted.Select(BoardCardTypes.Label))}";
+            result.Add(new(0, selected.DefinitionId, summary, "Linked run evidence", null, null, false,
+                DefinitionId: selected.DefinitionId, CardTypes: restricted));
+        }
         return result;
     }
 
     internal static async Task<IReadOnlyDictionary<string, IReadOnlyList<BoardLaneAutomationInfo>>> DescribeLaneAutomationsByLaneAsync(
-        IBoardStore store, string projectPath, IReadOnlyList<string> columnIds, CancellationToken cancellationToken)
+        IBoardStore store, string projectPath, IReadOnlyList<string> columnIds, CancellationToken cancellationToken, string? cardType = null)
     {
         var result = new Dictionary<string, IReadOnlyList<BoardLaneAutomationInfo>>(StringComparer.Ordinal);
-        foreach (var id in columnIds.Distinct()) result[id] = await DescribeLaneAutomationsAsync(store, projectPath, id, cancellationToken);
+        foreach (var id in columnIds.Distinct()) result[id] = await DescribeLaneAutomationsAsync(store, projectPath, id, cancellationToken, cardType);
         return result;
     }
 

@@ -127,7 +127,7 @@ the existing local-user project resolver.
 | `GET /presets/{id}/attachments/{attachmentId}/content` | Owner-scoped download |
 | `DELETE /presets/{id}/attachments/{attachmentId}` | Removes from editor, retaining snapshot bytes |
 | `GET /runs/{id}/attachments/{attachmentId}/content` | Project- and snapshot-scoped retained attachment |
-| `GET, PUT /board/columns/{column}/launches` | `{selections:[{definitionId,definitionType,gate}],revision}` |
+| `GET, PUT /board/columns/{column}/launches` | `{selections:[{definitionId,definitionType,gate,cardTypes}],revision}` |
 | `GET /board/cards/{card}/launches` | Ordered lane entries, process state, verdict and run reference |
 | `GET /board/cards/{card}/launches/runs` | `{runs,nextCursor:null}`: that card's runs newest first, 50 per page; `offset` (0–1,000,000) pages back. The card dialog uses it instead of filtering project-wide `/runs` |
 | `POST /board/cards/{card}/launches/{entry}/skip` | User skip, scoped to the current entry |
@@ -347,7 +347,10 @@ UI selections omit the field; no stored selections or history are converted.
 Review passes still require the reporting session's complete, current saved
 review when review validation applies. A process exit alone does not approve a
 review. User skips cancel active work before releasing successors. Lane
-configuration edits affect future entries.
+configuration edits affect future entries. Each step selects which card types trigger it.
+Existing and new steps default to all types. An empty list disables automatic entry for that
+step. Omitting `cardTypes` on save preserves an existing step’s filter. Creation and moves
+snapshot only matching steps in run order. Manual card runs stay available for every type.
 
 ## Cutover and compatibility
 

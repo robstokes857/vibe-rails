@@ -76,13 +76,7 @@ import * as SessionDebug from './session-viewer.js';
 import { renderBoardLaunchOptions, readBoardLaunchOptions, bindBoardLaunchOptions, waitForBoardLaunchDefaults, loadBoardLaunchDefaults } from './board-launch-options.js';
 import { openBoardAttachment, disposeBoardAttachmentPreview } from './board-attachments.js';
 
-const CARD_TYPES = [
-    { value: 'task', label: 'Task' },
-    { value: 'bug', label: 'Bug' },
-    { value: 'feature', label: 'Feature' },
-    { value: 'research-spike', label: 'Research spike' },
-    { value: 'chore', label: 'Chore / tech debt' }
-];
+import { CARD_TYPES } from './board-card-types.js';
 // The values update_board_card accepts, so a person and an agent set the same things.
 const CARD_PRIORITIES = [
     { value: 'critical', label: 'Critical' },

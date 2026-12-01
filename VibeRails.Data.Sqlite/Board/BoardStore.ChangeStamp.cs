@@ -37,7 +37,7 @@ public sealed partial class BoardStore
         "BoardContextSettings", "BoardDeletedCards", "BoardDeletedTrackerItems", "BoardDesktopActivity",
         "BoardDisplaySequences", "BoardHistory", "BoardLaneAdditionalAutomations", "BoardLaneAutomationDispatch",
         "BoardLaneAutomations", "BoardLaneStepReports", "BoardLaneWorkflowSteps", "BoardLaneWorkflows",
-        "BoardLaunchEvents", "BoardLaunchLanes", "BoardLaunchReports", "BoardLaunchSelections",
+        "BoardLaunchCardTypeFilters", "BoardLaunchEvents", "BoardLaunchLanes", "BoardLaunchReports", "BoardLaunchSelections",
         "BoardManagerFeature", "BoardManagerSessions", "BoardManagers", "BoardPendingAdditionalAutomations",
         "BoardPendingAutomations", "BoardRecallEmbeddings", "BoardReviewSettings", "BoardSearchEmbeddings",
         "BoardStarterWorkflows", "BoardSyncEntryOrder", "BoardSyncLinks", "BoardSyncRebuilds",

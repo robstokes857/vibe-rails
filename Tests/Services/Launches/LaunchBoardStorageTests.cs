@@ -20,6 +20,68 @@ public sealed class LaunchBoardStorageTests : IDisposable
     }
 
     [Fact]
+    public async Task CardTypesFilterEachStepOnCreationAndReentryAndMatchMovePreviews()
+    {
+        await board.EnsureDefaultColumnsAsync(root, Ct);
+        var columns = await board.GetColumnsAsync(root, Ct);
+        var lane = columns[1];
+        var typesWithCode = BoardCardTypes.All.Where(type => type != BoardCardTypes.ResearchSpike).ToArray();
+        await board.SaveLaunchLaneAsync(root, lane.Id, new([
+            new("code", "action", CardTypes: typesWithCode), new("disabled", "preset", CardTypes: []),
+            new("everyone", "preset"), new("research", "action", CardTypes: [BoardCardTypes.ResearchSpike])], 0), Ct);
+        var service = new BoardService(board, Mock.Of<IBoardCommitService>(), new NullBoardLiveSessionProbe());
+        foreach (var type in BoardCardTypes.All)
+        {
+            string[] expected = type == BoardCardTypes.ResearchSpike ? ["everyone", "research"] : ["code", "everyone"];
+            var card = await board.CreateCardAsync(root, new(lane.Id, type, "", null, "medium", null, [], false, Type: type), Ct);
+            Assert.Equal(expected, (await board.GetLaunchEventsAsync(root, card.Id, Ct)).Select(e => e.DefinitionId));
+            await board.MoveCardAsync(root, card.Id, columns[0].Id, null, false, Ct);
+            var preview = await service.PreviewMoveAsync(root, card.Id, lane.Id, cancellationToken: Ct);
+            Assert.Equal(expected, preview!.Automations.Select(a => a.DefinitionId));
+            var move = await service.MoveCardAsync(root, card.Id, new BoardCardMoveRequest(lane.Id), Ct);
+            Assert.Equal(expected, move!.LaneEntry.Automations.Select(a => a.DefinitionId));
+            Assert.Equal(expected, (await board.GetLaunchEventsAsync(root, card.Id, Ct)).Where(e => e.Current).Select(e => e.DefinitionId));
+        }
+    }
+
+    [Fact]
+    public async Task CardTypeUpgradeDefaultsExistingStepsAndPreservesFiltersOnOlderWrites()
+    {
+        await board.EnsureDefaultColumnsAsync(root, Ct);
+        var lane = (await board.GetColumnsAsync(root, Ct))[0];
+        await board.SaveLaunchLaneAsync(root, lane.Id, new([new("check", "action")], 0), Ct);
+        var dbPath = $"Data Source={Path.Combine(root, "board.db")};Pooling=False";
+        await using var db = new SqliteConnection(dbPath);
+        await db.OpenAsync(Ct);
+        await using var cmd = db.CreateCommand();
+        cmd.CommandText = """
+            DROP TABLE BoardLaunchCardTypeFilters;
+            DELETE FROM SchemaMigrations WHERE Component='board-launches' AND Version=2;
+            """;
+        await cmd.ExecuteNonQueryAsync(Ct);
+        var upgraded = new BoardStore(dbPath, $"Data Source={Path.Combine(root, "state.db")};Pooling=False");
+        var original = (await upgraded.GetLaunchLaneAsync(root, lane.Id, Ct))!;
+        Assert.Equal(BoardCardTypes.All, Assert.Single(original.Selections).CardTypes);
+        var spike = await upgraded.CreateCardAsync(root, new(lane.Id, "Research", "", null, "medium", null, [], false, Type: BoardCardTypes.ResearchSpike), Ct);
+        Assert.Single(await upgraded.GetLaunchEventsAsync(root, spike.Id, Ct));
+        await upgraded.SaveLaunchLaneAsync(root, lane.Id, new([new("check", "action", CardTypes: ["bug"])], original.Revision), Ct);
+        // Independent old binaries delete/reinsert the whole order and use the original five-column insert.
+        cmd.CommandText = """
+            DELETE FROM BoardLaunchSelections WHERE ColumnId=$lane;
+            INSERT INTO BoardLaunchSelections VALUES($lane,0,'check','action','result');
+            """;
+        cmd.Parameters.AddWithValue("$lane", lane.Id);
+        await cmd.ExecuteNonQueryAsync(Ct);
+        var saved = await upgraded.SaveLaunchLaneAsync(root, lane.Id, new([new("check", "action")], original.Revision + 1), Ct);
+        Assert.Equal(new[] { "bug" }, Assert.Single(saved!.Selections).CardTypes);
+        var nextSpike = await upgraded.CreateCardAsync(root, new(lane.Id, "Next", "", null, "medium", null, [], false, Type: BoardCardTypes.ResearchSpike), Ct);
+        Assert.Empty(await upgraded.GetLaunchEventsAsync(root, nextSpike.Id, Ct));
+        Assert.Single(await upgraded.GetLaunchEventsAsync(root, spike.Id, Ct));
+        await Assert.ThrowsAsync<BoardValidationException>(() => upgraded.SaveLaunchLaneAsync(root, lane.Id,
+            new([new("check", "action", CardTypes: ["unknown"])], saved.Revision), Ct));
+    }
+
+    [Fact]
     public async Task LaneEntriesRetainOrderAndMoveSkipIsAtomic()
     {
         await board.EnsureDefaultColumnsAsync(root, Ct);

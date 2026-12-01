@@ -82,6 +82,7 @@ public sealed class BoardSimplificationMigrationTests : IDisposable
             DROP TRIGGER BoardCards_Launch_Move;
             DROP TRIGGER BoardCards_Launch_Delete;
             DROP TRIGGER BoardCards_Launch_Retire;
+            DROP TABLE BoardLaunchCardTypeFilters;
             DROP TABLE BoardLaunchSelections;
             DROP TABLE BoardLaunchLanes;
             DROP TABLE BoardLaunchReports;

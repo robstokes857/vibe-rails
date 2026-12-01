@@ -636,7 +636,7 @@ public sealed class BoardLaunchService(
         var launchContext = await ContextLevels.ResolveForLaunchAsync(store, projectPath, boardId, nudgeEnabled, cancellationToken, useFirstBoard: false);
         var detail = await store.GetCardDetailAsync(projectPath, card.Id, cancellationToken);
         var orderedColumns = columns.OrderBy(c => c.Position).ToList();
-        var laneAutomations = await BoardService.DescribeLaneAutomationsByLaneAsync(store, projectPath, orderedColumns.Select(c => c.Id).ToList(), cancellationToken);
+        var laneAutomations = await BoardService.DescribeLaneAutomationsByLaneAsync(store, projectPath, orderedColumns.Select(c => c.Id).ToList(), cancellationToken, card.Type);
         var context = new BoardPromptComposer.LaunchContext(
             orderedColumns.Select(c => c.Name).ToList(),
             detail?.Commits ?? [],

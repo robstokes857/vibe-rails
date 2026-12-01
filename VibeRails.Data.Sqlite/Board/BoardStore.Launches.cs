@@ -24,16 +24,7 @@ public sealed partial class BoardStore
             CREATE TABLE BoardLaunchReports(Id INTEGER PRIMARY KEY AUTOINCREMENT, EventId TEXT NOT NULL,
                 Verdict TEXT NOT NULL, Summary TEXT NOT NULL, SessionId TEXT, ReviewId TEXT, CreatedUTC TEXT NOT NULL);
             """);
-        foreach (var (name, operation, condition) in new[] { ("Insert", "INSERT", ""), ("Move", "UPDATE OF ColumnId", "WHEN OLD.ColumnId<>NEW.ColumnId") })
-            SqliteSchema.Execute(db, tx, $"""
-                CREATE TRIGGER BoardCards_Launch_{name} AFTER {operation} ON BoardCards {condition} BEGIN
-                    UPDATE BoardLaunchEvents SET Current=0 WHERE CardId=NEW.Id AND Current=1;
-                    INSERT INTO BoardLaunchEvents(Id,EntryId,ProjectPath,CardId,ColumnId,BoardId,DefinitionId,DefinitionType,Gate,Position,DueUnixMs,Current)
-                    SELECT lower(hex(randomblob(16))), NEW.Id || ':' || NEW.UpdatedUTC, NEW.ProjectPath,NEW.Id,NEW.ColumnId,
-                        c.BoardId,s.DefinitionId,s.DefinitionType,s.Gate,s.Position,CAST(unixepoch('subsec')*1000 AS INTEGER)+60000,1
-                    FROM BoardLaunchSelections s JOIN BoardColumns c ON c.Id=s.ColumnId WHERE s.ColumnId=NEW.ColumnId;
-                END;
-                """);
+        CreateLaunchEntryTriggers(db, tx, "");
         SqliteSchema.Execute(db, tx, """
             CREATE TRIGGER BoardCards_Launch_Delete AFTER DELETE ON BoardCards BEGIN
                 UPDATE BoardLaunchEvents SET Current=0 WHERE CardId=OLD.Id;
@@ -44,10 +35,44 @@ public sealed partial class BoardStore
             """);
     }
 
+    private static void ApplyLaunchCardTypeFilters(SqliteConnection db, SqliteTransaction tx)
+    {
+        // Older writers replace selections using positional INSERTs. Key filters by lane and
+        // definition so their reorders still work and retain the filters. No row means all types.
+        SqliteSchema.Execute(db, tx, """
+            CREATE TABLE BoardLaunchCardTypeFilters(
+                ColumnId TEXT NOT NULL REFERENCES BoardColumns(Id) ON DELETE CASCADE,
+                DefinitionId TEXT NOT NULL, CardTypes TEXT NOT NULL, PRIMARY KEY(ColumnId, DefinitionId));
+            DROP TRIGGER BoardCards_Launch_Insert;
+            DROP TRIGGER BoardCards_Launch_Move;
+            """);
+        CreateLaunchEntryTriggers(db, tx, """
+            AND NOT EXISTS (
+                SELECT 1 FROM BoardLaunchCardTypeFilters f
+                WHERE f.ColumnId=s.ColumnId AND f.DefinitionId=s.DefinitionId
+                  AND NEW.Type NOT IN (SELECT value FROM json_each(f.CardTypes)))
+            """);
+    }
+
+    private static void CreateLaunchEntryTriggers(SqliteConnection db, SqliteTransaction tx, string cardTypeCondition)
+    {
+        foreach (var (name, operation, condition) in new[] { ("Insert", "INSERT", ""), ("Move", "UPDATE OF ColumnId", "WHEN OLD.ColumnId<>NEW.ColumnId") })
+            SqliteSchema.Execute(db, tx, $"""
+                CREATE TRIGGER BoardCards_Launch_{name} AFTER {operation} ON BoardCards {condition} BEGIN
+                    UPDATE BoardLaunchEvents SET Current=0 WHERE CardId=NEW.Id AND Current=1;
+                    INSERT INTO BoardLaunchEvents(Id,EntryId,ProjectPath,CardId,ColumnId,BoardId,DefinitionId,DefinitionType,Gate,Position,DueUnixMs,Current)
+                    SELECT lower(hex(randomblob(16))), NEW.Id || ':' || NEW.UpdatedUTC, NEW.ProjectPath,NEW.Id,NEW.ColumnId,
+                        c.BoardId,s.DefinitionId,s.DefinitionType,s.Gate,s.Position,CAST(unixepoch('subsec')*1000 AS INTEGER)+60000,1
+                    FROM BoardLaunchSelections s JOIN BoardColumns c ON c.Id=s.ColumnId WHERE s.ColumnId=NEW.ColumnId {cardTypeCondition};
+                END;
+                """);
+    }
+
     public async Task<BoardLaunchLane?> GetLaunchLaneAsync(string project, string columnId, CancellationToken ct = default)
     {
         await using var db = await OpenAsync(ct);
-        return await ReadLaunchLaneAsync(db, null, NormalizeProjectPath(project), columnId, ct);
+        await using var tx = db.BeginTransaction(deferred: true);
+        return await ReadLaunchLaneAsync(db, tx, NormalizeProjectPath(project), columnId, ct);
     }
     private static async Task<BoardLaunchLane?> ReadLaunchLaneAsync(SqliteConnection db, SqliteTransaction? tx,
         string project, string columnId, CancellationToken ct)
@@ -58,10 +83,16 @@ public sealed partial class BoardStore
         cmd.CommandText = "SELECT Revision FROM BoardLaunchLanes WHERE ColumnId=$id;";
         cmd.Parameters.AddWithValue("$id", columnId);
         var revision = Convert.ToInt64(await cmd.ExecuteScalarAsync(ct) ?? 0L);
-        cmd.CommandText = "SELECT DefinitionId,DefinitionType,Gate FROM BoardLaunchSelections WHERE ColumnId=$id ORDER BY Position;";
+        cmd.CommandText = """
+            SELECT s.DefinitionId,s.DefinitionType,s.Gate,f.CardTypes
+            FROM BoardLaunchSelections s LEFT JOIN BoardLaunchCardTypeFilters f USING(ColumnId,DefinitionId)
+            WHERE s.ColumnId=$id ORDER BY s.Position;
+            """;
         await using var r = await cmd.ExecuteReaderAsync(ct);
         List<BoardLaunchSelection> values = [];
-        while (await r.ReadAsync(ct)) values.Add(new(r.GetString(0), r.GetString(1), r.GetString(2)));
+        while (await r.ReadAsync(ct))
+            values.Add(new(r.GetString(0), r.GetString(1), r.GetString(2), r.IsDBNull(3)
+                ? BoardCardTypes.All : JsonSerializer.Deserialize(r.GetString(3), StorageJsonSerializerContext.Default.ListString)));
         return new(values, revision);
     }
     public async Task<BoardLaunchLane?> SaveLaunchLaneAsync(string project, string columnId, BoardLaunchLane lane, CancellationToken ct = default)
@@ -70,6 +101,9 @@ public sealed partial class BoardStore
             || lane.Selections.Select(s => s.DefinitionId).Distinct().Count() != lane.Selections.Count
             || lane.Selections.Any(s => s.DefinitionType is not ("preset" or "action") || s.Gate is not ("process" or "result" or "review")))
             throw new BoardValidationException("Choose up to 40 distinct definitions and a supported gate.");
+        if (lane.Selections.Any(s => s.CardTypes is { } types &&
+            (types.Count > BoardCardTypes.All.Count || types.Any(type => !BoardCardTypes.IsValid(type)) || types.Distinct().Count() != types.Count)))
+            throw new BoardValidationException("Choose distinct, supported Board card types for each lane step.");
         project = NormalizeProjectPath(project);
         await using var db = await OpenAsync(ct);
         await using var tx = db.BeginTransaction(deferred: false);
@@ -83,10 +117,13 @@ public sealed partial class BoardStore
         cmd.CommandText = """
             INSERT INTO BoardLaunchLanes VALUES($column,$revision) ON CONFLICT(ColumnId) DO UPDATE SET Revision=excluded.Revision;
             DELETE FROM BoardLaunchSelections WHERE ColumnId=$column;
+            DELETE FROM BoardLaunchCardTypeFilters WHERE ColumnId=$column;
             """;
         cmd.Parameters.AddWithValue("$column", columnId);
         cmd.Parameters.AddWithValue("$revision", lane.Revision + 1);
         await cmd.ExecuteNonQueryAsync(ct);
+        var saved = new List<BoardLaunchSelection>(lane.Selections.Count);
+        var previous = current.Selections.ToDictionary(s => s.DefinitionId);
         for (var i = 0; i < lane.Selections.Count; i++)
         {
             var selection = lane.Selections[i];
@@ -98,9 +135,17 @@ public sealed partial class BoardStore
             cmd.Parameters.AddWithValue("$type", selection.DefinitionType);
             cmd.Parameters.AddWithValue("$gate", selection.Gate);
             await cmd.ExecuteNonQueryAsync(ct);
+            var types = selection.CardTypes ?? previous.GetValueOrDefault(selection.DefinitionId)?.CardTypes ?? BoardCardTypes.All;
+            if (types.Count < BoardCardTypes.All.Count)
+            {
+                cmd.CommandText = "INSERT INTO BoardLaunchCardTypeFilters(ColumnId,DefinitionId,CardTypes) VALUES($column,$definition,$cardTypes);";
+                cmd.Parameters.AddWithValue("$cardTypes", JsonSerializer.Serialize(types.ToList(), StorageJsonSerializerContext.Default.ListString));
+                await cmd.ExecuteNonQueryAsync(ct);
+            }
+            saved.Add(selection with { CardTypes = types });
         }
         await tx.CommitAsync(ct);
-        return lane with { Revision = lane.Revision + 1 };
+        return new(saved, lane.Revision + 1);
     }
 
     public async Task<IReadOnlyList<BoardLaunchEvent>> GetLaunchEventsAsync(string? project = null, string? cardId = null, CancellationToken ct = default)

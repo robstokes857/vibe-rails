@@ -59,7 +59,8 @@ export function bindCardOrganization(editor, card, { hasDraft, onChanged }) {
             if (kind === 'move') {
                 const automation = await BoardApi.getLaneAutomationAsync(destination, { signal: abort.signal });
                 if (!alive()) return;
-                const jobs = automation?.selections || [];
+                const jobs = destination === card.columnId ? [] : (automation?.selections || [])
+                    .filter(step => step.cardTypes == null || step.cardTypes.includes(card.type || 'task'));
                 message = `Move this card to ${board.selectedOptions[0]?.textContent} / ${lane.selectedOptions[0]?.textContent}?`
                     + (jobs.length ? ` Entering this lane can run ${jobs.length} configured ${jobs.length === 1 ? 'Agent or Action' : 'Agents or Actions'}.` : '');
             } else {

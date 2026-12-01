@@ -137,8 +137,7 @@ public class LaunchRoutesTests
             });
         builder.Services.AddSingleton(tabHost.Object);
         builder.Services.AddScoped<LaunchDispatcher>();
-        // Other Board launch routes bind it; this test never resolves it.
-        builder.Services.AddScoped<BoardLaunchWorkflow>(_ => throw new InvalidOperationException("Not used by this test."));
+        builder.Services.AddScoped(sp => new BoardLaunchWorkflow(board, launches, sp.GetRequiredService<LaunchService>(), null!));
         await using var app = builder.Build();
         app.UseMiddleware<CookieAuthMiddleware>();
         LaunchRoutes.Map(app);
@@ -260,6 +259,18 @@ public class LaunchRoutesTests
             Assert.Equal(HttpStatusCode.BadRequest, badOffset.StatusCode);
             using var missing = await SendAsync(HttpMethod.Get, url + "/api/v1/board/cards/missing/launches/runs", null, ct);
             Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+
+            var laneUrl = url + $"/api/v1/board/columns/{card.ColumnId}/launches";
+            using var laneSave = await SendAsync(HttpMethod.Put, laneUrl, new
+            {
+                revision = 0,
+                selections = new[] { new { definitionId = saved.Preset.Id, definitionType = "preset", cardTypes = new[] { "bug", "task" } } }
+            }, ct);
+            Assert.Equal(HttpStatusCode.OK, laneSave.StatusCode);
+            using var laneRead = await SendAsync(HttpMethod.Get, laneUrl, null, ct);
+            var selection = Assert.Single((await laneRead.Content.ReadFromJsonAsync<BoardLaunchLane>(ct))!.Selections);
+            Assert.Equal(new[] { "bug", "task" }, selection.CardTypes);
+            Assert.Equal("result", selection.Gate);
 
             using var scopeSave = await SendAsync(HttpMethod.Put, url + "/api/v1/presets/" + saved.Preset.Id,
                 new SavePresetRequest("Scoped", "", "codex", InitialPrompt: "Work", ExpectedRevision: 1, ProjectPaths: [root + "-elsewhere"]), ct);

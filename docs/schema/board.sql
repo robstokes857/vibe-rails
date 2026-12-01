@@ -272,6 +272,9 @@ CREATE TABLE BoardLaneWorkflowSteps ( WorkflowId TEXT NOT NULL REFERENCES BoardL
 -- table BoardLaneWorkflows
 CREATE TABLE BoardLaneWorkflows ( Id TEXT PRIMARY KEY, CardId TEXT NOT NULL, ColumnId TEXT NOT NULL, CreatedUnixMs INTEGER NOT NULL, Current INTEGER NOT NULL DEFAULT 1 );
 
+-- table BoardLaunchCardTypeFilters
+CREATE TABLE BoardLaunchCardTypeFilters( ColumnId TEXT NOT NULL REFERENCES BoardColumns(Id) ON DELETE CASCADE, DefinitionId TEXT NOT NULL, CardTypes TEXT NOT NULL, PRIMARY KEY(ColumnId, DefinitionId));
+
 -- table BoardLaunchEvents
 CREATE TABLE BoardLaunchEvents(Id TEXT PRIMARY KEY, EntryId TEXT NOT NULL, ProjectPath TEXT NOT NULL, CardId TEXT NOT NULL, ColumnId TEXT NOT NULL, BoardId TEXT, DefinitionId TEXT NOT NULL, DefinitionType TEXT NOT NULL, Gate TEXT NOT NULL, Position INTEGER NOT NULL, DueUnixMs INTEGER NOT NULL, Current INTEGER NOT NULL, RunId TEXT, ProcessStatus TEXT NOT NULL DEFAULT 'queued', Verdict TEXT, SkipRequested INTEGER NOT NULL DEFAULT 0, Summary TEXT);
 
@@ -372,10 +375,10 @@ CREATE TRIGGER BoardCards_LaneAutomation_Move AFTER UPDATE OF ColumnId ON BoardC
 CREATE TRIGGER BoardCards_Launch_Delete AFTER DELETE ON BoardCards BEGIN UPDATE BoardLaunchEvents SET Current=0 WHERE CardId=OLD.Id; END;
 
 -- trigger BoardCards_Launch_Insert
-CREATE TRIGGER BoardCards_Launch_Insert AFTER INSERT ON BoardCards BEGIN UPDATE BoardLaunchEvents SET Current=0 WHERE CardId=NEW.Id AND Current=1; INSERT INTO BoardLaunchEvents(Id,EntryId,ProjectPath,CardId,ColumnId,BoardId,DefinitionId,DefinitionType,Gate,Position,DueUnixMs,Current) SELECT lower(hex(randomblob(16))), NEW.Id || ':' || NEW.UpdatedUTC, NEW.ProjectPath,NEW.Id,NEW.ColumnId, c.BoardId,s.DefinitionId,s.DefinitionType,s.Gate,s.Position,CAST(unixepoch('subsec')*1000 AS INTEGER)+60000,1 FROM BoardLaunchSelections s JOIN BoardColumns c ON c.Id=s.ColumnId WHERE s.ColumnId=NEW.ColumnId; END;
+CREATE TRIGGER BoardCards_Launch_Insert AFTER INSERT ON BoardCards BEGIN UPDATE BoardLaunchEvents SET Current=0 WHERE CardId=NEW.Id AND Current=1; INSERT INTO BoardLaunchEvents(Id,EntryId,ProjectPath,CardId,ColumnId,BoardId,DefinitionId,DefinitionType,Gate,Position,DueUnixMs,Current) SELECT lower(hex(randomblob(16))), NEW.Id || ':' || NEW.UpdatedUTC, NEW.ProjectPath,NEW.Id,NEW.ColumnId, c.BoardId,s.DefinitionId,s.DefinitionType,s.Gate,s.Position,CAST(unixepoch('subsec')*1000 AS INTEGER)+60000,1 FROM BoardLaunchSelections s JOIN BoardColumns c ON c.Id=s.ColumnId WHERE s.ColumnId=NEW.ColumnId AND NOT EXISTS ( SELECT 1 FROM BoardLaunchCardTypeFilters f WHERE f.ColumnId=s.ColumnId AND f.DefinitionId=s.DefinitionId AND NEW.Type NOT IN (SELECT value FROM json_each(f.CardTypes))); END;
 
 -- trigger BoardCards_Launch_Move
-CREATE TRIGGER BoardCards_Launch_Move AFTER UPDATE OF ColumnId ON BoardCards WHEN OLD.ColumnId<>NEW.ColumnId BEGIN UPDATE BoardLaunchEvents SET Current=0 WHERE CardId=NEW.Id AND Current=1; INSERT INTO BoardLaunchEvents(Id,EntryId,ProjectPath,CardId,ColumnId,BoardId,DefinitionId,DefinitionType,Gate,Position,DueUnixMs,Current) SELECT lower(hex(randomblob(16))), NEW.Id || ':' || NEW.UpdatedUTC, NEW.ProjectPath,NEW.Id,NEW.ColumnId, c.BoardId,s.DefinitionId,s.DefinitionType,s.Gate,s.Position,CAST(unixepoch('subsec')*1000 AS INTEGER)+60000,1 FROM BoardLaunchSelections s JOIN BoardColumns c ON c.Id=s.ColumnId WHERE s.ColumnId=NEW.ColumnId; END;
+CREATE TRIGGER BoardCards_Launch_Move AFTER UPDATE OF ColumnId ON BoardCards WHEN OLD.ColumnId<>NEW.ColumnId BEGIN UPDATE BoardLaunchEvents SET Current=0 WHERE CardId=NEW.Id AND Current=1; INSERT INTO BoardLaunchEvents(Id,EntryId,ProjectPath,CardId,ColumnId,BoardId,DefinitionId,DefinitionType,Gate,Position,DueUnixMs,Current) SELECT lower(hex(randomblob(16))), NEW.Id || ':' || NEW.UpdatedUTC, NEW.ProjectPath,NEW.Id,NEW.ColumnId, c.BoardId,s.DefinitionId,s.DefinitionType,s.Gate,s.Position,CAST(unixepoch('subsec')*1000 AS INTEGER)+60000,1 FROM BoardLaunchSelections s JOIN BoardColumns c ON c.Id=s.ColumnId WHERE s.ColumnId=NEW.ColumnId AND NOT EXISTS ( SELECT 1 FROM BoardLaunchCardTypeFilters f WHERE f.ColumnId=s.ColumnId AND f.DefinitionId=s.DefinitionId AND NEW.Type NOT IN (SELECT value FROM json_each(f.CardTypes))); END;
 
 -- trigger BoardCards_Launch_Retire
 CREATE TRIGGER BoardCards_Launch_Retire AFTER UPDATE OF DeletedUTC ON BoardCards WHEN NEW.DeletedUTC IS NOT NULL BEGIN UPDATE BoardLaunchEvents SET Current=0 WHERE CardId=NEW.Id; END;

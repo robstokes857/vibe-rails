@@ -1872,7 +1872,10 @@ test('move and merge use explicit destinations and preserve drafts until saved',
     let moved, merged;
     let finishMove;
     const moveResponse = new Promise(resolve => { finishMove = resolve; });
-    await page.route('**/api/v1/board/columns/col_build/launches', route => route.fulfill({ json: { selections: [{ definitionId: "preset_7", definitionType: "preset", gate: "result" }] } }));
+    await page.route('**/api/v1/board/columns/col_build/launches', route => route.fulfill({ json: { selections: [
+        { definitionId: 'preset_7', definitionType: 'preset', gate: 'result' },
+        { definitionId: 'paused', definitionType: 'action', cardTypes: [] }
+    ] } }));
     await page.route('**/api/v1/board/cards/card_test/move', async route => {
         moved = route.request().postDataJSON();
         current.boardId = 'brd_sprint'; current.columnId = moved.columnId;
@@ -4886,6 +4889,38 @@ for (const width of [320,375,768,1024]) test(`unified lane order persists withou
     await page.screenshot({path:testInfo.outputPath(`unified-lane-${width}.png`)});
     await panel.getByRole('button',{name:'Close lane panel'}).click();await expect(trigger).toBeFocused();await trigger.click();
     await expect(panel.locator('[data-lane-selection-list] strong')).toHaveText(['Check','Review']);
+});
+
+test('lane steps save independent card types and restore the last selection after a conflict', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 900 });
+    await openBoard(page);
+    const state = await installLaunchFixture(page);
+    const trigger = page.getByRole('button', { name: 'Agents and Actions on entry to Ready', exact: true });
+    await trigger.click();
+    const panel = page.locator('.board-lane-agents-panel');
+    const check = panel.locator('.launch-lane-row').filter({ has: page.getByText('Check', { exact: true }) });
+    await check.locator('summary').click();
+    await expect(check.locator('input:checked')).toHaveCount(5);
+    const spike = check.getByRole('checkbox', { name: 'Research spike' });
+    await spike.uncheck();
+    await expect(panel.getByRole('status').filter({ hasText: 'Card types saved.' })).toBeVisible();
+    await expect(spike).toBeFocused();
+    expect(state.selections[1].cardTypes).toEqual(['task', 'bug', 'feature', 'chore']);
+    await expect(check.locator('summary')).toHaveText('Card types · 4 of 5 selected');
+    await check.getByRole('button', { name: 'Move Check up' }).click();
+    await expect(panel.locator('.launch-lane-row').first()).toContainText('Check');
+    await panel.getByRole('button', { name: 'Close lane panel' }).click();
+    await trigger.click();
+    await check.locator('summary').click();
+    await expect(spike).not.toBeChecked();
+    state.conflict = true;
+    await spike.check();
+    await expect(panel.locator('[data-lane-error]')).toContainText('Lane changed elsewhere');
+    await expect(spike).not.toBeChecked();
+    await expect(check.locator('summary')).toContainText('4 of 5');
+    const review = panel.locator('.launch-lane-row').filter({ has: page.getByText('Review', { exact: true }) });
+    await review.locator('summary').click();
+    await expect(review.getByRole('checkbox', { name: 'Research spike' })).toBeChecked();
 });
 
 test('unified lane conflicts keep the saved order and retired selections remain explicit',async({page})=>{
