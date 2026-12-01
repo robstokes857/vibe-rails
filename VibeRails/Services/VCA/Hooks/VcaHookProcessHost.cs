@@ -537,11 +537,11 @@ public static class VcaHookProcessHost
             new StopBypassHookPrompt(output, error, sp.GetRequiredService<IGitStagedSnapshotProvider>(), style));
     }
 
-    private static string StatePath()
+    internal static string StatePath()
     {
-        var installDirectory = PathConstants.GetInstallDirPath();
-        Directory.CreateDirectory(installDirectory);
-        return Path.Combine(installDirectory, PathConstants.STATE_FILENAME);
+        var statePath = PathConstants.GetStateFilePath();
+        Directory.CreateDirectory(Path.GetDirectoryName(statePath)!);
+        return statePath;
     }
 
     /// <summary>

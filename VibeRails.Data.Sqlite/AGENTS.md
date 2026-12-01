@@ -26,3 +26,6 @@ Read [DB/AGENTS.md](DB/AGENTS.md) for transaction, backup, generation, schema sn
 storage contracts. For Board persistence also read [Board/AGENTS.md](Board/AGENTS.md).
 Automated tests use disposable databases to keep fixtures and assertions isolated. This is test
 infrastructure, not permission to change the database used when running/debugging the app.
+Code that falls back to the default state.db resolves `PathConstants.GetStateFilePath()`, never the
+install directory plus a file name: the Tests assembly points that one path at a temp folder
+(`Tests/DB/RealDataDirectoryIsolation.cs`), so a test run cannot migrate the real databases.

@@ -62,12 +62,7 @@ public sealed class LaunchEventService(ILaunchStore store, LaunchService launche
         return output;
     }
 
-    public static LaunchEventService Create()
-    {
-        var state = ParserConfigs.GetStatePath();
-        if (string.IsNullOrWhiteSpace(state)) state = Path.Combine(PathConstants.GetInstallDirPath(), PathConstants.STATE_FILENAME);
-        return Create(state);
-    }
+    public static LaunchEventService Create() => Create(PathConstants.GetStateFilePath());
 
     /// <summary>
     /// Git hooks only enqueue, and must keep working when board.db is busy, newer or damaged, so

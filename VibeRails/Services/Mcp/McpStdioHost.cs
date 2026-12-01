@@ -90,13 +90,7 @@ public static class McpStdioHost
     }
 
     /// <summary>State.db for this process: the configured path, else the default install directory.</summary>
-    internal static string ResolveStatePath()
-    {
-        var configured = VibeRails.Utils.ParserConfigs.GetStatePath();
-        return string.IsNullOrWhiteSpace(configured)
-            ? Path.Combine(VibeRails.Utils.PathConstants.GetInstallDirPath(), VibeRails.Utils.PathConstants.STATE_FILENAME)
-            : configured;
-    }
+    internal static string ResolveStatePath() => VibeRails.Utils.PathConstants.GetStateFilePath();
 
     /// <summary>
     /// Registers the MCP stdio server, its tools, and the minimal BERT read-path that

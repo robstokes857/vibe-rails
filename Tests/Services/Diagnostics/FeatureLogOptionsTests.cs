@@ -4,7 +4,15 @@ using Xunit;
 
 namespace Tests.Services.Diagnostics;
 
-[Collection("ProcessEnvIsolation")]
+// Runs alone: while the state path is blank, any test's default-path fallback would resolve the
+// real ~/.vibe_rails/state.db instead of the test run's temp folder (RealDataDirectoryIsolation).
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class BlankStatePathCollection
+{
+    public const string Name = "Blank state path";
+}
+
+[Collection(BlankStatePathCollection.Name)]
 public sealed class FeatureLogOptionsTests : IDisposable
 {
     private readonly string _originalStatePath = ParserConfigs.GetStatePath();
