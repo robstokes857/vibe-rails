@@ -65,6 +65,11 @@ public sealed partial class LaunchStore : ILaunchStore
             command.CommandText = "CREATE INDEX IX_LaunchRuns_Card ON Runs(ProjectPath, json_extract(Snapshot,'$.context.cardId'), Sequence DESC);";
             command.ExecuteNonQuery();
         });
+        // VIBE-381: databases already upgraded by the parked launch-provenance branch hold this
+        // exact receipt and index. Keep it as version 6 so main never reuses the number; the
+        // next launches migration is 7.
+        SqliteMigrationRunner.Apply(db, "launches", 6, MigrationKind.Additive, (migration, tx) =>
+            SqliteSchema.Execute(migration, tx, "CREATE INDEX IF NOT EXISTS IX_LaunchRuns_Session ON Runs(SessionId);"));
         SqliteConnectionFactory.EnsureWalMode(db);
     }
 

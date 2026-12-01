@@ -20,6 +20,9 @@ CREATE INDEX IX_LaunchRuns_Card ON Runs(ProjectPath, json_extract(Snapshot,'$.co
 -- index IX_LaunchRuns_History
 CREATE INDEX IX_LaunchRuns_History ON Runs(ProjectPath, DefinitionId, Sequence DESC);
 
+-- index IX_LaunchRuns_Session
+CREATE INDEX IX_LaunchRuns_Session ON Runs(SessionId);
+
 -- table ActionEvidence
 CREATE TABLE ActionEvidence (RunId TEXT PRIMARY KEY REFERENCES Runs(Id), Payload TEXT NOT NULL);
 
