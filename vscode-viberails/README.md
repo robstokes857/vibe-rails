@@ -107,6 +107,10 @@ The built-in **MCP server** gives supported agents tools for Board work, handoff
 history search, rule validation, and TokenSaver control. **MCP Explorer** lets you inspect and
 call those tools from the dashboard.
 
+To connect VS Code chat to the existing server, see
+[Use VibeRails MCP from VS Code](https://github.com/robstokes857/vibe-rails/blob/main/vscode-viberails/MCP.md).
+MCP registration in VS Code is currently a separate setup step.
+
 ## Get started
 
 1. Install VibeRails from the VS Code Marketplace and open a trusted workspace.
