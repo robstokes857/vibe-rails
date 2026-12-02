@@ -231,9 +231,7 @@ public class CommandService : ICommandService
                 approveVibeRailsMcp: true);
         }
 
-        var cliCommand = launchArgs.Length > 0
-            ? $"{cli} {BuildSafeArgString(launchArgs)}"
-            : cli;
+        var cliArguments = BuildSafeArgString(launchArgs);
 
         var prompt = !string.IsNullOrWhiteSpace(summary)
             ? summary
@@ -254,27 +252,38 @@ public class CommandService : ICommandService
             LlmPromptArgvBuilder.ValidatePrompt(llm, prompt);
             var quoted = SafeShellArg(prompt);
 
-            cliCommand = llm switch
+            var promptArgument = llm switch
             {
-                LLM.Copilot => $"{cliCommand} --interactive={quoted}",
-                LLM.Antigravity => $"{cliCommand} --prompt-interactive={quoted}",
+                LLM.Copilot => $"--interactive={quoted}",
+                LLM.Antigravity => $"--prompt-interactive={quoted}",
                 // OpenCode's TUI treats a positional arg as the [project] path, not a prompt,
                 // so the initial prompt must ride on --prompt (never the default branch).
                 // Glm52 / Glm53 / DeepSeekV4Pro / KimiK3 are OpenCode under the hood and share the --prompt convention.
                 // Native Grok takes a trailing positional as the first TUI turn; -p is headless.
-                LLM.OpenCode or LLM.Glm52 or LLM.Glm53 or LLM.DeepSeekV4Pro or LLM.KimiK3 => $"{cliCommand} --prompt={quoted}",
-                _ => $"{cliCommand} -- {quoted}"
+                LLM.OpenCode or LLM.Glm52 or LLM.Glm53 or LLM.DeepSeekV4Pro or LLM.KimiK3 => $"--prompt={quoted}",
+                // EscapeArg quotes the marker on Windows: PowerShell consumes a bare -- before a
+                // .ps1 shim runs, and a prompt starting with --config= became an option (VIBE-319).
+                _ => $"{EscapeArg("--")} {quoted}"
             };
-
-            // Checked after escaping, not before: every ` " $ in the prompt doubles on Windows and
-            // every ' quadruples on POSIX, so a message that passed the resolver's char limit can
-            // still assemble into a command the OS refuses.
-            if (OperatingSystem.IsWindows() && cliCommand.Length > MaxWindowsCommandChars)
-                throw PromptTooLongException.ForCommandLine(cliCommand.Length, MaxWindowsCommandChars);
+            cliArguments = cliArguments.Length > 0 ? $"{cliArguments} {promptArgument}" : promptArgument;
         }
 
+        var cliCommand = cliArguments.Length > 0 ? $"{cli} {cliArguments}" : cli;
+        // What the shell is given on Windows resolves the CLI first and never runs a .cmd/.bat
+        // file (VIBE-319). LaunchCommand keeps the readable form for the session record.
+        var typedLaunchCommand = OperatingSystem.IsWindows()
+            ? WindowsCliResolution.BuildInteractiveLaunch(cli, cliArguments)
+            : cliCommand;
+
+        // Checked after escaping, not before: every ` " $ in the prompt doubles on Windows and
+        // every ' quadruples on POSIX, so a message that passed the resolver's char limit can
+        // still assemble into a command the OS refuses. The resolution text around it is not
+        // part of the CLI's own command line, so it is not counted.
+        if (OperatingSystem.IsWindows() && cliCommand.Length > MaxWindowsCommandChars)
+            throw PromptTooLongException.ForCommandLine(cliCommand.Length, MaxWindowsCommandChars);
+
         var builder = new ShellCommandBuilder()
-            .SetLaunchCommand(cliCommand);
+            .SetLaunchCommand(typedLaunchCommand);
         var setupCommands = new List<string>();
 
         // MCP tools are exposed two ways (see Services/Mcp/AGENTS.md): in-process HTTP at /mcp

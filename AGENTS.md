@@ -164,7 +164,9 @@ file; it is reference material, not instructions.
   strings from user fields. A value written into generated PowerShell goes through
   `ShellArgSanitizer.DecodedPowerShellLiteral`, never `'` doubling: PowerShell also ends strings
   at curly quotes, which are legal in paths. `PowerShellValueQuotingTests` sweeps for the old
-  pattern. VIBE-153.
+  pattern. VIBE-153. On Windows a CLI never starts through a `.cmd`/`.bat` file, whose arguments
+  cmd.exe parses again as commands (`WindowsCliResolution`), and a bare `--` is written `'--'`
+  because PowerShell consumes it before a `.ps1` shim runs. VIBE-319.
 - **Every one-shot git launch goes through `GitCommandRunner`**, the dedicated CliWrap runner,
   not `ICliWrapper`. It consumes `GitCli.CreateStartInfo`: argv only, directory as `-C <dir>`
   (never `WorkingDirectory`, which CodeQL treats as a command sink), stdin redirected and closed,

@@ -36,6 +36,12 @@ internal static class LlmPromptArgvBuilder
         }
     }
 
+    /// <summary>
+    /// Claude, Codex and Grok take the prompt after an end-of-options marker, so it may start with
+    /// a dash. On Windows the typed launch quotes that marker (<c>'--'</c>): a bare one is consumed
+    /// by PowerShell before a <c>.ps1</c> shim runs, which made the exemption unsound (VIBE-319).
+    /// The argv path passes it as data and needs no quoting.
+    /// </summary>
     internal static void ValidatePrompt(LLM llm, string prompt)
     {
         if (llm is not (LLM.Claude or LLM.Codex or LLM.Grok46)

@@ -143,7 +143,7 @@ public partial class CommandServiceTests : IDisposable
 
         Assert.StartsWith(prepared.SetupCommands[0] + "; ", prepared.Command);
         Assert.Contains(expectedAddPrefix, prepared.Command);
-        Assert.EndsWith(prepared.LaunchCommand, prepared.Command);
+        Assert.EndsWith(TypedLaunch(prepared), prepared.Command);
     }
 
     [Theory]
@@ -163,7 +163,7 @@ public partial class CommandServiceTests : IDisposable
         Assert.DoesNotContain("codex mcp remove", prepared.Command);
         Assert.Contains("mcp_servers.viberails-mcp.env_vars", prepared.LaunchCommand);
         Assert.StartsWith(setup + "; ", prepared.Command);
-        Assert.EndsWith(prepared.LaunchCommand, prepared.Command);
+        Assert.EndsWith(TypedLaunch(prepared), prepared.Command);
         Assert.Equal(authorizeBoardTools, prepared.Argv!.Any(arg =>
             arg.StartsWith("mcp_servers.viberails-mcp.tools.", StringComparison.Ordinal)));
     }
@@ -341,7 +341,7 @@ public partial class CommandServiceTests : IDisposable
             setup);
         Assert.Contains(" mcp", setup);
         Assert.StartsWith(setup + "; ", prepared.Command);
-        Assert.EndsWith(prepared.LaunchCommand, prepared.Command);
+        Assert.EndsWith(TypedLaunch(prepared), prepared.Command);
     }
 
     [Fact]
@@ -1115,4 +1115,18 @@ public partial class CommandServiceTests : IDisposable
 
     private static string ExpectedQuietRedirect() =>
         OperatingSystem.IsWindows() ? "*> $null" : ">/dev/null 2>&1";
+
+    /// <summary>
+    /// The launch the shell is given: on Windows it resolves the CLI first and refuses a .cmd/.bat
+    /// file (VIBE-319); elsewhere it is <see cref="PreparedTerminalSession.LaunchCommand"/> itself.
+    /// </summary>
+    internal static string TypedLaunch(PreparedTerminalSession prepared)
+    {
+        if (!OperatingSystem.IsWindows())
+            return prepared.LaunchCommand;
+
+        var cli = prepared.Executable!;
+        var arguments = prepared.LaunchCommand.Length > cli.Length ? prepared.LaunchCommand[(cli.Length + 1)..] : "";
+        return WindowsCliResolution.BuildInteractiveLaunch(cli, arguments);
+    }
 }

@@ -90,7 +90,7 @@ public partial class CommandServiceTests
         Assert.DoesNotContain("mcp__viberails-mcp", grant["--allowedTools=".Length..].Split(','));
         Assert.Equal("--", prepared.Argv![^2]);
         Assert.Equal("Read VB-7 before working", prepared.Argv[^1]);
-        Assert.Contains(" -- ", prepared.LaunchCommand);
+        Assert.Contains($" {VibeRails.Utils.ShellArgSanitizer.EscapeArg("--")} ", prepared.LaunchCommand);
     }
 
     [Theory]

@@ -41,7 +41,7 @@ public partial class CommandServiceTests
         Assert.Equal(new[] { "--config", DisableNodeRepl, "--config", VibeRailsMcpApproval,
             "--", "original prompt" }, prepared.Argv);
         Assert.Contains(DisableNodeRepl, prepared.LaunchCommand);
-        Assert.EndsWith(prepared.LaunchCommand, prepared.Command);
+        Assert.EndsWith(CommandServiceTests.TypedLaunch(prepared), prepared.Command);
         Assert.StartsWith("codex mcp add viberails-mcp -- ", Assert.Single(prepared.SetupCommands));
         files.Verify(f => f.WriteAllTextAsync(It.IsAny<string>(), It.IsAny<string>(),
             It.IsAny<FileMode>(), It.IsAny<FileShare>(), It.IsAny<CancellationToken>()), Times.Never);

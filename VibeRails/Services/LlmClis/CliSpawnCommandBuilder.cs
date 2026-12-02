@@ -18,7 +18,8 @@ namespace VibeRails.Services.LlmClis;
 ///     (Pty.Net/Windows/PtyProvider.cs). codex/copilot/opencode install as npm shims — a .cmd, a
 ///     .ps1, and an extensionless sh script. The extensionless file matches first and CreateProcess
 ///     cannot execute it, so a direct spawn fails for every npm-installed CLI. A shell resolves
-///     these correctly via PATHEXT.
+///     these correctly via PATHEXT, and the script skips a .cmd/.bat match, whose arguments
+///     cmd.exe would parse as commands (<see cref="WindowsCliResolution"/>).
 ///   * The MCP setup commands use shell redirection and must run in the same environment as the
 ///     launch, exactly as <c>ShellCommandBuilder</c> composes them for the interactive path.
 ///
@@ -93,7 +94,13 @@ internal static class CliSpawnCommandBuilder
             script.Append(ShellArgSanitizer.DecodedPowerShellLiteral(argv[i]));
         }
         script.AppendLine(")");
-        script.AppendLine("& $exe @argv");
+        // Never a .cmd/.bat file: cmd.exe would parse the prompt again as commands (VIBE-319).
+        script.AppendLine($"$cli = {WindowsCliResolution.ResolveExpression("$exe")}");
+        script.AppendLine(
+            "if ($null -eq $cli) { [Console]::Error.WriteLine("
+            + ShellArgSanitizer.DecodedPowerShellLiteral(WindowsCliResolution.RefusalMessage(cliExecutable))
+            + "); exit 1 }");
+        script.AppendLine("& $cli @argv");
 
         // $LASTEXITCODE is null when the CLI could not be started at all, which must not be
         // reported as success — `exit $null` exits 0.

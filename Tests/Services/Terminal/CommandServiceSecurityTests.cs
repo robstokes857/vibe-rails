@@ -18,7 +18,8 @@ public partial class CommandServiceTests
         var prepared = await CreateService().PrepareSessionAsync(llm, null, null, summary: summary);
         Assert.Equal("--", prepared.Argv![^2]);
         Assert.Equal(summary, prepared.Argv[^1]);
-        Assert.Contains(" -- ", prepared.LaunchCommand);
+        // Quoted on Windows: PowerShell consumes a bare -- before a .ps1 shim runs (VIBE-319).
+        Assert.Contains($" {VibeRails.Utils.ShellArgSanitizer.EscapeArg("--")} ", prepared.LaunchCommand);
     }
 
     [Theory]

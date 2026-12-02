@@ -29,7 +29,7 @@ public class CliSpawnCommandBuilderTests
                 script);
             Assert.Contains(EncodeUtf8Base64("--model"), script);
             Assert.Contains(EncodeUtf8Base64("opus"), script);
-            Assert.Contains("& $exe @argv", script);
+            Assert.Contains("& $cli @argv", script);
 
             // The PTY waits on this script, so its exit code IS the run's exit code.
             Assert.Contains("exit $LASTEXITCODE", script);
@@ -66,7 +66,7 @@ public class CliSpawnCommandBuilderTests
         try
         {
             var setupIndex = script.IndexOf("claude mcp add viberails-mcp", StringComparison.Ordinal);
-            var launchIndex = script.IndexOf("& $exe @argv", StringComparison.Ordinal);
+            var launchIndex = script.IndexOf("& $cli @argv", StringComparison.Ordinal);
 
             Assert.True(setupIndex >= 0, "MCP setup must survive the move off the shell path");
             Assert.True(setupIndex < launchIndex, "MCP setup must run before the CLI launches");

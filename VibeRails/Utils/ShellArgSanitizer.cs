@@ -208,28 +208,68 @@ public static partial class ShellArgSanitizer
         if (string.IsNullOrEmpty(arg))
             return "\"\"";
 
+        // A bare -- is PowerShell's end-of-parameters token, not text: a .ps1 shim (npm's Codex)
+        // never receives it. Quoted, it is an ordinary argument on every install (VIBE-319).
+        if (arg == "--" && OperatingSystem.IsWindows())
+            return "'--'";
+
         // Already shell-inert (e.g. --model=zai/glm-5.2, --auto): emit bare so launch commands read
         // cleanly. Callers rely on the =-form surviving without re-quoting (see CommandService's
         // WithPinnedModel). Anything containing a metacharacter falls through to the quoting below.
         if (ShellInertArgPattern().IsMatch(arg))
             return arg;
 
+        // These commands are typed into an interactive shell, where a raw control character is a
+        // keystroke rather than text: CR submits the line, Ctrl+U or Esc edits it. Each one is
+        // written as an escape that the shell turns back into the same character (VIBE-319).
         if (OperatingSystem.IsWindows())
         {
-            // PowerShell also ends a double-quoted string at U+201C–U+201E. A backtick makes any of
-            // them literal, as it does the ASCII quote.
-            var escaped = arg
-                .Replace("`", "``")
-                .Replace("\"", "`\"")
-                .Replace("\u201C", "`\u201C")
-                .Replace("\u201D", "`\u201D")
-                .Replace("\u201E", "`\u201E")
-                .Replace("$", "`$");
-            return "\"" + escaped + "\"";
+            var escaped = new StringBuilder(arg.Length + 2).Append('"');
+            foreach (var ch in arg)
+            {
+                // PowerShell also ends a double-quoted string at U+201C to U+201E. A backtick makes
+                // any of them literal, as it does the ASCII quote.
+                if (ch is '`' or '"' or '$' or >= LeftDoubleQuote and <= LowDoubleQuote)
+                    escaped.Append('`').Append(ch);
+                else if (char.IsControl(ch))
+                    escaped.Append("`u{").Append(((int)ch).ToString("X")).Append('}');
+                else
+                    escaped.Append(ch);
+            }
+            return escaped.Append('"').ToString();
         }
 
-        return QuotePosixSingleQuoted(arg);
+        return arg.Any(IsTypedControl) ? QuotePosixWithControlEscapes(arg) : QuotePosixSingleQuoted(arg);
     }
+
+    private const char LeftDoubleQuote = (char)0x201C;
+    private const char LowDoubleQuote = (char)0x201E;
+
+    /// <summary>
+    /// Single-quoted runs joined to ANSI-C <c>$'\xHH'</c> pieces, one per C0 control character or
+    /// DEL; bash and zsh, the shells these commands are typed into, read each back as that byte.
+    /// A C1 control is typed as a UTF-8 sequence, which no shell takes for a key, so it stays quoted.
+    /// </summary>
+    private static string QuotePosixWithControlEscapes(string arg)
+    {
+        var quoted = new StringBuilder();
+        var start = 0;
+        for (var i = 0; i < arg.Length; i++)
+        {
+            if (!IsTypedControl(arg[i]))
+                continue;
+            if (i > start)
+                quoted.Append(QuotePosixSingleQuoted(arg[start..i]));
+            quoted.Append("$'\\x").Append(((int)arg[i]).ToString("X2")).Append('\'');
+            start = i + 1;
+        }
+
+        if (start < arg.Length)
+            quoted.Append(QuotePosixSingleQuoted(arg[start..]));
+        return quoted.ToString();
+    }
+
+    private static bool IsTypedControl(char ch) => ch < 0x80 && char.IsControl(ch);
 
     /// <summary>
     /// Takes validated args (already split) and produces a safe command fragment.
