@@ -250,21 +250,7 @@ public class CommandService : ICommandService
         if (!string.IsNullOrWhiteSpace(prompt))
         {
             LlmPromptArgvBuilder.ValidatePrompt(llm, prompt);
-            var quoted = SafeShellArg(prompt);
-
-            var promptArgument = llm switch
-            {
-                LLM.Copilot => $"--interactive={quoted}",
-                LLM.Antigravity => $"--prompt-interactive={quoted}",
-                // OpenCode's TUI treats a positional arg as the [project] path, not a prompt,
-                // so the initial prompt must ride on --prompt (never the default branch).
-                // Glm52 / Glm53 / DeepSeekV4Pro / KimiK3 are OpenCode under the hood and share the --prompt convention.
-                // Native Grok takes a trailing positional as the first TUI turn; -p is headless.
-                LLM.OpenCode or LLM.Glm52 or LLM.Glm53 or LLM.DeepSeekV4Pro or LLM.KimiK3 => $"--prompt={quoted}",
-                // EscapeArg quotes the marker on Windows: PowerShell consumes a bare -- before a
-                // .ps1 shim runs, and a prompt starting with --config= became an option (VIBE-319).
-                _ => $"{EscapeArg("--")} {quoted}"
-            };
+            var promptArgument = TypedPromptArgument(llm, SafeShellArg(prompt));
             cliArguments = cliArguments.Length > 0 ? $"{cliArguments} {promptArgument}" : promptArgument;
         }
 
@@ -467,6 +453,24 @@ public class CommandService : ICommandService
             Argv: directArgv,
             InitialPrompt: prompt);
     }
+
+    /// <summary>
+    /// The initial prompt as the typed command line carries it; <see cref="LlmPromptArgvBuilder"/>
+    /// is the same convention for argv launches. <paramref name="quoted"/> is already shell-quoted.
+    /// </summary>
+    private static string TypedPromptArgument(LLM llm, string quoted) => llm switch
+    {
+        LLM.Copilot => $"--interactive={quoted}",
+        LLM.Antigravity => $"--prompt-interactive={quoted}",
+        // OpenCode's TUI treats a positional arg as the [project] path, not a prompt,
+        // so the initial prompt must ride on --prompt (never the default branch).
+        // Glm52 / Glm53 / DeepSeekV4Pro / KimiK3 are OpenCode under the hood and share the --prompt convention.
+        // Native Grok takes a trailing positional as the first TUI turn; -p is headless.
+        LLM.OpenCode or LLM.Glm52 or LLM.Glm53 or LLM.DeepSeekV4Pro or LLM.KimiK3 => $"--prompt={quoted}",
+        // EscapeArg quotes the marker on Windows: PowerShell consumes a bare -- before a
+        // .ps1 shim runs, and a prompt starting with --config= became an option (VIBE-319).
+        _ => $"{EscapeArg("--")} {quoted}"
+    };
 
     private async Task<string[]> SkipMissingCodexDesktopBridgeAsync(string envName, string[] launchArgs)
     {

@@ -223,23 +223,30 @@ public static partial class ShellArgSanitizer
         // keystroke rather than text: CR submits the line, Ctrl+U or Esc edits it. Each one is
         // written as an escape that the shell turns back into the same character (VIBE-319).
         if (OperatingSystem.IsWindows())
-        {
-            var escaped = new StringBuilder(arg.Length + 2).Append('"');
-            foreach (var ch in arg)
-            {
-                // PowerShell also ends a double-quoted string at U+201C to U+201E. A backtick makes
-                // any of them literal, as it does the ASCII quote.
-                if (ch is '`' or '"' or '$' or >= LeftDoubleQuote and <= LowDoubleQuote)
-                    escaped.Append('`').Append(ch);
-                else if (char.IsControl(ch))
-                    escaped.Append("`u{").Append(((int)ch).ToString("X")).Append('}');
-                else
-                    escaped.Append(ch);
-            }
-            return escaped.Append('"').ToString();
-        }
+            return QuotePowerShellDoubleQuoted(arg);
 
         return arg.Any(IsTypedControl) ? QuotePosixWithControlEscapes(arg) : QuotePosixSingleQuoted(arg);
+    }
+
+    /// <summary>
+    /// A backtick-escaped PowerShell double-quoted string. Control characters become
+    /// <c>`u{..}</c> escapes, which pwsh (6 and later) reads back as the same character.
+    /// </summary>
+    private static string QuotePowerShellDoubleQuoted(string arg)
+    {
+        var escaped = new StringBuilder(arg.Length + 2).Append('"');
+        foreach (var ch in arg)
+        {
+            // PowerShell also ends a double-quoted string at U+201C to U+201E. A backtick makes
+            // any of them literal, as it does the ASCII quote.
+            if (ch is '`' or '"' or '$' or >= LeftDoubleQuote and <= LowDoubleQuote)
+                escaped.Append('`').Append(ch);
+            else if (char.IsControl(ch))
+                escaped.Append("`u{").Append(((int)ch).ToString("X")).Append('}');
+            else
+                escaped.Append(ch);
+        }
+        return escaped.Append('"').ToString();
     }
 
     private const char LeftDoubleQuote = (char)0x201C;
