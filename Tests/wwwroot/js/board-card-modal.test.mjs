@@ -112,7 +112,9 @@ test('the new-card description stays in document flow while auto-growing', () =>
 test('card type is present in the editor, filters, tiles and save payload', () => {
     const source = readFileSync(controllerPath, 'utf8');
     const html = readFileSync(indexPath, 'utf8');
-    assert.match(source, /const CARD_TYPES = \[[\s\S]*research-spike[\s\S]*Chore \/ tech debt/);
+    const cardTypes = readFileSync('VibeRails/wwwroot/js/modules/board-card-types.js', 'utf8');
+    assert.match(source, /import \{ CARD_TYPES \} from '\.\/board-card-types\.js'/);
+    assert.match(cardTypes, /export const CARD_TYPES = \[[\s\S]*research-spike[\s\S]*Chore \/ tech debt/);
     assert.match(source, /id="board-card-type"/);
     assert.match(source, /type: value\('#board-card-type'\)/);
     assert.match(source, /class="board-type-chip" data-type=/);
