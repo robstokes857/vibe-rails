@@ -196,7 +196,7 @@ internal static class TerminalScriptBuilder
         }
 
         var (executable, arguments) = isWindows
-            ? (ShellDefaults.WindowsCommandShell, (IReadOnlyList<string>)["-File", path])
+            ? (ShellDefaults.WindowsCommandShellPath, (IReadOnlyList<string>)["-File", path])
             : (ShellDefaults.GetUnixCommandShellPath(), (IReadOnlyList<string>)["-lic", BuildPosixSourceCommand(path)]);
 
         return new CliScriptFile(path, executable, arguments);

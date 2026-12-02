@@ -162,7 +162,8 @@ public class CliSpawnCommandBuilderTests
     {
         var (app, argv) = CliSpawnCommandBuilder.BuildPosix("codex", ["--model", "gpt"], []);
 
-        Assert.Contains(app, new[] { "bash", "/bin/zsh" });
+        // Linux's bash is started by its absolute path from PATH, never by name (VIBE-319).
+        Assert.True(app == "/bin/zsh" || Path.GetFileNameWithoutExtension(app) == "bash" && Path.IsPathFullyQualified(app), app);
         Assert.Equal("-c", argv[0]);
 
         // exec replaces the shell with the CLI: the PTY's process becomes the CLI itself.

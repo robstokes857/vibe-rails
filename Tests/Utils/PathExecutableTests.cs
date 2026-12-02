@@ -121,10 +121,11 @@ public sealed class PathExecutableTests : IDisposable
         var root = FindRepositoryRoot();
         var separator = Path.DirectorySeparatorChar;
         // FileName = "name", new ProcessStartInfo("name"...), Process.Start("name"...), Cli.Wrap("name"):
-        // a literal with no directory in it. Shell and terminal names held in constants are resolved
-        // by their own launchers and are outside this sweep.
-        // "const string FileName" declarations name data files, not programs.
-        var bare = new Regex("""(?:(?<!const\s+string\s+)\bFileName\s*=\s*|\bnew\s+ProcessStartInfo\(\s*|\bProcess\.Start\(\s*|\bCli\.Wrap\(\s*)"(?![A-Za-z]:|/|\\)[^"/\\]*"\s*[,;)}\r\n]""");
+        // a literal with no directory in it. "const string FileName" declarations name data files,
+        // not programs. The shell names in ShellDefaults are bare too: outside ShellDefaults only
+        // their resolved *Path forms may be used, and the PTY's pwsh.exe is resolved by Pty.Net.
+        // Terminal emulators are started by LinuxTerminalCommandBuilder, which resolves them (VIBE-319).
+        var bare = new Regex("""(?:(?<!const\s+string\s+)\bFileName\s*=\s*|\bnew\s+ProcessStartInfo\(\s*|\bProcess\.Start\(\s*|\bCli\.Wrap\(\s*)"(?![A-Za-z]:|/|\\)[^"/\\]*"\s*[,;)}\r\n]|\bShellDefaults\.(?:LinuxShell|WindowsCommandShell)\b(?!Path)|\("(?:gnome-terminal|konsole|xfce4-terminal|xterm)",\s*\[""");
         var offenders = new[] { "VibeRails", "VibeRails.Data.Sqlite", "TokenSaver", "PyBridge", "MintLint" }
             .SelectMany(project => Directory.EnumerateFiles(Path.Combine(root, project), "*.cs", SearchOption.AllDirectories))
             .Where(path => !path.Contains($"{separator}bin{separator}") && !path.Contains($"{separator}obj{separator}"))

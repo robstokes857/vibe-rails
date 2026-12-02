@@ -271,52 +271,20 @@ namespace VibeRails.Services.LlmClis.Launchers
             var argv = BuildVbArgv(launchLlm, workingDirectory, args, envName, vbArgs);
 
             // POSIX-quoted single command line for `<shell> -c <fullCommand>`.
-            var shell = ShellDefaults.LinuxShell;
+            var shell = ShellDefaults.LinuxShellPath;
             var fullCommand = BuildPosixCommandLine(exePath, argv);
             if (keepTerminalOpen)
-                fullCommand += $"; exec {shell}";
+                fullCommand += $"; exec {MacTerminalCommandBuilder.QuotePosixSingleQuoted(shell)}";
 
             // Pass via ArgumentList so each element is a discrete argv entry — no
             // string-join quoting collisions with the inner POSIX-quoted command.
-            (string terminal, string[] terminalArgs)[] terminals =
-            [
-                ("gnome-terminal", ["--", shell, "-c", fullCommand]),
-                ("konsole",        ["-e", shell, "-c", fullCommand]),
-                ("xfce4-terminal", ["-e", shell, "-c", fullCommand]),
-                ("xterm",          ["-e", shell, "-c", fullCommand]),
-            ];
-
-            foreach (var (terminal, terminalArgs) in terminals)
-            {
-                try
-                {
-                    var startInfo = new ProcessStartInfo
-                    {
-                        FileName = terminal,
-                        UseShellExecute = false,
-                    };
-                    foreach (var a in terminalArgs)
-                        startInfo.ArgumentList.Add(a);
-
-                    Process.Start(startInfo);
-
-                    return new LaunchResult(
-                        Success: true,
-                        Message: $"{CliExecutable} launched in {terminal} with session tracking",
-                        ProcessId: null
-                    );
-                }
-                catch
-                {
-                    // Terminal not found, try next one
-                }
-            }
-
-            return new LaunchResult(
-                Success: false,
-                Message: "No supported terminal emulator found (tried gnome-terminal, konsole, xfce4-terminal, xterm)",
-                ProcessId: null
-            );
+            var terminal = LinuxTerminalCommandBuilder.StartFirstAvailable([shell, "-c", fullCommand]);
+            return terminal is null
+                ? new LaunchResult(Success: false, Message: LinuxTerminalCommandBuilder.NoTerminalMessage, ProcessId: null)
+                : new LaunchResult(
+                    Success: true,
+                    Message: $"{CliExecutable} launched in {terminal} with session tracking",
+                    ProcessId: null);
         }
 
         private static string BuildPosixCommandLine(string exePath, string[] argv)

@@ -326,36 +326,11 @@ public sealed class CliWrapper : ICliWrapper
             return null;
         }
 
-        var shell = ShellDefaults.LinuxShell;
-        (string Terminal, string[] Args)[] terminals =
-        [
-            ("gnome-terminal", ["--", shell, "-lic", sourceCommand]),
-            ("konsole",        ["-e", shell, "-lic", sourceCommand]),
-            ("xfce4-terminal", ["-e", shell, "-lic", sourceCommand]),
-            ("xterm",          ["-e", shell, "-lic", sourceCommand]),
-        ];
-
-        foreach (var (terminal, args) in terminals)
-        {
-            try
-            {
-                var startInfo = new ProcessStartInfo { FileName = terminal, UseShellExecute = false };
-                foreach (var argument in args)
-                    startInfo.ArgumentList.Add(argument);
-
-                using var launcher = Process.Start(startInfo);
-                // Several of these fork and exit immediately, so the handle proves nothing about
-                // the step. The sentinel is the signal on this platform.
-                return null;
-            }
-            catch
-            {
-                // Terminal emulator not installed; try the next one.
-            }
-        }
-
-        throw new InvalidOperationException(
-            "No supported terminal emulator found (tried gnome-terminal, konsole, xfce4-terminal, xterm).");
+        // Several emulators fork and exit immediately, so the launcher proves nothing about the
+        // step. The sentinel is the signal on this platform.
+        if (LinuxTerminalCommandBuilder.StartFirstAvailable([ShellDefaults.LinuxShellPath, "-lic", sourceCommand]) is null)
+            throw new InvalidOperationException(LinuxTerminalCommandBuilder.NoTerminalMessage + ".");
+        return null;
     }
 
     private static bool TryReadSentinel(string sentinelPath, out int exitCode)

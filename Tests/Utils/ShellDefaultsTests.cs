@@ -29,9 +29,9 @@ public class ShellDefaultsTests
     }
 
     [Fact]
-    public void GetDefaultPtyShellPath_Linux_UsesBash()
+    public void GetDefaultPtyShellPath_Linux_UsesBashByAbsolutePath()
     {
-        Assert.Equal("bash", ShellDefaults.GetDefaultPtyShellPath(isWindows: false, isMacOS: false));
+        AssertResolvedBash(ShellDefaults.GetDefaultPtyShellPath(isWindows: false, isMacOS: false));
     }
 
     [Fact]
@@ -47,8 +47,27 @@ public class ShellDefaultsTests
     }
 
     [Fact]
-    public void GetUnixCommandShellPath_Linux_UsesBash()
+    public void GetUnixCommandShellPath_Linux_UsesBashByAbsolutePath()
     {
-        Assert.Equal("bash", ShellDefaults.GetUnixCommandShellPath(isMacOS: false));
+        AssertResolvedBash(ShellDefaults.GetUnixCommandShellPath(isMacOS: false));
+    }
+
+    [Fact]
+    public void ProcessShellsAreStartedByAbsolutePath()
+    {
+        // A bare name is looked up in the current directory (the opened project) first (VIBE-319).
+        AssertResolvedBash(ShellDefaults.LinuxShellPath);
+        Assert.True(Path.IsPathFullyQualified(ShellDefaults.WindowsCommandShellPath), ShellDefaults.WindowsCommandShellPath);
+        Assert.Equal("pwsh", Path.GetFileNameWithoutExtension(ShellDefaults.WindowsCommandShellPath));
+    }
+
+    /// <summary>
+    /// PATH's bash, or a rooted path that does not exist when there is none. Never the bare name.
+    /// On a Windows test host this finds Git's or WSL's bash.exe, which is fine for the check.
+    /// </summary>
+    private static void AssertResolvedBash(string shell)
+    {
+        Assert.True(Path.IsPathFullyQualified(shell), shell);
+        Assert.Equal("bash", Path.GetFileNameWithoutExtension(shell));
     }
 }

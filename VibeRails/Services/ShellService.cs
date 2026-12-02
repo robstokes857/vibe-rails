@@ -48,7 +48,7 @@ public class ShellService(ILogger<ShellService> logger) : IShellService
 
         var psi = new ProcessStartInfo
         {
-            FileName = ShellDefaults.WindowsCommandShell,
+            FileName = ShellDefaults.WindowsCommandShellPath,
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,

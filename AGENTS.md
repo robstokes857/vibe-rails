@@ -182,6 +182,9 @@ file; it is reference material, not instructions.
   `ICliWrapper` does it for you) or use an absolute system path. The host itself is built by
   `BackendHost`, which keeps the project's `appsettings.json` and any `Kestrel` configuration
   out of the backend. `PathExecutableTests` and `BackendHostTests` sweep for both. VIBE-310.
+  Shells and Linux terminal emulators too: start `ShellDefaults.LinuxShellPath` /
+  `WindowsCommandShellPath`, never the bare-name constants, and emulators through
+  `LinuxTerminalCommandBuilder`. VIBE-319.
 - **A terminal on the bundled console host has one query responder: the server.** A terminal
   tab on Windows x64 runs on that host by default (VIBE-354; the default since VIBE-372, and
   App settings > Windows built-in console host goes back). Its output is passed through, the

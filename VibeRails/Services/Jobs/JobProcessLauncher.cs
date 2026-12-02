@@ -113,39 +113,11 @@ public sealed class JobProcessLauncher : IJobProcessLauncher
 
     private static LaunchResult LaunchLinux(string executable, IReadOnlyList<string> arguments)
     {
-        var shell = ShellDefaults.LinuxShell;
         var commandLine = BuildPosixCommandLine(executable, arguments);
-        (string Terminal, string[] Arguments)[] terminals =
-        [
-            ("gnome-terminal", ["--", shell, "-c", commandLine]),
-            ("konsole", ["-e", shell, "-c", commandLine]),
-            ("xfce4-terminal", ["-e", shell, "-c", commandLine]),
-            ("xterm", ["-e", shell, "-c", commandLine])
-        ];
-
-        foreach (var (terminal, terminalArguments) in terminals)
-        {
-            try
-            {
-                var startInfo = new ProcessStartInfo
-                {
-                    FileName = terminal,
-                    UseShellExecute = false
-                };
-                foreach (var argument in terminalArguments)
-                    startInfo.ArgumentList.Add(argument);
-                _ = Process.Start(startInfo);
-                return new LaunchResult(true, $"Automation launched in {terminal}.");
-            }
-            catch
-            {
-                // Try the next supported terminal emulator.
-            }
-        }
-
-        return new LaunchResult(
-            false,
-            "No supported terminal emulator found (tried gnome-terminal, konsole, xfce4-terminal, xterm).");
+        var terminal = LinuxTerminalCommandBuilder.StartFirstAvailable([ShellDefaults.LinuxShellPath, "-c", commandLine]);
+        return terminal is null
+            ? new LaunchResult(false, LinuxTerminalCommandBuilder.NoTerminalMessage + ".")
+            : new LaunchResult(true, $"Automation launched in {terminal}.");
     }
 
     private static string BuildPosixCommandLine(string executable, IReadOnlyList<string> arguments)

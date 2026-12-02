@@ -497,7 +497,7 @@ public sealed class HostShellCommandService : IHostShellCommandService, IAsyncDi
             switch (shell)
             {
                 case "pwsh":
-                    startInfo.FileName = ShellDefaults.WindowsCommandShell;
+                    startInfo.FileName = ShellDefaults.WindowsCommandShellPath;
                     startInfo.ArgumentList.Add("-NoLogo");
                     startInfo.ArgumentList.Add("-NoProfile");
                     startInfo.ArgumentList.Add("-NonInteractive");
@@ -507,7 +507,7 @@ public sealed class HostShellCommandService : IHostShellCommandService, IAsyncDi
                     startInfo.ArgumentList.Add("-f");
                     break;
                 default:
-                    startInfo.FileName = ShellDefaults.LinuxShell;
+                    startInfo.FileName = ShellDefaults.LinuxShellPath;
                     startInfo.ArgumentList.Add("--noprofile");
                     startInfo.ArgumentList.Add("--norc");
                     break;
