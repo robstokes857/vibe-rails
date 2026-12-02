@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Microsoft.Data.Sqlite;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -8,7 +7,6 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using Tests.Services.Integrations;
 using VibeRails.DB;
-using VibeRails.Data.Sqlite;
 using VibeRails.Interfaces;
 using VibeRails.Services;
 using VibeRails.Services.AgentTools;
@@ -204,15 +202,6 @@ public sealed class RemoteTerminalRegistrationConsoleHostTests : IAsyncDisposabl
             await _relay.StopAsync(CancellationToken.None);
             await _relay.DisposeAsync();
         }
-        // A default launch-store access can pool a handle while this fixture owns the state
-        // path. Release only this fixture's pool so Windows can delete its temporary database.
-        using var launches = SqliteConnectionFactory.Create(new SqliteConnectionStringBuilder
-        {
-            DataSource = Path.Combine(_root, "launches.db"),
-            Mode = SqliteOpenMode.ReadWriteCreate,
-            Cache = SqliteCacheMode.Private
-        }.ToString());
-        SqliteConnection.ClearPool(launches);
         if (Directory.Exists(_root)) Directory.Delete(_root, true);
     }
 }
