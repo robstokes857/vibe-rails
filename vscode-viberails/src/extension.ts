@@ -3,6 +3,7 @@ import * as http from 'http';
 import * as path from 'path';
 import * as fs from 'fs';
 import { BackendManager } from './backend-manager';
+import { registerMcpProvider } from './mcp-provider';
 import { WebviewPanelManager } from './webview-panel';
 import { resolveScriptImportTarget } from './script-import';
 import { BackendConnection, requestJson } from './backend-api';
@@ -101,6 +102,7 @@ const runningLauncherKeys = new Set<string>();
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
     deactivating = false;
+    registerMcpProvider(context, () => resolveBundledAssets(context).exePath);
     const registeredCommands = new Set(await vscode.commands.getCommands(true));
     if (deactivating) return;
     statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 1000);

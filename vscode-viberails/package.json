@@ -48,6 +48,12 @@
   ],
   "main": "./out/extension.js",
   "contributes": {
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "viberails.mcp",
+        "label": "VibeRails"
+      }
+    ],
     "commands": [
       {
         "command": "viberails.open",

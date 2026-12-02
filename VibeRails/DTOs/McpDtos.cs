@@ -57,4 +57,8 @@ public record McpToolCallResponse(bool Success, string Result, string? Error = n
 /// <summary>
 /// MCP server status information.
 /// </summary>
-public record McpStatusResponse(bool ServerAvailable, string ServerPath, string? Message = null);
+public record McpStatusResponse(bool ServerAvailable, string ServerPath, string? Message = null,
+    McpClientSetupInfo? ClientSetup = null);
+
+/// <summary>Local stdio launch details, without tokens or a dependency on a running HTTP backend.</summary>
+public record McpClientSetupInfo(string? Command, string[] Args, string ProjectPath, string? Error = null);

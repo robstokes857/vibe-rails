@@ -3047,6 +3047,7 @@
                         <h1 class="vb-page-title">MCP Explorer</h1>
                     </div>
                     <div class="vb-page-actions">
+                        <button class="btn btn-primary" type="button" data-mcp-setup-toggle aria-expanded="false" aria-controls="mcp-client-setup">Connect to VS Code</button>
                         <div class="mcp-mode-toggle" role="tablist">
                             <button class="mcp-button mcp-mode-btn is-active" data-mcp-mode="local" type="button"><i class="fas fa-house-lock"></i><span>Local</span></button>
                             <button class="mcp-button mcp-mode-btn" data-mcp-mode="remote" type="button"><i class="fas fa-globe"></i><span>Remote</span></button>
@@ -3057,6 +3058,27 @@
                         </div>
                     </div>
                 </header>
+
+                <section id="mcp-client-setup" class="mcp-client-setup" data-mcp-setup hidden aria-label="Connect VibeRails to VS Code">
+                    <h2>Use VibeRails tools in VS Code</h2>
+                    <p>The VibeRails extension supplies a server for each open project. Run <strong>MCP: List Servers</strong> and select your project's VibeRails server.</p>
+                    <button class="btn btn-primary" type="button" data-mcp-setup-open hidden>Open MCP servers</button>
+                    <p class="mt-2" data-mcp-setup-browser>For a manual connection, <strong>Add to VS Code</strong> opens a configuration for you to review and install. Saved editor connections appear under <strong>MCP Servers – Installed</strong>.</p>
+                    <p class="mt-2">Use either the extension's server or a manual connection for each project to avoid duplicate tools.</p>
+                    <p role="status" data-mcp-setup-status></p>
+                    <button class="btn btn-outline-secondary" type="button" data-mcp-setup-retry hidden>Retry</button>
+                    <div data-mcp-setup-manual hidden>
+                        <a class="btn btn-primary" data-mcp-setup-install>Add to VS Code</a>
+                        <details class="mt-3">
+                            <summary>Manual Copilot configuration</summary>
+                            <p class="mt-2">In VS Code, open <strong>Chat: Open Customizations → MCP Servers → Add Server → Global → Copilot Global</strong>, or merge this entry into <code>~/.copilot/mcp-config.json</code>. The project path stays fixed until you change it.</p>
+                            <label class="form-label" for="mcp-client-json">Copilot configuration</label>
+                            <textarea id="mcp-client-json" class="form-control" rows="9" readonly spellcheck="false" data-mcp-setup-json></textarea>
+                            <button class="btn btn-outline-secondary mt-2" type="button" data-mcp-setup-copy>Copy configuration</button>
+                        </details>
+                    </div>
+                    <p class="mt-3 mb-0 text-muted">These tools use your local VibeRails data. Review VS Code's tool approvals. Chat recording and TokenSaver are not enabled by this connection. Remote VS Code sessions need VibeRails installed on the same host as the project.</p>
+                </section>
 
                 <!-- LOCAL: trusted. Always the in-process /mcp on loopback; no endpoint editing. -->
                 <section class="mcp-mode-panel" data-mcp-local>

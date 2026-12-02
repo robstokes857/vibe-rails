@@ -4,12 +4,34 @@ VibeRails exposes its existing tools over standard input and output with `vb mcp
 VS Code can launch this process to read and update Board cards, retrieve handoffs,
 search recorded history, and validate staged repository rules.
 
-The extension currently opens the dashboard and manages its backend; it does not
-automatically register an MCP server with VS Code. Configure a server separately
-using the installed VibeRails executable. A standalone MCP connection does not
-record the VS Code chat or route its model traffic through TokenSaver.
+The extension supplies a server for each trusted workspace folder. A standalone
+MCP connection does not record the VS Code chat or route its model traffic through
+TokenSaver.
 
-## Configure the connection
+## Connect with the extension
+
+Open your project, run **MCP: List Servers**, and select **VibeRails (your project)**.
+The dashboard's **MCP Explorer → Connect to VS Code → Open MCP servers** opens the
+same controls. Start the server and follow VS Code's trust and tool approvals.
+No separate dashboard backend is needed for this connection.
+
+Each folder in a multi-folder workspace has its own server and working directory;
+switching the active editor does not change them. No server is supplied for an
+untrusted, empty or virtual workspace. The extension prefers the fixed standalone
+install, falls back to its current bundle, and clears inherited VibeRails terminal
+identity and credentials. It does not write MCP configuration files.
+
+**MCP Servers – Installed** lists saved editor configurations. Extension-provided
+servers appear in **MCP: List Servers**; they are not separate public gallery
+listings. To create a saved connection instead, use the manual setup below. Enable
+either the extension server or the manual entry for a project to avoid duplicates.
+
+## Configure a manual connection
+
+In the standalone browser dashboard, open **MCP Explorer → Connect to VS Code →
+Add to VS Code**. VS Code opens the proposed stdio configuration for review and
+installation. This uses the existing VS Code URI handler; it does not publish a
+gallery listing. The panel also provides copyable native Copilot configuration.
 
 Install VibeRails with the standalone installer if the stable executable is not
 present. Use its absolute path:
@@ -22,7 +44,9 @@ present. Use its absolute path:
 Set the argument list to `["mcp"]` and the working directory to the project you
 intend to use. Do not use a bare `vb` command or save a path inside a
 version-numbered VS Code extension directory. Start VS Code outside a managed
-VibeRails terminal so it does not inherit that terminal's session context.
+VibeRails terminal when creating a connection by hand, so it does not inherit that
+terminal's session context. The panel's generated configuration blanks the known
+terminal and proxy context variables.
 
 For the current **Copilot** harness, open **Chat: Open Customizations → MCP Servers →
 Add Server**, select **stdio**, and choose **Global → Copilot Global**. Enter the

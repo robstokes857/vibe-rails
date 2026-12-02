@@ -178,6 +178,11 @@ export class WebviewPanelManager {
                     }).catch(() => {
                         void showError(failed);
                     });
+            } else if (message.command === 'openMcpServers') {
+                // Fixed command only: the dashboard cannot supply arbitrary command IDs or arguments.
+                void vscode.commands.executeCommand('workbench.mcp.listServer').then(undefined, () => {
+                    void showError('Open the Command Palette and run MCP: List Servers.');
+                });
             } else if (message.command === 'setTitle' && this.panel && typeof message.title === 'string') {
                 // Strip Unicode format (Cf — RTL/LTR overrides, zero-width joiners) and
                 // control (Cc) characters before assigning the tab title, so a crafted
@@ -361,6 +366,7 @@ export class WebviewPanelManager {
         window.__viberails_setTitle__ = function(title) { vscode.postMessage({ command: 'setTitle', title: title }); };
         window.__viberails_openFile__ = function(path) { vscode.postMessage({ command: 'openFile', path: path }); };
         window.__viberails_openExternal__ = function(url) { vscode.postMessage({ command: 'openExternal', url: url }); };
+        window.__viberails_openMcpServers__ = function() { vscode.postMessage({ command: 'openMcpServers' }); };
         window.__viberails_scriptImportReady__ = function() { vscode.postMessage({ command: 'scriptImportReady' }); };
         window.__viberails_scriptImportReceived__ = function(requestId, error) {
             vscode.postMessage({ command: 'scriptImportReceived', requestId: requestId, error: error });

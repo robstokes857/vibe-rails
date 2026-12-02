@@ -716,6 +716,14 @@ context is local process identity, not a per-card server ACL. `HostShellTools` a
 `WebResearchTools` remain unregistered on both transports; Python MCP tools/signing help and
 their exposure routes were removed. Do not restore these capabilities incidentally.
 
+The VS Code MCP provider launches that stdio child with an explicit workspace
+folder and blanks inherited VibeRails tool/proxy credentials and terminal identity.
+It supplies no HTTP tokens or automatic tool grants. The existing authenticated
+`/api/v1/mcp/status` may expose the fixed install path and project as `clientSetup`
+for a reviewed install URI or manual JSON; it never exports dashboard credentials.
+The webview's `openMcpServers` bridge accepts no command or URL arguments and opens
+only VS Code's server controls. No listener or authentication exception is added.
+
 PR Reviewer and its REST/MCP surfaces are retired. The app no longer queues GitHub PR
 reviews or publishes review feedback through `gh`. Stored review data is left untouched.
 

@@ -1,5 +1,6 @@
 import { getXtermPayload, renderXtermPayload } from './terminal-snapshot-renderer.js';
 import { escapeHtml } from './utils.js';
+import { bindMcpClientSetup } from './mcp-client-setup.js';
 
 // Alias the shared escaper (utils.js) so this module keeps no divergent copy of the logic.
 const esc = escapeHtml;
@@ -49,6 +50,10 @@ export class McpController {
         this.root = fragment.querySelector('[data-view="mcp"]');
         content.appendChild(fragment);
         if (!this.root) return;
+
+        this.disposeClientSetup?.();
+        this.disposeClientSetup = bindMcpClientSetup(this.root,
+            signal => this._fetchJson('/api/v1/mcp/status', { signal }));
 
         this._closeRemotePort();
         this.state = {
@@ -592,6 +597,8 @@ export class McpController {
     // remote frame's port and any rendered xterm.js instances don't outlive this view.
     // Idempotent and safe to call before the view has ever been loaded.
     unload() {
+        this.disposeClientSetup?.();
+        this.disposeClientSetup = null;
         if (this._onRemoteMessage) {
             window.removeEventListener('message', this._onRemoteMessage);
             this._onRemoteMessage = null;

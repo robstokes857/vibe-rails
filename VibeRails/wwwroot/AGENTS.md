@@ -306,6 +306,19 @@ and hooks. Its scan guide opens beneath the header and its options menu opens do
 
 **Terminology:** "Web UI Chat" refers to the xterm.js-based terminal, NOT a separate chat UI.
 
+## MCP client setup
+
+`mcp-client-setup.js` owns the MCP Explorer's **Connect to VS Code** disclosure.
+It lazily reads the authenticated `/api/v1/mcp/status` and builds stdio-only
+configuration from `clientSetup`; Explorer endpoint/headers never participate.
+The browser action opens VS Code's install URI for user review. In the extension,
+feature-detect `__viberails_openMcpServers__` and open the native server controls.
+Native Copilot's copyable JSON uses `mcpServers`; editor-managed `mcp.json` uses
+`servers`. Do not silently write either file. Dispose event handlers and pending
+fetches with the controller. Error and path values are text, never markup.
+
+Validate with `playwright.mcp-remote.config.js` and the shared page-header suite.
+
 ## UI visibility (VIBE-173)
 
 `ui-visibility.js` combines `document.hidden` with VS Code's `hostVisibility` bridge message.

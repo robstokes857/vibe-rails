@@ -221,6 +221,18 @@ path registers its own minimal services in `McpStdioHost.ConfigureServices`.
   so `validate_vca` checks the agent's project; `search_history` reads the global BERT corpus
   regardless of cwd.
 
+## VS Code client setup
+
+The authenticated `GET /api/v1/mcp/status` includes `clientSetup` from
+`McpClientSetup`: the existing absolute standalone install, `['mcp']` arguments
+and current project path, or an actionable missing-install error. It exports no
+HTTP credentials. The MCP Explorer uses it for the VS Code install URI and
+copyable native Copilot configuration. Persistent client configuration must not
+point at a versioned extension bundle; the extension's dynamic provider can use
+its current bundle. See [the client guide](../../../vscode-viberails/MCP.md).
+
+Setup changes do not add a listener, tool, authentication exception or database.
+
 ## Tools
 
 The Board tool set also exposes `exempt_code_quality_file`, `list_code_quality_exemptions` and

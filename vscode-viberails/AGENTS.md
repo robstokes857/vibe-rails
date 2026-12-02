@@ -107,6 +107,29 @@ new manifest on disk is correct. Keep providers and commands available, skip tha
 binding until the next window reload, and do not replace this check with a try/catch or
 an arbitrary startup delay.
 
+### MCP provider
+
+`mcp-provider.ts` registers the manifest's `viberails.mcp` definition provider. It
+supplies one stdio `vb mcp` server per trusted filesystem workspace folder with an
+explicit `cwd`; editor focus never changes a server's project. Empty, virtual and
+untrusted workspaces have no definitions. Executable selection mirrors
+`InstalledVibeRails`: prefer the absolute fixed per-user install, otherwise the
+current bundle. Never persist a bundle path in client configuration. File and
+workspace changes refresh discovery; the binary's size/mtime supplies its version
+token. The MCP client owns startup, approvals and shutdown independently of the
+dashboard backend. Do not add an OS service or auto-start a server from discovery.
+
+Definitions blank known tool/proxy context variables and every inherited
+`VIBERAILS_*` variable. Empty strings survive Copilot forwarding; a null removal
+may not. Do not pass the launching terminal's identity or credentials into VS Code
+MCP. Normal desktop tools remain available; managed-session tools require their
+existing context. See [MCP.md](MCP.md) for supported setup and capabilities.
+
+The dashboard's `__viberails_openMcpServers__` sends only `openMcpServers`. Its host
+handler executes the fixed `workbench.mcp.listServer` command, ignoring supplied
+arguments. This opens **MCP: List Servers**; extension definitions are not saved
+entries in **MCP Servers – Installed**.
+
 ### Webview bridge
 
 Backend startup logs only whether `OPENAI_API_KEY` exists in the extension host environment;
@@ -221,6 +244,15 @@ To build and test the extension, from the repository root:
 This builds the .NET backend, stages the bundled binaries, compiles the TypeScript extension, and runs the Electron smoke test against a real backend. It does not package or install a `.vsix`.
 
 For an interactive loop, open `vscode-viberails/` in VS Code and press **F5** to launch an Extension Development Host.
+
+After compiling TypeScript, `node vscode-viberails/out/test/runMcpTest.js` from the
+repository root runs the provider and webview suites in a fresh VS Code profile
+with a separate `COPILOT_HOME` and dashboard auto-start disabled. It makes a real
+read-only Board call through VS Code's MCP client using the installed/bundled
+binary, then stops that server. Set `VIBERAILS_VSCODE_CLI` to an absolute editor
+executable outside the runner's default Windows install location. This does not
+install a VSIX or validate an LLM conversation. The normal smoke suite skips that
+live MCP call unless `VIBERAILS_MCP_SMOKE=1`.
 
 `npm run test:board-drag` runs the production Board in an isolated VS Code Development Host
 with synthetic API data and no backend. Install `UITests` dependencies first; the harness uses

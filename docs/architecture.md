@@ -1438,7 +1438,7 @@ The flyout shows visible automations and currently approved scripts; unsigned or
   (VB-33). Once the origin is deleted, exactly one copy (the oldest) is offered per origin
 
 **MCP Integration**:
-- `GET /api/v1/mcp/status` - MCP server status
+- `GET /api/v1/mcp/status` - MCP server status and credential-free standalone client setup (install path, argv and project)
 - `GET /api/v1/mcp/tools` - List MCP tools
 - `POST /api/v1/mcp/inspect` - Inspect tools on the local or a user-supplied Streamable HTTP MCP endpoint
 - `POST /api/v1/mcp/tools/{name}` - Call MCP tool
