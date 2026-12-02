@@ -50,13 +50,31 @@ public sealed class SqliteVec0PathResolverTests : IDisposable
         CreateFile("vec0.dll");
         CreateFile("runtimes", "osx-arm64", "native", "vec0.dylib");
 
-        Assert.Equal("vec0", SqliteVec0PathResolver.GetPath(directory, OSPlatform.OSX, Architecture.X64));
+        Assert.Equal(Path.Combine(directory, "vec0.dylib"), SqliteVec0PathResolver.GetPath(directory, OSPlatform.OSX, Architecture.X64));
     }
 
     [Fact]
-    public void MissingLibrary_PreservesSystemLookupFallback()
+    public void MissingLibrary_PointsAtThePublishedLocationNeverABareName()
     {
-        Assert.Equal("vec0", SqliteVec0PathResolver.GetPath(directory, OSPlatform.Linux, Architecture.X64));
+        // A bare "vec0" made LoadLibrary (Windows) and dlopen (macOS) search the current directory,
+        // the opened project, so a vec0 file committed there loaded into VibeRails (VIBE-319).
+        var path = SqliteVec0PathResolver.GetPath(directory, OSPlatform.Linux, Architecture.X64);
+
+        Assert.Equal(Path.Combine(Path.GetFullPath(directory), "vec0.so"), path);
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
+    public void MissingLibrary_FailsToLoadAsASqliteError()
+    {
+        // The storage layer translates SqliteException; a missing library must still arrive as one.
+        var platform = OperatingSystem.IsWindows() ? OSPlatform.Windows : OperatingSystem.IsMacOS() ? OSPlatform.OSX : OSPlatform.Linux;
+        using var connection = new SqliteConnection("Data Source=:memory:;Pooling=False");
+        connection.Open();
+        connection.EnableExtensions(true);
+
+        Assert.Throws<SqliteException>(() => connection.LoadExtension(
+            SqliteVec0PathResolver.GetPath(directory, platform, RuntimeInformation.ProcessArchitecture)));
     }
 
     [Fact]

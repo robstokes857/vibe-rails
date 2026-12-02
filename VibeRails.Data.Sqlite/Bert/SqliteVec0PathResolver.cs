@@ -33,10 +33,13 @@ internal static class SqliteVec0PathResolver
             return candidate;
 
         // Framework-dependent development builds retain NuGet's runtime layout.
-        candidate = Path.Combine(directory, "runtimes", rid, "native", filename);
-        if (File.Exists(candidate))
-            return candidate;
+        var development = Path.Combine(directory, "runtimes", rid, "native", filename);
+        if (File.Exists(development))
+            return development;
 
-        return "vec0";
+        // Missing: point at where it belongs, so loading fails as before. Never the bare name
+        // "vec0": Windows' LoadLibrary and macOS' dlopen also search the current directory, which
+        // is the opened project, so a vec0 file committed there would load into VibeRails (VIBE-319).
+        return candidate;
     }
 }
