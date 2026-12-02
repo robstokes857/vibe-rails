@@ -86,11 +86,11 @@ public sealed class CardSharePublisherTests : IDisposable
 
     /// <summary>
     /// VIBE-377: the same account linked again during the call still owns the link and uploads its
-    /// recordings, so it is not "the previous account"; and a card whose links all predate the relink
-    /// says so instead of asking for an original key nobody can sign in with any more.
+    /// recordings, so it is not "the previous account". VIBE-378: the host lists every active link of
+    /// the account, so a refresh that finds none says only that, never that older links are stuck.
     /// </summary>
     [Fact]
-    public async Task TheSameAccountLinkedAgainIsNotThePreviousAccount_AndOlderLinksAreExplained()
+    public async Task TheSameAccountLinkedAgainIsNotThePreviousAccount_AndNoActiveLinksIsExplained()
     {
         var directory = Path.Combine(Path.GetTempPath(), "card-share-accounts-" + Guid.NewGuid().ToString("N"));
         try
@@ -100,7 +100,7 @@ public sealed class CardSharePublisherTests : IDisposable
             accounts.RecordKey("relinked-fixture-key", new HostedAccount("https://viberails.ai", 7));
             using var http = new HttpClient(new Handler(request =>
             {
-                if (request.Method == HttpMethod.Get) // the sources of the key in use: none, its links predate the relink
+                if (request.Method == HttpMethod.Get) // the account's active sources: none
                     return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                     { Content = JsonContent.Create(new List<CardShareSource>(), CardSharingJsonContext.Default.ListCardShareSource) });
                 ParserConfigs.SetApiKey("relinked-fixture-key");
@@ -114,7 +114,8 @@ public sealed class CardSharePublisherTests : IDisposable
 
             var refreshed = await publisher.RefreshAsync("project", "card_test", Ct);
             Assert.False(refreshed.Success);
-            Assert.Contains("linked again keep their last shared version", refreshed.Message);
+            Assert.Contains("no active links to update", refreshed.Message);
+            Assert.DoesNotContain("last shared version", refreshed.Message);
             Assert.DoesNotContain("original key", refreshed.Message);
         }
         finally

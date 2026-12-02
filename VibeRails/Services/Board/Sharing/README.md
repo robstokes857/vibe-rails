@@ -80,18 +80,19 @@ enter the public card projection. Remote IDs authorize only stored lookups, neve
 All routes are under `/api/v1/board/cards/{card}/sharing-links`, registered with BoardRoutes
 on the active root only. CookieAuthMiddleware requires both local credentials, and the dashboard
 project is derived server-side. GET lists (100 per page); POST creates (`{ displayName, access?, emails? }`); PATCH/DELETE
-`/{id}` rename/revoke; PUT `/{id}/access` replaces who can view; POST `/refresh` replaces existing
-active publications made with the current key. Names accept at most 160 characters; request
-bodies are capped at 8 KiB, including chunked bodies.
+`/{id}` rename/revoke; PUT `/{id}/access` replaces who can view; POST `/refresh` replaces this card's
+active publications on the signed-in account, whichever of its keys created them (VIBE-378).
+Names accept at most 160 characters; request bodies are capped at 8 KiB, including chunked bodies.
 Responses use no-store and a source-generated JSON context. Upstream failures stay domain results
 so a remote 401 cannot trigger local authentication bootstrap and repeat a creation POST.
 
 The leased root BoardSyncScheduler ticks card-share discovery after ordinary Board sync.
-Discovery runs every 15 minutes while the current account key has publications and backs off,
+Discovery runs every 15 minutes while the signed-in account has publications and backs off,
 doubling to a two-hour ceiling, while it has none or the host is unreachable, so a signed-in
 desktop with no shared cards is not polling viberails.ai every minute. Each sweep reads up to
-100 creator-key-bound publications under a two-minute deadline; a full page continues on the
-next tick. The cross-process BoardSyncLock is held only around each local capture, never during
+100 of the account's publications under a two-minute deadline, including those an earlier key of
+the account created (VIBE-378); one whose card is not on this computer is skipped and its hosted
+copy kept. A full page continues on the next tick. The cross-process BoardSyncLock is held only around each local capture, never during
 a transfer, and Create/Refresh wait up to ten seconds for a running sync instead of failing.
 The complete card is serialized once per capture; those bytes are both the transfer body and the
 content hash. Confirmed hashes persist in `.card-share-state.json` beside `state.db` (account

@@ -115,11 +115,11 @@ public sealed class CardSharePublisher(IBoardStore boards, CardShareCapture capt
             if (sources.Count < 100) break;
             after = sources[^1].Id;
         }
-        // viberails.ai updates a publication only for the key that created it. Linking the account again
-        // mints a new key, so an earlier link keeps its last shared version (VIBE-377); there is no
-        // "original key" left to sign in with.
-        return new(count > 0, count == 0 ? "No active links on this card were created with the current account key. "
-                + "Links created before the account was linked again keep their last shared version; create a new link to share later changes."
+        // viberails.ai lists the account's publications whichever of its keys created them (VIBE-378), so
+        // links made before the account was linked again are updated too. Only a revoked creator key
+        // ends its links, and those are no longer listed.
+        return new(count > 0, count == 0 ? "This card has no active links to update. "
+                + "Links whose account key was revoked stay unavailable; create a new link to share this card again."
             : allQueued ? "Shared card updated. Linked recordings become playable after they end and upload."
             : "Shared card updated, but some recordings are unavailable on this computer.");
     }, ct);

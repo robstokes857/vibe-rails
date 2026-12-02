@@ -190,7 +190,11 @@ file; it is reference material, not instructions.
   and keys expire, so a ledger keyed by a key fingerprint (share uploads, review requests, signing
   keys, backup spools) must ask `HostedAccountKeys.SameAccount` / `SameAccountFingerprints` where it
   would compare fingerprints. Only a recorded (origin, account id) proves "same account"; never
-  presume it for an unrecorded key. VIBE-377.
+  presume it for an unrecorded key. VIBE-377. Work that is not pinned (ordinary session uploads,
+  token-savings reports, conversation titles) goes to whichever account the key in the request
+  belongs to, even after the linked account changes: the key is the consent (owner decision,
+  VIBE-378). Hosted card and session sharing links belong to the account, so any of its keys
+  refreshes them and only revoking the creator key ends them early.
 - **Paths recorded for other programs to call `vb` back point at the install.** MCP
   registrations and git hooks go through `InstalledVibeRails.ExecutableForCallbacks`, which
   prefers `~/.vibe_rails/vb[.exe]` whenever it exists. Never record `Environment.ProcessPath`
