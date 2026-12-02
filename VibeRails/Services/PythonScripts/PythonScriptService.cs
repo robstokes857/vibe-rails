@@ -192,10 +192,16 @@ public sealed partial class PythonScriptService : IPythonScriptService
 
     public string GetScriptsDirectory() => Path.Combine(_installDirectory, ScriptsSubdirectory);
 
-    /// <summary>Discovers the approved-script runtime outside the open repository and its active venv.</summary>
+    /// <summary>
+    /// Discovers the approved-script runtime outside the open repository and its active venv. A
+    /// local <c>.venv</c>/<c>venv</c> counts only inside the install directory (the scripts
+    /// directory's parent): walking on up to the drive root let any local user supply the
+    /// interpreter through <c>C:\venv</c> (VIBE-319).
+    /// </summary>
     public static PythonRunnerOptions DiscoverPythonRunnerOptions(string scriptsDirectory)
     {
-        var candidate = PythonLocator.Discover(scriptsDirectory).FirstOrDefault(c =>
+        var installDirectory = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(scriptsDirectory)));
+        var candidate = PythonLocator.Discover(scriptsDirectory, installDirectory).FirstOrDefault(c =>
             c.Kind is not (PythonSourceKind.EnvironmentOverride or PythonSourceKind.ActiveVirtualEnv));
         return candidate?.ToOptions() ?? throw new InvalidOperationException("No Python interpreter was found outside the repository. Install Python on PATH.");
     }

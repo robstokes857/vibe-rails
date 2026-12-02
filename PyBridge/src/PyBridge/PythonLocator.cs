@@ -65,7 +65,12 @@ public static class PythonLocator
     /// to validate one.
     /// </summary>
     /// <param name="startDirectory">Where the <c>.venv</c>/<c>venv</c> walk starts. Defaults to the current directory.</param>
-    public static IReadOnlyList<PythonCandidate> Discover(string? startDirectory = null)
+    /// <param name="stopDirectory">
+    /// The last directory the walk checks. Without it the walk goes up to the drive root, where any
+    /// local user can create <c>C:\venv</c>; a caller that trusts only its own tree passes that
+    /// tree's root. A start outside it checks no local virtual environment at all.
+    /// </param>
+    public static IReadOnlyList<PythonCandidate> Discover(string? startDirectory = null, string? stopDirectory = null)
     {
         var candidates = new List<PythonCandidate>();
         var seenExecutables = new HashSet<string>(OperatingSystem.IsWindows()
@@ -98,10 +103,9 @@ public static class PythonLocator
                 $"active virtual environment ({activeVenv})", Path.GetFullPath(activeVenv)));
         }
 
-        // 3. A .venv/venv directory near the working directory (walking up, like git does).
-        for (var dir = new DirectoryInfo(Path.GetFullPath(startDirectory ?? Environment.CurrentDirectory));
-             dir is not null;
-             dir = dir.Parent)
+        // 3. A .venv/venv directory near the working directory (walking up, like git does), no
+        //    higher than stopDirectory.
+        foreach (var dir in VenvSearchDirectories(startDirectory ?? Environment.CurrentDirectory, stopDirectory))
         {
             var found = false;
             foreach (var name in (ReadOnlySpan<string>)[".venv", "venv"])
@@ -180,10 +184,40 @@ public static class PythonLocator
 
     /// <summary>The single best interpreter on this machine, or null if none was found.</summary>
     /// <param name="startDirectory">Where the <c>.venv</c>/<c>venv</c> walk starts. Defaults to the current directory.</param>
-    public static PythonCandidate? FindBest(string? startDirectory = null)
+    /// <param name="stopDirectory">The last directory the walk checks; see <see cref="Discover"/>.</param>
+    public static PythonCandidate? FindBest(string? startDirectory = null, string? stopDirectory = null)
     {
-        var discovered = Discover(startDirectory);
+        var discovered = Discover(startDirectory, stopDirectory);
         return discovered.Count > 0 ? discovered[0] : null;
+    }
+
+    /// <summary>
+    /// <paramref name="startDirectory"/> and its ancestors, ending at <paramref name="stopDirectory"/>
+    /// when one is given. None when the start is not inside it.
+    /// </summary>
+    private static IEnumerable<DirectoryInfo> VenvSearchDirectories(string startDirectory, string? stopDirectory)
+    {
+        var start = new DirectoryInfo(Path.GetFullPath(startDirectory));
+        if (stopDirectory is null)
+        {
+            for (var dir = start; dir is not null; dir = dir.Parent)
+                yield return dir;
+            yield break;
+        }
+
+        var stop = Path.TrimEndingDirectorySeparator(Path.GetFullPath(stopDirectory));
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var directories = new List<DirectoryInfo>();
+        for (var dir = start; dir is not null; dir = dir.Parent)
+        {
+            directories.Add(dir);
+            if (string.Equals(Path.TrimEndingDirectorySeparator(dir.FullName), stop, comparison))
+            {
+                foreach (var inside in directories)
+                    yield return inside;
+                yield break;
+            }
+        }
     }
 
     private static bool TryGetVenvExecutable(string venvDirectory, out string executable)
