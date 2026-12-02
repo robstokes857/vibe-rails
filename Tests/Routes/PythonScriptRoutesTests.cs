@@ -65,6 +65,16 @@ public sealed class PythonScriptRoutesTests : IDisposable
                 AppJsonSerializerContext.Default.PythonScriptSaveRequest);
             Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
             Assert.Equal("Write-Output 2", File.ReadAllText(external));
+            // Signing carries the version the editor showed and refuses a file changed since (VIBE-319).
+            using var stale = await PostAsync(baseUri, "/api/v1/python-scripts/approve",
+                new PythonScriptApprovalRequest("profile.ps1", "1234", version),
+                AppJsonSerializerContext.Default.PythonScriptApprovalRequest);
+            Assert.Equal(HttpStatusCode.BadRequest, stale.StatusCode);
+            var shown = (await service.GetContentAsync("profile.ps1", TestContext.Current.CancellationToken)).Version;
+            using var signed = await PostAsync(baseUri, "/api/v1/python-scripts/approve",
+                new PythonScriptApprovalRequest("profile.ps1", "1234", shown),
+                AppJsonSerializerContext.Default.PythonScriptApprovalRequest);
+            Assert.Equal(HttpStatusCode.OK, signed.StatusCode);
             using var renamed = await PostAsync(baseUri, "/api/v1/python-scripts/rename",
                 new PythonScriptRenameRequest("profile.ps1", "renamed.ps1", "1234"),
                 AppJsonSerializerContext.Default.PythonScriptRenameRequest);
@@ -448,7 +458,7 @@ public sealed class PythonScriptRoutesTests : IDisposable
                 parent = Process.GetProcessById(int.Parse(lines[0]));
                 child = Process.GetProcessById(int.Parse(lines[1]));
                 var verifiedCopy = lines[2];
-                Assert.Equal(ScriptPath(".vb-scripts"), Path.GetDirectoryName(verifiedCopy));
+                Assert.Equal(Path.Combine(_installDirectory, PythonScriptService.VerifiedCopySubdirectory), Path.GetDirectoryName(verifiedCopy));
                 Assert.True(File.Exists(verifiedCopy));
                 Assert.False(parent.HasExited);
                 Assert.False(child.HasExited);

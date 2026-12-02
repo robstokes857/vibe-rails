@@ -1011,7 +1011,12 @@ export class PythonScriptsController {
 
     // --- signing and running ---
 
-    async approve(name) {
+    /**
+     * PIN-signs the script. `expectedVersion` is the content version the editor showed:
+     * the server then refuses a file that changed since, so the PIN never approves text
+     * nobody saw (VIBE-319). Callers without an editor omit it.
+     */
+    async approve(name, { expectedVersion } = {}) {
         await this.ensureState();
         if (!this.state?.pinConfigured) {
             this.app.showToast('Set a PIN first', 'Create your signing PIN, then sign the script.', 'info');
@@ -1026,7 +1031,8 @@ export class PythonScriptsController {
         });
         if (pin === null) return false;
         try {
-            this._applyState(await this.app.apiCall(`${API}/approve`, 'POST', { name, pin },
+            this._applyState(await this.app.apiCall(`${API}/approve`, 'POST',
+                { name, pin, ...(expectedVersion ? { expectedVersion } : {}) },
                 { showLoading: false, preferErrorResponseMessage: true }));
             // Compact (bottom-right): a full top-right toast sits exactly on the
             // workbench's Run/Sign buttons — the ones wanted right after signing.

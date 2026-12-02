@@ -37,8 +37,11 @@ public interface IPythonScriptService
         CancellationToken cancellationToken = default);
     Task<string> ValidateRunnableAsync(string? name, CancellationToken cancellationToken = default);
     Task ValidateRunAuthorizationAsync(string? name, string? pin, CancellationToken cancellationToken = default);
-    /// <summary>Authorizes a run and prepares only verified script bytes for a private PTY.</summary>
-    Task<ProcessStartInfo> PrepareTerminalRunAsync(string? name, string? pin, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Authorizes a run and prepares only verified script bytes for a private PTY. Dispose the
+    /// result's <see cref="PythonScriptTerminalStart.VerifiedCopy"/> after the process exits.
+    /// </summary>
+    Task<PythonScriptTerminalStart> PrepareTerminalRunAsync(string? name, string? pin, CancellationToken cancellationToken = default);
     PythonScriptRunHistoryResponse GetRunHistory();
     string GetScriptsDirectory();
 
@@ -325,6 +328,15 @@ public sealed partial class PythonScriptService : IPythonScriptService
                     // Equal filenames in different repositories never share approval.
                     var canonicalName = name;
                     var content = ReadScriptBytes(scriptPath);
+                    // The editor sends the version it showed: a file changed behind it (by an
+                    // agent, say) is refused rather than approved unseen (VIBE-319).
+                    if (request.ExpectedVersion is not null
+                        && !string.Equals(ComputeContentVersion(content),
+                            ValidateExpectedVersion(request.ExpectedVersion), StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new PythonScriptValidationException(
+                            $"'{name}' changed after it was opened. Reopen it and review the new text before signing.");
+                    }
                     var hash = RegisteredHash(canonicalName, content);
                     var approvals = document.Approvals
                         .Where(approval => !NameEquals(approval.Name, canonicalName))
@@ -427,7 +439,7 @@ public sealed partial class PythonScriptService : IPythonScriptService
         var name = verified.Name;
 
         var startedUtc = DateTime.UtcNow;
-        var verifiedCopy = await EnsureVerifiedCopyAsync(
+        using var verifiedCopy = await EnsureVerifiedCopyAsync(
             verified.Path, verified.Hash, ExecutableBytes(runtime, verified.Content), cancellationToken);
 
         // The PyBridge runner is a plain CliWrap process runner: pointed at pwsh or bash it
@@ -442,7 +454,7 @@ public sealed partial class PythonScriptService : IPythonScriptService
         {
             var interpreterArguments = new List<string>(interpreter.PrefixArguments);
             interpreterArguments.AddRange(
-                ScriptLaunchArguments(runtime, verifiedCopy, options.WorkingDirectory, interactive: false));
+                ScriptLaunchArguments(runtime, verifiedCopy.Path, options.WorkingDirectory, interactive: false));
             if (arguments is { Count: > 0 })
             {
                 interpreterArguments.AddRange(arguments);
@@ -495,15 +507,10 @@ public sealed partial class PythonScriptService : IPythonScriptService
         VerifyRunPinAsync(name, pin, cancellationToken);
 
     /// <summary>Builds a direct interpreter launch for the temporary script terminal. No shell or recording.</summary>
-    public async Task<ProcessStartInfo> PrepareTerminalRunAsync(
+    public async Task<PythonScriptTerminalStart> PrepareTerminalRunAsync(
         string? name, string? pin, CancellationToken cancellationToken = default)
     {
         await VerifyRunPinAsync(name, pin, cancellationToken);
-        return await PrepareInteractiveStartAsync(name, cancellationToken);
-    }
-
-    private async Task<ProcessStartInfo> PrepareInteractiveStartAsync(string? name, CancellationToken cancellationToken)
-    {
         var runtime = RuntimeFor(ResolveScriptPath(RegisteredName(name)));
         var interpreter = ResolveInterpreterOrThrow(runtime);
         var verified = await ReadVerifiedScriptAsync(name, cancellationToken);
@@ -517,10 +524,10 @@ public sealed partial class PythonScriptService : IPythonScriptService
         };
         foreach (var argument in interpreter.PrefixArguments)
             startInfo.ArgumentList.Add(argument);
-        foreach (var argument in ScriptLaunchArguments(runtime, copy, startInfo.WorkingDirectory, interactive: true))
+        foreach (var argument in ScriptLaunchArguments(runtime, copy.Path, startInfo.WorkingDirectory, interactive: true))
             startInfo.ArgumentList.Add(argument);
         ApplyPythonEnvironment(startInfo, interpreter.Options);
-        return startInfo;
+        return new PythonScriptTerminalStart(startInfo, copy);
     }
 
     /// <summary>
@@ -550,7 +557,7 @@ public sealed partial class PythonScriptService : IPythonScriptService
         var interpreter = ResolveInterpreterOrThrow(runtime);
 
         var verified = await ReadVerifiedScriptAsync(requestedName, cancellationToken);
-        var verifiedCopy = await EnsureVerifiedCopyAsync(
+        using var verifiedCopy = await EnsureVerifiedCopyAsync(
             verified.Path, verified.Hash, ExecutableBytes(runtime, verified.Content), cancellationToken);
         var startedUtc = DateTime.UtcNow;
         var stopwatch = Stopwatch.StartNew();
@@ -571,7 +578,7 @@ public sealed partial class PythonScriptService : IPythonScriptService
             foreach (var argument in interpreter.PrefixArguments)
                 startInfo.ArgumentList.Add(argument);
             foreach (var argument in ScriptLaunchArguments(
-                         runtime, verifiedCopy, startInfo.WorkingDirectory, interactive: true))
+                         runtime, verifiedCopy.Path, startInfo.WorkingDirectory, interactive: true))
                 startInfo.ArgumentList.Add(argument);
             ApplyPythonEnvironment(startInfo, options);
 
@@ -823,40 +830,58 @@ public sealed partial class PythonScriptService : IPythonScriptService
     }
 
     /// <summary>
-    /// Reuses a signed version in .vb-scripts. Cached bytes are checked on every launch;
-    /// the filename alone never grants approval. Completed and cancelled runs retain it.
+    /// Where verified copies run from: <c>~/.vibe_rails/script-cache</c>. They used to sit in a
+    /// <c>.vb-scripts</c> folder beside the script, which is often inside a repository an agent
+    /// can write to (VIBE-319). Older <c>.vb-scripts</c> folders are left as they are.
     /// </summary>
-    private async Task<string> EnsureVerifiedCopyAsync(
+    public string GetVerifiedCopyDirectory() => Path.Combine(_installDirectory, VerifiedCopySubdirectory);
+
+    internal const string VerifiedCopySubdirectory = "script-cache";
+
+    /// <summary>
+    /// Publishes the signed bytes in the private script cache and holds the file open until the
+    /// caller disposes the result, after the interpreter exits. Cached bytes are checked on every
+    /// launch, through that handle; the filename alone never grants approval. Completed and
+    /// cancelled runs keep the file. The handle shares reading only, so on Windows nothing can
+    /// write, replace or delete the copy between this check and the interpreter opening it (bash
+    /// reads as it goes, so that lasts the whole run). Unix has no such lock; there the private
+    /// location is the protection.
+    /// </summary>
+    private async Task<VerifiedScriptCopy> EnsureVerifiedCopyAsync(
         string originalPath, string signedHash, byte[] content, CancellationToken cancellationToken)
     {
         // Reuse the library's cross-process lock only for publication, never for execution.
         // Concurrent roots can then launch the same complete cache file without rewriting it.
         using var writeLock = await AcquireCrossProcessWriteLockAsync(cancellationToken);
-        var directory = Path.Combine(Path.GetDirectoryName(originalPath)!, ".vb-scripts");
+        var directory = GetVerifiedCopyDirectory();
         ValidatePathComponents(directory);
         Directory.CreateDirectory(directory);
         ValidatePathComponents(directory);
-        // Keep the entire cache (including this file) out of Git in every repository.
-        // Also covers caches created by older versions without changing the repo's rules.
-        var ignorePath = Path.Combine(directory, ".gitignore");
-        ValidatePathComponents(ignorePath);
-        if (!PathEntryExists(ignorePath))
-            await WriteNewFileAtomicallyAsync(ignorePath, "*\n"u8.ToArray(), ".gitignore", cancellationToken);
 
         var path = Path.Combine(directory,
-            $".vibe-rails-{signedHash.ToLowerInvariant()}{Path.GetExtension(originalPath).ToLowerInvariant()}");
+            $"{signedHash.ToLowerInvariant()}{Path.GetExtension(originalPath).ToLowerInvariant()}");
         ValidatePathComponents(path);
-        if (PathEntryExists(path))
-        {
-            if (CachedBytesMatch(path, content)) return path;
+        if (!PathEntryExists(path))
+            await WriteNewFileAtomicallyAsync(path, content, Path.GetFileName(path), cancellationToken);
+        else if (!CachedBytesMatch(path, content))
             await ReplaceFileAtomicallyAsync(path, content, Path.GetFileName(path),
                 expectedVersion: null, cancellationToken);
-        }
-        else
+
+        var hold = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        try
         {
-            await WriteNewFileAtomicallyAsync(path, content, Path.GetFileName(path), cancellationToken);
+            // Checked through the held handle: a write between publication and this open shows here.
+            GetRegularScriptFileInfo(path);
+            if (!StreamMatches(hold, content))
+                throw new PythonScriptValidationException(
+                    "The verified copy of the script changed before it could run. Run it again.");
+            return new VerifiedScriptCopy(path, hold);
         }
-        return path;
+        catch
+        {
+            await hold.DisposeAsync();
+            throw;
+        }
     }
 
     private static bool CachedBytesMatch(string path, byte[] content)
@@ -865,6 +890,11 @@ public sealed partial class PythonScriptService : IPythonScriptService
         // repairable. Never allocate or read in proportion to untrusted cache contents.
         if (GetRegularScriptFileInfo(path).Length != content.Length) return false;
         using var stream = File.OpenRead(path);
+        return StreamMatches(stream, content);
+    }
+
+    private static bool StreamMatches(Stream stream, byte[] content)
+    {
         if (stream.Length != content.Length) return false;
 
         Span<byte> buffer = stackalloc byte[8192];

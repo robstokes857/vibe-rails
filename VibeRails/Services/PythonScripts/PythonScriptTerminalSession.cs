@@ -28,8 +28,9 @@ public static class PythonScriptTerminalSession
         PrivatePtySession.ValidateSize(request.Cols, request.Rows);
         try
         {
-            var start = await scripts.PrepareTerminalRunAsync(request.Name, request.Pin, cancellationToken);
-            return new PrivatePtyLaunch(start, request.Cols, request.Rows);
+            // The session disposes the verified copy's handle once the script has exited.
+            var prepared = await scripts.PrepareTerminalRunAsync(request.Name, request.Pin, cancellationToken);
+            return new PrivatePtyLaunch(prepared.Start, request.Cols, request.Rows, prepared.VerifiedCopy);
         }
         catch (PythonScriptValidationException error)
         {

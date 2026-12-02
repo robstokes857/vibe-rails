@@ -162,9 +162,9 @@ public sealed class PythonScriptServiceTests : IDisposable
         var executedPath = executedArguments[4];
         // The exact verified bytes run from the cache, never the still-writable original.
         Assert.NotEqual(ScriptPath("good.py"), executedPath);
-        Assert.Equal(ScriptPath(".vb-scripts"), Path.GetDirectoryName(executedPath));
+        Assert.Equal(CacheDirectory(), Path.GetDirectoryName(executedPath));
         Assert.True(File.Exists(executedPath), "The verified copy remains available for reuse.");
-        Assert.Matches(@"^\.vibe-rails-[0-9a-f]{64}\.py$", Path.GetFileName(executedPath));
+        Assert.Matches(@"^[0-9a-f]{64}\.py$", Path.GetFileName(executedPath));
         Assert.Equal(Assert.Single((await service.GetStatusAsync(TestContext.Current.CancellationToken)).Scripts).Id, Assert.Single(service.GetRunHistory().Runs).Name);
     }
 
@@ -176,7 +176,7 @@ public sealed class PythonScriptServiceTests : IDisposable
         var reopened = new PythonScriptService(runner.Object, _installDirectory, runnerFactory: _ => runner.Object);
         await Task.WhenAll(service.RunAsync("good.py", TestContext.Current.CancellationToken),
             reopened.RunAsync("good.py", TestContext.Current.CancellationToken));
-        var path = Assert.Single(Directory.GetFiles(ScriptPath(".vb-scripts"), "*.py"));
+        var path = Assert.Single(Directory.GetFiles(CacheDirectory(), "*.py"));
         File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-1));
         var writtenUtc = File.GetLastWriteTimeUtc(path);
         var runs = await Task.WhenAll(
@@ -184,7 +184,7 @@ public sealed class PythonScriptServiceTests : IDisposable
             reopened.RunAsync("good.py", TestContext.Current.CancellationToken));
 
         Assert.All(runs, run => Assert.Equal("print('approved')\n", run.StandardOutput));
-        Assert.Equal(path, Assert.Single(Directory.GetFiles(ScriptPath(".vb-scripts"), "*.py")));
+        Assert.Equal(path, Assert.Single(Directory.GetFiles(CacheDirectory(), "*.py")));
         Assert.Equal(writtenUtc, File.GetLastWriteTimeUtc(path));
     }
 
@@ -194,13 +194,13 @@ public sealed class PythonScriptServiceTests : IDisposable
         var (service, runner) = await SignedService("good.py", "print('approved')\n");
         ReturnExecutedContent(runner);
         await service.RunAsync("good.py", TestContext.Current.CancellationToken);
-        var path = Assert.Single(Directory.GetFiles(ScriptPath(".vb-scripts"), "*.py"));
+        var path = Assert.Single(Directory.GetFiles(CacheDirectory(), "*.py"));
         await File.WriteAllTextAsync(path, "print('injected')\n", TestContext.Current.CancellationToken);
 
         var run = await service.RunAsync("good.py", TestContext.Current.CancellationToken);
 
         Assert.Equal("print('approved')\n", run.StandardOutput);
-        Assert.Equal(path, Assert.Single(Directory.GetFiles(ScriptPath(".vb-scripts"), "*.py")));
+        Assert.Equal(path, Assert.Single(Directory.GetFiles(CacheDirectory(), "*.py")));
     }
 
     [Theory]
@@ -214,7 +214,7 @@ public sealed class PythonScriptServiceTests : IDisposable
         var (service, runner) = await SignedService("good.py", content);
         ReturnExecutedContent(runner);
         await service.RunAsync("good.py", ct);
-        var path = Assert.Single(Directory.GetFiles(ScriptPath(".vb-scripts"), "*.py"));
+        var path = Assert.Single(Directory.GetFiles(CacheDirectory(), "*.py"));
         using (var cache = File.OpenWrite(path)) cache.SetLength(cacheLength);
         Assert.Equal(PythonScriptService.StatusApproved,
             Assert.Single((await service.GetStatusAsync(ct)).Scripts).Status);
@@ -226,7 +226,7 @@ public sealed class PythonScriptServiceTests : IDisposable
         Assert.Equal(content, (await service.RunAsync("good.py", ct)).StandardOutput);
         Assert.Equal(content, await File.ReadAllTextAsync(path, ct));
         Assert.Equal(content, await File.ReadAllTextAsync(ScriptPath("good.py"), ct));
-        Assert.Empty(Directory.GetFiles(ScriptPath(".vb-scripts"), "*.tmp"));
+        Assert.Empty(Directory.GetFiles(CacheDirectory(), "*.tmp"));
     }
 
     [Theory]
@@ -238,7 +238,7 @@ public sealed class PythonScriptServiceTests : IDisposable
         var (service, runner) = await SignedService("good.py", "print('approved')\n");
         ReturnExecutedContent(runner);
         await service.RunAsync("good.py", ct);
-        var path = Assert.Single(Directory.GetFiles(ScriptPath(".vb-scripts"), "*.py"));
+        var path = Assert.Single(Directory.GetFiles(CacheDirectory(), "*.py"));
         using (var original = File.OpenWrite(ScriptPath("good.py"))) original.SetLength(5 * 1024 * 1024 + 1);
 
         var error = await Assert.ThrowsAsync<PythonScriptValidationException>(() => interactive
@@ -260,7 +260,7 @@ public sealed class PythonScriptServiceTests : IDisposable
         var (service, runner) = await SignedService("good.py", "print('approved')\n");
         ReturnExecutedContent(runner);
         await service.RunAsync("good.py", ct);
-        var path = Assert.Single(Directory.GetFiles(ScriptPath(".vb-scripts"), "*.py"));
+        var path = Assert.Single(Directory.GetFiles(CacheDirectory(), "*.py"));
         var outside = Path.Combine(_installDirectory, "outside.py");
         using (var target = File.Create(outside)) target.SetLength(5 * 1024 * 1024 + 1);
         File.Delete(path);
@@ -292,14 +292,14 @@ public sealed class PythonScriptServiceTests : IDisposable
         var (service, runner) = await SignedService("good.py", "print('first')\n");
         ReturnExecutedContent(runner);
         await service.RunAsync("good.py", TestContext.Current.CancellationToken);
-        var firstPath = Assert.Single(Directory.GetFiles(ScriptPath(".vb-scripts"), "*.py"));
+        var firstPath = Assert.Single(Directory.GetFiles(CacheDirectory(), "*.py"));
         await WriteScriptAsync("good.py", "print('second')\n");
         await Assert.ThrowsAsync<PythonScriptValidationException>(() => service.RunAsync("good.py", TestContext.Current.CancellationToken));
         await service.ApproveAsync(new PythonScriptApprovalRequest("good.py", "1234"), TestContext.Current.CancellationToken);
         var second = await service.RunAsync("good.py", TestContext.Current.CancellationToken);
 
         Assert.Equal("print('second')\n", second.StandardOutput);
-        Assert.Equal(2, Directory.GetFiles(ScriptPath(".vb-scripts"), "*.py").Length);
+        Assert.Equal(2, Directory.GetFiles(CacheDirectory(), "*.py").Length);
         Assert.Equal("print('first')\n", await File.ReadAllTextAsync(firstPath, TestContext.Current.CancellationToken));
         await service.RevokeAsync(new PythonScriptApprovalRequest("good.py", "1234"), TestContext.Current.CancellationToken);
         await Assert.ThrowsAsync<PythonScriptValidationException>(() => service.RunAsync("good.py", TestContext.Current.CancellationToken));
@@ -308,43 +308,77 @@ public sealed class PythonScriptServiceTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task RunKeepsNewAndExistingCachesOutOfGit(bool existingCache)
+    public async Task RunWritesNothingBesideTheScript(bool olderCache)
     {
+        // Verified copies used to go to a .vb-scripts folder beside the script, often inside a
+        // repository an agent can write to. They live in the install directory now, and a folder
+        // an older version left behind is not touched (VIBE-319).
         var ct = TestContext.Current.CancellationToken;
         var (service, runner) = await SignedService("good.py", "print('approved')\n");
         ReturnExecutedContent(runner);
-        var root = service.GetScriptsDirectory();
-        var initialized = await GitCli.RunAsync(root, ["init"], ct);
-        Assert.True(initialized.Succeeded, initialized.StdErr);
-        const string repositoryRules = "# User rules\n*.log\n";
-        if (existingCache)
+        if (olderCache)
         {
             Directory.CreateDirectory(ScriptPath(".vb-scripts"));
             await File.WriteAllTextAsync(ScriptPath(".vb-scripts/older-version.py"), "print('older')\n", ct);
-            await File.WriteAllTextAsync(ScriptPath(".gitignore"), repositoryRules, ct);
         }
+        string[] Entries() => [.. Directory.GetFileSystemEntries(Path.GetDirectoryName(ScriptPath("good.py"))!, "*",
+            SearchOption.AllDirectories).Order(StringComparer.Ordinal)];
+        var before = Entries();
 
         await service.RunAsync("good.py", ct);
-        var status = await GitCli.RunAsync(root,
-            ["-c", "core.excludesFile=", "status", "--porcelain", "--untracked-files=all", "--", ".vb-scripts"], ct);
-        Assert.True(status.Succeeded, status.StdErr);
-        Assert.Empty(status.StdOut);
-        var added = await GitCli.RunAsync(root, ["-c", "core.excludesFile=", "add", "--all"], ct);
-        Assert.True(added.Succeeded, added.StdErr);
-        var tracked = await GitCli.RunAsync(root, ["ls-files"], ct);
-        Assert.True(tracked.Succeeded, tracked.StdErr);
-        Assert.Equal(existingCache ? ".gitignore\ngood.py\n" : "good.py\n", tracked.StdOut.Replace("\r\n", "\n"));
-        if (existingCache)
-            Assert.Equal(repositoryRules, await File.ReadAllTextAsync(ScriptPath(".gitignore"), ct));
-        else
-            Assert.False(File.Exists(ScriptPath(".gitignore")));
 
-        // An existing ignore file is retained when a later run reuses the cache.
-        var ignorePath = ScriptPath(".vb-scripts/.gitignore");
-        const string cacheRules = "# Local cache rules\n*\n";
-        await File.WriteAllTextAsync(ignorePath, cacheRules, ct);
-        await service.RunAsync("good.py", ct);
-        Assert.Equal(cacheRules, await File.ReadAllTextAsync(ignorePath, ct));
+        Assert.Equal(before, Entries());
+        Assert.Equal(service.GetVerifiedCopyDirectory(), CacheDirectory());
+        Assert.Single(Directory.GetFiles(CacheDirectory(), "*.py"));
+    }
+
+    [Fact]
+    public async Task TheVerifiedCopyCannotBeChangedWhileItRuns()
+    {
+        // Windows enforces the read-only share; Unix has no such lock, where the private
+        // location is the protection (VIBE-319).
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Share modes are enforced on Windows only.");
+        var ct = TestContext.Current.CancellationToken;
+        var (service, runner) = await SignedService("good.py", "print('approved')\n");
+        Exception? writeDuringRun = null;
+        runner.Setup(item => item.RunAsync(It.IsAny<IReadOnlyList<string>>(), It.IsAny<string?>(),
+                It.IsAny<Action<string>?>(), It.IsAny<Action<string>?>(), It.IsAny<CancellationToken>()))
+            .Returns((IReadOnlyList<string> arguments, string? input, Action<string>? output,
+                Action<string>? error, CancellationToken token) =>
+            {
+                writeDuringRun = Record.Exception(() => File.WriteAllText(arguments[4], "print('injected')\n"));
+                Record.Exception(() => File.Delete(arguments[4]));
+                return Task.FromResult(new PythonResult
+                {
+                    ExitCode = 0, StandardOutput = File.ReadAllText(arguments[4]), StandardError = "",
+                    RunTime = TimeSpan.Zero, Executable = "python", CommandLine = "python"
+                });
+            });
+
+        var run = await service.RunAsync("good.py", ct);
+
+        Assert.IsAssignableFrom<IOException>(writeDuringRun);
+        Assert.Equal("print('approved')\n", run.StandardOutput);
+        var path = Assert.Single(Directory.GetFiles(CacheDirectory(), "*.py"));
+        // Released once the run is over.
+        await File.WriteAllTextAsync(path, "print('later')\n", ct);
+    }
+
+    [Fact]
+    public async Task SigningRefusesAFileThatChangedAfterTheEditorOpenedIt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (service, _) = await SignedService("good.py", "print('reviewed')\n");
+        var shown = await service.GetContentAsync("good.py", ct);
+        await WriteScriptAsync("good.py", "print('changed behind the editor')\n");
+
+        var error = await Assert.ThrowsAsync<PythonScriptValidationException>(() => service.ApproveAsync(
+            new PythonScriptApprovalRequest("good.py", "1234", shown.Version), ct));
+
+        Assert.Contains("changed after it was opened", error.Message);
+        var reopened = await service.GetContentAsync("good.py", ct);
+        await service.ApproveAsync(new PythonScriptApprovalRequest("good.py", "1234", reopened.Version), ct);
+        Assert.Equal(PythonScriptService.StatusApproved, (await service.GetContentAsync("good.py", ct)).Status);
     }
 
     private static void ReturnExecutedContent(Mock<IPythonRunner> runner) =>
@@ -908,7 +942,7 @@ public sealed class PythonScriptServiceTests : IDisposable
         await service.ApproveAsync(new PythonScriptApprovalRequest("good.py", "1234"), TestContext.Current.CancellationToken);
         var outside = Path.Combine(_installDirectory, "outside");
         Directory.CreateDirectory(outside);
-        var link = ScriptPath(".vb-scripts");
+        var link = CacheDirectory();
         try
         {
             Directory.CreateSymbolicLink(link, outside);
@@ -1197,6 +1231,9 @@ public sealed class PythonScriptServiceTests : IDisposable
             _installDirectory,
             runnerFactory: _ => capturedRunner, firstPinPresenceVerifier: _ => true);
     }
+
+    private string CacheDirectory() =>
+        Path.Combine(_installDirectory, PythonScriptService.VerifiedCopySubdirectory);
 
     private string ScriptPath(string name) =>
         Path.Combine(_installDirectory, PythonScriptService.ScriptsSubdirectory, name);

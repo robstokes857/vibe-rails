@@ -1117,7 +1117,9 @@ export class PythonScriptWorkbench {
             });
             if (!proceed || name !== this.name) return false;
         }
-        return Boolean(await scripts.approve(name));
+        // The version of the file on disk this editor last loaded or saved: the server refuses to
+        // sign anything else, such as a file an agent changed behind the editor (VIBE-319).
+        return Boolean(await scripts.approve(name, { expectedVersion: this.version }));
     }
 
     async revoke() {

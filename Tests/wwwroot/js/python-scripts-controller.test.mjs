@@ -321,6 +321,22 @@ test('Saving posts the content with its optimistic version and never a PIN', asy
     assert.deepEqual(seen, ['modified']);
 });
 
+test('Signing sends the version the editor showed only when there is one', async () => {
+    // The server then refuses a file that changed behind the editor (VIBE-319).
+    const app = createApp();
+    const controller = controllerWith([SCRIPT], app);
+    controller._promptPin = async () => '1234';
+
+    assert.equal(await controller.approve('nightly.py', { expectedVersion: 'shown-version' }), true);
+    assert.equal(await controller.approve('nightly.py'), true);
+
+    const approvals = app.calls.filter(call => call.url === '/api/v1/python-scripts/approve');
+    assert.deepEqual(approvals.map(call => call.body), [
+        { name: 'nightly.py', pin: '1234', expectedVersion: 'shown-version' },
+        { name: 'nightly.py', pin: '1234' }
+    ]);
+});
+
 test('Delete confirms first, sends the name as a query parameter, and drops its run output', async () => {
     const app = createApp();
     const controller = controllerWith([SCRIPT], app);

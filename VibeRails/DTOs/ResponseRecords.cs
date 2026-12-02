@@ -809,9 +809,14 @@ namespace VibeRails.DTOs
         string? PresenceProof = null
     );
 
+    /// <summary>
+    /// <paramref name="ExpectedVersion"/> is the content version the editor showed. When given,
+    /// signing refuses a file that changed since, so the PIN never approves unseen text (VIBE-319).
+    /// </summary>
     public record PythonScriptApprovalRequest(
         string? Name,
-        string? Pin
+        string? Pin,
+        string? ExpectedVersion = null
     );
 
     public record PythonScriptRunPinRequirementRequest(string? Name, bool Enabled, string? Pin);

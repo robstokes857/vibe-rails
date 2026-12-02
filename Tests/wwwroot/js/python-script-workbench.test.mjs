@@ -723,10 +723,14 @@ test('Save & sign runs the shared PIN flow only after the save landed', async ()
     const { workbench, app } = mountedWorkbench();
     const order = [];
     app.jobController.pythonScripts.saveContent = async () => { order.push('save'); return { status: 'modified', version: 'v2' }; };
-    app.jobController.pythonScripts.approve = async (name) => { order.push(`approve:${name}`); return true; };
+    app.jobController.pythonScripts.approve = async (name, options) => {
+        order.push(`approve:${name}@${options?.expectedVersion}`);
+        return true;
+    };
 
     await workbench.save({ sign: true });
-    assert.deepEqual(order, ['save', 'approve:nightly.py']);
+    // Signs the version just saved: the server refuses a file changed since (VIBE-319).
+    assert.deepEqual(order, ['save', 'approve:nightly.py@v2']);
 
     // A failed save must not sign whatever is on disk.
     order.length = 0;

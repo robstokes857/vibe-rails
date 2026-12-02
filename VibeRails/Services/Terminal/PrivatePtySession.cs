@@ -8,8 +8,11 @@ using PtyTerminal = VibeRails.Services.Terminal.Terminal;
 
 namespace VibeRails.Services.Terminal;
 
-/// <summary>A server-resolved program and the viewer's terminal size.</summary>
-public sealed record PrivatePtyLaunch(ProcessStartInfo Start, int Cols, int Rows);
+/// <summary>
+/// A server-resolved program and the viewer's terminal size. <paramref name="Hold"/>, when given,
+/// is disposed once the program has exited or been killed (a signed script's verified copy).
+/// </summary>
+public sealed record PrivatePtyLaunch(ProcessStartInfo Start, int Cols, int Rows, IDisposable? Hold = null);
 
 /// <summary>A launch refusal whose message is safe to show the viewer.</summary>
 public sealed class PrivatePtyRejectedException(string message) : Exception(message);
@@ -40,9 +43,10 @@ public static class PrivatePtySession
         PtyTerminal? terminal = null;
         Task<bool>? input = null;
         WebSocketConsumer? output = null;
+        PrivatePtyLaunch? launch = null;
         try
         {
-            var launch = await PrepareAsync(socket, prepare, lifetime.Token);
+            launch = await PrepareAsync(socket, prepare, lifetime.Token);
             terminal = await PtyTerminal.CreateAsync(launch.Start.WorkingDirectory,
                 launch.Start.Environment.Where(pair => pair.Value is not null)
                     .ToDictionary(pair => pair.Key, pair => pair.Value!),
@@ -106,6 +110,7 @@ public static class PrivatePtySession
                 try { terminal.KillProcessTree(); } catch { /* may already have exited */ }
                 await terminal.DisposeAsync();
             }
+            launch?.Hold?.Dispose();
             if (input is not null)
             {
                 try { await input; } catch { /* disconnect/cancellation */ }

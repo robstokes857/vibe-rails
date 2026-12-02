@@ -1359,10 +1359,10 @@ scripts are filtered by the server's current root. Creation defaults to `scripts
 and can use a folder inside the current repository; Add from disk references the original. No folder scanning or
 legacy import occurs, and removing a registration leaves its file. Signing keeps the existing
 PIN document, binding each new approval to ID/path/content. Both documents share the existing
-cross-process lock. Runs reuse `.vb-scripts/.vibe-rails-{signed SHA-256 hash}.{extension}` beneath
-the original script's directory, retaining that original directory as cwd. Before caching,
-VibeRails creates a missing `.vb-scripts/.gitignore` containing `*`, so Git ignores the cache
-and its ignore file in new and existing cache folders without editing repository ignore rules.
+cross-process lock. Runs reuse `~/.vibe_rails/script-cache/{signed SHA-256 hash}.{extension}`,
+retaining the original script's directory as cwd, and hold the copy open (sharing reading only)
+until the interpreter exits. Before VIBE-319 the cache was a `.vb-scripts` folder beside the
+script; nothing is written there now and older folders are left as they are.
 Each launch verifies the original approval and compares cached bytes with bounded reads;
 missing/changed cache files, including oversized regular files, are published atomically under
 the signing lock. Original scripts retain the 5 MB limit. The cache rejects links and junctions and survives completion or

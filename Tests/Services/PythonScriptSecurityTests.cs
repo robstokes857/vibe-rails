@@ -177,7 +177,8 @@ public sealed class PythonScriptSecurityTests : IDisposable
         var python = PythonLocator.FindBest();
         Assert.SkipWhen(python is null, "Python is required for the isolation regression.");
         var options = python!.ToOptions();
-        var cache = Path.Combine(Repo, ".vb-scripts");
+        Directory.CreateDirectory(Repo);
+        var cache = Path.Combine(Install, PythonScriptService.VerifiedCopySubdirectory);
         Directory.CreateDirectory(cache);
         var marker = Path.Combine(Repo, "injected");
         // Simulate tracked repository and cache files, including a permissive .gitignore.
@@ -194,7 +195,9 @@ public sealed class PythonScriptSecurityTests : IDisposable
         await service.ApproveAsync(new("job.py", "1234"), Ct);
         if (terminal)
         {
-            var start = await service.PrepareTerminalRunAsync("job.py", null, Ct);
+            var prepared = await service.PrepareTerminalRunAsync("job.py", null, Ct);
+            using var verifiedCopy = prepared.VerifiedCopy;
+            var start = prepared.Start;
             Assert.Equal(new[] { "-I", "-u", "-X", "utf8" }, start.ArgumentList.Take(4));
             start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
             start.StandardInputEncoding = start.StandardOutputEncoding = start.StandardErrorEncoding = System.Text.Encoding.UTF8;

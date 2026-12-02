@@ -46,11 +46,14 @@ filename is accepted by local callers for convenience. The frontend normalizes t
 internal `name` key and retains `fileName` for runtime and display. The nav launcher uses the ID,
 not the display label. Display/scope changes do not grant approval.
 
-Scripts run with their own folder as working directory, from a verified cached copy inside
-that folder's `.vb-scripts` subdirectory: `.vibe-rails-{signed SHA-256 hash}.{extension}`.
-Before publishing a cached script, VibeRails creates `.vb-scripts/.gitignore` containing `*`
-if missing, including in existing cache folders. Git ignores the cache and its ignore file;
-the repository's own ignore rules and any existing cache ignore file are left unchanged.
+Scripts run with their own folder as working directory, from a verified cached copy in the
+install directory: `~/.vibe_rails/script-cache/{signed SHA-256 hash}.{extension}` (VIBE-319).
+Copies used to go to a `.vb-scripts` folder beside the script, often inside a repository an
+agent can write to; nothing is written beside the script now, and an older `.vb-scripts`
+folder is left as it is. The run holds the copy open, sharing reading only, until the
+interpreter exits: on Windows nothing can write, replace or delete it in the meantime (bash
+reads as it goes, so that covers the whole run). Unix has no such lock; there the private
+location is the protection. The private terminal hands the handle to `PrivatePtySession`.
 Both captured and interactive runs reuse the same signed version. The original must still pass
 the signing/PIN checks on every launch; cache filenames grant no trust. Cached bytes are checked
 against the verified executable bytes with bounded reads and repaired atomically if changed,
@@ -58,7 +61,7 @@ including oversized regular cache files. The original script retains its 5 MB li
 reparse points are rejected before cache repair. Publication uses the
 existing cross-process signing lock, released before execution. Completed and cancelled runs
 retain cached versions; no automatic pruning or historical-file cleanup occurs.
-`$PSScriptRoot` and Python `__file__` point into `.vb-scripts`; ordinary working-directory-relative
+`$PSScriptRoot` and Python `__file__` point into the script cache; ordinary working-directory-relative
 paths still use the original folder. Approved Python scripts (library and repository Automation
 scripts) run with `-I`: script/cache directories, cwd, PYTHON* overrides and user site packages
 are excluded from import discovery. Scripts must be self-contained; do not add repository paths
@@ -108,6 +111,9 @@ from `AutomationScriptService.MissingRuntimeMessage`.
 Signing pins the canonical SHA-256 of strict UTF-8 bytes (BOM removed, line endings normalized,
 registration ID and absolute file path included). Execution rechecks that hash and runs a verified copy (canonical text for bash). An edit, rename,
 or revoke must never silently approve different code. PINs are never stored as plaintext.
+The workbench's Sign sends the content version it showed (`ExpectedVersion`), and approval
+refuses a file that changed since, so a PIN never approves text nobody saw (VIBE-319). Callers
+without an editor omit it.
 Arguments use PyBridge arrays / `ProcessStartInfo.ArgumentList`, never shell concatenation.
 
 Run PIN requirements are optional globally and per script. New entries can require a PIN before any approval exists; changing an existing requirement requires the signing PIN through settings or the existing run-pin API. Every signing-document mutation,
