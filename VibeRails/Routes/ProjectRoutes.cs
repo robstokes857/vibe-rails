@@ -5,6 +5,7 @@ using VibeRails.DB;
 using VibeRails.DTOs;
 using VibeRails.Interfaces;
 using VibeRails.Services;
+using VibeRails.Services.FileSystem;
 using VibeRails.Services.Git;
 
 namespace VibeRails.Routes;
@@ -201,86 +202,10 @@ public static class ProjectRoutes
             ));
         }).WithName("GitInit");
 
-        // POST /api/v1/git/open-directory — spawn a new vb instance in the given directory
-        app.MapPost("/api/v1/git/open-directory", async (GitOpenDirectoryRequest request, CancellationToken cancellationToken) =>
-        {
-            if (string.IsNullOrWhiteSpace(request.Directory))
-            {
-                return Results.BadRequest(new ErrorResponse("Directory is required."));
-            }
-
-            if (!Directory.Exists(request.Directory))
-            {
-                return Results.BadRequest(new ErrorResponse("Directory does not exist."));
-            }
-
-            var exePath = Environment.ProcessPath;
-            if (string.IsNullOrWhiteSpace(exePath))
-            {
-                return Results.BadRequest(new ErrorResponse("Unable to determine executable path."));
-            }
-
-            var bootstrapTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-
-            var process = new Process
-            {
-                StartInfo = new ProcessStartInfo
-                {
-                    FileName = exePath,
-                    Arguments = "--vs-code-v1",
-                    WorkingDirectory = request.Directory,
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = false,
-                    StandardOutputEncoding = Encoding.UTF8,
-                    CreateNoWindow = true,
-                    WindowStyle = ProcessWindowStyle.Hidden
-                },
-                EnableRaisingEvents = true
-            };
-
-            process.OutputDataReceived += (_, args) =>
-            {
-                if (string.IsNullOrWhiteSpace(args.Data)) return;
-                var line = args.Data.Trim();
-                if (!line.StartsWith("vs-code-v1=", StringComparison.OrdinalIgnoreCase)) return;
-                var url = line["vs-code-v1=".Length..].Trim();
-                if (!string.IsNullOrWhiteSpace(url))
-                    bootstrapTcs.TrySetResult(url);
-            };
-
-            process.Exited += (_, _) =>
-            {
-                if (!bootstrapTcs.Task.IsCompleted)
-                    bootstrapTcs.TrySetException(new InvalidOperationException("New vb instance exited before producing bootstrap URL."));
-            };
-
-            if (!process.Start())
-            {
-                return Results.BadRequest(new ErrorResponse("Failed to start new vb instance."));
-            }
-
-            process.BeginOutputReadLine();
-
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeoutCts.CancelAfter(TimeSpan.FromSeconds(10));
-
-            try
-            {
-                var bootstrapUrl = await bootstrapTcs.Task.WaitAsync(timeoutCts.Token);
-                return Results.Ok(new GitOpenDirectoryResponse(bootstrapUrl));
-            }
-            catch (OperationCanceledException)
-            {
-                try { process.Kill(entireProcessTree: true); } catch { /* best effort */ }
-                return Results.BadRequest(new ErrorResponse("Timed out waiting for new instance to start."));
-            }
-            catch (Exception ex)
-            {
-                Log.Warning(ex, "[GitOpenDirectory] Failed to get bootstrap URL from new instance");
-                return Results.BadRequest(new ErrorResponse($"Failed to open directory: {ex.Message}"));
-            }
-        }).WithName("GitOpenDirectory");
+        // Starting another app is a dashboard action, like the filesystem browser whose path
+        // check it shares; a terminal tab's backend never offers it (VIBE-319).
+        if (isActiveRootBackend)
+            MapOpenDirectory(app);
 
         // PUT /api/v1/projects/name - Set project display name on the most recent session for this path
         app.MapPut("/api/v1/projects/name", async (
@@ -472,5 +397,97 @@ public static class ProjectRoutes
         var result = await GitCli.RunAsync(workingDirectory, arguments, cancellationToken, timeout: TimeSpan.FromSeconds(30));
         var output = string.Concat(result.StdOut, result.StdErr).Trim();
         return (result.Succeeded, result.TimedOut ? $"git {string.Join(' ', arguments)} timed out. {output}".Trim() : output);
+    }
+
+    private static void MapOpenDirectory(WebApplication app)
+    {
+        // POST /api/v1/git/open-directory — spawn a new vb instance in the given directory
+        app.MapPost("/api/v1/git/open-directory", async (GitOpenDirectoryRequest request, CancellationToken cancellationToken) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.Directory))
+            {
+                return Results.BadRequest(new ErrorResponse("Directory is required."));
+            }
+
+            // The filesystem browser's own check: local, fully qualified, no link or junction.
+            // A UNC path would have started a backend on a remote share (and sent the
+            // user's Windows credentials to it).
+            string directory;
+            try
+            {
+                directory = FileSystemBrowserService.NormalizeLocalDirectory(request.Directory);
+            }
+            catch (FileSystemBrowseException ex)
+            {
+                return FileSystemRoutes.ToResult(ex);
+            }
+
+            var exePath = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exePath))
+            {
+                return Results.BadRequest(new ErrorResponse("Unable to determine executable path."));
+            }
+
+            var bootstrapTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var process = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    FileName = exePath,
+                    Arguments = "--vs-code-v1",
+                    WorkingDirectory = directory,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = false,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                },
+                EnableRaisingEvents = true
+            };
+
+            process.OutputDataReceived += (_, args) =>
+            {
+                if (string.IsNullOrWhiteSpace(args.Data)) return;
+                var line = args.Data.Trim();
+                if (!line.StartsWith("vs-code-v1=", StringComparison.OrdinalIgnoreCase)) return;
+                var url = line["vs-code-v1=".Length..].Trim();
+                if (!string.IsNullOrWhiteSpace(url))
+                    bootstrapTcs.TrySetResult(url);
+            };
+
+            process.Exited += (_, _) =>
+            {
+                if (!bootstrapTcs.Task.IsCompleted)
+                    bootstrapTcs.TrySetException(new InvalidOperationException("New vb instance exited before producing bootstrap URL."));
+            };
+
+            if (!process.Start())
+            {
+                return Results.BadRequest(new ErrorResponse("Failed to start new vb instance."));
+            }
+
+            process.BeginOutputReadLine();
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(10));
+
+            try
+            {
+                var bootstrapUrl = await bootstrapTcs.Task.WaitAsync(timeoutCts.Token);
+                return Results.Ok(new GitOpenDirectoryResponse(bootstrapUrl));
+            }
+            catch (OperationCanceledException)
+            {
+                try { process.Kill(entireProcessTree: true); } catch { /* best effort */ }
+                return Results.BadRequest(new ErrorResponse("Timed out waiting for new instance to start."));
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "[GitOpenDirectory] Failed to get bootstrap URL from new instance");
+                return Results.BadRequest(new ErrorResponse($"Failed to open directory: {ex.Message}"));
+            }
+        }).WithName("GitOpenDirectory");
     }
 }

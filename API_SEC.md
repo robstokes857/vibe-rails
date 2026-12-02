@@ -877,6 +877,9 @@ file existence and file version metadata, and start no processes. Results live i
   relative, UNC/device, mapped/unknown Windows-drive and symlink/junction/reparse-component
   paths. Linked rows are metadata-only. Unix network mounts cannot be classified portably;
   downstream operations must revalidate selected paths independently.
+- Root-only `POST /api/v1/git/open-directory` starts another backend only in a directory that
+  passes the same check (`FileSystemBrowserService.NormalizeLocalDirectory`); it used to accept
+  any existing directory, UNC shares included, in every process role (VIBE-319).
 - Code graph/changes/diff routes derive the repository root server-side, reject unsafe/link
   paths, and use bounded argv-only Git/file reads. Dependency/build exclusions cannot be bypassed
   by retired options or priority paths. Graph budgets include 1,000 files, 2,800 nodes, 10,000

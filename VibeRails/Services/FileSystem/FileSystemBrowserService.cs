@@ -95,6 +95,13 @@ public sealed class FileSystemBrowserService : IFileSystemBrowserService
             GetPlaces(cancellationToken));
     }
 
+    /// <summary>
+    /// The browser's own check for a directory another operation is about to use: fully
+    /// qualified, local (no UNC, device, mapped or unknown drive), no link or junction on the way,
+    /// and a directory. Returns the full path; throws <see cref="FileSystemBrowseException"/>.
+    /// </summary>
+    internal static string NormalizeLocalDirectory(string path) => NormalizeDirectory(path);
+
     private static string NormalizeDirectory(string path)
     {
         if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
