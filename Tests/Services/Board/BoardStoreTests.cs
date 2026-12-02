@@ -300,7 +300,22 @@ public sealed partial class BoardStoreTests : IDisposable
         {
             await connection.OpenAsync(Ct);
             await using var legacy = connection.CreateCommand();
-            legacy.CommandText = "ALTER TABLE BoardCards DROP COLUMN Type; DELETE FROM SchemaMigrations WHERE Component='board' AND Version=3;";
+            // The pre-Type schema also predates lane launches. Remove their newer triggers
+            // before dropping the column they reference, then let startup recreate them.
+            legacy.CommandText = """
+                DROP TRIGGER BoardCards_Launch_Insert;
+                DROP TRIGGER BoardCards_Launch_Move;
+                DROP TRIGGER BoardCards_Launch_Delete;
+                DROP TRIGGER BoardCards_Launch_Retire;
+                DROP TABLE BoardLaunchCardTypeFilters;
+                DROP TABLE BoardLaunchSelections;
+                DROP TABLE BoardLaunchLanes;
+                DROP TABLE BoardLaunchReports;
+                DROP TABLE BoardLaunchEvents;
+                DELETE FROM SchemaMigrations WHERE Component='board-launches';
+                ALTER TABLE BoardCards DROP COLUMN Type;
+                DELETE FROM SchemaMigrations WHERE Component='board' AND Version=3;
+                """;
             await legacy.ExecuteNonQueryAsync(Ct);
         }
 
