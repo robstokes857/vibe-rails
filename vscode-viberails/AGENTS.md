@@ -118,6 +118,8 @@ current bundle. Never persist a bundle path in client configuration. File and
 workspace changes refresh discovery; the binary's size/mtime supplies its version
 token. The MCP client owns startup, approvals and shutdown independently of the
 dashboard backend. Do not add an OS service or auto-start a server from discovery.
+Labels are unique case-insensitively, matching VS Code's collision policy; repeated
+names get numeric suffixes, not full machine paths.
 
 Definitions blank known tool/proxy context variables and every inherited
 `VIBERAILS_*` variable. Empty strings survive Copilot forwarding; a null removal
@@ -125,9 +127,11 @@ may not. Do not pass the launching terminal's identity or credentials into VS Co
 MCP. Normal desktop tools remain available; managed-session tools require their
 existing context. See [MCP.md](MCP.md) for supported setup and capabilities.
 
-The dashboard's `__viberails_openMcpServers__` sends only `openMcpServers`. Its host
-handler executes the fixed `workbench.mcp.listServer` command, ignoring supplied
-arguments. This opens **MCP: List Servers**; extension definitions are not saved
+The dashboard's `__viberails_openMcpChat__` sends only `openMcpChat`. Its host handler
+executes the fixed `workbench.action.chat.open` command without arguments or a
+prompt. The browser dashboard links to this packaged extension's native install
+page; neither flow exports paths or asks for manual server configuration. Extension
+definitions are discoverable through **MCP: List Servers**, independently of saved
 entries in **MCP Servers – Installed**.
 
 ### Webview bridge
@@ -247,7 +251,8 @@ For an interactive loop, open `vscode-viberails/` in VS Code and press **F5** to
 
 After compiling TypeScript, `node vscode-viberails/out/test/runMcpTest.js` from the
 repository root runs the provider and webview suites in a fresh VS Code profile
-with a separate `COPILOT_HOME` and dashboard auto-start disabled. It makes a real
+with a separate `COPILOT_HOME`, an empty customer workspace outside this repository,
+and dashboard auto-start disabled. It makes a real
 read-only Board call through VS Code's MCP client using the installed/bundled
 binary, then stops that server. Set `VIBERAILS_VSCODE_CLI` to an absolute editor
 executable outside the runner's default Windows install location. This does not

@@ -718,11 +718,10 @@ their exposure routes were removed. Do not restore these capabilities incidental
 
 The VS Code MCP provider launches that stdio child with an explicit workspace
 folder and blanks inherited VibeRails tool/proxy credentials and terminal identity.
-It supplies no HTTP tokens or automatic tool grants. The existing authenticated
-`/api/v1/mcp/status` may expose the fixed install path and project as `clientSetup`
-for a reviewed install URI or manual JSON; it never exports dashboard credentials.
-The webview's `openMcpServers` bridge accepts no command or URL arguments and opens
-only VS Code's server controls. No listener or authentication exception is added.
+It supplies no HTTP tokens or automatic tool grants. The dashboard's fixed
+extension-install link exports no machine paths, configuration or credentials.
+The webview's `openMcpChat` bridge accepts no command, URL or prompt arguments and
+opens only VS Code Chat. No listener or authentication exception is added.
 
 PR Reviewer and its REST/MCP surfaces are retired. The app no longer queues GitHub PR
 reviews or publishes review feedback through `gh`. Stored review data is left untouched.

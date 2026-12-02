@@ -53,10 +53,10 @@ suite('Webview HTML', () => {
                 assert.equal(typeof reviewRequestChanged, 'function');
                 reviewRequestChanged({ id: 'r1', status: 'approved' });
                 assert.equal(JSON.stringify(messages[2]), JSON.stringify({ command: 'reviewRequestChanged', payload: { id: 'r1', status: 'approved' } }));
-                const openMcpServers = globals.__viberails_openMcpServers__ as (...args: unknown[]) => void;
-                assert.equal(typeof openMcpServers, 'function');
-                openMcpServers('arbitrary.command', { url: 'https://example.com' });
-                assert.equal(JSON.stringify(messages[3]), JSON.stringify({ command: 'openMcpServers' }));
+                const openMcpChat = globals.__viberails_openMcpChat__ as (...args: unknown[]) => void;
+                assert.equal(typeof openMcpChat, 'function');
+                openMcpChat('arbitrary.command', { query: 'unwanted prompt' });
+                assert.equal(JSON.stringify(messages[3]), JSON.stringify({ command: 'openMcpChat' }));
             } finally {
                 manager.dispose();
                 fs.rmSync(directory, { recursive: true, force: true });

@@ -107,10 +107,10 @@ The built-in **MCP server** gives supported agents tools for Board work, handoff
 history search, rule validation, and TokenSaver control. **MCP Explorer** lets you inspect and
 call those tools from the dashboard.
 
-The extension supplies an MCP server for each trusted workspace folder. Run
-**MCP: List Servers** and select **VibeRails (your project)**, or use the dashboard's
-**MCP Explorer → Connect to VS Code → Open MCP servers**. For manual connections and
-the distinction from **MCP Servers – Installed**, see
+The extension automatically supplies a local MCP server for each trusted workspace
+folder. Use **MCP Explorer → Open VS Code Chat** to start using it. From the browser
+dashboard, **Add to VS Code** opens the extension installer. No source checkout,
+separate server installation or manual configuration is required. See
 [Use VibeRails MCP from VS Code](https://github.com/robstokes857/vibe-rails/blob/main/vscode-viberails/MCP.md).
 
 ## Get started

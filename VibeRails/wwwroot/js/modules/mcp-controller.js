@@ -52,8 +52,7 @@ export class McpController {
         if (!this.root) return;
 
         this.disposeClientSetup?.();
-        this.disposeClientSetup = bindMcpClientSetup(this.root,
-            signal => this._fetchJson('/api/v1/mcp/status', { signal }));
+        this.disposeClientSetup = bindMcpClientSetup(this.root);
 
         this._closeRemotePort();
         this.state = {

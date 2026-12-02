@@ -2013,7 +2013,6 @@ namespace VibeRails.DTOs
     [JsonSerializable(typeof(McpToolCallRequest))]
     [JsonSerializable(typeof(McpToolCallResponse))]
     [JsonSerializable(typeof(McpStatusResponse))]
-    [JsonSerializable(typeof(McpClientSetupInfo))]
     [JsonSerializable(typeof(Dictionary<string, object?>))]
     [JsonSerializable(typeof(ContextResponse))]
     [JsonSerializable(typeof(GitOpenDirectoryRequest))]

@@ -308,14 +308,12 @@ and hooks. Its scan guide opens beneath the header and its options menu opens do
 
 ## MCP client setup
 
-`mcp-client-setup.js` owns the MCP Explorer's **Connect to VS Code** disclosure.
-It lazily reads the authenticated `/api/v1/mcp/status` and builds stdio-only
-configuration from `clientSetup`; Explorer endpoint/headers never participate.
-The browser action opens VS Code's install URI for user review. In the extension,
-feature-detect `__viberails_openMcpServers__` and open the native server controls.
-Native Copilot's copyable JSON uses `mcpServers`; editor-managed `mcp.json` uses
-`servers`. Do not silently write either file. Dispose event handlers and pending
-fetches with the controller. Error and path values are text, never markup.
+`mcp-client-setup.js` owns the MCP Explorer's single **Add to VS Code** action,
+linking to `vscode:extension/viberails.vscode-viberails`. The packaged extension
+supplies its local MCP server automatically; this action needs no API read, machine
+path or manual JSON. Inside VS Code, feature-detect `__viberails_openMcpChat__` and
+show **Open VS Code Chat**. Dispose its click handler with the controller. Use
+`data-mcp-vscode-connect`; `data-mcp-connect` belongs to the remote Explorer.
 
 Validate with `playwright.mcp-remote.config.js` and the shared page-header suite.
 

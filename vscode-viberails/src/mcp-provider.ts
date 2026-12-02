@@ -40,14 +40,24 @@ export function mcpDefinitions(
         // A content-change token, not the extension's version: the install can differ.
         version = `${stat.size}-${stat.mtimeMs}`;
     } catch { return []; }
-    return folders.filter(folder => folder.uri.scheme === 'file' || folder.uri.scheme === 'vscode-remote')
-        .map(folder => {
-            const sameName = folders.filter(other => other.name === folder.name).length > 1;
-            const label = `VibeRails (${sameName ? folder.uri.fsPath : folder.name})`;
-            const definition = new vscode.McpStdioServerDefinition(label, executable, ['mcp'], mcpEnvironment(environment), version);
-            definition.cwd = folder.uri;
-            return definition;
-        });
+    const supported = folders.filter(folder => folder.uri.scheme === 'file' || folder.uri.scheme === 'vscode-remote');
+    const usedLabels = new Set<string>();
+    const labels = new Map<vscode.WorkspaceFolder, string>();
+    // Keep duplicate-name labels stable when the same workspace folders are reordered.
+    for (const folder of [...supported].sort((a, b) => a.uri.toString() < b.uri.toString() ? -1 : 1)) {
+        const baseLabel = `VibeRails (${folder.name})`;
+        let label = baseLabel;
+        let suffix = 2;
+        // VS Code disables colliding names using a case-insensitive comparison.
+        while (usedLabels.has(label.toLowerCase())) label = `${baseLabel} [${suffix++}]`;
+        usedLabels.add(label.toLowerCase());
+        labels.set(folder, label);
+    }
+    return supported.map(folder => {
+        const definition = new vscode.McpStdioServerDefinition(labels.get(folder)!, executable, ['mcp'], mcpEnvironment(environment), version);
+        definition.cwd = folder.uri;
+        return definition;
+    });
 }
 
 /** Publish existing stdio servers without starting a backend or changing MCP config files. */

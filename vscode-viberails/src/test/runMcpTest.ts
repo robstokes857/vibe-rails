@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { spawn } from 'child_process';
 
@@ -10,6 +11,7 @@ async function main(): Promise<void> {
     const artifacts = path.join(extension, '.vscode-test');
     fs.mkdirSync(artifacts, { recursive: true });
     const profile = fs.mkdtempSync(path.join(artifacts, 'mcp-'));
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'viberails-customer-project-'));
     fs.mkdirSync(path.join(profile, 'User'));
     fs.writeFileSync(path.join(profile, 'User/settings.json'), JSON.stringify({
         'viberails.autoStart': false, 'workbench.startupEditor': 'none', 'chat.mcp.autostart': 'never'
@@ -21,7 +23,7 @@ async function main(): Promise<void> {
     environment.COPILOT_HOME = path.join(profile, 'copilot');
     environment.VIBERAILS_TEST_GREP = 'MCP provider|Webview';
     environment.VIBERAILS_MCP_SMOKE = '1';
-    const args = [path.resolve(extension, '..'), '--new-window', '--disable-extensions',
+    const args = [workspace, '--new-window', '--disable-extensions',
             `--user-data-dir=${profile}`, `--extensions-dir=${path.join(profile, 'extensions')}`,
             `--extensionDevelopmentPath=${extension}`, `--extensionTestsPath=${path.join(extension, 'out/test/suite/index.js')}`,
             '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--disable-updates'];

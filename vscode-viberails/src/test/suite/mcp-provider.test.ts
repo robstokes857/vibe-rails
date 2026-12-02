@@ -39,6 +39,18 @@ suite('MCP provider', () => {
         assert.deepEqual(mcpDefinitions([{ ...folders[0], uri: vscode.Uri.parse('memfs:/repo') }], true, executable), []);
     });
 
+    test('labels stay unique for case-only names and paths without exposing full paths', () => {
+        const folders = ['API', 'api', 'API'].map((name, index) => ({
+            name, index, uri: vscode.Uri.parse(`vscode-remote://ssh-remote+fixture/work/${index === 0 ? 'API' : index === 1 ? 'api' : 'other'}`)
+        }));
+        const definitions = mcpDefinitions(folders, true, executable, {});
+        assert.equal(new Set(definitions.map(d => d.label.toLowerCase())).size, folders.length);
+        assert.deepEqual(definitions.map(d => d.label), ['VibeRails (API)', 'VibeRails (api) [2]', 'VibeRails (API) [3]']);
+        assert.deepEqual(definitions.map(d => d.cwd?.toString()), folders.map(f => f.uri.toString()));
+        assert.deepEqual(mcpDefinitions([...folders].reverse(), true, executable, {}).map(d => d.label),
+            definitions.map(d => d.label).reverse());
+    });
+
     test('clears inherited terminal identity and credentials without exposing unrelated secrets', () => {
         const environment = mcpEnvironment({
             VIBERAILS_TOOL_CURRENT_SESSION_ID: 'wrong-session',
@@ -66,6 +78,9 @@ suite('MCP provider', () => {
         const extension = vscode.extensions.getExtension('viberails.vscode-viberails');
         assert.ok(extension);
         await extension.activate();
+        await vscode.commands.executeCommand('workbench.action.chat.open');
+        const workspace = vscode.workspace.workspaceFolders![0];
+        assert.equal(fs.existsSync(path.join(workspace.uri.fsPath, 'AGENTS.md')), false, 'use a customer workspace without VibeRails source');
         let tool: vscode.LanguageModelToolInformation | undefined;
         const deadline = Date.now() + 30000;
         while (!tool && Date.now() < deadline) {
@@ -78,8 +93,8 @@ suite('MCP provider', () => {
         const text = result.content.filter(part => part instanceof vscode.LanguageModelTextPart)
             .map(part => (part as vscode.LanguageModelTextPart).value).join('\n');
         assert.ok(text.includes('Board lanes for '), text);
-        assert.ok(text.toLowerCase().includes(vscode.workspace.workspaceFolders![0].uri.fsPath.toLowerCase()), text);
+        assert.ok(text.toLowerCase().includes(workspace.uri.fsPath.toLowerCase()), text);
         console.log(`MCP smoke: ${tool.name} returned the intended project's Board lanes.`);
-        await vscode.commands.executeCommand('workbench.mcp.stopServer', '*');
+        await vscode.commands.executeCommand('workbench.mcp.stopServer', `${extension.id.toLowerCase()}/VibeRails (${workspace.name})`);
     });
 });

@@ -1,28 +1,36 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { vscodeMcpSetup } from '../../../VibeRails/wwwroot/js/modules/mcp-client-setup.js';
+import { bindMcpClientSetup, VSCODE_EXTENSION_URI } from '../../../VibeRails/wwwroot/js/modules/mcp-client-setup.js';
 
-test('VS Code setup preserves argv and encodes paths without exporting HTTP credentials', () => {
-    const input = {
-        command: 'C:\\Program Files\\VibeRails\\vb.exe', args: ['mcp'],
-        projectPath: 'C:\\projects\\one & “two”', headers: { Authorization: 'secret' }, endpoint: 'https://untrusted/mcp'
-    };
-    const setup = vscodeMcpSetup(input);
-    const installed = JSON.parse(decodeURIComponent(setup.installUrl.split('?')[1]));
-    const copied = JSON.parse(setup.configuration).mcpServers['viberails-mcp'];
-    assert.equal(installed.command, input.command);
-    assert.equal(installed.cwd, input.projectPath);
-    assert.deepEqual(installed.args, ['mcp']);
-    assert.equal(installed.name, 'viberails-mcp');
-    assert.equal(copied.cwd, installed.cwd);
-    assert.deepEqual(copied.tools, ['*']);
-    assert.ok(Object.values(copied.env).every(value => value === ''));
-    assert.equal(copied.env.VIBERAILS_TOOL_CURRENT_SESSION_ID, '');
-    assert.doesNotMatch(setup.configuration + setup.installUrl, /secret|untrusted|Authorization/);
+function fixture() {
+    const link = new EventTarget();
+    link.textContent = 'Add to VS Code';
+    return { link, root: { querySelector: () => link } };
+}
+
+test('browser action uses the packaged extension without machine paths or setup requests', () => {
+    globalThis.window = {};
+    const { link, root } = fixture();
+    const dispose = bindMcpClientSetup(root);
+    assert.equal(link.href, 'vscode:extension/viberails.vscode-viberails');
+    assert.equal(link.href, VSCODE_EXTENSION_URI);
+    assert.equal(link.textContent, 'Add to VS Code');
+    dispose();
+    delete globalThis.window;
 });
 
-test('unavailable or invalid setup cannot produce an install link', () => {
-    for (const input of [null, {}, { error: 'Install VibeRails' }, { command: '/bin/vb', args: ['shell'], projectPath: '/repo' }]) {
-        assert.throws(() => vscodeMcpSetup(input));
-    }
+test('embedded action opens Chat once and disposes its handler on navigation', () => {
+    let opened = 0;
+    globalThis.window = { __viberails_openMcpChat__: () => opened++ };
+    const { link, root } = fixture();
+    const dispose = bindMcpClientSetup(root);
+    const click = new Event('click', { cancelable: true });
+    link.dispatchEvent(click);
+    assert.equal(opened, 1);
+    assert.equal(click.defaultPrevented, true);
+    assert.equal(link.textContent, 'Open VS Code Chat');
+    dispose();
+    link.dispatchEvent(new Event('click'));
+    assert.equal(opened, 1);
+    delete globalThis.window;
 });

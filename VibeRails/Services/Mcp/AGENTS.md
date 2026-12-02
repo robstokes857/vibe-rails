@@ -223,13 +223,11 @@ path registers its own minimal services in `McpStdioHost.ConfigureServices`.
 
 ## VS Code client setup
 
-The authenticated `GET /api/v1/mcp/status` includes `clientSetup` from
-`McpClientSetup`: the existing absolute standalone install, `['mcp']` arguments
-and current project path, or an actionable missing-install error. It exports no
-HTTP credentials. The MCP Explorer uses it for the VS Code install URI and
-copyable native Copilot configuration. Persistent client configuration must not
-point at a versioned extension bundle; the extension's dynamic provider can use
-its current bundle. See [the client guide](../../../vscode-viberails/MCP.md).
+MCP Explorer's **Add to VS Code** links to the packaged extension, which supplies
+its stdio server automatically. Inside the extension, **Open VS Code Chat** opens
+Chat without submitting a prompt. Do not export machine paths or credentials, or
+ask users to configure a server manually. The extension dynamically resolves its
+installed/bundled executable and workspace. See [the client guide](../../../vscode-viberails/MCP.md).
 
 Setup changes do not add a listener, tool, authentication exception or database.
 

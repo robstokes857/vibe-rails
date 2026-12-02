@@ -10366,12 +10366,6 @@ input.form-control:disabled {
     background: color-mix(in srgb, var(--ch-item-accent) 18%, transparent);
 }
 
-.mcp-client-setup { padding: 1rem; border: 1px solid var(--color-border); border-radius: 4px; background: var(--color-bg-surface); overflow-wrap: anywhere; }
-.mcp-client-setup h2 { font-size: 1.15rem; }
-.mcp-client-setup .btn { min-height: 44px; }
-.mcp-client-setup textarea { font-family: var(--font-mono); }
-.mcp-client-setup [hidden], .mcp-client-setup[hidden] { display: none !important; }
-
 /* MCP Explorer — reserved renderer payloads */
 .mcp-xterm-preview {
     margin: 0 0 12px;

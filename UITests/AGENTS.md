@@ -90,9 +90,9 @@ From `UITests`, run `npx playwright test --config playwright.mcp-remote.config.j
 Reuses the page-header static server. It connects the real MCP Explorer to an intercepted remote
 endpoint and calls a tool in the real sandboxed `mcp-remote.html` frame. It also checks that the
 only window message the frame receives is the port handshake. No MCP server is contacted.
-Also covers the client-setup disclosure, encoded VS Code install URI, native
-Copilot JSON copy, fixed embedded command bridge, missing install/retry and
-desktop/mobile layout. Fixtures intercept setup reads; no client is installed.
+Also covers the single VS Code extension-install action, fixed embedded Chat
+bridge, absence of manual configuration/path exports, and desktop/mobile layout.
+No client is installed; navigation to the native installer is intercepted.
 
 ### Focused Board UX Tests (No Backend Required)
 

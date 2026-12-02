@@ -4,7 +4,6 @@ using System.Net;
 using System.Text.Json;
 using VibeRails.DTOs;
 using VibeRails.Services.Mcp;
-using VibeRails.Utils;
 
 namespace VibeRails.Routes;
 
@@ -27,13 +26,10 @@ public static class McpRoutes
         app.MapGet("/api/v1/mcp/status", (HttpContext ctx) =>
         {
             var endpoint = BuildLoopbackEndpoint(ctx);
-            var projectPath = ParserConfigs.GetRootPath();
             return Results.Ok(new McpStatusResponse(
                 ServerAvailable: true,
                 ServerPath: endpoint.ToString(),
-                Message: "In-process MCP server hosted at /mcp",
-                ClientSetup: McpClientSetup.Create(InstalledVibeRails.InstallExecutablePath(),
-                    string.IsNullOrWhiteSpace(projectPath) ? Directory.GetCurrentDirectory() : projectPath)));
+                Message: "In-process MCP server hosted at /mcp"));
         }).WithName("GetMcpStatus");
 
         // Lists the tools the in-process MCP server exposes.
