@@ -112,6 +112,54 @@ whose closing tokens are `>>` or `>>>`. Generic calls in default expressions are
 recognized; comparison operators in defaults preserve parameter separators. These cases
 are covered by `Tests/MintLintTests/MintLintParserGapTests.cs`.
 
+A C# type declared inside another type is a type of its own, as is an enum. A positional
+record's components and a primary constructor's parameters are that type's fields,
+nested or not; they are never the parameters of a function. An expression-bodied member
+runs to its `;`, so a brace inside the expression (`=> new Row { ... }`,
+`=> value is { ... } && ...`) is not its body. Until VIBE-369 a nested
+`class Run(A a, B b) { ... }` was a method named `Run` holding the whole type, a nested
+nine-component record was a function with nine parameters, and the methods of both
+belonged to no function.
+
+## What is and is not code
+
+JavaScript and TypeScript regular expression literals are strings
+([BraceLanguageTokenizer](Languages/Tokenization/BraceLanguageTokenizer.cs)). A `/`
+opens one where a value cannot end: after an operator, an opening bracket, a comma or a
+keyword such as `return`. After a name, a literal or a closing bracket it divides, and
+after `<` it closes a tag. A pattern never spans lines. Read as code, the braces and
+`?` in a pattern moved function boundaries and counted as branches.
+
+A name written after a member access is never a keyword: `text.match(...)`,
+`promise.catch(...)` and `Symbol.for(...)` are calls, not branches
+([KeywordTokens](KeywordTokens.cs)). `match`, `loop` and `select` are keywords only in
+the languages that have them ([LanguageKeywords](LanguageKeywords.cs)); in Python `match`
+is one only where a statement starts.
+
+## Cohesion (LCOM4)
+
+`lack_of_cohesion` is the number of groups a type's methods fall into when two methods
+are joined by a field both use or by one using the other
+([CohesionAnalyzer](CohesionAnalyzer.cs)). One group is a cohesive type.
+[MemberUseReader](MemberUseReader.cs) and [BareMemberNames](BareMemberNames.cs) decide
+which names in a method are members of its own type.
+
+- A member is named `this.name`, `self.name` or `TypeName.name` everywhere, by its bare
+  name in C#, Java and C++, and through the receiver in Go. A use inside a lambda or a
+  local function belongs to the method around it.
+- A qualified name is a member wherever it is declared. A bare name counts when the file
+  declares it; in C#, a `_name` and a capitalised `Name(...)` call also count, so a file
+  of a partial type and a type that works through its base are not read as unrelated
+  methods.
+- A parameter hides a member of the same name, and a name that labels something else is
+  not a use (`new Row { Name = value }`, `Send(name: value)`).
+- A method without a body joins its callers and is never a group of its own. An
+  interface measures 0.
+
+The rules read names, not symbols. Where they are wrong they join two methods; they do
+not separate methods that share state. Until VIBE-369 only `this.` and `self.` joined
+methods, so in C#, Java and Go the measurement was the type's method count.
+
 ---
 
 *Last checked: 2026-08-06T18:21:17Z by opencode (glm-5.2)*

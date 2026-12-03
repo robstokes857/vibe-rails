@@ -13,23 +13,29 @@ namespace MintLint;
 /// <c>module</c> are Ruby/PHP keywords but the backbone of CommonJS. Every lookup below is
 /// therefore gated on <see cref="SourceLanguage"/>.
 ///
-/// The common sets are the engine's original shared vocabulary — tokens that are reserved,
-/// or absent, in all of C#, JS/TS, Python, Go, Rust, C, Java, and C++. Each language then
-/// contributes only its own extras, so adding a language cannot move a score in any other.
+/// The common sets are tokens that are reserved, or absent, in all of C#, JS/TS, Python, Go,
+/// Rust, C, Java, and C++. Each language then contributes only its own extras, so adding a
+/// language cannot move a score in any other. <c>match</c>, <c>loop</c> and <c>select</c> were
+/// common until VIBE-369: they are everyday names in most of these languages
+/// (<c>const match = pattern.exec(text)</c>, an event <c>loop</c>, a <c>select</c> element),
+/// and each mention counted as a branch.
+///
+/// A name written after a member access is never a keyword in any language;
+/// <see cref="KeywordTokens"/> drops those first (<c>text.match(...)</c>, <c>promise.catch(...)</c>,
+/// <c>Symbol.for(...)</c>, <c>list.select { ... }</c>).
 /// </summary>
 internal static class LanguageKeywords
 {
     /// <summary>Adds a decision point to cyclomatic complexity.</summary>
     private static readonly string[] CommonDecisions =
     [
-        "if", "elif", "for", "foreach", "catch", "except", "case", "match", "loop",
-        "select", "do"
+        "if", "elif", "for", "foreach", "catch", "except", "case", "do"
     ];
 
     /// <summary>Costs <c>1 + nesting</c> in cognitive complexity.</summary>
     private static readonly string[] CommonNestingDecisions =
     [
-        "for", "foreach", "catch", "except", "switch", "match", "loop", "select", "do"
+        "for", "foreach", "catch", "except", "switch", "do"
     ];
 
     /// <summary>An <c>else if</c> chain link: a flat +1, never a nesting penalty.</summary>
@@ -43,7 +49,7 @@ internal static class LanguageKeywords
     /// <summary>Opens a branch whose condition multiplies NPath by <c>2 + logical operators</c>.</summary>
     private static readonly string[] CommonBranches =
     [
-        "if", "elif", "for", "foreach", "catch", "except", "loop"
+        "if", "elif", "for", "foreach", "catch", "except"
     ];
 
     /// <summary>Arms counted inside a <c>switch</c>/<c>match</c>/<c>select</c> body for NPath.</summary>
@@ -97,16 +103,16 @@ internal static class LanguageKeywords
 
     private static KeywordProfile BuildProfile(SourceLanguage language) => language switch
     {
-        // `unless`/`until` are inverted `if`/`while`, `elsif` chains, `rescue` catches, and
-        // `when` opens a case arm. The tokenizer rewrites Ruby's `case` to `switch`, so arms
+        // `unless`/`until` are inverted `if`/`while`, `elsif` chains, `rescue` catches,
+        // `loop` heads an endless block, and `when` opens a case arm. The tokenizer rewrites Ruby's `case` to `switch`, so arms
         // are counted through `when` exactly as C# counts them through `case`.
         SourceLanguage.Ruby => new KeywordProfile(
-            Decisions: [.. CommonDecisions, "elsif", "rescue", "unless", "until", "when"],
-            NestingDecisions: [.. CommonNestingDecisions, "rescue", "unless"],
+            Decisions: [.. CommonDecisions, "elsif", "loop", "rescue", "unless", "until", "when"],
+            NestingDecisions: [.. CommonNestingDecisions, "loop", "rescue", "unless"],
             ElseIfKeywords: [.. CommonElseIf, "elsif"],
             Loops: [.. CommonLoops, "until"],
             LogicalOperators: CommonLogicalOperators,
-            Branches: [.. CommonBranches, "elsif", "rescue", "unless"],
+            Branches: [.. CommonBranches, "elsif", "loop", "rescue", "unless"],
             CaseArms: [.. CommonCaseArms, "when"],
             OperatorKeywords:
             [
@@ -114,9 +120,10 @@ internal static class LanguageKeywords
                 "require", "require_relative", "rescue", "then", "unless", "until", "when"
             ]),
 
+        // PHP 8 has a `match` expression.
         SourceLanguage.Php => new KeywordProfile(
-            Decisions: [.. CommonDecisions, "elseif"],
-            NestingDecisions: CommonNestingDecisions,
+            Decisions: [.. CommonDecisions, "elseif", "match"],
+            NestingDecisions: [.. CommonNestingDecisions, "match"],
             ElseIfKeywords: [.. CommonElseIf, "elseif"],
             Loops: CommonLoops,
             LogicalOperators: CommonLogicalOperators,
@@ -130,9 +137,10 @@ internal static class LanguageKeywords
 
         // The tokenizer rewrites `then`/`do` into synthetic braces and `case` into `switch`,
         // so those never reach the engine as keywords; `until` heads a loop.
+        // `select name in ...` is a menu loop.
         SourceLanguage.Bash => new KeywordProfile(
-            Decisions: [.. CommonDecisions, "until"],
-            NestingDecisions: CommonNestingDecisions,
+            Decisions: [.. CommonDecisions, "select", "until"],
+            NestingDecisions: [.. CommonNestingDecisions, "select"],
             ElseIfKeywords: CommonElseIf,
             Loops: [.. CommonLoops, "until"],
             LogicalOperators: CommonLogicalOperators,
@@ -160,8 +168,33 @@ internal static class LanguageKeywords
                 "process", "trap", "until", "workflow"
             ]),
 
+        SourceLanguage.Rust => WithDecisions("match", "loop"),
+
+        // A soft keyword: `match` is also an ordinary name in Python, most often for the
+        // result of `re.match`. The engine tells the statement from the name by where it sits.
+        SourceLanguage.Python => WithDecisions("match"),
+
+        SourceLanguage.Go => WithDecisions("select"),
+
         _ => Default
     };
+
+    /// <summary>The shared vocabulary plus branching statements only this language has.</summary>
+    private static KeywordProfile WithDecisions(params string[] statements)
+    {
+        // Only Rust's `loop` opens a branch with a condition-free body; `match` and `select`
+        // multiply NPath by their arms instead.
+        string[] branches = Array.IndexOf(statements, "loop") >= 0 ? [.. CommonBranches, "loop"] : CommonBranches;
+        return new KeywordProfile(
+            Decisions: [.. CommonDecisions, .. statements],
+            NestingDecisions: [.. CommonNestingDecisions, .. statements],
+            ElseIfKeywords: CommonElseIf,
+            Loops: CommonLoops,
+            LogicalOperators: CommonLogicalOperators,
+            Branches: branches,
+            CaseArms: CommonCaseArms,
+            OperatorKeywords: CommonOperatorKeywords);
+    }
 }
 
 /// <summary>

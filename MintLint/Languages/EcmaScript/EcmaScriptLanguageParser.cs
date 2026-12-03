@@ -27,7 +27,7 @@ internal abstract class EcmaScriptLanguageParser : ILanguageParser
 
     public ParsedSource Parse(string path, string displayPath, string source)
     {
-        ParsedSource parsed = new(path, displayPath, source, Language, BraceLanguageTokenizer.Tokenize(source));
+        ParsedSource parsed = new(path, displayPath, source, Language, BraceLanguageTokenizer.Tokenize(source, regexLiterals: true));
         ExtractImports(parsed);
         ExtractClasses(parsed);
         ExtractFunctionDeclarations(parsed);

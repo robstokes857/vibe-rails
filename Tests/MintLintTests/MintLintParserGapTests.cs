@@ -287,6 +287,179 @@ public sealed class MintLintParserGapTests
         Assert.Equal(1, set.MethodCount);
     }
 
+    [Fact]
+    public void CSharp_NestedTypes_AreTypesAndTheirMethodsKeepTheirNames()
+    {
+        // VIBE-369: a type declared inside another was read as a member of it. `Run` and
+        // `Buffer` were methods named after the type (and after its base type) with the whole
+        // type as their body, `Row` was a method with nine parameters, `Kind` and `IReader`
+        // were fields, and Next, Flush, Shift, Reset and Read belonged to no function.
+        const string source = """
+            namespace Sample;
+
+            public static class Reports
+            {
+                private const int Limit = 3;
+
+                public static int Count(Row row) => row.Values.Length;
+
+                private sealed record Row(string Name, int[] Values, int A, int B, int C, int D, int E, int F, int G);
+
+                private enum Kind { Small, Large }
+
+                private sealed class Run(Reader reader, Writer writer)
+                {
+                    private int _count;
+
+                    public int Next()
+                    {
+                        if (reader.More)
+                        {
+                            _count++;
+                        }
+
+                        return _count;
+                    }
+
+                    public void Flush() => writer.Write(_count);
+
+                    private readonly record struct Mark(int Line, int Column)
+                    {
+                        public Mark Shift(int by)
+                        {
+                            return new Mark(Line + by, Column);
+                        }
+                    }
+                }
+
+                private sealed class Buffer(int size) : MemoryStream(size)
+                {
+                    public void Reset()
+                    {
+                        Position = 0;
+                    }
+                }
+
+                public interface IReader
+                {
+                    bool More { get; }
+
+                    string Read(int count);
+                }
+            }
+            """;
+
+        FileMetrics metrics = Analyze("Reports.cs", source);
+
+        Assert.Equal(
+            [("Count", 7), ("Next", 17), ("Flush", 27), ("Shift", 31), ("Reset", 40), ("Read", 50)],
+            [.. metrics.Functions
+                .Where(function => function.Name != "global")
+                .OrderBy(function => function.Line)
+                .Select(function => (function.Name, function.Line))]);
+        Assert.Equal(2, Function(metrics, "Next").Cyclomatic);
+        Assert.Equal(1, metrics.MaxParameterCount);
+
+        // A record's components and a primary constructor's parameters are the type's fields,
+        // as they already were for a type that is not nested.
+        Assert.Equal(
+            [("Reports", 1, 1), ("Row", 0, 9), ("Run", 2, 3), ("Mark", 1, 2), ("Buffer", 1, 1), ("IReader", 1, 1)],
+            [.. metrics.Classes.Select(type => (type.Name, type.MethodCount, type.FieldCount))]);
+    }
+
+    [Fact]
+    public void CSharp_ExpressionBodyWithABrace_RunsToItsSemicolon()
+    {
+        // VIBE-369: the first brace of an expression body was taken for the member's body.
+        // `.ToString()` after an initializer and `IsHash(...)` after a pattern were then read
+        // as methods of those names, and IsValid stopped at the pattern, before its `&&`s.
+        const string source = """
+            public sealed class Manifest
+            {
+                public string Connection => new Builder { Source = Path, Pooled = false }.ToString();
+
+                public string Path { get; init; } = "";
+
+                public static bool IsValid(Manifest m) => m.Path is { Length: > 0 } && m.Path != "." && IsHash(m.Path);
+
+                public Row ToRow(int id) => new Row { Id = id, Path = id > 0 ? Path : "" };
+            }
+            """;
+
+        FileMetrics metrics = Analyze("Manifest.cs", source);
+
+        Assert.Equal(["IsValid", "ToRow"], MemberFunctionNames(metrics));
+        Assert.Equal(3, Function(metrics, "IsValid").Cyclomatic); // two `&&`
+        Assert.Equal(2, Function(metrics, "ToRow").Cyclomatic);   // the conditional
+        ClassMetrics manifest = Assert.Single(metrics.Classes);
+        Assert.Equal(2, manifest.MethodCount);
+        Assert.Equal(2, manifest.FieldCount);
+    }
+
+    [Fact]
+    public void JavaScript_RegexLiterals_AreNotReadAsCode()
+    {
+        // VIBE-369: a brace, `if`, `?` or `class` inside a regular expression was read as code.
+        // The first test below swallowed the second and came out as one function with
+        // branches it does not have, and `class="page"` declared a type.
+        const string source = """
+            import assert from 'node:assert/strict';
+
+            function block(css, selector) {
+                const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                return css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`))[1];
+            }
+
+            test('the header keeps its actions', () => {
+                const header = html.match(/<header class="page">([\s\S]*?)<\/header>/)[1];
+                assert.match(header, /if \(ready\) \{/);
+                assert.match(header, /\{\s*padding-top: 14px;/);
+                assert.doesNotMatch(header, /a|b ? c : d/);
+                assert.match(header, /[/{]+x/, 'a slash inside a class does not end the pattern');
+            });
+
+            test('a division is still a division', () => {
+                const half = total / 2;
+                const ratio = (used + 1) / total / half;
+                return rows[0] / half > ratio ? half : ratio;
+            });
+            """;
+
+        FileMetrics metrics = Analyze("header.test.mjs", source);
+
+        Assert.Equal(
+            [("block", 3, 1), ("anonymous: test", 8, 1), ("anonymous: test", 16, 2)],
+            [.. metrics.Functions
+                .Where(function => function.Name != "global")
+                .OrderBy(function => function.Line)
+                .Select(function => (function.Name, function.Line, function.Cyclomatic))]);
+        Assert.Empty(metrics.Classes);
+        Assert.Equal(0, Function(metrics, "global").Cyclomatic);
+    }
+
+    [Fact]
+    public void JavaScript_SlashAfterAValueOrInAClosingTag_IsNotARegexLiteral()
+    {
+        // `/>` after `{item.icon}` and the `/` of `</i>` would each read to the next slash on
+        // the line as a pattern, taking an opening brace with them and unbalancing the file.
+        const string source = """
+            function Row({ item, total }) {
+                const share = item.count / total;
+                return <li className="row"><Icon name={item.icon} />{share > 0.5 ? <i>most</i> : null}</li>;
+            }
+
+            function after() {
+                return 1;
+            }
+            """;
+
+        FileMetrics metrics = Analyze("row.jsx", source);
+
+        Assert.Equal(["Row", "after"], MemberFunctionNames(metrics));
+        Assert.Equal(2, Function(metrics, "Row").Cyclomatic); // the conditional
+        Assert.Equal(6, Function(metrics, "after").Line);
+    }
+
     private static FileMetrics Analyze(string path, string source)
     {
         return Assert.Single(MintLintAnalyzer.AnalyzeSources([new SourceInput(path, source)]));

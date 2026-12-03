@@ -41,53 +41,95 @@ internal sealed class CSharpLanguageParser : ILanguageParser
 
     private static void ExtractTypes(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
-        for (int i = 0; i < tokens.Count; i++)
+        for (int i = 0; i < parsed.Tokens.Count; i++)
         {
-            if (!IsTypeDeclaration(tokens, i))
+            int end = ExtractType(parsed, i);
+            if (end >= 0)
             {
-                continue;
-            }
-
-            // `record class`/`record struct` carry two keywords before the name.
-            int nameIndex = i + 1;
-            if (tokens[i].Text == "record" && nameIndex < tokens.Count && tokens[nameIndex].Text is "class" or "struct")
-            {
-                nameIndex++;
-            }
-
-            if (nameIndex >= tokens.Count || !ParserUtilities.IsNameToken(tokens[nameIndex]))
-            {
-                continue;
-            }
-
-            string name = tokens[nameIndex].Text;
-            (int bodyStart, int terminator) = FindTypeBody(parsed, nameIndex + 1);
-
-            if (bodyStart >= 0)
-            {
-                int bodyEnd = parsed.BracePartner[bodyStart];
-                if (bodyEnd < 0)
-                {
-                    continue;
-                }
-
-                int classIndex = parsed.Classes.Count;
-                ClassSpan span = new(name, i, bodyStart, bodyEnd);
-                parsed.Classes.Add(span);
-                CapturePositionalParameters(parsed, nameIndex + 1, bodyStart, span);
-                ExtractClassMembers(parsed, span, classIndex);
-                i = bodyEnd;
-            }
-            else if (terminator >= 0)
-            {
-                // A positional record without a body, e.g. `record Point(int X, int Y);`.
-                ClassSpan span = new(name, i, terminator, terminator);
-                parsed.Classes.Add(span);
-                CapturePositionalParameters(parsed, nameIndex + 1, terminator, span);
-                i = terminator;
+                i = end;
             }
         }
+    }
+
+    /// <summary>
+    /// Reads the type declared at <paramref name="keywordIndex"/>, its members and the types
+    /// nested in it. Returns its closing brace, the `;` of a positional record without a body
+    /// (`record Point(int X, int Y);`), or -1 when no type is declared there.
+    /// </summary>
+    private static int ExtractType(ParsedSource parsed, int keywordIndex)
+    {
+        int nameIndex = TypeNameIndex(parsed.Tokens, keywordIndex);
+        if (nameIndex < 0)
+        {
+            return -1;
+        }
+
+        (int bodyStart, int terminator) = FindTypeBody(parsed, nameIndex + 1);
+        int end = bodyStart >= 0 ? parsed.BracePartner[bodyStart] : terminator;
+        if (end < 0)
+        {
+            return -1;
+        }
+
+        int classIndex = parsed.Classes.Count;
+        ClassSpan span = new(parsed.Tokens[nameIndex].Text, keywordIndex, bodyStart >= 0 ? bodyStart : terminator, end);
+        parsed.Classes.Add(span);
+        CapturePositionalParameters(parsed, nameIndex + 1, span.BodyStartIndex, span);
+        if (bodyStart >= 0)
+        {
+            ExtractClassMembers(parsed, span, classIndex);
+        }
+
+        return end;
+    }
+
+    private static int TypeNameIndex(List<Token> tokens, int keywordIndex)
+    {
+        if (!IsTypeDeclaration(tokens, keywordIndex))
+        {
+            return -1;
+        }
+
+        // `record class`/`record struct` carry two keywords before the name.
+        int nameIndex = keywordIndex + 1;
+        if (tokens[keywordIndex].Text == "record" && nameIndex < tokens.Count && tokens[nameIndex].Text is "class" or "struct")
+        {
+            nameIndex++;
+        }
+
+        return nameIndex < tokens.Count && ParserUtilities.IsNameToken(tokens[nameIndex]) ? nameIndex : -1;
+    }
+
+    /// <summary>
+    /// Reads a type or enum declared as a member of another type and returns where it ends,
+    /// or -1 when the member is not one. Until VIBE-369 a nested type was read as a member:
+    /// `class Run(A a, B b) { ... }` as a method named Run whose body was the whole type and
+    /// whose parameters were its constructor's, a positional record as a method with one
+    /// parameter per component, any other type as a field, and in each case its own methods
+    /// as code belonging to no function.
+    /// </summary>
+    private static int ExtractNestedType(ParsedSource parsed, int declarationStart, int classEnd)
+    {
+        List<Token> tokens = parsed.Tokens;
+        int keyword = declarationStart;
+        while (keyword < classEnd && IsTypeModifier(tokens[keyword].Text))
+        {
+            keyword++;
+        }
+
+        if (keyword >= classEnd || tokens[keyword].Text != "enum")
+        {
+            return keyword < classEnd ? ExtractType(parsed, keyword) : -1;
+        }
+
+        // An enum has no members to measure, and it is not a field of its container.
+        (int bodyStart, int terminator) = FindTypeBody(parsed, keyword + 1);
+        return bodyStart >= 0 ? parsed.BracePartner[bodyStart] : terminator;
+    }
+
+    private static bool IsTypeModifier(string text)
+    {
+        return ParserUtilities.IsMemberModifier(text) || text is "partial" or "ref" or "file";
     }
 
     private static bool IsTypeDeclaration(List<Token> tokens, int index)
@@ -217,31 +259,29 @@ internal sealed class CSharpLanguageParser : ILanguageParser
             }
 
             int declarationStart = i;
+            int nestedEnd = ExtractNestedType(parsed, declarationStart, classSpan.EndIndex);
+            if (nestedEnd >= 0)
+            {
+                i = nestedEnd + 1;
+                continue;
+            }
+
             int boundary = FindMemberBoundary(parsed, declarationStart, classSpan.EndIndex);
             if (boundary < 0)
             {
                 break;
             }
 
-            // Initializers and expression bodies contain calls, not declaration parameters.
-            // Constraints likewise contain `new()`, which must not replace the method's own list.
-            int assignment = FindFirstTopLevelToken(parsed, "=", declarationStart, boundary - 1);
-            int signatureEnd = assignment >= 0 ? assignment - 1 : boundary - 1;
-            int arrow = FindFirstTopLevelToken(parsed, "=>", declarationStart, signatureEnd);
-            if (arrow >= 0)
+            (int signatureEnd, int arrow) = ReadSignature(parsed, declarationStart, boundary);
+            if (arrow >= 0 && tokens[boundary].Text == "{")
             {
-                signatureEnd = arrow - 1;
-            }
-
-            int constraint = FindFirstTopLevelToken(parsed, "where", declarationStart, signatureEnd);
-            while (constraint >= 0 && (constraint == declarationStart || tokens[constraint - 1].Text != ")"))
-            {
-                constraint = FindFirstTopLevelToken(parsed, "where", constraint + 1, signatureEnd);
-            }
-
-            if (constraint >= 0)
-            {
-                signatureEnd = constraint - 1;
+                // `=> new Row { ... };` and `=> value switch { ... };`: the brace is part of the
+                // expression, not the member's body, which runs to the `;`.
+                boundary = FindExpressionEnd(parsed, boundary, classSpan.EndIndex);
+                if (boundary < 0)
+                {
+                    break;
+                }
             }
 
             if (tokens[boundary].Text == "{")
@@ -315,6 +355,37 @@ internal sealed class CSharpLanguageParser : ILanguageParser
         }
     }
 
+    /// <summary>
+    /// Where a member's signature ends, and its `=>` if it has an expression body. Initializers
+    /// and expression bodies contain calls, not declaration parameters. Constraints likewise
+    /// contain `new()`, which must not replace the method's own list.
+    /// </summary>
+    private static (int SignatureEnd, int Arrow) ReadSignature(ParsedSource parsed, int declarationStart, int boundary)
+    {
+        int assignment = FindFirstTopLevelToken(parsed, "=", declarationStart, boundary - 1);
+        int signatureEnd = assignment >= 0 ? assignment - 1 : boundary - 1;
+        int arrow = FindFirstTopLevelToken(parsed, "=>", declarationStart, signatureEnd);
+        if (arrow >= 0)
+        {
+            signatureEnd = arrow - 1;
+        }
+
+        int constraint = FindConstraint(parsed, declarationStart, signatureEnd);
+        return (constraint >= 0 ? constraint - 1 : signatureEnd, arrow);
+    }
+
+    /// <summary>The `where` that opens a method's generic constraints: the first one after a parameter list.</summary>
+    private static int FindConstraint(ParsedSource parsed, int declarationStart, int signatureEnd)
+    {
+        int constraint = FindFirstTopLevelToken(parsed, "where", declarationStart, signatureEnd);
+        while (constraint >= 0 && (constraint == declarationStart || parsed.Tokens[constraint - 1].Text != ")"))
+        {
+            constraint = FindFirstTopLevelToken(parsed, "where", constraint + 1, signatureEnd);
+        }
+
+        return constraint;
+    }
+
     private static int FindMemberBoundary(ParsedSource parsed, int startIndex, int classEnd)
     {
         for (int i = startIndex; i < classEnd; i++)
@@ -327,6 +398,24 @@ internal sealed class CSharpLanguageParser : ILanguageParser
             }
 
             if (text is "{" or ";")
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private static int FindExpressionEnd(ParsedSource parsed, int startIndex, int classEnd)
+    {
+        for (int i = startIndex; i < classEnd; i++)
+        {
+            string text = parsed.Tokens[i].Text;
+            if (text is "(" or "[" or "{")
+            {
+                i = ParserUtilities.SkipPaired(parsed, i);
+            }
+            else if (text == ";")
             {
                 return i;
             }

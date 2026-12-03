@@ -164,7 +164,7 @@ internal static class MetricEngine
                 continue;
             }
 
-            string text = parsed.Tokens[i].Text;
+            string text = KeywordTokens.TextAt(parsed, i);
             if (keywords.Decisions.Contains(text))
             {
                 total++;
@@ -225,7 +225,7 @@ internal static class MetricEngine
                 continue;
             }
 
-            string text = parsed.Tokens[i].Text;
+            string text = KeywordTokens.TextAt(parsed, i);
             int nesting = activeControlEnds.Count;
 
             if (text == "if")
@@ -300,7 +300,7 @@ internal static class MetricEngine
                 continue;
             }
 
-            string text = parsed.Tokens[i].Text;
+            string text = KeywordTokens.TextAt(parsed, i);
             if (keywords.Branches.Contains(text))
             {
                 int logical = CountConditionLogicalOps(parsed, i, currentFunctionIndex);
@@ -318,7 +318,7 @@ internal static class MetricEngine
             {
                 result = MultiplyCapped(result, 2);
             }
-            else if (text is "switch" or "match" or "select")
+            else if (IsMultiwayStatement(text, keywords))
             {
                 int bodyStart = FindControlBodyStart(parsed, i, end);
                 int caseCount = 0;
@@ -610,7 +610,7 @@ internal static class MetricEngine
                 wmc += CountDecisionPoints(parsed, method.BodyStartIndex, method.EndIndex, functionIndex, baseComplexity: 1);
             }
 
-            int lcom4 = ComputeLcom4(parsed, classSpan);
+            int lcom4 = CohesionAnalyzer.Lcom4(parsed, classSpan);
             results.Add(new ClassMetrics(
                 classSpan.Name,
                 parsed.Tokens[classSpan.StartIndex].Line,
@@ -627,103 +627,6 @@ internal static class MetricEngine
         });
 
         return results;
-    }
-
-    private static int ComputeLcom4(ParsedSource parsed, ClassSpan classSpan)
-    {
-        int methodCount = classSpan.MethodFunctionIndexes.Count;
-        if (methodCount == 0)
-        {
-            return 0;
-        }
-
-        Dictionary<string, int> methodIndexes = new(StringComparer.Ordinal);
-        for (int i = 0; i < methodCount; i++)
-        {
-            methodIndexes[parsed.Functions[classSpan.MethodFunctionIndexes[i]].Name] = i;
-        }
-
-        HashSet<string> fields = new(classSpan.FieldNames, StringComparer.Ordinal);
-        List<HashSet<string>> fieldAccess = [];
-        List<HashSet<int>> methodCalls = [];
-        for (int i = 0; i < methodCount; i++)
-        {
-            fieldAccess.Add(new HashSet<string>(StringComparer.Ordinal));
-            methodCalls.Add([]);
-        }
-
-        for (int methodOrdinal = 0; methodOrdinal < methodCount; methodOrdinal++)
-        {
-            int functionIndex = classSpan.MethodFunctionIndexes[methodOrdinal];
-            FunctionSpan method = parsed.Functions[functionIndex];
-            int i = method.BodyStartIndex + 1;
-            while (i < method.EndIndex)
-            {
-                if (TryGetNestedFunctionSkip(parsed, functionIndex, i, out int skipEnd))
-                {
-                    i = skipEnd + 1;
-                    continue;
-                }
-
-                if (parsed.Tokens[i].Text is "this" or "self" &&
-                    i + 2 < method.EndIndex &&
-                    parsed.Tokens[i + 1].Text is "." or "->" &&
-                    ParserUtilities.IsNameToken(parsed.Tokens[i + 2]))
-                {
-                    string member = parsed.Tokens[i + 2].Text;
-                    if (fields.Contains(member))
-                    {
-                        fieldAccess[methodOrdinal].Add(member);
-                    }
-                    else if (methodIndexes.TryGetValue(member, out int calledIndex) && calledIndex != methodOrdinal)
-                    {
-                        methodCalls[methodOrdinal].Add(calledIndex);
-                    }
-
-                    i += 3;
-                    continue;
-                }
-
-                if (parsed.Language == SourceLanguage.Ruby &&
-                    parsed.Tokens[i].Text.StartsWith('@') &&
-                    fields.Contains(parsed.Tokens[i].Text))
-                {
-                    fieldAccess[methodOrdinal].Add(parsed.Tokens[i].Text);
-                }
-
-                i++;
-            }
-        }
-
-        int[] parent = new int[methodCount];
-        for (int i = 0; i < parent.Length; i++)
-        {
-            parent[i] = i;
-        }
-
-        for (int i = 0; i < methodCount; i++)
-        {
-            foreach (int called in methodCalls[i])
-            {
-                Union(parent, i, called);
-            }
-
-            for (int j = i + 1; j < methodCount; j++)
-            {
-                if (Overlaps(fieldAccess[i], fieldAccess[j]))
-                {
-                    Union(parent, i, j);
-                }
-            }
-        }
-
-        HashSet<int> components = [];
-        for (int i = 0; i < methodCount; i++)
-        {
-            components.Add(Find(parent, i));
-        }
-
-        return components.Count;
     }
 
     private static (double Volume, double Difficulty) ComputeHalstead(ParsedSource parsed, int start, int end)
@@ -787,7 +690,7 @@ internal static class MetricEngine
         HashSet<int> starts = [];
         for (int i = Math.Max(0, start); i <= end && i < parsed.Tokens.Count; i++)
         {
-            string text = parsed.Tokens[i].Text;
+            string text = KeywordTokens.TextAt(parsed, i);
             if (text is "if" or "else"
                 || keywords.ElseIfKeywords.Contains(text)
                 || keywords.NestingDecisions.Contains(text)
@@ -949,6 +852,12 @@ internal static class MetricEngine
         }
 
         return Math.Min(end, parsed.Tokens.Count - 1);
+    }
+
+    /// <summary>A statement whose arms multiply NPath: `switch`, and `match` or `select` where the language has them.</summary>
+    private static bool IsMultiwayStatement(string text, KeywordProfile keywords)
+    {
+        return text == "switch" || (text is "match" or "select" && keywords.NestingDecisions.Contains(text));
     }
 
     private static bool TryGetNestedFunctionSkip(ParsedSource parsed, int currentFunctionIndex, int tokenIndex, out int endIndex)
@@ -1135,40 +1044,6 @@ internal static class MetricEngine
         }
 
         return total;
-    }
-
-    private static bool Overlaps(HashSet<string> left, HashSet<string> right)
-    {
-        foreach (string value in left)
-        {
-            if (right.Contains(value))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static int Find(int[] parent, int value)
-    {
-        while (parent[value] != value)
-        {
-            parent[value] = parent[parent[value]];
-            value = parent[value];
-        }
-
-        return value;
-    }
-
-    private static void Union(int[] parent, int left, int right)
-    {
-        int leftRoot = Find(parent, left);
-        int rightRoot = Find(parent, right);
-        if (leftRoot != rightRoot)
-        {
-            parent[leftRoot] = rightRoot;
-        }
     }
 
     private static int CountLoc(string text)
