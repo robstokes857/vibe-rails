@@ -91,6 +91,33 @@ public sealed class MintLintKeywordTokenTests
     }
 
     [Fact]
+    public void Python_BackslashInAComment_DoesNotJoinLines()
+    {
+        const string source = """
+            def kind(token):
+                match token:  # a number is \d+, a path is C:\temp
+                    case 1:
+                        return "one"
+                    case _:
+                        return "other"
+
+            def check(match, line, x):
+                match (line)  # matches \d+
+                if x:
+                    return 1
+                return 0
+            """;
+
+        FileMetrics metrics = Analyze("kind.py", source);
+
+        // In `kind` the statement ends at its colon, before the comment: base 1 + `match` +
+        // two cases. In `check` the call is not joined to the `if` line below it, whose
+        // colon would have made it a statement: base 1 + `if`.
+        Assert.Equal(4, Function(metrics, "kind").Cyclomatic);
+        Assert.Equal(2, Function(metrics, "check").Cyclomatic);
+    }
+
+    [Fact]
     public void Python_MatchAsADictionaryKeyOnItsOwnLine_IsNotAStatement()
     {
         const string source = """

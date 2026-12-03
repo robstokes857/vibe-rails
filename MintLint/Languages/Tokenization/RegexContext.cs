@@ -24,19 +24,20 @@ namespace MintLint;
 /// <c>&lt;a&gt;Terms&lt;/a&gt; / &lt;a&gt;Privacy&lt;/a&gt;</c>. Nothing compares a value with a pattern.
 ///
 /// JSX text is not JavaScript, and this reader does not know where it starts. A slash in
-/// text after a colon, a comma or an opening parenthesis (<c>&lt;p&gt;Path: /home&lt;/p&gt;</c>) can
-/// still open a pattern that runs to the next slash on its line.
+/// text after an operator character, a comma or a word such as <c>return</c> can still open a
+/// pattern. <see cref="TokenizerUtilities.ReadRegexLiteral"/> gives most of those up by what
+/// follows their closing slash; MintLint's README lists the shapes that get through.
 /// </summary>
 internal sealed class RegexContext
 {
-    // An expression must follow each of these, so a slash after one cannot divide. `of` is
-    // left out: it is an ordinary name outside a `for` header and nothing iterates a regex.
-    // A variable that is itself named `await` or `yield`, legal in old scripts, is read as
-    // the keyword.
+    // An expression must follow each of these, so a slash after one cannot divide. Left out
+    // on purpose, because no real code begins a pattern after them and each is a common word
+    // in JSX text: `in` ("Sign in / Sign up"), `new`, `delete`, `void`, `typeof` and
+    // `instanceof`; and `of`, an ordinary name outside a `for` header. A variable that is
+    // itself named `await` or `yield`, legal in old scripts, is read as the keyword.
     private static readonly HashSet<string> ExpressionKeywords = new(StringComparer.Ordinal)
     {
-        "await", "case", "default", "delete", "do", "else", "in", "instanceof", "new",
-        "return", "throw", "typeof", "void", "yield"
+        "await", "case", "default", "do", "else", "return", "throw", "yield"
     };
 
     private static readonly HashSet<string> HeaderKeywords = new(StringComparer.Ordinal) { "if", "while", "for", "with" };

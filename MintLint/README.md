@@ -128,7 +128,9 @@ JavaScript and TypeScript regular expression literals are strings
 ([RegexContext](Languages/Tokenization/RegexContext.cs)). A `/` divides after a value
 and opens a pattern anywhere else. A name, a literal and a closing bracket end a value;
 so do a member named like a keyword (`obj.return / 2`), a postfix `++` and TypeScript's
-`value!`. A keyword such as `return` does not, and neither does the parenthesis that
+`value!`. A keyword that an expression must follow, such as `return`, does not (`in`,
+`new` and `typeof` are left to be values: no pattern follows them in real code, and
+they are common words in JSX text), and neither does the parenthesis that
 closes an `if`, `while`, `for` or `with` header, so `if (ok) /x/.test(text);` holds a
 pattern. A pattern never spans lines or runs past 4,096 characters. Read as code, the
 braces and `?` in a pattern moved function boundaries and counted as branches.
@@ -141,9 +143,13 @@ keep its slashes from opening a pattern: a closing brace always ends a value
 given up when what follows its closing slash cannot follow one: a letter that is not a
 flag, or a quote or an angle bracket touching it, as when the slash sits inside an
 attribute (`Sign in / <Link to="/signup">`).
-Known misreads: JSX text with a slash after a keyword, an operator or a comma and a
-second slash followed by a space inside a brace (`<p>Sign in / up {a / b}</p>`), which
-ends its function a line early; a pattern that begins with `>` right after `return` or
+Known misreads, all in JSX text with a slash after an operator character, a comma or a
+word such as `return`: when a later slash on the line sits inside a quoted attribute
+and only flag letters follow it up to a `/`, `.`, `-` or `?`
+(`<td>- / <a href="/s?q=add">add</a></td>`), the rest of the file can be read as one
+string and no function is reported for it; when the later slash is followed by a space
+inside a brace (`<p>Yes, / no {a / b}</p>`), the function ends a line early. Outside
+JSX: a pattern that begins with `>` right after `return` or
 `case` (`return />x/.test(s)`), read as code; a statement that begins with a pattern
 right after a block's closing brace; and a variable that is itself named `await` or
 `yield`.

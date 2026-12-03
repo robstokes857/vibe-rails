@@ -126,6 +126,10 @@ public sealed class MintLintRegexLiteralTests
     [InlineData("SignIn", 1, "function SignIn() {\n  return <p>Sign in / <Link to=\"/signup\">Sign up</Link></p>;\n}\n")]
     // The same where the letters after the second slash would all pass for regex flags.
     [InlineData("LogIn", 1, "function LogIn() {\n  return <p>Log in / <a href=\"/id\">here</a></p>;\n}\n")]
+    // The attribute's path is made of letters that would all pass for regex flags.
+    [InlineData("Account", 1, "function Account() {\n  return <p>Sign in / <Link to=\"/my/account\">Account</Link></p>;\n}\n")]
+    [InlineData("Logo", 1, "function Logo() {\n  return <p>Log in / <img src=\"/img/logo.png\" alt=\"\" /></p>;\n}\n")]
+    [InlineData("Region", 1, "function Region() {\n  return <p>Check in / <a href=\"/us/en\">US</a></p>;\n}\n")]
     // An operator character or a comma before the slash.
     [InlineData("Add", 1, "function Add() {\n  return <td>- / <a href=\"/add\">add</a></td>;\n}\n")]
     [InlineData("Either", 1, "function Either() {\n  return <p>Yes, / <a href=\"/no\">no</a></p>;\n}\n")]

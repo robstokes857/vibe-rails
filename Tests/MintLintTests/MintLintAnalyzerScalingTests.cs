@@ -51,6 +51,24 @@ public sealed class MintLintAnalyzerScalingTests
     }
 
     [Fact]
+    public void ContinuedPythonMatchLines_AreReadInLinearTime()
+    {
+        // VIBE-369 review: every line starts with `match` and runs into the next through a
+        // backslash, so all of it is one statement. Its end was looked for again from each
+        // of those lines: about 15 seconds for this file.
+        const int lines = 20_000;
+        var source = string.Concat(Enumerable.Repeat("match x \\\n", lines)) + "y\n";
+
+        _ = MintLintAnalyzer.AnalyzeSources([new SourceInput("warm.py", "x = 1\n")]);
+        var stopwatch = Stopwatch.StartNew();
+        var metrics = MintLintAnalyzer.AnalyzeSources([new SourceInput("continued.py", source)]);
+        stopwatch.Stop();
+
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(5), $"Analysis took {stopwatch.Elapsed}.");
+        Assert.Single(metrics);
+    }
+
+    [Fact]
     public void SlashesThatOpenNoPattern_AreReadInLinearTime()
     {
         // VIBE-369 review: every `/` where a regex may start is scanned for its closing slash.

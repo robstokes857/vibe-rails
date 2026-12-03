@@ -67,7 +67,7 @@ internal static class KeywordTokens
     {
         List<Token> tokens = parsed.Tokens;
         int subject = index + 1;
-        if (!StartsPythonLine(tokens, index) || subject >= tokens.Count || !StartsPythonSubject(tokens[index], tokens[subject]))
+        if (!StartsPythonLine(parsed, index) || subject >= tokens.Count || !StartsPythonSubject(tokens[index], tokens[subject]))
         {
             return false;
         }
@@ -104,22 +104,32 @@ internal static class KeywordTokens
         return last;
     }
 
-    /// <summary>A backslash between two tokens on different lines joins the lines.</summary>
+    /// <summary>
+    /// A backslash that is the first thing after <paramref name="last"/> and the last thing on
+    /// its line joins that line to the next. A backslash in a comment does not:
+    /// <c>match token:  # a path is C:\temp</c> ends there.
+    /// </summary>
     private static bool IsContinuedLine(ParsedSource parsed, Token last, Token next)
     {
-        int gap = next.Start - last.End;
-        return gap > 0 && parsed.Text.AsSpan(last.End, gap).Contains(LineContinuation);
+        ReadOnlySpan<char> gap = parsed.Text.AsSpan(last.End, Math.Max(0, next.Start - last.End)).TrimStart(" \t");
+        return gap.Length > 1 && gap[0] == LineContinuation && gap[1] is '\r' or '\n';
     }
 
-    /// <summary>The tokenizer writes an indent or a dedent as a zero-width brace on the line that follows it.</summary>
-    private static bool StartsPythonLine(List<Token> tokens, int index)
+    /// <summary>
+    /// Whether the token starts a statement's line. The tokenizer writes an indent or a dedent
+    /// as a zero-width brace on the line that follows it, and a line the previous one
+    /// continues into with a backslash starts nothing.
+    /// </summary>
+    private static bool StartsPythonLine(ParsedSource parsed, int index)
     {
+        List<Token> tokens = parsed.Tokens;
         if (index == 0)
         {
             return true;
         }
 
         Token previous = tokens[index - 1];
-        return previous.Line != tokens[index].Line || previous.Start == previous.End;
+        bool newLine = previous.Line != tokens[index].Line && !IsContinuedLine(parsed, previous, tokens[index]);
+        return newLine || previous.Start == previous.End;
     }
 }
