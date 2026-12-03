@@ -1,0 +1,118 @@
+using MintLint;
+using Xunit;
+
+namespace Tests.MintLintTests;
+
+/// <summary>
+/// VIBE-369: JavaScript and TypeScript regular expression literals are strings, not code. A
+/// brace, `?` or keyword inside a pattern used to move function boundaries and count as a
+/// branch. Whether a `/` opens a pattern or divides is decided by what stands before it.
+/// </summary>
+public sealed class MintLintRegexLiteralTests
+{
+    [Fact]
+    public void JavaScript_RegexLiterals_AreNotReadAsCode()
+    {
+        // VIBE-369: a brace, `if`, `?` or `class` inside a regular expression was read as code.
+        // The first test below swallowed the second and came out as one function with
+        // branches it does not have, and `class="page"` declared a type.
+        const string source = """
+            import assert from 'node:assert/strict';
+
+            function block(css, selector) {
+                const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                return css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`))[1];
+            }
+
+            test('the header keeps its actions', () => {
+                const header = html.match(/<header class="page">([\s\S]*?)<\/header>/)[1];
+                assert.match(header, /if \(ready\) \{/);
+                assert.match(header, /\{\s*padding-top: 14px;/);
+                assert.doesNotMatch(header, /a|b ? c : d/);
+                assert.match(header, /[/{]+x/, 'a slash inside a class does not end the pattern');
+            });
+
+            test('a division is still a division', () => {
+                const half = total / 2;
+                const ratio = (used + 1) / total / half;
+                return rows[0] / half > ratio ? half : ratio;
+            });
+            """;
+
+        FileMetrics metrics = Analyze("header.test.mjs", source);
+
+        Assert.Equal(
+            [("block", 3, 1), ("anonymous: test", 8, 1), ("anonymous: test", 16, 2)],
+            [.. metrics.Functions
+                .Where(function => function.Name != "global")
+                .OrderBy(function => function.Line)
+                .Select(function => (function.Name, function.Line, function.Cyclomatic))]);
+        Assert.Empty(metrics.Classes);
+        Assert.Equal(0, Function(metrics, "global").Cyclomatic);
+    }
+
+    [Fact]
+    public void JavaScript_SlashAfterAValueOrInAClosingTag_IsNotARegexLiteral()
+    {
+        // `/>` after `{item.icon}` and the `/` of `</i>` would each read to the next slash on
+        // the line as a pattern, taking an opening brace with them and unbalancing the file.
+        const string source = """
+            function Row({ item, total }) {
+                const share = item.count / total;
+                return <li className="row"><Icon name={item.icon} />{share > 0.5 ? <i>most</i> : null}</li>;
+            }
+
+            function after() {
+                return 1;
+            }
+            """;
+
+        FileMetrics metrics = Analyze("row.jsx", source);
+
+        Assert.Equal(["Row", "after"], MemberFunctionNames(metrics));
+        Assert.Equal(2, Function(metrics, "Row").Cyclomatic); // the conditional
+        Assert.Equal(6, Function(metrics, "after").Line);
+    }
+
+    [Theory]
+    [InlineData("half.ts", "function half(x: number | undefined, ready: boolean) { return x! / (ready ? 2 : 3) / 2; }")]
+    [InlineData("half.js", "function half(obj, ready) { return obj.return / (ready ? 2 : 3) / 2; }")]
+    [InlineData("half.js", "function half(list, ready) { return list[0] / (ready ? 2 : 3) / total++ / 2; }")]
+    public void JavaScript_SlashAfterAValue_Divides(string path, string source)
+    {
+        // Review of 4f74f499: `x!` is TypeScript's non-null assertion and `obj.return` is a
+        // member, so each ends a value. Read as the start of a regex, the first slash took
+        // the conditional between it and the next slash into a string.
+        Assert.Equal(2, Function(Analyze(path, source), "half").Cyclomatic);
+    }
+
+    [Theory]
+    [InlineData("function scan(ok, text) { if (ok) /[}]/.test(text); return ok ? 1 : 0; } function after() { return 1; }", 3)]
+    [InlineData("function scan(ok, text) { while (ok) !/[}]/.test(text) && stop(); return ok ? 1 : 0; } function after() { return 1; }", 4)]
+    public void JavaScript_RegexAfterAStatementHeader_IsARegexLiteral(string source, int cyclomatic)
+    {
+        // The parenthesis that closes an `if` or `while` header does not end a value: a
+        // statement follows. Read as a division, the pattern's brace closed `scan` early and
+        // left its `return` outside every function.
+        FileMetrics metrics = Analyze("scan.js", source);
+
+        Assert.Equal(["scan", "after"], MemberFunctionNames(metrics));
+        Assert.Equal(cyclomatic, Function(metrics, "scan").Cyclomatic);
+        Assert.Equal(0, Function(metrics, "global").Cyclomatic);
+    }
+
+    private static FileMetrics Analyze(string path, string source)
+    {
+        return Assert.Single(MintLintAnalyzer.AnalyzeSources([new SourceInput(path, source)]));
+    }
+
+    private static FunctionMetrics Function(FileMetrics metrics, string name)
+    {
+        return Assert.Single(metrics.Functions, function => function.Name == name);
+    }
+
+    private static string[] MemberFunctionNames(FileMetrics metrics)
+    {
+        return [.. metrics.Functions.Where(function => function.Name != "global").Select(function => function.Name)];
+    }
+}

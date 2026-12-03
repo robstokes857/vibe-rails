@@ -85,7 +85,7 @@ internal sealed class BareMemberNames
     /// <summary>
     /// A name before `=` or `:` that is not this type's member: a property of the object an
     /// initializer, `with` expression or pattern is about, or the name of an argument, a
-    /// tuple element or an attribute property.
+    /// tuple element or an annotation element.
     /// </summary>
     private bool LabelsSomethingElse(int index)
     {
@@ -105,9 +105,21 @@ internal sealed class BareMemberNames
             return !_statementBraces.Contains(open);
         }
 
-        // `Send(name: value)` always labels; `Column(name = "x")` does when a name opens
-        // the list, where `for (count = 0; ...)` and `while ((line = Read()) != null)` do not.
-        return _tokens[index + 1].Text == ":" || (open > 0 && ParserUtilities.IsNameToken(_tokens[open - 1]));
+        // `Send(name: value)` labels an argument. `name = value` in parentheses assigns, as
+        // in `Write(count = 1)`, except in the arguments of a Java annotation.
+        return _tokens[index + 1].Text == ":" || IsAnnotationArguments(open);
+    }
+
+    /// <summary>Whether the parenthesis at <paramref name="open"/> follows `@Name` or `@pkg.Name`.</summary>
+    private bool IsAnnotationArguments(int open)
+    {
+        int name = open - 1;
+        while (name > 1 && _tokens[name - 1].Text == "." && _tokens[name - 2].Kind == TokenKind.Identifier)
+        {
+            name -= 2;
+        }
+
+        return name > 0 && _tokens[name].Kind == TokenKind.Identifier && _tokens[name - 1].Text == "@";
     }
 
     private int[] MapBrackets()

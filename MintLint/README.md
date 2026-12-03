@@ -124,11 +124,14 @@ belonged to no function.
 ## What is and is not code
 
 JavaScript and TypeScript regular expression literals are strings
-([BraceLanguageTokenizer](Languages/Tokenization/BraceLanguageTokenizer.cs)). A `/`
-opens one where a value cannot end: after an operator, an opening bracket, a comma or a
-keyword such as `return`. After a name, a literal or a closing bracket it divides, and
-after `<` it closes a tag. A pattern never spans lines. Read as code, the braces and
-`?` in a pattern moved function boundaries and counted as branches.
+([RegexContext](Languages/Tokenization/RegexContext.cs)). A `/` divides after a value
+and opens a pattern anywhere else. A name, a literal and a closing bracket end a value;
+so do a member named like a keyword (`obj.return / 2`), a postfix `++` and TypeScript's
+`value!`. A keyword such as `return` does not, and neither does the parenthesis that
+closes an `if`, `while`, `for` or `with` header, so `if (ok) /x/.test(text);` holds a
+pattern. A closing brace always ends a value and `<` is taken to open a closing tag, so
+JSX is never read as a pattern. A pattern never spans lines. Read as code, the braces
+and `?` in a pattern moved function boundaries and counted as branches.
 
 A name written after a member access is never a keyword: `text.match(...)`,
 `promise.catch(...)` and `Symbol.for(...)` are calls, not branches
@@ -152,7 +155,8 @@ which names in a method are members of its own type.
   of a partial type and a type that works through its base are not read as unrelated
   methods.
 - A parameter hides a member of the same name, and a name that labels something else is
-  not a use (`new Row { Name = value }`, `Send(name: value)`).
+  not a use (`new Row { Name = value }`, `Send(name: value)`, a Java annotation's
+  `@Column(name = "x")`). An assignment in an argument list is a use: `Write(count = 1)`.
 - A method without a body joins its callers and is never a group of its own. An
   interface measures 0.
 

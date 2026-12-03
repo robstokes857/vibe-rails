@@ -1,18 +1,9 @@
-using System;
 using System.Collections.Generic;
 
 namespace MintLint;
 
 internal static class BraceLanguageTokenizer
 {
-    // A `/` after one of these starts a regular expression: each ends in a place where an
-    // expression must follow, so the slash cannot be a division.
-    private static readonly HashSet<string> RegexPrefixKeywords = new(StringComparer.Ordinal)
-    {
-        "await", "case", "delete", "do", "else", "in", "instanceof", "new", "of", "return",
-        "throw", "typeof", "void", "yield"
-    };
-
     /// <summary>
     /// Splits brace-language source into tokens. <paramref name="regexLiterals"/> is for
     /// JavaScript and TypeScript, the only languages here where `/` can open a literal.
@@ -20,6 +11,7 @@ internal static class BraceLanguageTokenizer
     public static List<Token> Tokenize(string source, bool regexLiterals = false)
     {
         List<Token> tokens = [];
+        RegexContext regexContext = new(regexLiterals);
         int index = 0;
         int line = 1;
 
@@ -44,7 +36,7 @@ internal static class BraceLanguageTokenizer
                 continue;
             }
 
-            if (regexLiterals && current == '/' && RegexMayFollow(tokens))
+            if (current == '/' && regexContext.MayStartRegex(tokens))
             {
                 Token? regex = TokenizerUtilities.ReadRegexLiteral(source, index, line);
                 if (regex is not null)
@@ -159,29 +151,5 @@ internal static class BraceLanguageTokenizer
 
             index++;
         }
-    }
-
-    /// <summary>
-    /// Whether a `/` after the tokens read so far opens a regular expression. After a value
-    /// (a name, a literal, a closing bracket) it divides. A closing brace counts as a value:
-    /// `<Tag a={b} />` is far more common than a statement that begins with a regex, and
-    /// reading that `/` as a regex would swallow the brace that follows it. `<` is the start
-    /// of a closing tag, never of a comparison with a regex.
-    /// </summary>
-    private static bool RegexMayFollow(List<Token> tokens)
-    {
-        if (tokens.Count == 0)
-        {
-            return true;
-        }
-
-        Token previous = tokens[^1];
-        return previous.Kind switch
-        {
-            TokenKind.Number or TokenKind.String => false,
-            TokenKind.Identifier => RegexPrefixKeywords.Contains(previous.Text),
-            TokenKind.Punctuation => previous.Text is not (")" or "]" or "}" or "."),
-            _ => previous.Text is not ("++" or "--" or "<")
-        };
     }
 }

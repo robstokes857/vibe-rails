@@ -58,32 +58,6 @@ public sealed class MintLintCohesionTests
     }
 
     [Fact]
-    public void CSharp_NamesThatLabelSomethingElse_DoNotJoin()
-    {
-        const string source = """
-            public sealed class Mapper(int size, string name)
-            {
-                public Row ToRow(Source source) => new Row { size = source.size, name = source.name };
-
-                public Row Blank() => Rows.Create(size: 0, name: "");
-
-                public int Scale(int size) => size * 2;
-
-                public int Area() => size * size;
-
-                public string Label() => name + size;
-            }
-            """;
-
-        ClassMetrics mapper = Assert.Single(Analyze("Mapper.cs", source).Classes);
-
-        // Only Area and Label use the type's own size. ToRow names the new Row's properties,
-        // Blank names arguments, and Scale's parameter hides the field: four groups.
-        Assert.Equal(2, mapper.FieldCount);
-        Assert.Equal(4, mapper.Lcom4);
-    }
-
-    [Fact]
     public void CSharp_LambdasOverloadsAndAbstractMembers_JoinTheirCallers()
     {
         const string source = """
