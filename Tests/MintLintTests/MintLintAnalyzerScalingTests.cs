@@ -31,6 +31,26 @@ public sealed class MintLintAnalyzerScalingTests
     }
 
     [Fact]
+    public void ExpressionBodiesWithNoSemicolon_AreReadInLinearTime()
+    {
+        // VIBE-369 review: an expression body whose `;` is not found is read from its brace.
+        // Looking for that `;` ran to the end of the type, once for every member after the
+        // point where the tokenizer lost its place: about 9 seconds for this file.
+        const int members = 20_000;
+        var source = "class Many\n{\n"
+            + string.Concat(Enumerable.Range(0, members).Select(index => $"    int A{index}() => new X {{ }}\n"))
+            + "}\n";
+
+        _ = MintLintAnalyzer.AnalyzeSources([new SourceInput("Warm.cs", "class Warm { int A() => 1; }\n")]);
+        var stopwatch = Stopwatch.StartNew();
+        var metrics = MintLintAnalyzer.AnalyzeSources([new SourceInput("Many.cs", source)]);
+        stopwatch.Stop();
+
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(5), $"Analysis took {stopwatch.Elapsed}.");
+        Assert.Equal(members, Assert.Single(Assert.Single(metrics).Classes).MethodCount);
+    }
+
+    [Fact]
     public void SlashesThatOpenNoPattern_AreReadInLinearTime()
     {
         // VIBE-369 review: every `/` where a regex may start is scanned for its closing slash.

@@ -122,6 +122,13 @@ public sealed class MintLintRegexLiteralTests
     [InlineData("Usage", 1, "function Usage({ bytes }) {\n  return <small>/ {Math.round(bytes / 1024)} KB</small>;\n}\n")]
     // An attribute named like a keyword before the slash that closes its tag.
     [InlineData("Routes", 2, "function Routes({ user }) {\n  return <Router><NotFound default /> {user ? <Menu /> : <Login />}</Router>;\n}\n")]
+    // A word that is a keyword in code, then a slash, then a slash inside an attribute.
+    [InlineData("SignIn", 1, "function SignIn() {\n  return <p>Sign in / <Link to=\"/signup\">Sign up</Link></p>;\n}\n")]
+    // The same where the letters after the second slash would all pass for regex flags.
+    [InlineData("LogIn", 1, "function LogIn() {\n  return <p>Log in / <a href=\"/id\">here</a></p>;\n}\n")]
+    // An operator character or a comma before the slash.
+    [InlineData("Add", 1, "function Add() {\n  return <td>- / <a href=\"/add\">add</a></td>;\n}\n")]
+    [InlineData("Either", 1, "function Either() {\n  return <p>Yes, / <a href=\"/no\">no</a></p>;\n}\n")]
     public void Jsx_SlashInTextOrAfterAnAttribute_IsNotARegexLiteral(string name, int cyclomatic, string component)
     {
         // Fourth review of VIBE-369: after a tag's `>` the slash opened a pattern that ran to

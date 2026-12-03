@@ -60,6 +60,51 @@ public sealed class MintLintKeywordTokenTests
         Assert.Equal(1, Function(Analyze("first.py", source), "first").Cyclomatic);
     }
 
+    [Fact]
+    public void Python_MatchWithASubjectOverSeveralLines_IsAStatement()
+    {
+        const string source = """
+            def run(command, args):
+                match (
+                    command,
+                    args,
+                ):
+                    case ("go", _):
+                        return 1
+                    case _:
+                        return 0
+
+            def pick(a, b):
+                match a, \
+                      b:
+                    case (1, _):
+                        return 1
+                return 0
+            """;
+
+        FileMetrics metrics = Analyze("run.py", source);
+
+        // The statement ends in its colon, wherever its brackets or a backslash carry it:
+        // base 1 + `match` + the cases.
+        Assert.Equal(4, Function(metrics, "run").Cyclomatic);
+        Assert.Equal(3, Function(metrics, "pick").Cyclomatic);
+    }
+
+    [Fact]
+    public void Python_MatchAsADictionaryKeyOnItsOwnLine_IsNotAStatement()
+    {
+        const string source = """
+            def table(match):
+                return {
+                    match.group(1):
+                        1,
+                }
+            """;
+
+        // The line starts with `match` and ends in a colon, but no subject follows the name.
+        Assert.Equal(1, Function(Analyze("table.py", source), "table").Cyclomatic);
+    }
+
     private static FileMetrics Analyze(string path, string source)
     {
         return Assert.Single(MintLintAnalyzer.AnalyzeSources([new SourceInput(path, source)]));

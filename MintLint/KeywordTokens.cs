@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace MintLint;
@@ -9,6 +10,14 @@ namespace MintLint;
 /// </summary>
 internal static class KeywordTokens
 {
+    private const char LineContinuation = '\\';
+
+    // What can begin the subject of a Python `match` statement, besides a name or a literal.
+    private static readonly HashSet<string> PythonSubjectOpeners = new(StringComparer.Ordinal)
+    {
+        "(", "[", "{", "-", "*", "~"
+    };
+
     /// <summary>
     /// The token's text for a keyword test, or empty when it only looks like a keyword. A name
     /// written onto a member access is a member (<c>text.match(...)</c>,
@@ -25,7 +34,7 @@ internal static class KeywordTokens
         }
 
         string text = tokens[index].Text;
-        bool pythonName = text == "match" && parsed.Language == SourceLanguage.Python && !IsPythonMatchStatement(tokens, index);
+        bool pythonName = text == "match" && parsed.Language == SourceLanguage.Python && !IsPythonMatchStatement(parsed, index);
         return pythonName ? string.Empty : text;
     }
 
@@ -50,23 +59,56 @@ internal static class KeywordTokens
 
     /// <summary>
     /// <c>match</c> opens a statement when it is first on its line, a subject follows it and
-    /// the line ends in the colon that opens its block. Anywhere else it is a name:
-    /// <c>match = pattern.search(line)</c>, <c>if match:</c>, <c>match[0] = first</c>.
+    /// the statement ends in the colon that opens its block. Anywhere else it is a name:
+    /// <c>match = pattern.search(line)</c>, <c>if match:</c>, <c>match[0] = first</c>, and
+    /// <c>match.group(1):</c> as a dictionary key on a line of its own.
     /// </summary>
-    private static bool IsPythonMatchStatement(List<Token> tokens, int index)
+    private static bool IsPythonMatchStatement(ParsedSource parsed, int index)
     {
-        if (!StartsPythonLine(tokens, index))
+        List<Token> tokens = parsed.Tokens;
+        int subject = index + 1;
+        if (!StartsPythonLine(tokens, index) || subject >= tokens.Count || !StartsPythonSubject(tokens[index], tokens[subject]))
         {
             return false;
         }
 
+        int last = EndOfPythonStatement(parsed, index);
+        return last > subject && tokens[last].Text == ":";
+    }
+
+    private static bool StartsPythonSubject(Token match, Token next)
+    {
+        bool expression = next.Kind is not (TokenKind.Operator or TokenKind.Punctuation) || PythonSubjectOpeners.Contains(next.Text);
+        return expression && next.Line == match.Line;
+    }
+
+    /// <summary>
+    /// The last token of the statement that starts at <paramref name="index"/>. A statement
+    /// runs past the end of its line inside brackets and after a backslash.
+    /// </summary>
+    private static int EndOfPythonStatement(ParsedSource parsed, int index)
+    {
+        List<Token> tokens = parsed.Tokens;
         int last = index;
-        while (last + 1 < tokens.Count && tokens[last + 1].Line == tokens[index].Line)
+        while (last + 1 < tokens.Count)
         {
-            last++;
+            Token next = tokens[last + 1];
+            if (next.Line != tokens[last].Line && !IsContinuedLine(parsed, tokens[last], next))
+            {
+                break;
+            }
+
+            last = ParserUtilities.SkipPaired(parsed, last + 1);
         }
 
-        return last > index + 1 && tokens[last].Text == ":";
+        return last;
+    }
+
+    /// <summary>A backslash between two tokens on different lines joins the lines.</summary>
+    private static bool IsContinuedLine(ParsedSource parsed, Token last, Token next)
+    {
+        int gap = next.Start - last.End;
+        return gap > 0 && parsed.Text.AsSpan(last.End, gap).Contains(LineContinuation);
     }
 
     /// <summary>The tokenizer writes an indent or a dedent as a zero-width brace on the line that follows it.</summary>

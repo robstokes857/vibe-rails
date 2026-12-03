@@ -137,11 +137,16 @@ JSX is not JavaScript, and the tokenizer does not know where it starts, so three
 keep its slashes from opening a pattern: a closing brace always ends a value
 (`<Tag a={b} />`), `<` and `>` end one too (`</a>`, and the text in
 `<a>Terms</a> / <a>Privacy</a>`), and `/>` right after a keyword closes a tag
-(`<Route default />`), while `/>Skip</` after a comma is a pattern.
-Known misreads: a slash in JSX text after a colon, a comma or an opening parenthesis
-(`<p>Path: /home</p>`), which opens a pattern that runs to the next slash on its line; a
-statement that begins with a pattern right after a block's closing brace; and a variable
-that is itself named `await` or `yield`.
+(`<Route default />`), while `/>Skip</` after a comma is a pattern. A pattern is also
+given up when what follows its closing slash cannot follow one: a letter that is not a
+flag, or a quote or an angle bracket touching it, as when the slash sits inside an
+attribute (`Sign in / <Link to="/signup">`).
+Known misreads: JSX text with a slash after a keyword, an operator or a comma and a
+second slash followed by a space inside a brace (`<p>Sign in / up {a / b}</p>`), which
+ends its function a line early; a pattern that begins with `>` right after `return` or
+`case` (`return />x/.test(s)`), read as code; a statement that begins with a pattern
+right after a block's closing brace; and a variable that is itself named `await` or
+`yield`.
 
 A name written onto a member access is never a keyword: `text.match(...)`,
 `promise.catch(...)` and `Symbol.for(...)` are calls, not branches
@@ -152,7 +157,8 @@ operators reach a member differs by language ([MemberAccess](MemberAccess.cs)): 
 concatenates in PHP, and `->` is an arrow, not an access, in Java. `match`, `loop` and
 `select` are keywords only in
 the languages that have them ([LanguageKeywords](LanguageKeywords.cs)); in Python `match`
-is one only where a statement starts and its line ends in a colon.
+is one only where a statement starts, a subject follows it and the statement ends in
+a colon, also when brackets or a backslash carry it over several lines.
 
 ## Cohesion (LCOM4)
 

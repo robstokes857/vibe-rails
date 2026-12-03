@@ -249,6 +249,7 @@ internal sealed class CSharpLanguageParser : ILanguageParser
     {
         List<Token> tokens = parsed.Tokens;
         int i = classSpan.BodyStartIndex + 1;
+        int semicolonSearchEnd = classSpan.EndIndex;
         while (i < classSpan.EndIndex)
         {
             int memberStart = SkipToMember(parsed, i, classSpan.EndIndex);
@@ -277,7 +278,7 @@ internal sealed class CSharpLanguageParser : ILanguageParser
             {
                 // `=> new Row { ... };` and `=> value switch { ... };`: the brace is part of the
                 // expression, not the member's body, which runs to the `;`.
-                boundary = FindExpressionEnd(parsed, boundary, classSpan.EndIndex);
+                boundary = FindExpressionEnd(parsed, boundary, ref semicolonSearchEnd);
             }
 
             if (tokens[boundary].Text == "{")
@@ -436,10 +437,12 @@ internal sealed class CSharpLanguageParser : ILanguageParser
     /// When there is none, the tokenizer has lost its place (in practice inside a raw string
     /// literal, which it does not read as one token) and the brace is returned: the member
     /// is then read as it was before expression bodies ran to their semicolon, not dropped.
+    /// <paramref name="searchEnd"/> is then pulled back so that the type's later members do
+    /// not each repeat a search that runs to the end of the type.
     /// </summary>
-    private static int FindExpressionEnd(ParsedSource parsed, int startIndex, int classEnd)
+    private static int FindExpressionEnd(ParsedSource parsed, int startIndex, ref int searchEnd)
     {
-        for (int i = startIndex; i < classEnd; i++)
+        for (int i = startIndex; i < searchEnd; i++)
         {
             string text = parsed.Tokens[i].Text;
             if (GroupOpeners.Contains(text))
@@ -452,6 +455,7 @@ internal sealed class CSharpLanguageParser : ILanguageParser
             }
         }
 
+        searchEnd = 0;
         return startIndex;
     }
 

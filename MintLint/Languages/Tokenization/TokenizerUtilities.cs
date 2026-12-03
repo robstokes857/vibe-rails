@@ -67,6 +67,10 @@ internal static class TokenizerUtilities
     // is scanned to its end once per slash.
     private const int MaxRegexPatternLength = 4096;
 
+    private const string RegexFlags = "dgimsuvy";
+
+    private const string MarkupAfterPattern = "\"'`<>";
+
     /// <summary>
     /// Reads the regular expression literal that starts at the `/` at <paramref name="start"/>,
     /// flags included. The token is a string, so a brace, bracket, `?` or keyword inside the
@@ -76,18 +80,29 @@ internal static class TokenizerUtilities
     public static Token? ReadRegexLiteral(string source, int start, int line)
     {
         int end = FindRegexPatternEnd(source, start);
-        if (end < 0)
+        end = end < 0 ? -1 : RegexFlagsEnd(source, end + 1);
+        return end < 0 ? null : new Token(TokenKind.String, source[start..end], line, start, end);
+    }
+
+    /// <summary>
+    /// The end of the flags after a pattern's closing slash, or -1 when what stands there
+    /// shows that no pattern ended: a letter that is not a flag, or a quote or an angle
+    /// bracket touching it. JSX text gets here, as in `Sign in / <Link to="/signup">`,
+    /// where the second slash sits inside an attribute. Valid JavaScript has neither.
+    /// </summary>
+    private static int RegexFlagsEnd(string source, int index)
+    {
+        while (index < source.Length && IsIdentifierPart(source[index]))
         {
-            return null;
+            if (!RegexFlags.Contains(source[index]))
+            {
+                return -1;
+            }
+
+            index++;
         }
 
-        end++;
-        while (end < source.Length && IsIdentifierPart(source[end]))
-        {
-            end++;
-        }
-
-        return new Token(TokenKind.String, source[start..end], line, start, end);
+        return index < source.Length && MarkupAfterPattern.Contains(source[index]) ? -1 : index;
     }
 
     /// <summary>The closing `/` of the pattern opened at <paramref name="start"/>, or -1. A slash inside `[...]` does not close it.</summary>
