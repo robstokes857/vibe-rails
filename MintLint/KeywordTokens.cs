@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 
 namespace MintLint;
@@ -10,12 +9,6 @@ namespace MintLint;
 /// </summary>
 internal static class KeywordTokens
 {
-    // What can begin the subject of a Python `match` statement, besides a name or a literal.
-    private static readonly HashSet<string> PythonSubjectOpeners = new(StringComparer.Ordinal)
-    {
-        "(", "[", "{", "-", "*", "~"
-    };
-
     /// <summary>
     /// The token's text for a keyword test, or empty when it only looks like a keyword. A name
     /// written onto a member access is a member (<c>text.match(...)</c>,
@@ -56,16 +49,24 @@ internal static class KeywordTokens
     }
 
     /// <summary>
-    /// <c>match</c> opens a statement when it is first on its line and a subject follows it.
-    /// Anywhere else it is a name: <c>match = pattern.search(line)</c>, <c>if match:</c>.
+    /// <c>match</c> opens a statement when it is first on its line, a subject follows it and
+    /// the line ends in the colon that opens its block. Anywhere else it is a name:
+    /// <c>match = pattern.search(line)</c>, <c>if match:</c>, <c>match[0] = first</c>.
     /// </summary>
     private static bool IsPythonMatchStatement(List<Token> tokens, int index)
     {
-        int next = index + 1;
-        return StartsPythonLine(tokens, index)
-            && next < tokens.Count
-            && tokens[next].Line == tokens[index].Line
-            && StartsPythonExpression(tokens[next]);
+        if (!StartsPythonLine(tokens, index))
+        {
+            return false;
+        }
+
+        int last = index;
+        while (last + 1 < tokens.Count && tokens[last + 1].Line == tokens[index].Line)
+        {
+            last++;
+        }
+
+        return last > index + 1 && tokens[last].Text == ":";
     }
 
     /// <summary>The tokenizer writes an indent or a dedent as a zero-width brace on the line that follows it.</summary>
@@ -78,10 +79,5 @@ internal static class KeywordTokens
 
         Token previous = tokens[index - 1];
         return previous.Line != tokens[index].Line || previous.Start == previous.End;
-    }
-
-    private static bool StartsPythonExpression(Token token)
-    {
-        return token.Kind is not (TokenKind.Operator or TokenKind.Punctuation) || PythonSubjectOpeners.Contains(token.Text);
     }
 }

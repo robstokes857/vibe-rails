@@ -18,6 +18,8 @@ public sealed class MintLintKeywordTokenTests
     // `..` is a directory; `&&` and `if` both count.
     [InlineData("up.sh", "up() {\n  cd .. && if [ -f x ]; then echo y; fi\n}\n", "up", 3)]
     [InlineData("Build.ps1", "function Build-App {\n    docker build -t app .\n    if ($LASTEXITCODE -ne 0) {\n        Write-Host failed\n    }\n}\n", "Build-App", 2)]
+    // A word written onto a dot is part of a file name, not a loop.
+    [InlineData("fortran.sh", "build() {\n  gfortran main.for -o main\n  if [ -f main ]; then\n    echo built\n  fi\n}\n", "build", 2)]
     // `.` concatenates in PHP; `match` is the expression.
     [InlineData("kind.php", "<?php\nfunction kind($x) {\n    return 'kind: ' . match ($x) { 1 => 'a', default => 'b' };\n}\n", "kind", 2)]
     // The same without the spaces: in PHP a dot never reaches a member.
@@ -40,6 +42,22 @@ public sealed class MintLintKeywordTokenTests
             """;
 
         Assert.Equal(1, Function(Analyze("Show-All.ps1", source), "Show-All").Cyclomatic);
+    }
+
+    [Fact]
+    public void Python_MatchAsANameAtTheStartOfALine_IsNotAStatement()
+    {
+        const string source = """
+            def first(match, line):
+                match[0] = line
+                match.append(line)
+                match (line)
+                return match
+            """;
+
+        // A `match` statement ends its line with the colon that opens its block; none of
+        // these lines does.
+        Assert.Equal(1, Function(Analyze("first.py", source), "first").Cyclomatic);
     }
 
     private static FileMetrics Analyze(string path, string source)

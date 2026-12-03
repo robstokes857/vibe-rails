@@ -130,21 +130,29 @@ and opens a pattern anywhere else. A name, a literal and a closing bracket end a
 so do a member named like a keyword (`obj.return / 2`), a postfix `++` and TypeScript's
 `value!`. A keyword such as `return` does not, and neither does the parenthesis that
 closes an `if`, `while`, `for` or `with` header, so `if (ok) /x/.test(text);` holds a
-pattern. A closing brace always ends a value and `<` is taken to open a closing tag, so
-JSX is never read as a pattern. A pattern never spans lines or runs past 4,096
-characters. Read as code, the braces and `?` in a pattern moved function boundaries and
-counted as branches. Known misreads: a statement that begins with a pattern right after
-a block's closing brace, and a variable that is itself named `await` or `yield`.
+pattern. A pattern never spans lines or runs past 4,096 characters. Read as code, the
+braces and `?` in a pattern moved function boundaries and counted as branches.
+
+JSX is not JavaScript, and the tokenizer does not know where it starts, so three rules
+keep its slashes from opening a pattern: a closing brace always ends a value
+(`<Tag a={b} />`), `<` and `>` end one too (`</a>`, and the text in
+`<a>Terms</a> / <a>Privacy</a>`), and `/>` right after a keyword closes a tag
+(`<Route default />`), while `/>Skip</` after a comma is a pattern.
+Known misreads: a slash in JSX text after a colon, a comma or an opening parenthesis
+(`<p>Path: /home</p>`), which opens a pattern that runs to the next slash on its line; a
+statement that begins with a pattern right after a block's closing brace; and a variable
+that is itself named `await` or `yield`.
 
 A name written onto a member access is never a keyword: `text.match(...)`,
 `promise.catch(...)` and `Symbol.for(...)` are calls, not branches
 ([KeywordTokens](KeywordTokens.cs)). A dot that stands alone is not an access: after
-`docker build -t app .` in a shell script, what follows is still a keyword. Which
+`docker build -t app .` in a shell script, what follows is still a keyword, while the
+`for` of `main.for` is part of a file name. Which
 operators reach a member differs by language ([MemberAccess](MemberAccess.cs)): `.`
 concatenates in PHP, and `->` is an arrow, not an access, in Java. `match`, `loop` and
 `select` are keywords only in
 the languages that have them ([LanguageKeywords](LanguageKeywords.cs)); in Python `match`
-is one only where a statement starts.
+is one only where a statement starts and its line ends in a colon.
 
 ## Cohesion (LCOM4)
 

@@ -115,6 +115,40 @@ public sealed class MintLintRegexLiteralTests
         Assert.Equal(0, Function(metrics, "global").Cyclomatic);
     }
 
+    [Theory]
+    // Text between two tags holds a slash, and so does each quoted attribute.
+    [InlineData("Footer", 1, "function Footer() {\n  return <p><a href=\"/terms\">Terms</a> / <a href=\"/privacy\">Privacy</a></p>;\n}\n")]
+    // Text that starts with a slash, then an expression with a division.
+    [InlineData("Usage", 1, "function Usage({ bytes }) {\n  return <small>/ {Math.round(bytes / 1024)} KB</small>;\n}\n")]
+    // An attribute named like a keyword before the slash that closes its tag.
+    [InlineData("Routes", 2, "function Routes({ user }) {\n  return <Router><NotFound default /> {user ? <Menu /> : <Login />}</Router>;\n}\n")]
+    public void Jsx_SlashInTextOrAfterAnAttribute_IsNotARegexLiteral(string name, int cyclomatic, string component)
+    {
+        // Fourth review of VIBE-369: after a tag's `>` the slash opened a pattern that ran to
+        // the next slash on the line. Ending inside a quoted attribute it swapped code and
+        // strings to the end of the file; ending inside `{...}` it took a brace with it.
+        FileMetrics metrics = Analyze("view.jsx", component + "function after(a, b) {\n  return a ? b : null;\n}\n");
+
+        Assert.Equal(
+            [name, "after"],
+            [.. metrics.Functions.Where(function => function.Name != "global").OrderBy(function => function.Line).Select(function => function.Name)]);
+        Assert.Equal(cyclomatic, Function(metrics, name).Cyclomatic);
+        Assert.Equal(4, Function(metrics, "after").Line);
+        Assert.Equal(2, Function(metrics, "after").Cyclomatic);
+    }
+
+    [Fact]
+    public void JavaScript_PatternThatStartsWithAClosingAngle_IsARegexLiteral()
+    {
+        // A pattern that matches markup often begins with `>`. Only right after a keyword is
+        // `/>` the end of a JSX tag; read as code here, `and` would count as a branch.
+        const string source = "test('rows', () => {\n  assert.match(html, />Stop and skip</);\n  assert.match(html, />Retry</, 'offered');\n});\n";
+
+        FileMetrics metrics = Analyze("rows.test.mjs", source);
+
+        Assert.Equal(1, Function(metrics, "anonymous: test").Cyclomatic);
+    }
+
     private static FileMetrics Analyze(string path, string source)
     {
         return Assert.Single(MintLintAnalyzer.AnalyzeSources([new SourceInput(path, source)]));

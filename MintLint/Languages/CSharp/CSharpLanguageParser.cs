@@ -278,10 +278,6 @@ internal sealed class CSharpLanguageParser : ILanguageParser
                 // `=> new Row { ... };` and `=> value switch { ... };`: the brace is part of the
                 // expression, not the member's body, which runs to the `;`.
                 boundary = FindExpressionEnd(parsed, boundary, classSpan.EndIndex);
-                if (boundary < 0)
-                {
-                    break;
-                }
             }
 
             if (tokens[boundary].Text == "{")
@@ -435,12 +431,18 @@ internal sealed class CSharpLanguageParser : ILanguageParser
         return -1;
     }
 
+    /// <summary>
+    /// The `;` that ends the expression body whose first brace is at <paramref name="startIndex"/>.
+    /// When there is none, the tokenizer has lost its place (in practice inside a raw string
+    /// literal, which it does not read as one token) and the brace is returned: the member
+    /// is then read as it was before expression bodies ran to their semicolon, not dropped.
+    /// </summary>
     private static int FindExpressionEnd(ParsedSource parsed, int startIndex, int classEnd)
     {
         for (int i = startIndex; i < classEnd; i++)
         {
             string text = parsed.Tokens[i].Text;
-            if (text is "(" or "[" or "{")
+            if (GroupOpeners.Contains(text))
             {
                 i = ParserUtilities.SkipPaired(parsed, i);
             }
@@ -450,7 +452,7 @@ internal sealed class CSharpLanguageParser : ILanguageParser
             }
         }
 
-        return -1;
+        return startIndex;
     }
 
     private static int FindFirstTopLevelToken(ParsedSource parsed, string text, int startIndex, int endIndex)

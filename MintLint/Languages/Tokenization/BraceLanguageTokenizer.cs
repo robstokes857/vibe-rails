@@ -36,7 +36,7 @@ internal static class BraceLanguageTokenizer
                 continue;
             }
 
-            if (current == '/' && regexContext.MayStartRegex(tokens))
+            if (current == '/' && regexContext.MayStartRegex(tokens, source, index))
             {
                 Token? regex = TokenizerUtilities.ReadRegexLiteral(source, index, line);
                 if (regex is not null)

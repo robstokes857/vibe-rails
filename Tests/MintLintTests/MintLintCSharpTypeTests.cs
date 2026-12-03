@@ -162,6 +162,30 @@ public sealed class MintLintCSharpTypeTests
             [.. metrics.Functions.Where(function => function.Name != "global").OrderBy(function => function.Line).Select(function => function.Name)]);
     }
 
+    [Fact]
+    public void CSharp_ExpressionBodyWithNoSemicolonInSight_IsStillAMethod()
+    {
+        // An interpolated raw string is not read as one token, so after it the tokenizer has
+        // lost its place and the `;` of this expression body is never found. The member was
+        // dropped for it; it is read as before the card instead, from its first brace.
+        const string source = """"
+            public sealed class Replies
+            {
+                private static string Valid(string email) => Response(true, "valid", email);
+
+                private static string Response(bool valid, string reason, string? email) =>
+                    $$"""
+                    {"valid":{{(valid ? "true" : "false")}},"reason":"{{reason}}","signer":{{(email is null ? "null" : $"\"{email}\"")}}}
+                    """;
+            }
+            """";
+
+        FileMetrics metrics = Analyze("Replies.cs", source);
+
+        Assert.Equal(["Valid", "Response"], [.. metrics.Functions.Where(function => function.Name != "global").OrderBy(function => function.Line).Select(function => function.Name)]);
+        Assert.Equal(3, Function(metrics, "Response").ParameterCount);
+    }
+
     private static FileMetrics Analyze(string path, string source)
     {
         return Assert.Single(MintLintAnalyzer.AnalyzeSources([new SourceInput(path, source)]));

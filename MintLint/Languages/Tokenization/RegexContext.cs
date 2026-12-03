@@ -19,7 +19,13 @@ namespace MintLint;
 /// brace after it;</item>
 /// <item>a postfix operator: <c>i++</c>, and TypeScript's <c>value!</c>.</item>
 /// </list>
-/// A <c>&lt;</c> counts as a value too, because the slash after it closes a tag.
+/// <c>&lt;</c> and <c>&gt;</c> count as values too. The slash after <c>&lt;</c> closes a tag,
+/// and what follows a tag's <c>&gt;</c> is JSX text, where a slash is only a slash:
+/// <c>&lt;a&gt;Terms&lt;/a&gt; / &lt;a&gt;Privacy&lt;/a&gt;</c>. Nothing compares a value with a pattern.
+///
+/// JSX text is not JavaScript, and this reader does not know where it starts. A slash in
+/// text after a colon, a comma or an opening parenthesis (<c>&lt;p&gt;Path: /home&lt;/p&gt;</c>) can
+/// still open a pattern that runs to the next slash on its line.
 /// </summary>
 internal sealed class RegexContext
 {
@@ -35,7 +41,7 @@ internal sealed class RegexContext
 
     private static readonly HashSet<string> HeaderKeywords = new(StringComparer.Ordinal) { "if", "while", "for", "with" };
 
-    private static readonly HashSet<string> ValueEndingOperators = new(StringComparer.Ordinal) { "++", "--", "<" };
+    private static readonly HashSet<string> ValueEndingOperators = new(StringComparer.Ordinal) { "++", "--", "<", ">" };
 
     // For each parenthesis still open: whether it opened a statement header.
     private readonly Stack<bool> _headerParentheses = new();
@@ -51,8 +57,8 @@ internal sealed class RegexContext
         _languageHasRegexLiterals = languageHasRegexLiterals;
     }
 
-    /// <summary>Whether a `/` after <paramref name="tokens"/> opens a regular expression.</summary>
-    public bool MayStartRegex(List<Token> tokens)
+    /// <summary>Whether the `/` at <paramref name="slash"/>, after <paramref name="tokens"/>, opens a regular expression.</summary>
+    public bool MayStartRegex(List<Token> tokens, string source, int slash)
     {
         if (!_languageHasRegexLiterals)
         {
@@ -65,7 +71,17 @@ internal sealed class RegexContext
             Read(tokens[_read]);
         }
 
-        return !_afterValue;
+        return !_afterValue && !ClosesTagAfterKeyword(tokens, source, slash);
+    }
+
+    /// <summary>
+    /// `<Route default />`: after an attribute named like a keyword, `/>` closes a JSX tag.
+    /// After anything else a pattern may well begin with `>`, as in `/>Skip</`.
+    /// </summary>
+    private static bool ClosesTagAfterKeyword(List<Token> tokens, string source, int slash)
+    {
+        bool closesTag = slash + 1 < source.Length && source[slash + 1] == '>';
+        return closesTag && tokens.Count > 0 && ExpressionKeywords.Contains(tokens[^1].Text);
     }
 
     private void Read(Token token)
