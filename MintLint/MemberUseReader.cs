@@ -27,8 +27,6 @@ internal enum MemberUse
 /// </summary>
 internal sealed class MemberUseReader
 {
-    private static readonly HashSet<string> AccessOperators = new(StringComparer.Ordinal) { ".", "->", "::", "?." };
-
     private static readonly HashSet<string> OwnQualifiers = new(StringComparer.Ordinal) { "this", "self", "Self" };
 
     private readonly ParsedSource _parsed;
@@ -55,7 +53,7 @@ internal sealed class MemberUseReader
             return MemberUse.None;
         }
 
-        if (AccessOperators.Contains(_tokens[index - 1].Text))
+        if (MemberAccess.IsOperator(_parsed.Language, _tokens[index - 1].Text))
         {
             return IsOwnQualifier(index - 2) ? MemberUse.Own : MemberUse.None;
         }

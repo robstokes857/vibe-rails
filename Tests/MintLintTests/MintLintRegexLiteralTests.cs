@@ -102,6 +102,19 @@ public sealed class MintLintRegexLiteralTests
         Assert.Equal(0, Function(metrics, "global").Cyclomatic);
     }
 
+    [Fact]
+    public void JavaScript_PatternAfterExportDefault_IsARegexLiteral()
+    {
+        // `default` is followed by an expression, so the slash opens a pattern. Read as a
+        // division, the `if` inside it was a branch of the file's top-level code.
+        const string source = "export default /^[{] if [}]$/;\nexport function after() { return 1; }\n";
+
+        FileMetrics metrics = Analyze("pattern.mjs", source);
+
+        Assert.Equal(["after"], MemberFunctionNames(metrics));
+        Assert.Equal(0, Function(metrics, "global").Cyclomatic);
+    }
+
     private static FileMetrics Analyze(string path, string source)
     {
         return Assert.Single(MintLintAnalyzer.AnalyzeSources([new SourceInput(path, source)]));

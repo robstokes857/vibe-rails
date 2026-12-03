@@ -118,6 +118,50 @@ public sealed class MintLintCSharpTypeTests
         Assert.Equal(2, manifest.FieldCount);
     }
 
+    [Fact]
+    public void CSharp_NestedTypeAfterAPreprocessorLine_IsStillAType()
+    {
+        // `#region`, `#pragma` and `#if` lines were read as the start of the member after
+        // them, which hid its `class` or `struct` keyword: the type became a field of its
+        // container and its methods belonged to no function.
+        const string source = """
+            public static class Native
+            {
+            #region Handles
+                private sealed class Handle
+                {
+                    public void Close() { }
+                }
+            #endregion
+
+            #pragma warning disable CS0649
+                internal struct Attributes
+                {
+                    public int Length;
+
+                    public bool IsEmpty() => Length == 0;
+                }
+            #pragma warning restore CS0649
+
+            #if DEBUG
+                private sealed class Trace
+                {
+                    public void Write(string text) { }
+                }
+            #endif
+            }
+            """;
+
+        FileMetrics metrics = Analyze("Native.cs", source);
+
+        Assert.Equal(
+            [("Native", 0, 0), ("Handle", 1, 0), ("Attributes", 1, 1), ("Trace", 1, 0)],
+            [.. metrics.Classes.Select(type => (type.Name, type.MethodCount, type.FieldCount))]);
+        Assert.Equal(
+            ["Close", "IsEmpty", "Write"],
+            [.. metrics.Functions.Where(function => function.Name != "global").OrderBy(function => function.Line).Select(function => function.Name)]);
+    }
+
     private static FileMetrics Analyze(string path, string source)
     {
         return Assert.Single(MintLintAnalyzer.AnalyzeSources([new SourceInput(path, source)]));

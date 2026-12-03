@@ -20,6 +20,10 @@ public sealed class MintLintKeywordTokenTests
     [InlineData("Build.ps1", "function Build-App {\n    docker build -t app .\n    if ($LASTEXITCODE -ne 0) {\n        Write-Host failed\n    }\n}\n", "Build-App", 2)]
     // `.` concatenates in PHP; `match` is the expression.
     [InlineData("kind.php", "<?php\nfunction kind($x) {\n    return 'kind: ' . match ($x) { 1 => 'a', default => 'b' };\n}\n", "kind", 2)]
+    // The same without the spaces: in PHP a dot never reaches a member.
+    [InlineData("kind.php", "<?php\nfunction kind($x) {\n    return 'kind: '.match ($x) { 1 => 'a', default => 'b' };\n}\n", "kind", 2)]
+    // `->` does reach one.
+    [InlineData("pick.php", "<?php\nfunction pick($o, $x) {\n    return $o->match($x);\n}\n", "pick", 1)]
     public void KeywordAfterADotThatStandsAlone_IsStillAKeyword(string path, string source, string function, int cyclomatic)
     {
         Assert.Equal(cyclomatic, Function(Analyze(path, source), function).Cyclomatic);

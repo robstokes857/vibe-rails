@@ -112,7 +112,8 @@ whose closing tokens are `>>` or `>>>`. Generic calls in default expressions are
 recognized; comparison operators in defaults preserve parameter separators. These cases
 are covered by `Tests/MintLintTests/MintLintParserGapTests.cs`.
 
-A C# type declared inside another type is a type of its own, as is an enum. A positional
+A C# type declared inside another type is a type of its own, as is an enum, also when a
+`#region`, `#pragma` or `#if` line stands before it. A positional
 record's components and a primary constructor's parameters are that type's fields,
 nested or not; they are never the parameters of a function. An expression-bodied member
 runs to its `;`, so a brace inside the expression (`=> new Row { ... }`,
@@ -138,8 +139,10 @@ a block's closing brace, and a variable that is itself named `await` or `yield`.
 A name written onto a member access is never a keyword: `text.match(...)`,
 `promise.catch(...)` and `Symbol.for(...)` are calls, not branches
 ([KeywordTokens](KeywordTokens.cs)). A dot that stands alone is not an access: after
-`docker build -t app .` in a shell script or PHP's `'kind: ' . match ($x)`, what follows
-is still a keyword. `match`, `loop` and `select` are keywords only in
+`docker build -t app .` in a shell script, what follows is still a keyword. Which
+operators reach a member differs by language ([MemberAccess](MemberAccess.cs)): `.`
+concatenates in PHP, and `->` is an arrow, not an access, in Java. `match`, `loop` and
+`select` are keywords only in
 the languages that have them ([LanguageKeywords](LanguageKeywords.cs)); in Python `match`
 is one only where a statement starts.
 
@@ -153,7 +156,8 @@ which names in a method are members of its own type.
 
 - A member is named `this.name`, `self.name` or `TypeName.name` everywhere, by its bare
   name in C#, Java and C++, and through the receiver in Go. A use inside a lambda or a
-  local function belongs to the method around it.
+  local function belongs to the method around it, including the expression after a Java
+  lambda or switch arrow.
 - A qualified name is a member wherever it is declared. A bare name counts when the file
   declares it; in C#, a `_name` and a capitalised `Name(...)` call also count, so a file
   of a partial type and a type that works through its base are not read as unrelated

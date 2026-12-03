@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Text;
 
@@ -5,6 +6,10 @@ namespace MintLint;
 
 internal sealed class CSharpLanguageParser : ILanguageParser
 {
+    private static readonly HashSet<string> StraySeparators = new(StringComparer.Ordinal) { ";", ",", "}" };
+
+    private static readonly HashSet<string> GroupOpeners = new(StringComparer.Ordinal) { "(", "[", "{" };
+
     public SourceLanguage Language => SourceLanguage.CSharp;
 
     public IReadOnlyCollection<string> Extensions { get; } = [".cs"];
@@ -246,15 +251,10 @@ internal sealed class CSharpLanguageParser : ILanguageParser
         int i = classSpan.BodyStartIndex + 1;
         while (i < classSpan.EndIndex)
         {
-            if (tokens[i].Text is ";" or "," or "}")
+            int memberStart = SkipToMember(parsed, i, classSpan.EndIndex);
+            if (memberStart != i)
             {
-                i++;
-                continue;
-            }
-
-            if (tokens[i].Text is "(" or "[" or "{")
-            {
-                i = ParserUtilities.SkipPaired(parsed, i) + 1;
+                i = memberStart;
                 continue;
             }
 
@@ -353,6 +353,35 @@ internal sealed class CSharpLanguageParser : ILanguageParser
 
             i = boundary + 1;
         }
+    }
+
+    /// <summary>
+    /// Steps over what cannot start a member: a stray separator, a bracketed group such as an
+    /// attribute list, or a preprocessor line. `#region Helpers`, `#pragma warning disable` and
+    /// `#if DEBUG` are each their whole line; read as the start of the member after them, they
+    /// hid a nested type's keyword. Returns <paramref name="index"/> when a member starts there.
+    /// </summary>
+    private static int SkipToMember(ParsedSource parsed, int index, int classEnd)
+    {
+        List<Token> tokens = parsed.Tokens;
+        string text = tokens[index].Text;
+        if (StraySeparators.Contains(text))
+        {
+            return index + 1;
+        }
+
+        if (GroupOpeners.Contains(text))
+        {
+            return ParserUtilities.SkipPaired(parsed, index) + 1;
+        }
+
+        int line = tokens[index].Line;
+        while (text == "#" && index < classEnd && tokens[index].Line == line)
+        {
+            index++;
+        }
+
+        return index;
     }
 
     /// <summary>

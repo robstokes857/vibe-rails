@@ -29,8 +29,8 @@ internal sealed class RegexContext
     // the keyword.
     private static readonly HashSet<string> ExpressionKeywords = new(StringComparer.Ordinal)
     {
-        "await", "case", "delete", "do", "else", "in", "instanceof", "new", "return",
-        "throw", "typeof", "void", "yield"
+        "await", "case", "default", "delete", "do", "else", "in", "instanceof", "new",
+        "return", "throw", "typeof", "void", "yield"
     };
 
     private static readonly HashSet<string> HeaderKeywords = new(StringComparer.Ordinal) { "if", "while", "for", "with" };

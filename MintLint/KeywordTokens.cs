@@ -10,8 +10,6 @@ namespace MintLint;
 /// </summary>
 internal static class KeywordTokens
 {
-    private static readonly HashSet<string> AccessOperators = new(StringComparer.Ordinal) { ".", "?.", "->", "::" };
-
     // What can begin the subject of a Python `match` statement, besides a name or a literal.
     private static readonly HashSet<string> PythonSubjectOpeners = new(StringComparer.Ordinal)
     {
@@ -28,7 +26,7 @@ internal static class KeywordTokens
     public static string TextAt(ParsedSource parsed, int index)
     {
         List<Token> tokens = parsed.Tokens;
-        if (IsMemberName(tokens, index))
+        if (IsMemberName(parsed, index))
         {
             return string.Empty;
         }
@@ -40,19 +38,21 @@ internal static class KeywordTokens
 
     /// <summary>
     /// A name that touches the access operator before it. A dot that stands alone is not an
-    /// access: <c>docker build -t app .</c> ends a shell line, <c>cd ..</c> names a directory
-    /// and PHP's <c>'kind: ' . match ($x)</c> concatenates. The keyword or operator after
-    /// such a dot is still one.
+    /// access: <c>docker build -t app .</c> ends a shell line and <c>cd ..</c> names a
+    /// directory. Nor is every dot or arrow an access in every language
+    /// (<see cref="MemberAccess"/>): PHP's <c>'kind: '.match ($x)</c> concatenates. The
+    /// keyword or operator after such a token is still one.
     /// </summary>
-    private static bool IsMemberName(List<Token> tokens, int index)
+    private static bool IsMemberName(ParsedSource parsed, int index)
     {
+        List<Token> tokens = parsed.Tokens;
         if (index == 0 || tokens[index].Kind != TokenKind.Identifier)
         {
             return false;
         }
 
         Token access = tokens[index - 1];
-        return AccessOperators.Contains(access.Text) && access.End == tokens[index].Start;
+        return access.End == tokens[index].Start && MemberAccess.IsOperator(parsed.Language, access.Text);
     }
 
     /// <summary>
