@@ -8,7 +8,7 @@ namespace VibeRails.Services.Terminal;
 /// host may be reclaimed only after both the run and its PTY have finished, and only if
 /// no session start raced those checks. Saved recording metadata survives PTY teardown.
 /// </summary>
-internal sealed class AutomationTabState(string runId, string name, bool savedLaunch = false)
+internal sealed class AutomationTabState(string runId, string name, bool savedLaunch = false, bool sessionOnly = false)
 {
     private readonly Lock _gate = new();
     private int _startsInFlight;
@@ -20,6 +20,41 @@ internal sealed class AutomationTabState(string runId, string name, bool savedLa
     public string RunId { get; } = runId;
     public string Name { get; } = name;
     public bool SavedLaunch { get; } = savedLaunch;
+
+    /// <summary>
+    /// A reviewer an agent started on a base CLI (VIBE-386). No Job or launch run exists for it, so
+    /// the host's one session is the authority: the host is finished when that session has ended.
+    /// <see cref="RunId"/> is then the review's id.
+    /// </summary>
+    public bool SessionOnly { get; } = sessionOnly;
+
+    /// <summary>Menu completion for a <see cref="SessionOnly"/> host: its own session is no longer active.</summary>
+    public bool HasEndedSession(TerminalStatusResponse? status)
+    {
+        lock (_gate)
+            return status is { HasActiveSession: false } && !_hasUnconfirmedStart && _startsInFlight == 0
+                && _lastSession?.SessionId is { } session && (status.SessionId is null || status.SessionId == session);
+    }
+
+    /// <summary>
+    /// A <see cref="SessionOnly"/> host may be closed once its session is inactive and its recording
+    /// has ended, so the final output flush is never cut short. An unavailable child is kept.
+    /// </summary>
+    public async Task<long?> CheckReclamationAsync(ISessionStore sessions,
+        Func<CancellationToken, Task<TerminalStatusResponse?>> readStatus, CancellationToken ct)
+    {
+        long version;
+        string session;
+        lock (_gate)
+        {
+            if (_reclaiming || _hasUnconfirmedStart || _startsInFlight != 0 || _lastSession?.SessionId is not { } id) return null;
+            session = id;
+            version = _startVersion;
+        }
+        var status = await readStatus(ct);
+        if (status is null || status.HasActiveSession || status.SessionId is not null && status.SessionId != session) return null;
+        return (await sessions.GetSessionByIdAsync(session, ct))?.EndedUTC is not null ? version : null;
+    }
 
     public async Task<bool> HasCompletedRunAsync(VibeRails.Launches.ILaunchStore store, TerminalStatusResponse? status, CancellationToken ct)
     {

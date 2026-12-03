@@ -61,8 +61,12 @@ public sealed record LaunchExecutionContext(string ProjectPath, string WorkingDi
     string? SessionOrigin = null, string? Selection = null, string? PromptOverride = null,
     string? ProjectRoot = null, string? SessionTitle = null, bool NativeTerminal = false,
     RuleLaunchContext? RuleViolation = null, string? UserMessage = null, bool TerminalTab = false,
-    string? StartIntent = null)
+    string? StartIntent = null, bool Unattended = false)
 {
+    // Unattended: a Board launch ("board" trigger) nobody watches, namely a code review an agent
+    // started (VIBE-386). Its tab is listed in the Automation menu like a lane Agent's, not in the
+    // tab strip. Kept in the snapshot so a retry is presented the same way.
+
     // StartIntent: for a Board launch ("board" trigger), what the Board started: work, chat,
     // code_review, manager or worker (SessionStart). Decided by BoardLaunchService after its own
     // adjustments, and kept in the snapshot so a retry records the same start. VIBE-51.

@@ -106,6 +106,102 @@ public sealed class AutomationTabCapacityTests
         }
     }
 
+    /// <summary>
+    /// The idle rule for a session nobody watches (VIBE-386) reaches the tab's process only in a
+    /// private header, never in the JSON body, and only when the root process set it.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CloseWhenIdleTravelsToTheTabProcessOnlyInAPrivateHeader(bool closeWhenIdle)
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        string[] sent = [];
+        string? body = null;
+        using var http = new StatusHandler(async (request, ct) =>
+        {
+            sent = request.Headers.TryGetValues("X-VibeRails-Close-When-Idle", out var values) ? [.. values] : [];
+            body = await request.Content!.ReadAsStringAsync(ct);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"hasActiveSession\":true,\"sessionId\":\"started\"}") };
+        });
+        var host = Host(services, http);
+        var registry = Registry(host);
+        using var child = StartHarmlessProcess();
+        try
+        {
+            AddChild(registry, "tab", child, 1, null);
+            await host.StartSessionAsync("tab", new(Cli: "codex") { CloseWhenIdle = closeWhenIdle }, TestContext.Current.CancellationToken);
+            Assert.Equal(closeWhenIdle ? ["true"] : [], sent);
+            Assert.DoesNotContain("idle", body!, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            registry.Clear();
+            await host.DisposeAsync();
+            if (!child.HasExited) { child.Kill(true); await child.WaitForExitAsync(TestContext.Current.CancellationToken); }
+        }
+    }
+
+    /// <summary>
+    /// VIBE-386: a reviewer an agent started is an Automation entry under its review id. It is listed
+    /// as finished once its session has ended, and the scheduler closes it then; a running one stays.
+    /// Neither a Job nor a launch store exists here, so the host must not ask one.
+    /// </summary>
+    [Fact]
+    public async Task AgentReviewHostIsListedByItsReviewAndClosedOnceItsSessionEnded()
+    {
+        var sessions = new Mock<ISessionStore>(MockBehavior.Strict);
+        sessions.Setup(s => s.GetSessionByIdAsync("outer", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SessionResponse("outer", "claude", null, "/project", DateTime.UtcNow, DateTime.UtcNow, 0));
+        using var services = new ServiceCollection().AddSingleton(sessions.Object).BuildServiceProvider();
+        // Port 10001 is the reviewer still working; 10002 has ended.
+        using var http = new StatusHandler(request => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(request.RequestUri!.Port == 10001
+                ? "{\"hasActiveSession\":true,\"sessionId\":\"outer\"}" : "{\"hasActiveSession\":false}")
+        });
+        var host = Host(services, http);
+        var registry = Registry(host);
+        using var placeholder = new Process();
+        using var running = StartHarmlessProcess();
+        using var ended = StartHarmlessProcess();
+        try
+        {
+            AddChild(registry, "ordinary", placeholder, 0, null);
+            AddChild(registry, "running", running, 1, StartedReview("review_running"));
+            AddChild(registry, "ended", ended, 2, StartedReview("review_ended"));
+
+            var tabs = await host.ListTabsAsync(TestContext.Current.CancellationToken);
+            var listed = tabs.Single(t => t.TabId == "ended");
+            Assert.Equal(("review_ended", "Code review · VIBE-1", true), (listed.JobRunId, listed.AutomationName, listed.AutomationCompleted));
+            Assert.False(tabs.Single(t => t.TabId == "running").AutomationCompleted);
+            Assert.Equal("review_running", tabs.Single(t => t.TabId == "running").JobRunId);
+
+            await host.CloseCompletedAutomationTabsAsync(TestContext.Current.CancellationToken);
+            Assert.False(registry.Contains("ended"));
+            Assert.True(ended.HasExited);
+            Assert.True(registry.Contains("running"));
+            Assert.False(running.HasExited);
+            Assert.True(registry.Contains("ordinary"));
+            sessions.VerifyAll();
+        }
+        finally
+        {
+            registry.Clear();
+            await host.DisposeAsync();
+            foreach (var process in new[] { running, ended })
+                if (!process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(TestContext.Current.CancellationToken); }
+        }
+    }
+
+    private static AutomationTabState StartedReview(string reviewId)
+    {
+        var state = new AutomationTabState(reviewId, "Code review · VIBE-1", sessionOnly: true);
+        state.BeginSessionStart();
+        state.EndSessionStart(new(true, "outer", "claude", "/project"));
+        return state;
+    }
+
     [Theory]
     [InlineData("503")]
     [InlineData("timeout")]

@@ -606,6 +606,36 @@ test('Automation events update the count without stealing focus and survive a vi
     await expect(page.locator('[data-automation-open="automation-new"]')).toContainText('New workflow');
 });
 
+test('a reviewer an agent started is listed in the robot menu under its review, never as a tab chip', async ({ page }) => {
+    // VIBE-386: start_board_agent(intent=code_review) opens its host under the review id, where a
+    // lane Agent has its run id. No event announces it, so the menu's own refresh finds it.
+    const fixture = await openFixture(page, 2);
+    const review = { tabId: 'agent-review', sessionId: '11111111-1111-4111-8111-111111111111', cli: 'claude',
+        hasActiveSession: true, statusAvailable: true, createdUTC: new Date().toISOString(), workingDirectory: 'C:/fixture',
+        jobRunId: 'review_e2ce069619a042879d8c66bc2dd0e918', automationName: 'Code review · VIBE-369' };
+    fixture.tabs.set(review.tabId, review);
+    await page.evaluate(() => window.app.terminalController.manager.refreshAutomationTabs());
+    await expect(page.locator(count)).toHaveText('2');
+    await expect(page.locator(normalTabs)).toHaveCount(1);
+    expect(fixture.connections).toEqual(['ordinary']);
+    await page.locator(button).click();
+    const row = page.locator('[data-automation-open="agent-review"]');
+    await expect(row).toContainText('Code review · VIBE-369');
+    await expect(row).toContainText('Running · review_e2ce');
+    await page.keyboard.press('Escape');
+    // A remount restores it into the menu again, not into the strip.
+    await page.evaluate(() => window.app.navigate('settings'));
+    await page.evaluate(() => window.app.navigate('terminal-focus'));
+    await expect(page.locator(count)).toHaveText('2');
+    await expect(page.locator(normalTabs)).toHaveCount(1);
+    // Its session ended and the server closed the host: it leaves the menu and no tab appears.
+    fixture.tabs.delete(review.tabId);
+    fixture.emit('automation_terminal_closed', { tabId: review.tabId });
+    await expect(page.locator(count)).toHaveText('1');
+    await expect(page.locator(normalTabs)).toHaveCount(1);
+    expect(fixture.connections.filter(id => id !== 'ordinary')).toEqual([]);
+});
+
 test('closing an Automation leaves the ordinary undo-close menu independent', async ({ page }) => {
     const fixture = await openFixture(page, 3);
     await page.locator('.vb-terminal-tab-item[data-tab-id="ordinary"]').hover();

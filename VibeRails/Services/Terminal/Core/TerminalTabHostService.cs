@@ -142,6 +142,16 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
         return CreateTabCoreAsync(cancellationToken, new AutomationTabState(runId, automationName));
     }
 
+    /// <inheritdoc />
+    public Task<TerminalTabStatusResponse> CreateAgentReviewTabAsync(
+        string reviewId, string name, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reviewId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        // The state is attached before the host is listed, so no tab list ever shows it as an ordinary tab.
+        return CreateTabCoreAsync(cancellationToken, new AutomationTabState(reviewId, name, sessionOnly: true));
+    }
+
     /// <summary>
     /// Opens a plain shell tab and starts VibeRails' narrowly scoped interactive-script helper
     /// inside it. The helper performs the final signature/hash check and launches the verified
@@ -365,7 +375,10 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
             candidateTimeout.CancelAfter(TimeSpan.FromSeconds(1));
             try
             {
-                if (child.Automation!.SavedLaunch)
+                if (child.Automation!.SessionOnly)
+                    return await child.Automation.CheckReclamationAsync(sessions,
+                        token => GetTerminalStatusFromChildAsync(child, token), candidateTimeout.Token);
+                if (child.Automation.SavedLaunch)
                     return await child.Automation.CheckReclamationAsync(scope.ServiceProvider.GetRequiredService<VibeRails.Launches.ILaunchStore>(), sessions,
                         token => GetTerminalStatusFromChildAsync(child, token), candidateTimeout.Token);
                 return await child.Automation.CheckReclamationAsync(scope.ServiceProvider.GetRequiredService<IJobStore>(), sessions,
@@ -963,7 +976,8 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
             try
             {
                 using var scope = _scopeFactory.CreateScope();
-                automationCompleted = automation.SavedLaunch
+                automationCompleted = automation.SessionOnly ? automation.HasEndedSession(status)
+                    : automation.SavedLaunch
                     ? await automation.HasCompletedRunAsync(scope.ServiceProvider.GetRequiredService<VibeRails.Launches.ILaunchStore>(), status, cancellationToken)
                     : await automation.HasCompletedRunAsync(scope.ServiceProvider.GetRequiredService<IJobStore>(), status, cancellationToken);
             }
@@ -1420,6 +1434,8 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
     /// <see cref="StartTerminalRequest.Start"/>; the tab's process honours only fixed values.</summary>
     internal const string StartSourceHeader = "X-VibeRails-Start-Source";
     internal const string StartIntentHeader = "X-VibeRails-Start-Intent";
+    /// <summary>Private header from the root process carrying <see cref="StartTerminalRequest.CloseWhenIdle"/>.</summary>
+    internal const string CloseWhenIdleHeader = "X-VibeRails-Close-When-Idle";
 
     // Header-only base. No payload overload participates in its resolution, so — unlike the old
     // pattern where a typed overload reached the base by passing a (StartTerminalRequest?)null cast —
@@ -1457,6 +1473,8 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
                 request.Headers.Add(StartSourceHeader, start.Source);
                 if (start.Intent is not null) request.Headers.Add(StartIntentHeader, start.Intent);
             }
+            if (payload.CloseWhenIdle)
+                request.Headers.Add(CloseWhenIdleHeader, "true");
             if (payload.LaunchClaim is { } claim)
             {
                 request.Headers.Add("X-VibeRails-Launch-Run", claim.RunId);

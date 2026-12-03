@@ -286,7 +286,10 @@ public static partial class BoardRoutes
             RunAsync(async () =>
             {
                 var launch = LaunchRequestFor(http, request);
-                return OkOrNotFound(await launcher.LaunchAsync(await LaunchProjectAsync(http, cancellationToken), card, launch?.Selection, cancellationToken, launch?.Intent ?? "work", launch?.Review, launch?.Question, launch?.Task), "Card");
+                // A tool contact is an agent's start_board_agent call. Derived from the credentials the
+                // middleware authenticated, never from the body: a reviewer started this way runs unattended.
+                var agentRequested = http.Items[typeof(VibeRails.Auth.AgentCredentialService.Contact)] is VibeRails.Auth.AgentCredentialService.Contact;
+                return OkOrNotFound(await launcher.LaunchAsync(await LaunchProjectAsync(http, cancellationToken), card, launch?.Selection, cancellationToken, launch?.Intent ?? "work", launch?.Review, launch?.Question, launch?.Task, agentRequested), "Card");
             }))
             .WithName("LaunchBoardCard");
 

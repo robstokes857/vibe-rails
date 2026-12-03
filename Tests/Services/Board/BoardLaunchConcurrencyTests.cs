@@ -77,6 +77,99 @@ public sealed class BoardLaunchConcurrencyTests : IDisposable
         Assert.Equal(2, (await _store.GetReviewsAsync(_root, card.Id, 0, Ct)).Count);
     }
 
+    /// <summary>
+    /// VIBE-386: a reviewer an agent starts (start_board_agent) is treated like a lane review agent.
+    /// Its host is an Automation entry named for the card, its prompt ends by closing its own
+    /// terminal, and its PTY closes when idle. The reviewer is still the card's own assignee: no
+    /// saved review Agent is needed or looked for.
+    /// </summary>
+    [Fact]
+    public async Task ReviewAnAgentRequestsRunsUnattendedOnTheCardsOwnAssignee()
+    {
+        var card = await CreateCardAsync();
+        (string? Id, string? Name) menu = default;
+        _tabs.Setup(t => t.CreateAgentReviewTabAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback<string, string, CancellationToken>((id, name, _) => menu = (id, name))
+            .ReturnsAsync(new TerminalTabStatusResponse("tab-1", DateTime.UtcNow, false));
+        StartTerminalRequest? request = null;
+        _tabs.Setup(t => t.StartSessionAsync("tab-1", It.IsAny<StartTerminalRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<string, StartTerminalRequest, CancellationToken>((_, value, _) => request = value)
+            .ReturnsAsync(new TerminalStatusResponse(true, Guid.NewGuid().ToString(), "codex", _root));
+
+        await Launcher().LaunchAsync(_root, card.Id, null, Ct, "code_review", agentRequested: true);
+
+        _tabs.Verify(t => t.CreateTabAsync(It.IsAny<CancellationToken>()), Times.Never);
+        var review = Assert.Single(await _store.GetReviewsAsync(_root, card.Id, 0, Ct));
+        Assert.Equal((review.Id, $"Code review · {card.DisplayId}"), menu);
+        Assert.Equal("codex", request!.Cli);
+        Assert.True(request.CloseWhenIdle);
+        Assert.True(request.AuthorizeBoardTools);
+        Assert.Contains("You are the code review agent.", request.InitialPrompt);
+        Assert.EndsWith(BoardPromptComposer.UnattendedReviewGuidance, request.InitialPrompt);
+        Assert.Contains("complete_board_agent, then end_agent_session LAST", BoardPromptComposer.UnattendedReviewGuidance);
+        Assert.Equal("code_review", Assert.Single((await _store.GetCardDetailAsync(_root, card.Id, Ct))!.Sessions).Origin);
+    }
+
+    /// <summary>A review a person starts from the card, and work an agent starts, stay ordinary tabs.</summary>
+    [Theory]
+    [InlineData("code_review", false)]
+    [InlineData("work", true)]
+    public async Task OnlyAReviewAnAgentRequestsIsUnattended(string intent, bool agentRequested)
+    {
+        var card = await CreateCardAsync();
+        StartTerminalRequest? request = null;
+        _tabs.Setup(t => t.StartSessionAsync("tab-1", It.IsAny<StartTerminalRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<string, StartTerminalRequest, CancellationToken>((_, value, _) => request = value)
+            .ReturnsAsync(new TerminalStatusResponse(true, Guid.NewGuid().ToString(), "codex", _root));
+
+        await Launcher().LaunchAsync(_root, card.Id, null, Ct, intent, agentRequested: agentRequested);
+
+        // The strict tab host refuses CreateAgentReviewTabAsync, so reaching here proves an ordinary tab.
+        _tabs.Verify(t => t.CreateTabAsync(It.IsAny<CancellationToken>()), Times.Once);
+        Assert.False(request!.CloseWhenIdle);
+        Assert.DoesNotContain("runs unattended", request.InitialPrompt);
+        Assert.DoesNotContain("end_agent_session LAST", request.InitialPrompt);
+    }
+
+    /// <summary>A manager's delegated reviewer on an Agent-workflow card is unattended too, and keeps its worker role.</summary>
+    [Fact]
+    public async Task ManagedReviewAnAgentRequestsIsUnattendedAndKeepsItsWorkerRole()
+    {
+        await _store.EnsureDefaultColumnsAsync(_root, Ct);
+        var card = await _store.CreateCardAsync(_root, new(null, "Managed card", "Scope", "base:codex", "medium", null, [], false,
+            WorkflowMode: "agent", ManagerSelection: "base:codex"), Ct);
+        _tabs.Setup(t => t.CreateAgentReviewTabAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TerminalTabStatusResponse("tab-1", DateTime.UtcNow, false));
+        StartTerminalRequest? request = null;
+        _tabs.Setup(t => t.StartSessionAsync("tab-1", It.IsAny<StartTerminalRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<string, StartTerminalRequest, CancellationToken>((_, value, _) => request = value)
+            .ReturnsAsync(new TerminalStatusResponse(true, Guid.NewGuid().ToString(), "claude", _root));
+
+        await Launcher().LaunchAsync(_root, card.Id, "base:claude", Ct, "code_review", agentRequested: true);
+
+        _tabs.Verify(t => t.CreateTabAsync(It.IsAny<CancellationToken>()), Times.Never);
+        Assert.True(request!.CloseWhenIdle);
+        Assert.Contains("Leave card movement and closure to the manager", request.InitialPrompt);
+        Assert.EndsWith(BoardPromptComposer.UnattendedReviewGuidance, request.InitialPrompt);
+        Assert.Equal("agent_worker", Assert.Single((await _store.GetCardDetailAsync(_root, card.Id, Ct))!.Sessions).Origin);
+    }
+
+    /// <summary>A failed start of an unattended reviewer removes its host like any other failed launch.</summary>
+    [Fact]
+    public async Task FailedUnattendedReviewStartClosesItsHostAndRecordsTheFailure()
+    {
+        var card = await CreateCardAsync();
+        _tabs.Setup(t => t.CreateAgentReviewTabAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TerminalTabStatusResponse("tab-1", DateTime.UtcNow, false));
+        _tabs.Setup(t => t.StartSessionAsync("tab-1", It.IsAny<StartTerminalRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("provider unavailable"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Launcher().LaunchAsync(_root, card.Id, null, Ct, "code_review", agentRequested: true));
+
+        _tabs.Verify(t => t.DeleteTabAsync("tab-1", It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal("Failed", Assert.Single(await _store.GetReviewsAsync(_root, card.Id, 0, Ct)).ProcessStatus);
+    }
+
     [Fact]
     public async Task ConcurrentLaunchesAcrossServiceInstancesOnlyStartOneCli()
     {

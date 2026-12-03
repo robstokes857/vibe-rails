@@ -44,7 +44,12 @@ conflict messages only, never other bodies), so a manager sees the worker limit 
 `start_board_agent(card)` calls the same root route as Start work: Agent cards launch the saved
 manager by default. `intent=worker` launches the saved worker, with optional `selection` and
 bounded `task` instructions; `intent=code_review` launches a direct reviewer. Overrides never
-rewrite saved assignments, and the manager retains pipeline responsibility. Create/update accept
+rewrite saved assignments, and the manager retains pipeline responsibility. A reviewer started
+this way is treated like a lane review agent (VIBE-386): it is listed in the Automation (robot)
+menu, never as a tab chip, its prompt ends with `end_agent_session`, and its terminal closes
+after two minutes without output. Which reviewer runs is unchanged: the card's assignee, or the
+`selection` passed. Nothing looks for a saved review Agent, because a machine may have none. See
+[the Board guide](../Board/AGENTS.md#reviewers-an-agent-starts-vibe-386). Create/update accept
 `workflowMode`, `managerSelection` and `managerBaseLlmOptions` (update also accepts
 `clearManagerBaseLlmOptions`); shared validation applies independently from worker settings.
 Agent status names each session's manager/worker role. Discovery/start require inherited

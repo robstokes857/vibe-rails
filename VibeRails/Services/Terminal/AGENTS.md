@@ -45,7 +45,9 @@ It remains available to every managed terminal session. Ordinary card work/revie
 `complete_board_agent` do not tell the agent to close after reporting completion; a pending user
 answer or approval should leave the conversation open. Lane Automation and standalone native
 Agent prompts explicitly request closure after all assigned work and handoffs are finished.
-Native Quick Launches do not receive that instruction. The initial Board nudge only asks for a
+Native Quick Launches do not receive that instruction. A code review an agent starts with
+`start_board_agent` is not an ordinary review session: nobody watches it, so its prompt requests
+closure as a lane Agent's does (VIBE-386, below). The initial Board nudge only asks for a
 ready-to-help reply. These prompt distinctions do not restrict the MCP capability or change the
 existing inactivity cleanup below.
 Reports, handoffs, card moves and `complete_board_agent` must precede it; it is the last tool
@@ -83,6 +85,26 @@ Idle completion uses the same process-tree kill, bounded drain, recording finali
 tab-close event as explicit completion, with its own recording footer. Natural failures keep
 their exit code, and neither kind of completion supplies a review verdict.
 Tests: `AgentIdleConsumerTests`, `CompletedTerminalOutputTests`, `TerminalProcessExitTests`.
+
+**Reviewers an agent starts (VIBE-386).** A code review started through `start_board_agent` runs
+unattended, like a lane review agent. Its host is an Automation entry in the robot menu and never
+a tab chip, and it owns the same two-minute idle deadline, with or without a preset:
+- A base CLI reviewer has no Job or launch run. `CreateAgentReviewTabAsync(reviewId, name)` gives
+  its host a session-only `AutomationTabState`: the tab list reports the review id as `jobRunId`,
+  the menu marks it finished when its own session is no longer active
+  (`HasEndedSession`), and the scheduler's close pass removes the host once that session has ended
+  and its recording is flushed (`CheckReclamationAsync(ISessionStore, …)`). An unavailable child,
+  a start in flight and an unconfirmed start keep the host, as for every Automation host.
+- The idle deadline for that session is `StartTerminalRequest.CloseWhenIdle`. Like `Start`, it is
+  server-only: the root sends it in the private `X-VibeRails-Close-When-Idle` header, only a
+  terminal tab's process honours it, and the JSON body cannot set it.
+  `AgentIdleConsumer.Attach(…, unattended: true)` attaches the monitor.
+- A saved Agent reviewer is a launch run with `LaunchExecutionContext.Unattended`; the dispatcher
+  registers its tab with `RegisterLaunchTab` although its trigger is `board`.
+- `end_agent_session` and the idle deadline close the host through the agent-close path above.
+  The scheduler pass covers a session that ended any other way.
+See [the Board guide](../Board/AGENTS.md#reviewers-an-agent-starts-vibe-386) for who counts as an
+agent and what does not change.
 
 CommandService supplies process-local `VIBERAILS_AGENT_CONTROL_*` contact credentials after
 custom Environment fields, independently of proxy settings and inherited root tool API routing.

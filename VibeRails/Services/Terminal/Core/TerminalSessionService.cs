@@ -125,9 +125,9 @@ public class TerminalSessionService : ITerminalSessionService
         _localClientTracker = localClientTracker;
     }
 
-    public async Task<bool> StartSessionAsync(LLM llm, string workingDirectory, string? environmentName = null, string[]? extraArgs = null, string? title = null, bool makeRemote = false, Func<Task<ResolvedPrompt>>? resolveInitialPrompt = null, string summary = "", bool authorizeBoardTools = false, string? contextBoardId = null, bool contextIncluded = false, VibeRails.DB.SessionStart? start = null)
+    public async Task<bool> StartSessionAsync(LLM llm, string workingDirectory, string? environmentName = null, string[]? extraArgs = null, string? title = null, bool makeRemote = false, Func<Task<ResolvedPrompt>>? resolveInitialPrompt = null, string summary = "", bool authorizeBoardTools = false, string? contextBoardId = null, bool contextIncluded = false, VibeRails.DB.SessionStart? start = null, bool closeWhenIdle = false)
         => await StartCoreAsync(llm, workingDirectory, environmentName, extraArgs, title, makeRemote, resolveInitialPrompt,
-            summary, authorizeBoardTools, contextBoardId, contextIncluded, start: start);
+            summary, authorizeBoardTools, contextBoardId, contextIncluded, start: start, closeWhenIdle: closeWhenIdle);
 
     public Task<bool> StartLaunchSessionAsync(VibeRails.Services.Launches.LaunchExecution launch, Func<Task<ResolvedPrompt>> resolvePrompt)
     {
@@ -146,7 +146,7 @@ public class TerminalSessionService : ITerminalSessionService
         string? title, bool makeRemote, Func<Task<ResolvedPrompt>>? resolveInitialPrompt, string summary,
         bool authorizeBoardTools, string? contextBoardId, bool contextIncluded,
         VibeRails.Services.Launches.LaunchExecution? launch = null, string? contextProjectPath = null,
-        VibeRails.DB.SessionStart? start = null)
+        VibeRails.DB.SessionStart? start = null, bool closeWhenIdle = false)
     {
         await s_lifecycleGate.WaitAsync();
 
@@ -184,6 +184,7 @@ public class TerminalSessionService : ITerminalSessionService
                 contextIncluded: contextIncluded,
                 launch: launch,
                 start: start,
+                closeWhenIdle: closeWhenIdle,
                 onRemoteTakeoverAuthorized: trigger =>
                 {
                     Log.Information(

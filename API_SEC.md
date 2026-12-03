@@ -811,6 +811,12 @@ A request authenticated by a tool contact may carry only `selection`, `intent` (
 worker or code_review) and `task`, as the tool sends them. Reviewer routing and overrides, which
 carry launch options including the provider's permission bypass, and discussion questions are
 refused with 400 before any tab is created; they belong to the dashboard credentials (VIBE-310).
+A code review launched by a tool contact runs unattended (VIBE-386): its terminal is listed in the
+Automation menu, its prompt asks it to end its own session, and its PTY closes when idle. The
+route decides this from the authenticated contact, never from the body, and it changes only how
+the terminal is presented and when it closes: the reviewer, its launch options and its tool
+grants are what the same launch had before. The root tells the tab's process in the private
+`X-VibeRails-Close-When-Idle` header, which only a terminal tab's process honours.
 
 Desktop MCP presence uses server-generated connection identities and bounded local leases
 in `board.db`, through `IBoardStore`. It adds no endpoint or listener. Same-project writes or

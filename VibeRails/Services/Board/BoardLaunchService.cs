@@ -12,7 +12,13 @@ namespace VibeRails.Services.Board;
 /// <summary>Open a card terminal for work, its Agent workflow manager, a delegated worker, review or discussion.</summary>
 public interface IBoardLaunchService
 {
-    Task<LaunchBoardCardResponse?> LaunchAsync(string projectPath, string idOrKey, string? selectionOverride, CancellationToken cancellationToken = default, string intent = "work", ReviewLaunchRequest? reviewRequest = null, string? question = null, string? task = null);
+    /// <param name="agentRequested">
+    /// True when an agent's tool call (start_board_agent), not a person, asked for the launch. A code
+    /// review started that way runs unattended like a lane review agent (VIBE-386): listed in the
+    /// Automation menu, told to end its own session, and closed when idle. Which reviewer runs is
+    /// unchanged. Set by the route from the caller's credentials, never from the request body.
+    /// </param>
+    Task<LaunchBoardCardResponse?> LaunchAsync(string projectPath, string idOrKey, string? selectionOverride, CancellationToken cancellationToken = default, string intent = "work", ReviewLaunchRequest? reviewRequest = null, string? question = null, string? task = null, bool agentRequested = false);
 
     /// <summary>Starts the board's manager, or returns the one already running. Null when the board is not in the project.</summary>
     Task<LaunchBoardManagerResponse?> LaunchBoardManagerAsync(string projectPath, string boardId, CancellationToken cancellationToken = default);
@@ -80,7 +86,7 @@ public sealed class BoardLaunchService(
     // queued semaphore, so removal cannot strand waiters or create two gates for one card.
     private static readonly ConcurrentDictionary<string, byte> LaunchingCards = new(StringComparer.Ordinal);
 
-    public async Task<LaunchBoardCardResponse?> LaunchAsync(string projectPath, string idOrKey, string? selectionOverride, CancellationToken cancellationToken = default, string intent = "work", ReviewLaunchRequest? reviewRequest = null, string? question = null, string? task = null)
+    public async Task<LaunchBoardCardResponse?> LaunchAsync(string projectPath, string idOrKey, string? selectionOverride, CancellationToken cancellationToken = default, string intent = "work", ReviewLaunchRequest? reviewRequest = null, string? question = null, string? task = null, bool agentRequested = false)
     {
         if (intent is not ("work" or "chat" or "code_review" or "manager" or "worker"))
             throw new BoardValidationException("Launch intent must be work, chat, code_review, manager or worker.");
@@ -100,7 +106,7 @@ public sealed class BoardLaunchService(
         try
         {
             // Re-read after the reservation: fields may have changed while resolving the key.
-            launched = await LaunchCoreAsync(projectPath, card.Id, selectionOverride, cancellationToken, intent, reviewRequest, question, task, held);
+            launched = await LaunchCoreAsync(projectPath, card.Id, selectionOverride, cancellationToken, intent, reviewRequest, question, task, held, agentRequested);
         }
         finally
         {
@@ -120,7 +126,7 @@ public sealed class BoardLaunchService(
     private sealed record Launched(LaunchBoardCardResponse Response, BoardCardRecord Card, BoardLaunchPrompt Prompt, string Cli, string Selection, string Intent, bool Reused = false);
 
     private async Task<Launched?> LaunchCoreAsync(string projectPath, string idOrKey, string? selectionOverride, CancellationToken cancellationToken, string intent, ReviewLaunchRequest? reviewRequest, string? question, string? task,
-        List<string> held)
+        List<string> held, bool agentRequested)
     {
         var card = await store.FindCardAsync(projectPath, idOrKey, cancellationToken);
         if (card is null)
@@ -179,12 +185,16 @@ public sealed class BoardLaunchService(
             throw new BoardValidationException("Choose a work Agent as manager; a review Agent is a worker.") { RemoteLaunchReason = "manager_type" };
         if (intent != "chat" && preset?.Purpose == "code_review") intent = "code_review";
         var isReview = intent == "code_review";
+        // A reviewer an agent started is nobody's terminal to watch: it is treated like a lane review
+        // agent (VIBE-386). A review a person starts from the card stays an ordinary tab.
+        var unattendedReview = agentRequested && isReview;
         var assigneeLabel = preset is not null ? $"{preset.Name} ({parsed.Cli})" : parsed.Cli;
         // App and Board context follow the Nudge switch for base and saved preset launches.
         var nudgeEnabled = (launchSettings ?? Config.LoadFresh)().CreateVibeStoryTracking;
         var composed = await ComposePromptAsync(store, projectPath, card, assigneeLabel, preset?.InitialPrompt, intent, cancellationToken, task, isWorker, nudgeEnabled);
         if (intent == "chat") composed = composed with { Prompt = BoardPromptComposer.ComposeDiscussion(card, preset?.InitialPrompt, question, ContextLevels.Format(composed.ContextLevels)) };
-        var prompt = composed.Prompt + (routingSnapshot is null ? "" : ReviewRoutingService.Prompt(routingSnapshot.Resolution));
+        var prompt = composed.Prompt + (routingSnapshot is null ? "" : ReviewRoutingService.Prompt(routingSnapshot.Resolution))
+            + (unattendedReview ? "\n\n" + BoardPromptComposer.UnattendedReviewGuidance : "");
         var title = $"{card.DisplayId} · {Truncate(card.Title, 60)}";
         var launchOptions = routingSnapshot is not null ? routingSnapshot.Resolution.Selected.Options
             : !parsed.IsEnvironment && !parsed.IsPreset && string.Equals(parsed.Key, savedSelection, StringComparison.Ordinal) ? isManager ? card.ManagerBaseLlmOptions : card.BaseLlmOptions : null;
@@ -250,13 +260,16 @@ public sealed class BoardLaunchService(
                 var origin = isManager ? BoardSessionRecord.ManagerOrigin
                     : isWorker ? isPlanning && !isReview ? BoardSessionRecord.PlanningWorkerOrigin : BoardSessionRecord.WorkerOrigin
                     : isReview ? "code_review" : intent == "chat" ? "chat" : isPlanning ? "planning" : BoardSessionRecord.LaunchOrigin;
-                var launchedRun = await LaunchPresetAsync(preset, projectPath, card.BoardId, card.Id, prompt, origin, parsed.Key, title, start, cancellationToken);
+                var launchedRun = await LaunchPresetAsync(preset, projectPath, card.BoardId, card.Id, prompt, origin, parsed.Key, title, start, cancellationToken, unattendedReview);
                 tab = new TerminalTabStatusResponse(launchedRun.TabId!, launchedRun.QueuedUtc, true, launchedRun.SessionId);
                 session = new TerminalStatusResponse(true, launchedRun.SessionId, parsed.Cli, launchedRun.ResolvedWorkingDirectory ?? projectPath);
             }
             else
             {
-                tab = await tabHost.CreateTabAsync(cancellationToken);
+                // A base CLI has no launch run, so the review itself identifies its host in the menu.
+                tab = unattendedReview
+                    ? await tabHost.CreateAgentReviewTabAsync(review!.Id, $"Code review · {card.DisplayId}", cancellationToken)
+                    : await tabHost.CreateTabAsync(cancellationToken);
                 session = await tabHost.StartSessionAsync(
                     tab.TabId,
                     new StartTerminalRequest(
@@ -265,7 +278,7 @@ public sealed class BoardLaunchService(
                         Title: title,
                         InitialPrompt: prompt,
                         BaseLlmOptions: launchOptions,
-                        AuthorizeBoardTools: true, ContextBoardId: card.BoardId, ContextIncluded: true) { PreserveWorkingDirectory = routingSnapshot is not null, Start = start },
+                        AuthorizeBoardTools: true, ContextBoardId: card.BoardId, ContextIncluded: true) { PreserveWorkingDirectory = routingSnapshot is not null, Start = start, CloseWhenIdle = unattendedReview },
                     cancellationToken);
             }
 
@@ -689,14 +702,14 @@ public sealed class BoardLaunchService(
     private static readonly SessionStart ManagerStart = SessionStart.Board(SessionStart.ManagerIntent);
 
     private async Task<LaunchRun> LaunchPresetAsync(LaunchPreset preset, string project, string? boardId, string? cardId,
-        string prompt, string origin, string selection, string title, SessionStart start, CancellationToken ct)
+        string prompt, string origin, string selection, string title, SessionStart start, CancellationToken ct, bool unattended = false)
     {
         if (launchService is null || launchDispatcher is null) throw new BoardValidationException("The launch service is unavailable.") { RemoteLaunchReason = "service_offline" };
         // The intent rides in the run snapshot, so the session (and any retry) records it.
         var run = await launchService.EnqueueAsync("preset", preset.Id,
             new(project, project, "board", "board:" + Guid.NewGuid().ToString("N"), BoardId: boardId, CardId: cardId,
                 AuthorizeBoardTools: true, ContextIncluded: true, ComposedPrompt: prompt, SessionOrigin: origin, Selection: selection,
-                SessionTitle: title, StartIntent: start.Intent), ct, preset.Revision);
+                SessionTitle: title, StartIntent: start.Intent, Unattended: unattended), ct, preset.Revision);
         run = await launchDispatcher.DispatchAsync(run.Id, ct);
         if (run.Status == "queued")
         {

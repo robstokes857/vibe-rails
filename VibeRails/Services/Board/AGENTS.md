@@ -372,6 +372,34 @@ review. Judge severity by
 concrete impact and keep optional refactors and style preferences non-blocking. Save evidence/handoff
 before any human/LLM-chosen movement; keep existing lane execution.
 
+### Reviewers an agent starts (VIBE-386)
+
+A code review an agent starts with `start_board_agent(card, intent="code_review")` is treated like
+a lane review agent (owner decision 2026-12-03). On VIBE-369 a coding agent asked for five reviews
+this way; each opened an ordinary tab that stayed open after its report was saved.
+
+- **Who asked** is decided by the launch route from the caller's credentials: a tool contact is an
+  agent (`BoardRoutes`, `agentRequested`). The request body cannot say so.
+- **Where it runs.** A base CLI reviewer gets a host from `CreateAgentReviewTabAsync`, listed in
+  the Automation (robot) menu as `Code review · <display ID>` under its review id. A saved Agent is
+  queued with `LaunchExecutionContext.Unattended`, so `LaunchDispatcher` registers its tab for the
+  menu like a lane Agent's. Neither is ever a chip in the tab strip.
+- **How it ends.** The prompt ends with `BoardPromptComposer.UnattendedReviewGuidance`:
+  `complete_board_agent`, then `end_agent_session`. The PTY also closes after two minutes without
+  output (`StartTerminalRequest.CloseWhenIdle`, the rule lane Agents have), and the scheduler's
+  pass closes a host whose session has ended and whose recording is flushed.
+- **Which reviewer runs does not change.** It is the card's assignee, or the `selection` the agent
+  passed. Do not make this path look for a saved review Agent or the lane's reviewer: a machine
+  may have none.
+- **A review a person starts** from the card stays an ordinary tab that stays open, as does work
+  an agent starts. A delegated reviewer on an Agent-workflow card is unattended too and keeps its
+  worker role and prompt.
+
+Tests: `BoardLaunchConcurrencyTests` (the four "Unattended" cases), `BoardRoutesTests`
+(`CodeReviewLaunch_IsUnattendedOnlyForAToolContact`), `AutomationTabStateTests` and
+`AutomationTabCapacityTests` (the "AgentReview" cases), `NativeLaunchTests`
+(`ABoardLaunchIsRegisteredForTheAutomationMenuOnlyWhenUnattended`).
+
 VIBE-49 adds optional testing/building/deploying/documentation/other purposes alongside work and
 code_review. New comments and handoff receipts snapshot purpose in existing `Changes.agentPurpose`
 metadata; review receipts use code_review. Queued Automations use their immutable run purpose;
@@ -383,7 +411,8 @@ Automation and delegated Agent workflow completion instructions explicitly order
 → intended movement (when owned by that role) → complete_board_agent → end_agent_session → final
 response. Wait for any required work, review or approval before ending your own session. Ordinary
 interactive card work/review sessions still report completion, but self-close remains optional;
-a pending user answer is not task completion. Standalone Automation Workers and native Agent runs
+a pending user answer is not task completion. A reviewer an agent starts is not interactive: it
+is told to close and closes when idle (VIBE-386, above). Standalone Automation Workers and native Agent runs
 get self-exit guidance without requiring Board tools or a card; native Quick Launches do not.
 See the [terminal contract](../Terminal/AGENTS.md#agent-self-completion-and-terminal-menu-vibe-49).
 

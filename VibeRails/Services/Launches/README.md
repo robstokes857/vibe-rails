@@ -147,7 +147,9 @@ successful process. Native runs have no tab ID. The terminal picker sends `termi
 for a saved Agent or Quick Launch. This additive snapshot field applies only to manual
 non-Board presets, including retries. It opens a normal tab outside the robot menu, retains
 the saved prompt/options and run history, and exempts interactive sessions from agent idle
-cleanup. The UI remembers its preset selection and name and focuses the tab after its
+cleanup. The opposite additive field is `unattended` (VIBE-386): a Board launch (`board`
+trigger) is an ordinary tab unless it is a code review an agent started, and then the
+dispatcher registers its tab for the robot menu as it does for a lane Agent's. Retries keep it. The UI remembers its preset selection and name and focuses the tab after its
 session starts without opening the definition editor. Leaving the terminal cancels only
 the UI's launch polling, not an already queued run. Each picker launch is its own tab:
 the same definition can be started again while an earlier tab is open or still starting

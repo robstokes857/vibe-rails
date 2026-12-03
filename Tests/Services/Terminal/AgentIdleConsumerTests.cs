@@ -106,6 +106,26 @@ public sealed class AgentIdleConsumerTests
         Assert.False(terminal.CompletedByAgent); // Inactivity must not claim an explicit MCP call.
     }
 
+    /// <summary>
+    /// VIBE-386: a session nobody watches owns the idle deadline with or without a preset: a
+    /// reviewer an agent started on a base CLI has none.
+    /// </summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task AnUnattendedSessionOwnsAnIdleDeadlineWithoutAPreset(bool unattended, bool closes)
+    {
+        var clock = new IdleClock();
+        var pty = new Mock<IPtyConnection>();
+        await using var terminal = new TerminalPty(pty.Object, 80, 24);
+        AgentIdleConsumer.Attach(terminal, null, clock, unattended: unattended);
+        clock.Advance(119);
+        pty.Verify(p => p.KillProcessTree(), Times.Never);
+        clock.Advance(1);
+        pty.Verify(p => p.KillProcessTree(), closes ? Times.Once : Times.Never);
+        Assert.Equal(closes ? AgentSessionClosedPayload.IdleReason : null, terminal.AgentCompletionReason);
+    }
+
     [Fact]
     public async Task ExpiryIsScopedToItsPtyAndDoesNotStopActiveOrOrdinaryTerminals()
     {

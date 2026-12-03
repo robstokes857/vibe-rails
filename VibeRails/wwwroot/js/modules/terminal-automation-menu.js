@@ -4,6 +4,16 @@ export function isAutomationTab(tab) {
     return tab?.jobRunId != null;
 }
 
+// The id's kind and its first four characters: "run_5392b7fa…" reads "run_5392", and a reviewer an
+// agent started (VIBE-386), listed under its review id, reads "review_e2ce". An id without a
+// prefix keeps its first eight characters.
+export function shortRunId(id) {
+    const text = String(id);
+    if (text.length <= 12) return text;
+    const prefix = /^[a-z]+_/i.exec(text)?.[0];
+    return prefix ? text.slice(0, prefix.length + 4) : text.slice(0, 8);
+}
+
 export function automationStatus(tab) {
     if (tab.automationCompleted === true) return 'Finished';
     if (tab.statusAvailable === false) return 'Unavailable';
@@ -119,7 +129,7 @@ export class TerminalAutomationMenu {
             detail.className = 'vb-terminal-automation-detail';
             detail.dataset.status = status.toLowerCase();
             const runId = String(tab.jobRunId);
-            detail.textContent = `${status} · ${runId.length > 12 ? runId.slice(0, 8) : runId}${status === 'Finished' ? ' · View output' : ''}`;
+            detail.textContent = `${status} · ${shortRunId(runId)}${status === 'Finished' ? ' · View output' : ''}`;
             if (tab.needsAttention === true) detail.textContent += ' · Needs your attention';
             detail.title = `Run ${runId}`;
             main.append(name, detail);

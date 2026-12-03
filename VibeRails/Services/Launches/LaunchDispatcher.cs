@@ -111,7 +111,7 @@ public sealed class LaunchDispatcher(ILaunchStore store, LaunchService service, 
         try
         {
             tab = await tabs.CreateTabAsync(ct);
-            if (run.Snapshot.Context.TriggerKind is not ("manual" or "board"))
+            if (run.Snapshot.Context.TriggerKind is not ("manual" or "board") || run.Snapshot.Context.Unattended)
                 tabs.RegisterLaunchTab(tab.TabId, run.Id, run.Snapshot.Preset!.Name);
             if (!await store.SetTabAsync(claim, tab.TabId, ct))
             {

@@ -74,6 +74,46 @@ public sealed partial class BoardRoutesTests
         Assert.Equal(SessionStart.Board(SessionStart.WorkIntent), started.Start);
     }
 
+    /// <summary>
+    /// VIBE-386: the route decides who asked from the credentials the middleware authenticated. A
+    /// reviewer an agent's tool contact starts runs unattended (an Automation entry, closed when
+    /// idle); the same request with the dashboard's credentials opens an ordinary tab. Nothing in
+    /// the body can choose either.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CodeReviewLaunch_IsUnattendedOnlyForAToolContact(bool asToolContact)
+    {
+        using var created = await PostJsonAsync("/api/v1/board/cards", new { title = "Review launch", assignee = "base:codex" });
+        created.EnsureSuccessStatusCode();
+        using var card = await ReadJsonAsync(created);
+        var id = card.RootElement.GetProperty("id").GetString()!;
+        _tabHost.SetupGet(host => host.MaxTabs).Returns(8);
+        _tabHost.Setup(host => host.ListTabsAsync(It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        _tabHost.Setup(host => host.CreateTabAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TerminalTabStatusResponse("started-tab", DateTime.UtcNow, false));
+        _tabHost.Setup(host => host.CreateAgentReviewTabAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TerminalTabStatusResponse("started-tab", DateTime.UtcNow, false));
+        StartTerminalRequest? started = null;
+        _tabHost.Setup(host => host.StartSessionAsync("started-tab", It.IsAny<StartTerminalRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<string, StartTerminalRequest, CancellationToken>((_, request, _) => started = request)
+            .ReturnsAsync(new TerminalStatusResponse(true, Guid.NewGuid().ToString("D"), "codex", _project));
+        // A body that claims the opposite of its credentials changes nothing.
+        using var launched = asToolContact
+            ? await SendAsContact(BoundToolContact("contact-tab"), $"/api/v1/board/cards/{id}/launch",
+                """{"intent":"code_review","agentRequested":false,"closeWhenIdle":false}""")
+            : await PostJsonAsync($"/api/v1/board/cards/{id}/launch", new { intent = "code_review", agentRequested = true, closeWhenIdle = true });
+
+        Assert.Equal(HttpStatusCode.OK, launched.StatusCode);
+        Assert.Equal(asToolContact, started!.CloseWhenIdle);
+        Assert.Equal("codex", started.Cli);
+        Assert.Equal(SessionStart.Board(SessionStart.CodeReviewIntent), started.Start);
+        _tabHost.Verify(host => host.CreateAgentReviewTabAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            asToolContact ? Times.Once : Times.Never);
+        _tabHost.Verify(host => host.CreateTabAsync(It.IsAny<CancellationToken>()), asToolContact ? Times.Never : Times.Once);
+    }
+
     [Fact]
     public void LaunchRequestFor_LeavesTheDashboardRequestWhole()
     {

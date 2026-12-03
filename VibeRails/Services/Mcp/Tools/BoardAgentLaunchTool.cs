@@ -30,7 +30,7 @@ public sealed class BoardAgentLaunchTool
 
     /// <summary>Starts work and returns the linked session to poll; launch success is not completion.</summary>
     [McpServerTool]
-    [Description("Start a card's saved workflow agent, or delegate a worker/reviewer without changing the saved manager or worker assignment. intent=work (default) starts the manager on Agent cards; intent=worker starts the saved worker, selection optionally picks another enabled agent; intent=code_review requests a direct review. task supplies bounded worker instructions. Requires an open VibeRails root and inherited credentials; launches remain project-scoped. Returns a session to poll with get_board_agent_status. Launch success is not completion; check status before retrying an uncertain launch.")]
+    [Description("Start a card's saved workflow agent, or delegate a worker/reviewer without changing the saved manager or worker assignment. intent=work (default) starts the manager on Agent cards; intent=worker starts the saved worker, selection optionally picks another enabled agent; intent=code_review starts a reviewer (the card's assignee unless selection names another) that runs unattended in the Automation menu and closes its terminal when finished; read its report with get_board_reviews. task supplies bounded worker instructions. Requires an open VibeRails root and inherited credentials; launches remain project-scoped. Returns a session to poll with get_board_agent_status. Launch success is not completion; check status before retrying an uncertain launch.")]
     public async Task<string> StartBoardAgent(
         [Description("Required card key or row ID in the current root backend's project.")] string card,
         CancellationToken cancellationToken = default,

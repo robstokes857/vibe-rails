@@ -100,6 +100,15 @@ public static class BoardPromptComposer
     internal const string ReviewGuidance = ReviewEvidenceGuidance
         + "Next action: use judgment and the user's Board workflow. Read get_board_card and list_board_columns for lane context and destination Automations. Save the review and handoff before moving, then report the move. Humans and LLMs decide movement; a lane named Done alone is not permission to merge or publish. "
         + "Finish explicitly: save_board_review, add_board_comment with the handoff, make any intended lane move, then complete_board_agent. ";
+    /// <summary>
+    /// Ends the prompt of a reviewer an agent started (VIBE-386). Such a reviewer runs in the
+    /// Automation menu like a lane review agent, so it closes its own terminal when it is done.
+    /// </summary>
+    internal const string UnattendedReviewGuidance =
+        "An agent requested this review, so this terminal runs unattended in the Automation menu: nobody reads it or answers questions here. "
+        + "Put everything the requesting agent and the user need in the saved review and its handoff comment, not in terminal output. "
+        + "When the review is saved and handed off, call complete_board_agent, then end_agent_session LAST and send your final response; the terminal closes 30 seconds later and its recording stays on the card. "
+        + "It also closes after two minutes without output, so do not wait here for an answer.";
 
     /// <summary>
     /// Adds the Board workflow to a card-triggered Worker without replacing its instructions.

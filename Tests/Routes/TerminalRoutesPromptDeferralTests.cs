@@ -109,9 +109,9 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
             terminal.Setup(item => item.StartSessionAsync(
                     LLM.Claude, It.IsAny<string>(), null, It.IsAny<string[]>(), It.IsAny<string>(), It.IsAny<bool>(),
                     It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<bool>(),
-                    It.IsAny<SessionStart?>()))
+                    It.IsAny<SessionStart?>(), It.IsAny<bool>()))
                 .Callback((LLM _, string _, string? _, string[]? _, string? _, bool _, Func<Task<ResolvedPrompt>>? _, string _, bool _,
-                    string? _, bool _, SessionStart? start) => recorded = start)
+                    string? _, bool _, SessionStart? start, bool _) => recorded = start)
                 .ReturnsAsync(true);
             using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(app.Urls.First()), "/api/v1/terminal/start"));
             message.Content = new StringContent("{\"cli\":\"Claude\",\"start\":{\"source\":\"board\",\"intent\":\"work\"}}",
@@ -121,6 +121,38 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
             using var response = await SharedClient.SendAsync(message, TestContext.Current.CancellationToken);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.Equal((expectedSource, expectedIntent), (recorded?.Source, recorded?.Intent));
+        }
+        finally { await StopAsync(app); }
+    }
+
+    /// <summary>
+    /// Only the root process says nobody watches a session (VIBE-386), in a private header to a
+    /// tab's process. The body cannot ask for the idle rule, and no other process honours the header.
+    /// </summary>
+    [Theory]
+    [InlineData(true, "true", true)]
+    [InlineData(true, "yes", false)]
+    [InlineData(true, null, false)]
+    [InlineData(false, "true", false)]
+    public async Task OnlyATabChildClosesWhenIdleAndOnlyWhenItsParentSaysSo(bool tabChild, string? header, bool expected)
+    {
+        var (app, terminal, _) = await StartAppAsync(tabChild);
+        try
+        {
+            bool? closeWhenIdle = null;
+            terminal.Setup(item => item.StartSessionAsync(
+                    LLM.Claude, It.IsAny<string>(), null, It.IsAny<string[]>(), It.IsAny<string>(), It.IsAny<bool>(),
+                    It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<bool>(),
+                    It.IsAny<SessionStart?>(), It.IsAny<bool>()))
+                .Callback((LLM _, string _, string? _, string[]? _, string? _, bool _, Func<Task<ResolvedPrompt>>? _, string _, bool _,
+                    string? _, bool _, SessionStart? _, bool idle) => closeWhenIdle = idle)
+                .ReturnsAsync(true);
+            using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(app.Urls.First()), "/api/v1/terminal/start"));
+            message.Content = new StringContent("{\"cli\":\"Claude\",\"closeWhenIdle\":true}", System.Text.Encoding.UTF8, "application/json");
+            if (header is not null) message.Headers.Add("X-VibeRails-Close-When-Idle", header);
+            using var response = await SharedClient.SendAsync(message, TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(expected, closeWhenIdle);
         }
         finally { await StopAsync(app); }
     }
@@ -176,7 +208,7 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
                 .Setup(item => item.StartSessionAsync(
                     It.IsAny<LLM>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string[]>(),
                     It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<string>(), It.IsAny<bool>()))
-                .Callback((LLM _, string _, string? _, string[]? _, string? _, bool _, Func<Task<ResolvedPrompt>>? resolve, string _, bool _, string? _, bool _, SessionStart? _) =>
+                .Callback((LLM _, string _, string? _, string[]? _, string? _, bool _, Func<Task<ResolvedPrompt>>? resolve, string _, bool _, string? _, bool _, SessionStart? _, bool _) =>
                 {
                     // Sampled at the moment the slot is claimed, not after the response: this is
                     // the window a losing concurrent request would have had to run the command in.
@@ -268,7 +300,7 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
                 .Setup(item => item.StartSessionAsync(
                     It.IsAny<LLM>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string[]>(),
                     It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<string>(), It.IsAny<bool>(), "selected-board", true))
-                .Callback((LLM _, string _, string? _, string[]? _, string? _, bool _, Func<Task<ResolvedPrompt>>? resolve, string _, bool _, string? board, bool included, SessionStart? _) =>
+                .Callback((LLM _, string _, string? _, string[]? _, string? _, bool _, Func<Task<ResolvedPrompt>>? resolve, string _, bool _, string? board, bool included, SessionStart? _, bool _) =>
                 {
                     captured = resolve;
                     capturedBoard = board;
@@ -311,7 +343,7 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
                 .Setup(item => item.StartSessionAsync(
                     It.IsAny<LLM>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string[]>(),
                     It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<string>(), It.IsAny<bool>()))
-                .Returns(async (LLM _, string _, string? _, string[]? _, string? _, bool _, Func<Task<ResolvedPrompt>>? resolve, string _, bool _, string? _, bool _, SessionStart? _) =>
+                .Returns(async (LLM _, string _, string? _, string[]? _, string? _, bool _, Func<Task<ResolvedPrompt>>? resolve, string _, bool _, string? _, bool _, SessionStart? _, bool _) =>
                 {
                     // Awaited, not observed: the real service lets the throw escape the gate so
                     // the route can answer with the message instead of starting a session.

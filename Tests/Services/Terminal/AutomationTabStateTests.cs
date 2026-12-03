@@ -244,6 +244,83 @@ public sealed class AutomationTabStateTests
         }
     }
 
+    /// <summary>
+    /// VIBE-386: a reviewer an agent started on a base CLI has no run row, so its host is finished
+    /// when its own session has ended. No Job or launch store is consulted.
+    /// </summary>
+    [Theory]
+    [InlineData(false, null, true)]
+    [InlineData(false, "outer", true)]
+    [InlineData(true, "outer", false)]
+    [InlineData(false, "replacement", false)]
+    public void AgentReviewMenuCompletionFollowsItsOwnSession(bool active, string? reported, bool expected)
+    {
+        Assert.Equal(expected, StartedReview().HasEndedSession(new(active, reported)));
+    }
+
+    [Fact]
+    public void AgentReviewIsNeverFinishedWhileUnstartedUnavailableOrUncertain()
+    {
+        Assert.False(new AutomationTabState("review_1", "Code review", sessionOnly: true).HasEndedSession(new(false)));
+        var state = StartedReview();
+        Assert.False(state.HasEndedSession(null));
+        state.BeginSessionStart();
+        Assert.False(state.HasEndedSession(new(false)));
+        state.EndSessionStart(null); // A start that may have reached the child protects the host for good.
+        Assert.False(state.HasEndedSession(new(false)));
+    }
+
+    [Theory]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, false)]
+    public async Task AgentReviewHostIsReclaimedOnlyAfterItsSessionEndedAndItsRecordingFlushed(bool active, bool flushed, bool expected)
+    {
+        var state = StartedReview();
+        var sessions = active ? Mock.Of<ISessionStore>(MockBehavior.Strict) : Sessions(flushed ? DateTime.UtcNow : null).Object;
+        var version = await state.CheckReclamationAsync(sessions,
+            _ => Task.FromResult<TerminalStatusResponse?>(new(active, active ? "outer" : null)), TestContext.Current.CancellationToken);
+        Assert.Equal(expected, version is not null);
+        if (version is { } checkedVersion)
+        {
+            Assert.True(state.TryReserveForReclamation(checkedVersion));
+            Assert.Throws<InvalidOperationException>(state.BeginSessionStart);
+        }
+    }
+
+    [Fact]
+    public async Task AgentReviewHostWithAnUnavailableChildOrAnotherSessionIsKept()
+    {
+        var strict = Mock.Of<ISessionStore>(MockBehavior.Strict);
+        Assert.Null(await StartedReview().CheckReclamationAsync(strict,
+            _ => Task.FromResult<TerminalStatusResponse?>(null), TestContext.Current.CancellationToken));
+        Assert.Null(await StartedReview().CheckReclamationAsync(strict,
+            _ => Task.FromResult<TerminalStatusResponse?>(new(false, "replacement")), TestContext.Current.CancellationToken));
+        Assert.Null(await new AutomationTabState("review_1", "Code review", sessionOnly: true).CheckReclamationAsync(strict,
+            _ => throw new InvalidOperationException("No status read expected"), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task SessionStartRacingAnAgentReviewCheckInvalidatesIt()
+    {
+        var state = StartedReview();
+        var version = await state.CheckReclamationAsync(Sessions(DateTime.UtcNow).Object, _ =>
+        {
+            state.BeginSessionStart();
+            state.EndSessionStart(new(true, "replacement"));
+            return Task.FromResult<TerminalStatusResponse?>(new(false));
+        }, TestContext.Current.CancellationToken);
+        Assert.False(version is { } checkedVersion && state.TryReserveForReclamation(checkedVersion));
+    }
+
+    private static AutomationTabState StartedReview()
+    {
+        var state = new AutomationTabState("review_1", "Code review · VIBE-1", sessionOnly: true);
+        state.BeginSessionStart();
+        state.EndSessionStart(new(true, "outer", "claude", "/project"));
+        return state;
+    }
+
     private static AutomationTabState Started()
     {
         var state = new AutomationTabState("run", "workflow");

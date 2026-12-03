@@ -24,10 +24,11 @@ internal sealed class AgentIdleConsumer : ITerminalConsumer
         timer = this.clock.CreateTimer(_ => CheckIdle(), null, ScanInterval, ScanInterval);
     }
 
+    /// <param name="unattended">A session nobody watches, with or without a preset: a reviewer an agent started (VIBE-386).</param>
     internal static void Attach(Terminal terminal, LaunchPreset? preset, TimeProvider? clock = null,
-        bool interactive = false)
+        bool interactive = false, bool unattended = false)
     {
-        if (preset?.Kind == "agent" && !interactive)
+        if (unattended || preset?.Kind == "agent" && !interactive)
             terminal.Subscribe(new AgentIdleConsumer(terminal.CompleteAfterIdle, clock));
     }
 

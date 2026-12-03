@@ -127,7 +127,8 @@ public class TerminalRunner
         string? contextProjectPath = null,
         bool contextIncluded = false,
         VibeRails.Services.Launches.LaunchExecution? launch = null,
-        VibeRails.DB.SessionStart? start = null)
+        VibeRails.DB.SessionStart? start = null,
+        bool closeWhenIdle = false)
     {
         // Where the session started (VIBE-51). A saved launch carries it in its run snapshot, so a
         // tab run, a native run and a retry all record the same value; other callers pass theirs.
@@ -349,10 +350,11 @@ public class TerminalRunner
             }
 
             // Both native and tab launches come through here. Quick Launches and ordinary
-            // interactive terminals stay open; only a snapshotted Agent owns an idle deadline.
+            // interactive terminals stay open; only a snapshotted Agent owns an idle deadline, and a
+            // session nobody watches (closeWhenIdle: a reviewer an agent started, VIBE-386).
             // Attach after startup's synthetic output and before either caller starts the PTY reader.
             AgentIdleConsumer.Attach(terminal, launch?.Run.Snapshot.Preset,
-                interactive: launch?.Run.Snapshot.IsInteractiveTerminal == true);
+                interactive: launch?.Run.Snapshot.IsInteractiveTerminal == true, unattended: closeWhenIdle);
             return (terminal, sessionId, activeRemoteConn);
         }
         catch

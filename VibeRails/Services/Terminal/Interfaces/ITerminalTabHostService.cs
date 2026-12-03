@@ -20,6 +20,13 @@ public interface ITerminalTabHostService
     Task<TerminalTabStatusResponse> CreateTabAsync(string? owner, CancellationToken cancellationToken = default)
         => CreateTabAsync(cancellationToken);
     Task<TerminalTabStatusResponse> CreateAutomationTabAsync(string runId, string automationName, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Creates the host of a reviewer an agent started on a base CLI (VIBE-386). It is listed in the
+    /// Automation menu under <paramref name="name"/>, never in the tab strip, and is closed once its
+    /// session has ended and its recording is flushed. <paramref name="reviewId"/> identifies it there.
+    /// </summary>
+    Task<TerminalTabStatusResponse> CreateAgentReviewTabAsync(string reviewId, string name, CancellationToken cancellationToken = default)
+        => CreateTabAsync(cancellationToken);
     Task<TerminalTabStatusResponse> CreatePythonScriptTabAsync(string name, CancellationToken cancellationToken = default);
     Task<bool> DeleteTabAsync(string tabId, CancellationToken cancellationToken = default);
     /// <summary>Removes only a confirmed unused ordinary host, serialized against session startup.</summary>

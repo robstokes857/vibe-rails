@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TerminalManager, TerminalController, shouldCreateFreshTab } from '../../../VibeRails/wwwroot/js/modules/terminal-multitab.js';
-import { automationEntries, automationStatus } from '../../../VibeRails/wwwroot/js/modules/terminal-automation-menu.js';
+import { automationEntries, automationStatus, isAutomationTab, shortRunId } from '../../../VibeRails/wwwroot/js/modules/terminal-automation-menu.js';
 
 function managerWithSnapshot(snapshot) {
     const added = [];
@@ -54,6 +54,31 @@ test('restore keeps dozens of Automation runs as metadata without creating termi
     assert.equal(manager.getTabCount(), 100);
     manager.tabs.set('auto-0', {}); // A selected run belongs to both registries.
     assert.equal(manager.getTabCount(), 100);
+});
+
+test('a reviewer an agent started is an Automation entry named by its review, never a tab chip', async () => {
+    // VIBE-386: the host carries the review id where a lane Agent carries its run id.
+    const review = {
+        tabId: 'review-tab', jobRunId: 'review_e2ce069619a042879d8c66bc2dd0e918', automationName: 'Code review · VIBE-369',
+        hasActiveSession: true, sessionId: 'reviewer', statusAvailable: true, createdUTC: '2026-12-03T19:24:24Z'
+    };
+    const normal = { tabId: 'human', hasActiveSession: true };
+    const { manager, added } = managerWithSnapshot({ maxTabs: 100, tabs: [normal, review] });
+    await manager.restoreTabs();
+    assert.deepEqual(added, [normal]);
+    assert.equal(isAutomationTab(review), true);
+    assert.deepEqual(automationEntries(manager.automationTabs), [review]);
+    assert.equal(automationStatus(review), 'Running');
+    // Once its session has ended it leaves the menu; the host is closed separately.
+    assert.deepEqual(automationEntries(new Map([['review-tab', { ...review, hasActiveSession: false, automationCompleted: true }]])), []);
+});
+
+test('a run id is shortened to its kind and first four characters', () => {
+    assert.equal(shortRunId('run_5392b7fa9ef64c61a6920abd8f9c61e1'), 'run_5392');
+    assert.equal(shortRunId('review_e2ce069619a042879d8c66bc2dd0e918'), 'review_e2ce');
+    assert.equal(shortRunId('0d4e7c1a-9b1f-4f6e-8a51-0a2b3c4d5e6f'), '0d4e7c1a');
+    assert.equal(shortRunId('run-7'), 'run-7');
+    assert.equal(shortRunId(42), '42');
 });
 
 test('finished runs leave the group while running entries sort by creation time', () => {

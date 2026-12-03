@@ -152,7 +152,8 @@ npx playwright test --config playwright.terminal-automations.config.js
 
 Uses real terminal UI/xterm with intercepted API and WebSocket fixtures. Covers a long robot
 menu, finished-agent removal, retained output through Board links and reload, launch events/remount, independent close/undo,
-and narrow-window keyboard access. Does not launch a CLI or touch application state.
+and narrow-window keyboard access. One case lists a reviewer an agent started (VIBE-386) under
+its review id: in the menu, never as a tab chip, through a remount and its close. Does not launch a CLI or touch application state.
 Terminal-picker cases launch a saved Agent through the real picker and run API client,
 then check the regular tab strip, focus, controls, reload, close/undo grace period and
 separation from the Board Automation robot menu at desktop and phone widths. The launched

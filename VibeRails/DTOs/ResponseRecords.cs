@@ -1338,6 +1338,14 @@ namespace VibeRails.DTOs
         /// </summary>
         [JsonIgnore]
         public VibeRails.DB.SessionStart? Start { get; init; }
+
+        /// <summary>
+        /// Server-only: nobody watches this session (a reviewer an agent started, VIBE-386), so its
+        /// PTY closes after two minutes without output, as a lane Agent's does. Sent to the tab's
+        /// process in a private header and never read from the JSON body.
+        /// </summary>
+        [JsonIgnore]
+        public bool CloseWhenIdle { get; init; }
     }
 
     public record TerminalInputRequest(

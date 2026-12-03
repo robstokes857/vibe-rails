@@ -194,7 +194,9 @@ public static class TerminalRoutes
                     authorizeBoardTools: tabChild && context.Request.Headers["X-VibeRails-Board-Authorization"] == "true",
                     contextBoardId: request.ContextBoardId,
                     contextIncluded: request.ContextIncluded,
-                    start: tabChild ? StartFromParent(context) : null);
+                    start: tabChild ? StartFromParent(context) : null,
+                    // Only the root process says nobody watches this session (VIBE-386); never the body.
+                    closeWhenIdle: tabChild && context.Request.Headers[TerminalTabHostService.CloseWhenIdleHeader] == "true");
 
                 if (!success)
                 {
