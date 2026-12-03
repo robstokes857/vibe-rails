@@ -1,0 +1,50 @@
+using MintLint;
+using Xunit;
+
+namespace Tests.MintLintTests;
+
+/// <summary>
+/// VIBE-369: a name written onto a member access is a member, whatever it is spelled like
+/// (<see cref="MintLintLanguageIsolationTests"/> has the JavaScript cases). A dot that stands
+/// alone is not an access, and what follows it is still a keyword. The second review of the
+/// card found the first version taking every dot for one: a shell line that ended in
+/// <c>.</c> hid the <c>if</c> on the next line.
+/// </summary>
+public sealed class MintLintKeywordTokenTests
+{
+    [Theory]
+    // The current directory ends the line; the `if` on the next line is a branch.
+    [InlineData("build.sh", "build() {\n  docker build -t app .\n  if [ -f app ]; then\n    echo built\n  fi\n}\n", "build", 2)]
+    // `..` is a directory; `&&` and `if` both count.
+    [InlineData("up.sh", "up() {\n  cd .. && if [ -f x ]; then echo y; fi\n}\n", "up", 3)]
+    [InlineData("Build.ps1", "function Build-App {\n    docker build -t app .\n    if ($LASTEXITCODE -ne 0) {\n        Write-Host failed\n    }\n}\n", "Build-App", 2)]
+    // `.` concatenates in PHP; `match` is the expression.
+    [InlineData("kind.php", "<?php\nfunction kind($x) {\n    return 'kind: ' . match ($x) { 1 => 'a', default => 'b' };\n}\n", "kind", 2)]
+    public void KeywordAfterADotThatStandsAlone_IsStillAKeyword(string path, string source, string function, int cyclomatic)
+    {
+        Assert.Equal(cyclomatic, Function(Analyze(path, source), function).Cyclomatic);
+    }
+
+    [Fact]
+    public void PowerShell_MethodNamedLikeAKeyword_IsNotADecision()
+    {
+        const string source = """
+            function Show-All {
+                param($list)
+                $list.ForEach({ Write-Host $_ })
+            }
+            """;
+
+        Assert.Equal(1, Function(Analyze("Show-All.ps1", source), "Show-All").Cyclomatic);
+    }
+
+    private static FileMetrics Analyze(string path, string source)
+    {
+        return Assert.Single(MintLintAnalyzer.AnalyzeSources([new SourceInput(path, source)]));
+    }
+
+    private static FunctionMetrics Function(FileMetrics metrics, string name)
+    {
+        return Assert.Single(metrics.Functions, function => function.Name == name);
+    }
+}

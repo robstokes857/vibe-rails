@@ -74,9 +74,10 @@ internal sealed class BareMemberNames
             return false;
         }
 
-        if (text.Length > 1 && text[0] == '_')
+        if (text[0] == '_')
         {
-            return true;
+            // `_count` is a field by convention; `_` and `__` are discards.
+            return text.TrimStart('_').Length > 0;
         }
 
         return char.IsUpper(text[0]) && _tokens[index + 1].Text == "(";

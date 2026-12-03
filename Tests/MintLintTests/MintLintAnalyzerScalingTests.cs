@@ -29,4 +29,23 @@ public sealed class MintLintAnalyzerScalingTests
         // Three arrows per line plus the synthetic global scope.
         Assert.Equal(3 * lineCount + 1, file.Functions.Count);
     }
+
+    [Fact]
+    public void SlashesThatOpenNoPattern_AreReadInLinearTime()
+    {
+        // VIBE-369 review: every `/` where a regex may start is scanned for its closing slash.
+        // Here each one opens a character class that never closes, so none is found, and the
+        // scan ran to the end of the line once per slash: quadratic in the length of a line.
+        // A pattern now has a length limit.
+        const int slashes = 87_000;
+        var source = "x = " + string.Concat(Enumerable.Repeat("(/[", slashes)) + "\n";
+
+        _ = MintLintAnalyzer.AnalyzeSources([new SourceInput("warm.js", "const half = total / 2;\n")]);
+        var stopwatch = Stopwatch.StartNew();
+        var metrics = MintLintAnalyzer.AnalyzeSources([new SourceInput("slashes.js", source)]);
+        stopwatch.Stop();
+
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(5), $"Analysis took {stopwatch.Elapsed}.");
+        Assert.Single(metrics);
+    }
 }

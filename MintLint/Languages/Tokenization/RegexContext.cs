@@ -23,10 +23,13 @@ namespace MintLint;
 /// </summary>
 internal sealed class RegexContext
 {
-    // An expression must follow each of these, so a slash after one cannot divide.
+    // An expression must follow each of these, so a slash after one cannot divide. `of` is
+    // left out: it is an ordinary name outside a `for` header and nothing iterates a regex.
+    // A variable that is itself named `await` or `yield`, legal in old scripts, is read as
+    // the keyword.
     private static readonly HashSet<string> ExpressionKeywords = new(StringComparer.Ordinal)
     {
-        "await", "case", "delete", "do", "else", "in", "instanceof", "new", "of", "return",
+        "await", "case", "delete", "do", "else", "in", "instanceof", "new", "return",
         "throw", "typeof", "void", "yield"
     };
 

@@ -62,6 +62,11 @@ internal static class TokenizerUtilities
         return new Token(TokenKind.String, source[start..index], startLine, start, index);
     }
 
+    // A pattern longer than this is read as code, as every pattern was before VIBE-369. Real
+    // ones are far shorter, and without a limit a long line of slashes that open no pattern
+    // is scanned to its end once per slash.
+    private const int MaxRegexPatternLength = 4096;
+
     /// <summary>
     /// Reads the regular expression literal that starts at the `/` at <paramref name="start"/>,
     /// flags included. The token is a string, so a brace, bracket, `?` or keyword inside the
@@ -89,7 +94,8 @@ internal static class TokenizerUtilities
     private static int FindRegexPatternEnd(string source, int start)
     {
         bool inClass = false;
-        for (int cursor = start + 1; !IsLineEnd(source, cursor); cursor++)
+        int limit = Math.Min(source.Length, start + MaxRegexPatternLength);
+        for (int cursor = start + 1; cursor < limit && !IsLineEnd(source, cursor); cursor++)
         {
             switch (source[cursor])
             {

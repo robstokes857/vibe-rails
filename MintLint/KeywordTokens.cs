@@ -20,14 +20,15 @@ internal static class KeywordTokens
 
     /// <summary>
     /// The token's text for a keyword test, or empty when it only looks like a keyword. A name
-    /// after a member access is a member (<c>text.match(...)</c>, <c>promise.catch(...)</c>,
-    /// <c>Symbol.for(...)</c>): counted as branches, sixteen <c>assert.match</c> calls read as
-    /// cyclomatic complexity 17. Python's <c>match</c> is a statement only where one can start.
+    /// written onto a member access is a member (<c>text.match(...)</c>,
+    /// <c>promise.catch(...)</c>, <c>Symbol.for(...)</c>): counted as branches, sixteen
+    /// <c>assert.match</c> calls read as cyclomatic complexity 17. Python's <c>match</c> is a
+    /// statement only where one can start.
     /// </summary>
     public static string TextAt(ParsedSource parsed, int index)
     {
         List<Token> tokens = parsed.Tokens;
-        if (index > 0 && AccessOperators.Contains(tokens[index - 1].Text))
+        if (IsMemberName(tokens, index))
         {
             return string.Empty;
         }
@@ -35,6 +36,23 @@ internal static class KeywordTokens
         string text = tokens[index].Text;
         bool pythonName = text == "match" && parsed.Language == SourceLanguage.Python && !IsPythonMatchStatement(tokens, index);
         return pythonName ? string.Empty : text;
+    }
+
+    /// <summary>
+    /// A name that touches the access operator before it. A dot that stands alone is not an
+    /// access: <c>docker build -t app .</c> ends a shell line, <c>cd ..</c> names a directory
+    /// and PHP's <c>'kind: ' . match ($x)</c> concatenates. The keyword or operator after
+    /// such a dot is still one.
+    /// </summary>
+    private static bool IsMemberName(List<Token> tokens, int index)
+    {
+        if (index == 0 || tokens[index].Kind != TokenKind.Identifier)
+        {
+            return false;
+        }
+
+        Token access = tokens[index - 1];
+        return AccessOperators.Contains(access.Text) && access.End == tokens[index].Start;
     }
 
     /// <summary>

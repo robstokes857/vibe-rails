@@ -130,12 +130,16 @@ so do a member named like a keyword (`obj.return / 2`), a postfix `++` and TypeS
 `value!`. A keyword such as `return` does not, and neither does the parenthesis that
 closes an `if`, `while`, `for` or `with` header, so `if (ok) /x/.test(text);` holds a
 pattern. A closing brace always ends a value and `<` is taken to open a closing tag, so
-JSX is never read as a pattern. A pattern never spans lines. Read as code, the braces
-and `?` in a pattern moved function boundaries and counted as branches.
+JSX is never read as a pattern. A pattern never spans lines or runs past 4,096
+characters. Read as code, the braces and `?` in a pattern moved function boundaries and
+counted as branches. Known misreads: a statement that begins with a pattern right after
+a block's closing brace, and a variable that is itself named `await` or `yield`.
 
-A name written after a member access is never a keyword: `text.match(...)`,
+A name written onto a member access is never a keyword: `text.match(...)`,
 `promise.catch(...)` and `Symbol.for(...)` are calls, not branches
-([KeywordTokens](KeywordTokens.cs)). `match`, `loop` and `select` are keywords only in
+([KeywordTokens](KeywordTokens.cs)). A dot that stands alone is not an access: after
+`docker build -t app .` in a shell script or PHP's `'kind: ' . match ($x)`, what follows
+is still a keyword. `match`, `loop` and `select` are keywords only in
 the languages that have them ([LanguageKeywords](LanguageKeywords.cs)); in Python `match`
 is one only where a statement starts.
 

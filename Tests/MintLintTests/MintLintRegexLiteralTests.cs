@@ -78,6 +78,7 @@ public sealed class MintLintRegexLiteralTests
     [InlineData("half.ts", "function half(x: number | undefined, ready: boolean) { return x! / (ready ? 2 : 3) / 2; }")]
     [InlineData("half.js", "function half(obj, ready) { return obj.return / (ready ? 2 : 3) / 2; }")]
     [InlineData("half.js", "function half(list, ready) { return list[0] / (ready ? 2 : 3) / total++ / 2; }")]
+    [InlineData("half.js", "function half(of, ready) { return of / (ready ? 2 : 3) / 2; }")]
     public void JavaScript_SlashAfterAValue_Divides(string path, string source)
     {
         // Review of 4f74f499: `x!` is TypeScript's non-null assertion and `obj.return` is a

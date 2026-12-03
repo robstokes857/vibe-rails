@@ -76,6 +76,26 @@ public sealed class MintLintCohesionLabelTests
         Assert.Equal(2, holder.Lcom4);
     }
 
+    [Fact]
+    public void CSharp_Discards_AreNotMembers()
+    {
+        const string source = """
+            public sealed class Wiring
+            {
+                public void First() => Changed += (_, __) => { };
+
+                public void Second() => Closed += (_, __) => { };
+            }
+            """;
+
+        ClassMetrics wiring = Assert.Single(Analyze("Wiring.cs", source).Classes);
+
+        // `_count` reads as a field declared elsewhere; `_` and `__` are discards, so the
+        // two methods share nothing. Two groups.
+        Assert.Equal(2, wiring.MethodCount);
+        Assert.Equal(2, wiring.Lcom4);
+    }
+
     private static FileMetrics Analyze(string path, string source)
     {
         return Assert.Single(MintLintAnalyzer.AnalyzeSources([new SourceInput(path, source)]));
