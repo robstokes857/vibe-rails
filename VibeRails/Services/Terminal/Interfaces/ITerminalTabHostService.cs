@@ -10,8 +10,13 @@ public interface ITerminalTabHostService
     Task CloseCompletedAutomationTabsAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
     Task<IReadOnlyList<TerminalTabStatusResponse>> ListTabsAsync(CancellationToken cancellationToken = default);
     Task<TerminalTabStatusResponse> CreateTabAsync(CancellationToken cancellationToken = default);
-    /// <summary>Associates an automatic single launch with its tab for safe completed-host reclamation.</summary>
-    void RegisterLaunchTab(string tabId, string runId, string name) { }
+    /// <summary>
+    /// Creates the tab of an automatic single launch with its Automation identity already attached,
+    /// for the Automation menu and safe completed-host reclamation. The identity is never added
+    /// afterwards: a tab list read in between showed the host as an ordinary tab (VIBE-386).
+    /// </summary>
+    Task<TerminalTabStatusResponse> CreateLaunchTabAsync(string runId, string name, CancellationToken cancellationToken = default)
+        => CreateTabAsync(cancellationToken);
     /// <summary>
     /// Creates a tab that belongs to one view (the script workbench's agent pane). The tab list
     /// reports <paramref name="owner"/> so the Terminals page leaves the tab out of its strip and

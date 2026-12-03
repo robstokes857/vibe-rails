@@ -382,8 +382,9 @@ this way; each opened an ordinary tab that stayed open after its report was save
   agent (`BoardRoutes`, `agentRequested`). The request body cannot say so.
 - **Where it runs.** A base CLI reviewer gets a host from `CreateAgentReviewTabAsync`, listed in
   the Automation (robot) menu as `Code review · <display ID>` under its review id. A saved Agent is
-  queued with `LaunchExecutionContext.Unattended`, so `LaunchDispatcher` registers its tab for the
-  menu like a lane Agent's. Neither is ever a chip in the tab strip.
+  queued with `LaunchExecutionContext.Unattended`, so `LaunchDispatcher` creates its host with
+  `CreateLaunchTabAsync`, like a lane Agent's. Both hosts carry their menu identity from the
+  moment they are listed, so neither is ever a chip in the tab strip.
 - **How it ends.** The prompt ends with `BoardPromptComposer.UnattendedReviewGuidance`:
   `complete_board_agent`, then `end_agent_session`. The PTY also closes after two minutes without
   output (`StartTerminalRequest.CloseWhenIdle`, the rule lane Agents have), and the scheduler's
@@ -398,7 +399,7 @@ this way; each opened an ordinary tab that stayed open after its report was save
 Tests: `BoardLaunchConcurrencyTests` (the four "Unattended" cases), `BoardRoutesTests`
 (`CodeReviewLaunch_IsUnattendedOnlyForAToolContact`), `AutomationTabStateTests` and
 `AutomationTabCapacityTests` (the "AgentReview" cases), `NativeLaunchTests`
-(`ABoardLaunchIsRegisteredForTheAutomationMenuOnlyWhenUnattended`).
+(`AnAutomationMenuHostIsCreatedWithItsIdentityAndABoardLaunchIsOneOnlyWhenUnattended`).
 
 VIBE-49 adds optional testing/building/deploying/documentation/other purposes alongside work and
 code_review. New comments and handoff receipts snapshot purpose in existing `Changes.agentPurpose`

@@ -104,13 +104,13 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
     public async Task<TerminalTabStatusResponse> CreateTabAsync(CancellationToken cancellationToken = default)
         => await CreateTabCoreAsync(cancellationToken);
 
-    public void RegisterLaunchTab(string tabId, string runId, string name)
+    /// <inheritdoc />
+    public Task<TerminalTabStatusResponse> CreateLaunchTabAsync(
+        string runId, string name, CancellationToken cancellationToken = default)
     {
-        lock (_lock)
-        {
-            if (!_tabs.TryGetValue(tabId, out var child)) throw new InvalidOperationException("The launch tab is unavailable.");
-            child.Automation = new AutomationTabState(runId, name, savedLaunch: true);
-        }
+        ArgumentException.ThrowIfNullOrWhiteSpace(runId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        return CreateTabCoreAsync(cancellationToken, new AutomationTabState(runId, name, savedLaunch: true));
     }
 
     public async Task<TerminalTabStatusResponse> CreateTabAsync(string? owner, CancellationToken cancellationToken = default)

@@ -110,9 +110,12 @@ public sealed class LaunchDispatcher(ILaunchStore store, LaunchService service, 
         TerminalTabStatusResponse? tab = null;
         try
         {
-            tab = await tabs.CreateTabAsync(ct);
-            if (run.Snapshot.Context.TriggerKind is not ("manual" or "board") || run.Snapshot.Context.Unattended)
-                tabs.RegisterLaunchTab(tab.TabId, run.Id, run.Snapshot.Preset!.Name);
+            // An automatic launch, and a Board launch nobody watches (VIBE-386), belong to the
+            // Automation menu. Their host is created with that identity: adding it after creation
+            // left a moment in which a tab list showed the host as an ordinary tab.
+            tab = run.Snapshot.Context.TriggerKind is not ("manual" or "board") || run.Snapshot.Context.Unattended
+                ? await tabs.CreateLaunchTabAsync(run.Id, run.Snapshot.Preset!.Name, ct)
+                : await tabs.CreateTabAsync(ct);
             if (!await store.SetTabAsync(claim, tab.TabId, ct))
             {
                 await tabs.DeleteTabAsync(tab.TabId, CancellationToken.None);

@@ -141,7 +141,7 @@ public sealed class NativeLaunchTests : IDisposable
         Assert.Equal("running", started.Status);
         Assert.Equal("tab", started.TabId);
         Assert.Equal("session", started.SessionId);
-        tabs.Verify(t => t.RegisterLaunchTab(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+        tabs.Verify(t => t.CreateLaunchTabAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         await store.CompleteAsync(claim!, "failed", ct: Ct);
         var retry = await service.RetryAsync(root, run.Id, Ct);
         Assert.True(retry.Snapshot.IsInteractiveTerminal);
@@ -193,29 +193,35 @@ public sealed class NativeLaunchTests : IDisposable
 
     /// <summary>
     /// VIBE-386: a Board launch of a saved Agent is an ordinary tab, unless nobody watches it (a code
-    /// review an agent started). Then its tab is registered for the Automation menu like a lane
-    /// Agent's, and the snapshot keeps that so a retry is presented the same way.
+    /// review an agent started). Then its host belongs to the Automation menu like a lane Agent's,
+    /// and the snapshot keeps that so a retry is presented the same way. Such a host is created
+    /// with its menu identity in one call. The strict tab host has only the one creation method set
+    /// up, so creating an ordinary tab first and marking it afterwards fails here: a tab list read
+    /// in between showed the host as a tab chip (first review of the card).
     /// </summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ABoardLaunchIsRegisteredForTheAutomationMenuOnlyWhenUnattended(bool unattended)
+    [InlineData("board", false, false)]
+    [InlineData("board", true, true)]
+    [InlineData("board-lane", false, true)]
+    public async Task AnAutomationMenuHostIsCreatedWithItsIdentityAndABoardLaunchIsOneOnlyWhenUnattended(
+        string trigger, bool unattended, bool inMenu)
     {
         await using var services = Services();
         var service = new LaunchService(store, scripts.Object);
         var preset = (await service.SavePresetAsync(null, new("Reviewer", "", "codex", InitialPrompt: "Review"), Ct)).Preset;
         var run = await service.EnqueueAsync("preset", preset.Id,
-            new(root, root, "board", "board:review", ComposedPrompt: "Review this", SessionOrigin: "code_review", Unattended: unattended), Ct);
+            new(root, root, trigger, trigger + ":review", ComposedPrompt: "Review this", SessionOrigin: "code_review", Unattended: unattended), Ct);
         var tabs = new Mock<ITerminalTabHostService>(MockBehavior.Strict);
-        tabs.Setup(t => t.CreateTabAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new TerminalTabStatusResponse("tab", DateTime.UtcNow, false));
-        if (unattended) tabs.Setup(t => t.RegisterLaunchTab("tab", run.Id, "Reviewer"));
+        var created = new TerminalTabStatusResponse("tab", DateTime.UtcNow, false);
+        if (inMenu) tabs.Setup(t => t.CreateLaunchTabAsync(run.Id, "Reviewer", It.IsAny<CancellationToken>())).ReturnsAsync(created);
+        else tabs.Setup(t => t.CreateTabAsync(It.IsAny<CancellationToken>())).ReturnsAsync(created);
         var dispatcher = PickerDispatcher(services, service, tabs);
 
         var started = await dispatcher.DispatchAsync(run.Id, Ct);
 
         Assert.Equal(("running", "tab"), (started.Status, started.TabId));
-        tabs.Verify(t => t.RegisterLaunchTab("tab", run.Id, "Reviewer"), unattended ? Times.Once : Times.Never);
+        tabs.Verify(t => t.CreateLaunchTabAsync(run.Id, "Reviewer", It.IsAny<CancellationToken>()), inMenu ? Times.Once : Times.Never);
+        tabs.Verify(t => t.CreateTabAsync(It.IsAny<CancellationToken>()), inMenu ? Times.Never : Times.Once);
         Assert.Equal(unattended, (await store.GetRunAsync(run.Id, Ct))!.Snapshot.Context.Unattended);
     }
 

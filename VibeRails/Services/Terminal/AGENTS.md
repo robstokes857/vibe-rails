@@ -100,7 +100,12 @@ a tab chip, and it owns the same two-minute idle deadline, with or without a pre
   terminal tab's process honours it, and the JSON body cannot set it.
   `AgentIdleConsumer.Attach(…, unattended: true)` attaches the monitor.
 - A saved Agent reviewer is a launch run with `LaunchExecutionContext.Unattended`; the dispatcher
-  registers its tab with `RegisterLaunchTab` although its trigger is `board`.
+  creates its host with `CreateLaunchTabAsync` although its trigger is `board`.
+- **A menu host gets its identity when it is created, never afterwards.** `CreateTabCoreAsync`
+  attaches the `AutomationTabState` before the host enters the tab list. The dispatcher used to
+  create an ordinary tab and mark it in a second call; a Terminals page that loaded in between
+  drew a tab chip for a lane Agent or reviewer until the next menu refresh. Do not add a method
+  that marks an existing tab.
 - `end_agent_session` and the idle deadline close the host through the agent-close path above.
   The scheduler pass covers a session that ended any other way.
 See [the Board guide](../Board/AGENTS.md#reviewers-an-agent-starts-vibe-386) for who counts as an
