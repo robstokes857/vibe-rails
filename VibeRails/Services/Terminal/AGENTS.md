@@ -731,6 +731,27 @@ Notes:
 - Accepts source metadata in `RecordInput`/`LogOutput`.
 - Publishes terminal I/O events through `ITerminalIoObserverService`.
 
+#### Where a session started (VIBE-51)
+
+`CreateSessionAsync` takes a `SessionStart` and the row keeps it (`StartSource`, `StartIntent`);
+the session backup carries it from schema 3. Who sets what:
+
+- A saved launch: `TerminalRunner.CreateSessionAsync` reads it from the run snapshot
+  (`SessionStart.ForLaunch`): trigger `board` is a Board start with the snapshot's `StartIntent`;
+  a preset opened from the terminal tab's picker (`IsInteractiveTerminal`) is `terminal_launch`;
+  anything else is `automation`. Tab runs, native runs and retries therefore agree.
+- An Action step: `LaunchDispatcher.ExecuteActionAsync` inserts its own row as `automation`.
+- A tab started without a saved launch: the root sets the server-only
+  `StartTerminalRequest.Start` and `TerminalTabHostService` sends it in the private
+  `X-VibeRails-Start-Source` / `X-VibeRails-Start-Intent` headers. The tab's process honours them
+  only as a terminal-tab child and only for fixed values (`SessionStart.Parse`); the JSON body never
+  sets it. `TerminalTabsRoutes` tab start is `terminal_cli` (built-in CLI or shell, resume, Send to,
+  Multi Run); `BoardLaunchService` sets `board` with the intent it decided after its own
+  adjustments (a review delegated on an Agent-workflow card is `code_review`).
+- `vb --env` typed by hand, or opened by a sandbox launch (`CliLoop`): `command_line`.
+- Routes with no caller in the app (agent-tools terminal open, the interactive Python script tab,
+  terminal start on the root) record none.
+
 ### `TerminalIoRouter.cs`
 Single I/O funnel and hook point.
 

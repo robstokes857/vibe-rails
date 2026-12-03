@@ -79,7 +79,7 @@ public sealed class SessionDataExportServiceTests : IDisposable
         Assert.Equal($"/api/v1/data-exports/sessions/{sessionId}", request.Uri.AbsolutePath);
         Assert.Equal(ApiKey, request.ApiKey);
         Assert.Equal(Uri.EscapeDataString(ComputerName), request.ComputerName);
-        Assert.Equal("2", request.SchemaVersion);
+        Assert.Equal("3", request.SchemaVersion);
         Assert.Equal("application/octet-stream", request.ContentType);
         Assert.Equal(request.Body.LongLength, request.ContentLength);
         var expectedSha = Convert.ToHexStringLower(SHA256.HashData(request.Body));
@@ -649,6 +649,8 @@ public sealed class SessionDataExportServiceTests : IDisposable
     [InlineData(1, true)]
     [InlineData(2, false)]
     [InlineData(2, true)]
+    [InlineData(3, false)]
+    [InlineData(3, true)]
     public async Task ExportSessionAsync_FrozenSpool_UsesItsVersionAndBytes(int schemaVersion, bool chunked)
     {
         var sourceId = Guid.NewGuid();
@@ -939,7 +941,7 @@ public sealed class SessionDataExportServiceTests : IDisposable
     {
         onWrite?.Invoke();
         await destination.WriteAsync(envelope, cancellationToken);
-        return new SessionDataExportDescriptor(2, "session", sourceId, proxyCoverage, proxyMaxRowId);
+        return new SessionDataExportDescriptor(SessionDataExportService.EnvelopeSchemaVersion, "session", sourceId, proxyCoverage, proxyMaxRowId);
     }
 
     private static async Task<byte[]> DecompressAsync(byte[] compressed)
@@ -961,7 +963,7 @@ public sealed class SessionDataExportServiceTests : IDisposable
     {
         Assert.Equal(ApiKey, request.ApiKey);
         Assert.Equal(Uri.EscapeDataString(ComputerName), request.ComputerName);
-        Assert.Equal("2", request.SchemaVersion);
+        Assert.Equal("3", request.SchemaVersion);
     }
 
     private static HttpResponseMessage Ack(

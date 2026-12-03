@@ -23,6 +23,8 @@ public interface ILaunchStore
     Task<LaunchRun?> GetRunAsync(string id, CancellationToken ct = default);
     Task<LaunchRun?> FindOccurrenceAsync(string project, string occurrence, CancellationToken ct = default);
     Task<LaunchRunPage> ListRunsAsync(string projectPath, string? definitionId = null, long? before = null, int limit = 50, CancellationToken ct = default);
+    /// <summary>Private backup metadata for runs explicitly linked to this recording.</summary>
+    Task<IReadOnlyList<VibeRails.DTOs.SessionLaunchReference>> GetSessionLaunchesAsync(string sessionId, CancellationToken ct = default);
     Task<IReadOnlyList<LaunchRun>> GetActiveRunsAsync(CancellationToken ct = default);
     Task<IReadOnlyList<LaunchRun>> GetBoardRunsAsync(string project, string cardId, int offset = 0, string? runId = null, string? sessionId = null, CancellationToken ct = default);
     Task<bool> RecordVerdictAsync(LaunchClaim claim, string verdict, string? evidenceId, CancellationToken ct = default);

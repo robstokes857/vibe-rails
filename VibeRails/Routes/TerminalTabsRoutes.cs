@@ -1,5 +1,6 @@
 using System.Net.WebSockets;
 using Serilog;
+using VibeRails.DB;
 using VibeRails.DTOs;
 using VibeRails.Services.Board;
 using VibeRails.Services.Terminal;
@@ -94,7 +95,9 @@ public static class TerminalTabsRoutes
 
             try
             {
-                var status = await tabHost.StartSessionAsync(tabId, request, cancellationToken);
+                // A built-in CLI or shell started in the tab, including resume, Send to and Multi
+                // Run (VIBE-51). Set here, never from the body; saved launches use another route.
+                var status = await tabHost.StartSessionAsync(tabId, request with { Start = SessionStart.TerminalCli }, cancellationToken);
                 return Results.Ok(status);
             }
             catch (KeyNotFoundException)

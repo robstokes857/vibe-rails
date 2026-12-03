@@ -106,6 +106,8 @@ public partial interface IBoardStore
     Task<BoardSessionLink?> FindSessionLinkInProjectAsync(string sessionId, string projectPath, CancellationToken cancellationToken = default);
     /// <summary>Card labels for local history session IDs, across projects, default attachment first. Excludes deleted cards.</summary>
     Task<IReadOnlyList<BoardSessionCard>> GetSessionCardsAsync(IReadOnlyList<string> sessionIds, CancellationToken cancellationToken = default);
+    /// <summary>Every card link of one session, primary first, for its backup (VIBE-51). Deleted cards are left out.</summary>
+    Task<IReadOnlyList<BoardSessionCardLink>> GetSessionCardLinksAsync(string sessionId, CancellationToken cancellationToken = default);
 
     /// <summary>Returns the supplied sessions with unresolved attention requests, including an Automation's worker.</summary>
     Task<IReadOnlySet<string>> GetAttentionSessionIdsAsync(IReadOnlyList<string> sessionIds, CancellationToken cancellationToken = default);

@@ -126,8 +126,12 @@ public class TerminalRunner
         string? contextBoardId = null,
         string? contextProjectPath = null,
         bool contextIncluded = false,
-        VibeRails.Services.Launches.LaunchExecution? launch = null)
+        VibeRails.Services.Launches.LaunchExecution? launch = null,
+        VibeRails.DB.SessionStart? start = null)
     {
+        // Where the session started (VIBE-51). A saved launch carries it in its run snapshot, so a
+        // tab run, a native run and a retry all record the same value; other callers pass theirs.
+        if (launch is not null) start = VibeRails.DB.SessionStart.ForLaunch(launch.Run.Snapshot);
         // Plain shell sessions are shared remotely like any other session when remote is
         // enabled. A remote viewer of an agent session can already Ctrl+C out of the prompt
         // into the underlying shell, so a dedicated shell tab is no more sensitive to share.
@@ -166,7 +170,8 @@ public class TerminalRunner
             jobRunId: jobRunId,
             initialCols: initialSize.Cols,
             initialRows: initialSize.Rows,
-            consoleHost: bundledConsoleHostPath is null ? null : TerminalSessionService.BundledConsoleHostWireName);
+            consoleHost: bundledConsoleHostPath is null ? null : TerminalSessionService.BundledConsoleHostWireName,
+            start: start);
         Terminal? terminal = null;
         IRemoteTerminalConnection? activeRemoteConn = null;
         IDisposable? openCodeProxyLease = null;
@@ -1177,7 +1182,7 @@ public class TerminalRunner
         string? initialUserInput = null, string? initialPrompt = null, string? jobRunId = null,
         Action<string>? onSessionCreated = null, bool authorizeBoardTools = false,
         string? contextBoardId = null, string? contextProjectPath = null, bool contextIncluded = false,
-        VibeRails.Services.Launches.LaunchExecution? launch = null)
+        VibeRails.Services.Launches.LaunchExecution? launch = null, VibeRails.DB.SessionStart? start = null)
     {
         var (terminal, sessionId, remoteConn) = await CreateSessionAsync(
             llm,
@@ -1196,6 +1201,7 @@ public class TerminalRunner
             contextIncluded: contextIncluded,
             title: launch?.Run.Snapshot.Context.SessionTitle ?? launch?.Run.Snapshot.Preset?.Name,
             launch: launch,
+            start: start,
             onRemoteTakeoverAuthorized: trigger =>
             {
                 // Native CLI coexists with remote viewer — both can run concurrently.

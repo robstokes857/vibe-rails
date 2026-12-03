@@ -51,6 +51,19 @@ public static class TerminalRoutes
     }
 
     /// <summary>
+    /// Where the session started, as the root process sent it in private headers (VIBE-51). Only a
+    /// terminal tab's process asks, and only the fixed values are accepted; anything else, or no
+    /// header, records no start. Never read from the request body.
+    /// </summary>
+    internal static SessionStart? StartFromParent(HttpContext context)
+    {
+        var source = context.Request.Headers[TerminalTabHostService.StartSourceHeader];
+        var intent = context.Request.Headers[TerminalTabHostService.StartIntentHeader];
+        if (source.Count != 1 || intent.Count > 1) return null;
+        return SessionStart.Parse(source[0], intent.Count == 1 ? intent[0] : null);
+    }
+
+    /// <summary>
     /// The session's status as the viewer needs it. The console host travels with every status
     /// and start response because the viewer has to know it before it attaches (VIBE-354).
     /// </summary>
@@ -176,11 +189,12 @@ public static class TerminalRoutes
                     && VibeRails.Auth.AgentCredentialService.IsAgentToken(toolTab))
                     app.Services.GetRequiredService<VibeRails.Services.AgentTools.ILocalToolApiContext>().AcceptParentContact(toolSession, toolTab);
 
+                var tabChild = app.Services.GetService<ProcessRole>() is { IsActiveRootBackend: false, IsTerminalTabChild: true };
                 var success = await terminalService.StartSessionAsync(llm, workDir, request.EnvironmentName, extraArgs, request.Title, request.MakeRemote, resolveInitialPrompt, summary,
-                    authorizeBoardTools: app.Services.GetService<ProcessRole>() is { IsActiveRootBackend: false, IsTerminalTabChild: true }
-                        && context.Request.Headers["X-VibeRails-Board-Authorization"] == "true",
+                    authorizeBoardTools: tabChild && context.Request.Headers["X-VibeRails-Board-Authorization"] == "true",
                     contextBoardId: request.ContextBoardId,
-                    contextIncluded: request.ContextIncluded);
+                    contextIncluded: request.ContextIncluded,
+                    start: tabChild ? StartFromParent(context) : null);
 
                 if (!success)
                 {

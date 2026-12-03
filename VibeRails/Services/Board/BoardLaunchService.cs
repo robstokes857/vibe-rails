@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Serilog;
+using VibeRails.DB;
 using VibeRails.DTOs;
 using VibeRails.Services.Terminal;
 using VibeRails.Utils;
@@ -231,6 +232,11 @@ public sealed class BoardLaunchService(
         if (tabs.Count >= tabHost.MaxTabs)
             throw new BoardConflictException($"All {tabHost.MaxTabs} terminal tabs are in use. Close one first.");
 
+        // Where the session started, recorded in its row and backup (VIBE-51). Decided here, after the
+        // adjustments above: a review delegated on an Agent-workflow card is a review even though its
+        // link origin says agent_worker.
+        var start = SessionStart.Board(isReview ? SessionStart.CodeReviewIntent : isManager ? SessionStart.ManagerIntent
+            : isWorker ? SessionStart.WorkerIntent : intent == "chat" ? SessionStart.ChatIntent : SessionStart.WorkIntent);
         BoardReviewRecord? review = isReview ? new("review_" + Guid.NewGuid().ToString("N"), card.Id, parsed.Cli, assigneeLabel, DateTime.UtcNow, Routing: routingSnapshot?.Resolution) : null;
         if (review is not null && !await store.SaveReviewAsync(projectPath, review, cancellationToken))
             throw new BoardValidationException("The review card is no longer available.");
@@ -244,7 +250,7 @@ public sealed class BoardLaunchService(
                 var origin = isManager ? BoardSessionRecord.ManagerOrigin
                     : isWorker ? isPlanning && !isReview ? BoardSessionRecord.PlanningWorkerOrigin : BoardSessionRecord.WorkerOrigin
                     : isReview ? "code_review" : intent == "chat" ? "chat" : isPlanning ? "planning" : BoardSessionRecord.LaunchOrigin;
-                var launchedRun = await LaunchPresetAsync(preset, projectPath, card.BoardId, card.Id, prompt, origin, parsed.Key, title, cancellationToken);
+                var launchedRun = await LaunchPresetAsync(preset, projectPath, card.BoardId, card.Id, prompt, origin, parsed.Key, title, start, cancellationToken);
                 tab = new TerminalTabStatusResponse(launchedRun.TabId!, launchedRun.QueuedUtc, true, launchedRun.SessionId);
                 session = new TerminalStatusResponse(true, launchedRun.SessionId, parsed.Cli, launchedRun.ResolvedWorkingDirectory ?? projectPath);
             }
@@ -259,7 +265,7 @@ public sealed class BoardLaunchService(
                         Title: title,
                         InitialPrompt: prompt,
                         BaseLlmOptions: launchOptions,
-                        AuthorizeBoardTools: true, ContextBoardId: card.BoardId, ContextIncluded: true) { PreserveWorkingDirectory = routingSnapshot is not null },
+                        AuthorizeBoardTools: true, ContextBoardId: card.BoardId, ContextIncluded: true) { PreserveWorkingDirectory = routingSnapshot is not null, Start = start },
                     cancellationToken);
             }
 
@@ -535,7 +541,7 @@ public sealed class BoardLaunchService(
             if (preset is not null)
             {
                 var launchedRun = await LaunchPresetAsync(preset, projectPath, board.Id, null, composed.Prompt,
-                    BoardSessionRecord.ManagerOrigin, parsed.Key, title, cancellationToken);
+                    BoardSessionRecord.ManagerOrigin, parsed.Key, title, ManagerStart, cancellationToken);
                 tab = new TerminalTabStatusResponse(launchedRun.TabId!, launchedRun.QueuedUtc, true, launchedRun.SessionId);
                 session = new TerminalStatusResponse(true, launchedRun.SessionId, parsed.Cli, launchedRun.ResolvedWorkingDirectory ?? projectPath);
             }
@@ -548,7 +554,7 @@ public sealed class BoardLaunchService(
                     Title: title,
                     InitialPrompt: composed.Prompt,
                     BaseLlmOptions: settings.BaseLlmOptions,
-                    AuthorizeBoardTools: true, ContextBoardId: board.Id, ContextIncluded: true), cancellationToken);
+                    AuthorizeBoardTools: true, ContextBoardId: board.Id, ContextIncluded: true) { Start = ManagerStart }, cancellationToken);
             }
             if (string.IsNullOrWhiteSpace(session.SessionId))
             {
@@ -679,14 +685,18 @@ public sealed class BoardLaunchService(
         return LaunchOptionBuilder.Normalize(preset);
     }
 
+    /// <summary>The board manager is a Board start with the manager intent (VIBE-51).</summary>
+    private static readonly SessionStart ManagerStart = SessionStart.Board(SessionStart.ManagerIntent);
+
     private async Task<LaunchRun> LaunchPresetAsync(LaunchPreset preset, string project, string? boardId, string? cardId,
-        string prompt, string origin, string selection, string title, CancellationToken ct)
+        string prompt, string origin, string selection, string title, SessionStart start, CancellationToken ct)
     {
         if (launchService is null || launchDispatcher is null) throw new BoardValidationException("The launch service is unavailable.") { RemoteLaunchReason = "service_offline" };
+        // The intent rides in the run snapshot, so the session (and any retry) records it.
         var run = await launchService.EnqueueAsync("preset", preset.Id,
             new(project, project, "board", "board:" + Guid.NewGuid().ToString("N"), BoardId: boardId, CardId: cardId,
                 AuthorizeBoardTools: true, ContextIncluded: true, ComposedPrompt: prompt, SessionOrigin: origin, Selection: selection,
-                SessionTitle: title), ct, preset.Revision);
+                SessionTitle: title, StartIntent: start.Intent), ct, preset.Revision);
         run = await launchDispatcher.DispatchAsync(run.Id, ct);
         if (run.Status == "queued")
         {

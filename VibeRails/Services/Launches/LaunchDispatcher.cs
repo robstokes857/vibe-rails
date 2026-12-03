@@ -193,7 +193,9 @@ public sealed class LaunchDispatcher(ILaunchStore store, LaunchService service, 
                 return;
             }
             sessionId = proposedSessionId;
-            await repository.CreateSessionAsync(sessionId, "Shell", null, run.Snapshot.Context.WorkingDirectory, Environment.ProcessId);
+            // An Action step (script or check) is always an Automation start (VIBE-51).
+            await repository.CreateSessionAsync(sessionId, "Shell", null, run.Snapshot.Context.WorkingDirectory, Environment.ProcessId,
+                start: VibeRails.DB.SessionStart.Automation);
             await repository.SetSessionDisplayNameAsync(sessionId, "Action: " + action.Name);
             writer = new SessionOutputWriter(repository);
             writer.Initialize(sessionId);

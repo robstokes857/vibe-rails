@@ -111,6 +111,27 @@ public sealed partial class BoardStore
         return result;
     }
 
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<BoardSessionCardLink>> GetSessionCardLinksAsync(string sessionId,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new List<BoardSessionCardLink>();
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            SELECT {CardKeySql}, {CardDisplayIdSql}, s.Origin, s.Selection
+            FROM {AllSessionsSql} s JOIN BoardCards c ON c.Id = s.CardId
+            {CardPrefixJoinSql}
+            WHERE s.SessionId = $session AND c.DeletedUTC IS NULL
+            ORDER BY s.LinkOrder, s.CreatedUTC, s.CardId;
+            """;
+        command.Parameters.AddWithValue("$session", sessionId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+            result.Add(new BoardSessionCardLink(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3)));
+        return result;
+    }
+
     public Task<IReadOnlySet<string>> GetAutomationSessionIdsAsync(string projectPath,
         IReadOnlyList<string> sessionIds, CancellationToken cancellationToken = default)
         => GetAutomationSessionIdsCoreAsync(projectPath, sessionIds, false, cancellationToken);

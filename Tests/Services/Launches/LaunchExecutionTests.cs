@@ -69,6 +69,9 @@ public sealed class LaunchExecutionTests : IDisposable
         Assert.NotNull(run.SessionId);
         wrapper.Verify(x => x.RunAsync(It.IsAny<CliRequest>(), It.IsAny<Func<CliOutputLine, ValueTask>?>(), It.IsAny<CancellationToken>()), Times.Once);
         repo.Verify(x => x.CompleteSessionAsync(run.SessionId!, exit), Times.Once);
+        // An Action step records an Automation start (VIBE-51).
+        repo.Verify(x => x.CreateSessionAsync(run.SessionId!, "Shell", null, root, Environment.ProcessId, null,
+            VibeRails.DB.SessionStart.Automation), Times.Once);
     }
 
     [Fact]

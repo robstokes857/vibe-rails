@@ -13,6 +13,7 @@ namespace VibeRails.DTOs;
 [JsonSerializable(typeof(ReviewerRouting))]
 [JsonSerializable(typeof(BoardReviewSettings))]
 [JsonSerializable(typeof(ReviewLaunchSnapshot))]
+[JsonSerializable(typeof(SessionLaunchProvenance))]
 [JsonSerializable(typeof(List<string>))]
 [JsonSerializable(typeof(Dictionary<string, long>))]
 [JsonSerializable(typeof(VibeRails.Services.Board.BoardCheckRecord))]

@@ -21,7 +21,7 @@ namespace VibeRails.Services.Integrations.VibeCodeRemote;
 /// </summary>
 public sealed class SessionDataExportService : ISessionDataExportService
 {
-    internal const int EnvelopeSchemaVersion = 2;
+    internal const int EnvelopeSchemaVersion = SessionEnvelopeSchema.Current;
     internal const int ChunkedUploadThresholdBytes = 4 * 1024 * 1024;
     internal const string LockFileName = ".session-data-drain.lock";
     internal const string SpoolDirectoryName = ".session-data-spool";
@@ -276,10 +276,10 @@ public sealed class SessionDataExportService : ISessionDataExportService
             await using (var scope = _scopeFactory.CreateAsyncScope())
             {
                 var repository = scope.ServiceProvider.GetRequiredService<ISessionArchiveReader>();
-                // Only a version-2 envelope can carry proxy exchanges at all, so a v1 spool -- a
-                // historical or frozen retry -- is recorded as having no proof regardless of what
+                // Only a version-2 or later envelope can carry proxy exchanges at all, so a v1 spool --
+                // a historical or frozen retry -- is recorded as having no proof regardless of what
                 // it uploaded successfully.
-                var acknowledgedCoverage = acknowledged.SchemaVersion >= EnvelopeSchemaVersion
+                var acknowledgedCoverage = acknowledged.SchemaVersion >= SessionEnvelopeSchema.FirstWithProxyExchanges
                     ? acknowledged.ProxyCoverage
                     : null;
                 var acknowledgedProxyMaxRowId = acknowledgedCoverage is not null

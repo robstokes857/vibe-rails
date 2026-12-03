@@ -199,6 +199,13 @@ public sealed record BoardSessionLink(string SessionId, string CardId, string Pr
 /// <summary>A lightweight card label attached to a recorded session. <see cref="DisplayId"/> is the label shown; <see cref="Key"/> stays the identity; <see cref="ProjectPath"/> is the owning board's project, so launch prompts can stay within the current project.</summary>
 public sealed record BoardSessionCard(string SessionId, string CardId, string Key, string Title, string? DisplayId = null, string? ProjectPath = null);
 
+/// <summary>
+/// One of a session's card links as the session backup records it (VIBE-51): the card's key and
+/// display id, how the link was made (launch, chat, code_review, automation, agent_manager, mcp...)
+/// and the picker selection it launched with. No titles, descriptions or paths.
+/// </summary>
+public sealed record BoardSessionCardLink(string CardKey, string DisplayId, string Origin, string Selection);
+
 public sealed record BoardAttachmentRecord(
     string Id,
     string CardId,

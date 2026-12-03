@@ -16,7 +16,8 @@ public interface ITerminalStateService
         string? jobRunId = null,
         int initialCols = Terminal.DefaultCols,
         int initialRows = Terminal.DefaultRows,
-        string? consoleHost = null);
+        string? consoleHost = null,
+        VibeRails.DB.SessionStart? start = null);
     void PublishSessionStart(string sessionId, string cli, string workDir, string? envName, IReadOnlyList<string> setupCommands, string launchCommand);
     void LogOutput(string sessionId, ReadOnlyMemory<byte> data, TerminalIoSource source = TerminalIoSource.Pty);
     void RecordInput(string sessionId, string input, TerminalIoSource source = TerminalIoSource.Unknown);

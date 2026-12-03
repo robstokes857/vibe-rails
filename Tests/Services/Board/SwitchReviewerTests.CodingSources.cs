@@ -11,29 +11,31 @@ namespace Tests.Services.Board;
 public sealed partial class SwitchReviewerTests
 {
     [Theory]
-    [InlineData("agent", "work", "task", null, "agent_manager", false)]
-    [InlineData("agent", "manager", "research-spike", null, "agent_manager", false)]
-    [InlineData("agent", "worker", "research-spike", null, "agent_worker_planning", false)]
-    [InlineData("agent", "worker", "task", "--permission-mode plan", "agent_worker_planning", false)]
-    [InlineData("agent", "worker", "task", "--permission-mode=plan", "agent_worker_planning", false)]
-    [InlineData("agent", "worker", "task", "--mode plan", "agent_worker_planning", false)]
-    [InlineData("agent", "worker", "task", "--agent=plan", "agent_worker_planning", false)]
-    [InlineData("agent", "worker", "task", null, "agent_worker", true)]
-    [InlineData("agent", "code_review", "research-spike", null, "agent_worker", false)]
-    [InlineData("manual", "work", "research-spike", null, "planning", false)]
-    [InlineData("manual", "work", "task", "--permission-mode plan", "planning", false)]
-    [InlineData("manual", "work", "task", null, "launch", true)]
-    [InlineData("manual", "chat", "research-spike", null, "chat", false)]
-    [InlineData("manual", "code_review", "research-spike", null, "code_review", false)]
+    // The last column is the start intent recorded for the session (VIBE-51): a review delegated on
+    // an Agent-workflow card is a code review even though its link origin is agent_worker.
+    [InlineData("agent", "work", "task", null, "agent_manager", false, "manager")]
+    [InlineData("agent", "manager", "research-spike", null, "agent_manager", false, "manager")]
+    [InlineData("agent", "worker", "research-spike", null, "agent_worker_planning", false, "worker")]
+    [InlineData("agent", "worker", "task", "--permission-mode plan", "agent_worker_planning", false, "worker")]
+    [InlineData("agent", "worker", "task", "--permission-mode=plan", "agent_worker_planning", false, "worker")]
+    [InlineData("agent", "worker", "task", "--mode plan", "agent_worker_planning", false, "worker")]
+    [InlineData("agent", "worker", "task", "--agent=plan", "agent_worker_planning", false, "worker")]
+    [InlineData("agent", "worker", "task", null, "agent_worker", true, "worker")]
+    [InlineData("agent", "code_review", "research-spike", null, "agent_worker", false, "code_review")]
+    [InlineData("manual", "work", "research-spike", null, "planning", false, "work")]
+    [InlineData("manual", "work", "task", "--permission-mode plan", "planning", false, "work")]
+    [InlineData("manual", "work", "task", null, "launch", true, "work")]
+    [InlineData("manual", "chat", "research-spike", null, "chat", false, "chat")]
+    [InlineData("manual", "code_review", "research-spike", null, "code_review", false, "code_review")]
     public async Task LaunchedRoleAndPurposeControlCodingEligibility_WithoutContextSamples(
-        string workflow, string intent, string type, string? args, string origin, bool eligible)
+        string workflow, string intent, string type, string? args, string origin, bool eligible, string startIntent)
     {
-        await VerifyLaunch(workflow, intent, type, args, origin, eligible, earlyAttachment: false);
-        await VerifyLaunch(workflow, intent, type, args, origin, eligible, earlyAttachment: true);
+        await VerifyLaunch(workflow, intent, type, args, origin, eligible, earlyAttachment: false, startIntent);
+        await VerifyLaunch(workflow, intent, type, args, origin, eligible, earlyAttachment: true, startIntent);
     }
 
     private async Task VerifyLaunch(string workflow, string intent, string type, string? args, string origin,
-        bool eligible, bool earlyAttachment)
+        bool eligible, bool earlyAttachment, string startIntent)
     {
         var launches = new VibeRails.Data.Sqlite.LaunchStore($"Data Source={Path.Combine(root, "launches.db")};Pooling=False");
         var launchService = new VibeRails.Services.Launches.LaunchService(launches, Mock.Of<VibeRails.Services.Jobs.IAutomationScriptService>(), boards);
@@ -50,6 +52,7 @@ public sealed partial class SwitchReviewerTests
         await repository.CreateSessionAsync(sessionId, "claude", null, project, 1);
         BoardSessionRecord? earlyLink = null;
         string? startedTitle = null;
+        StartTerminalRequest? started = null;
         var tabs = new Mock<ITerminalTabHostService>();
         tabs.SetupGet(t => t.MaxTabs).Returns(8);
         tabs.Setup(t => t.ListTabsAsync(Ct)).ReturnsAsync([]);
@@ -58,6 +61,7 @@ public sealed partial class SwitchReviewerTests
             .Returns(async (string tab, StartTerminalRequest request, CancellationToken token) =>
             {
                 startedTitle = request.Title;
+                started = request;
                 if (request.LaunchClaim is { } claim) await launches.StartAsync(claim, sessionId, "Work", project, Environment.ProcessId, DateTime.UtcNow, ct: token);
                 if (earlyAttachment)
                     earlyLink = await boards.LinkSessionAsync(project, card.Id, sessionId, null, selection, "claude", "Early attachment", "mcp", Ct);
@@ -70,6 +74,19 @@ public sealed partial class SwitchReviewerTests
         var launcher = new BoardLaunchService(boards, tabs.Object, estimator.Object,
             launchStore: launches, launchService: launchService, launchDispatcher: dispatcher);
         await launcher.LaunchAsync(project, card.Id, null, Ct, intent);
+
+        // Where the session started. A built-in CLI receives it as a server-only request field; a
+        // saved Agent carries it in its run snapshot, which the tab's process reads.
+        var expectedStart = VibeRails.DB.SessionStart.Board(startIntent);
+        Assert.Equal(startIntent, expectedStart.Intent);
+        if (started!.LaunchClaim is { } launchClaim)
+        {
+            Assert.Null(started.Start);
+            var run = (await launches.GetRunAsync(launchClaim.RunId, Ct))!;
+            Assert.Equal(startIntent, run.Snapshot.Context.StartIntent);
+            Assert.Equal(expectedStart, VibeRails.DB.SessionStart.ForLaunch(run.Snapshot));
+        }
+        else Assert.Equal(expectedStart, started.Start);
 
         var linked = Assert.Single((await boards.GetCardDetailAsync(project, card.Id, Ct))!.Sessions);
         Assert.Equal(origin, linked.Origin);

@@ -183,6 +183,34 @@ public sealed class TerminalTabsRoutesTests
         return app;
     }
 
+    /// <summary>
+    /// A built-in CLI or shell started in a tab (including resume, Send to and Multi Run) records
+    /// terminal_cli (VIBE-51). The value is server-only: a body naming another start changes nothing.
+    /// </summary>
+    [Theory]
+    [InlineData("{\"cli\":\"claude\"}")]
+    [InlineData("{\"cli\":\"claude\",\"resumeSessionId\":\"earlier\",\"start\":{\"source\":\"board\",\"intent\":\"work\"}}")]
+    [InlineData("{\"cli\":\"claude\",\"Start\":\"terminal_launch\",\"startSource\":\"board\"}")]
+    public async Task StartingATabSessionRecordsATerminalCliStart(string body)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tabHost = new Mock<ITerminalTabHostService>(MockBehavior.Strict);
+        StartTerminalRequest? started = null;
+        tabHost.Setup(h => h.StartSessionAsync("tab-1", It.IsAny<StartTerminalRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<string, StartTerminalRequest, CancellationToken>((_, request, _) => started = request)
+            .ReturnsAsync(new TerminalStatusResponse(true, "session", "claude", "/project"));
+        await using var app = await StartAsync(tabHost.Object, Mock.Of<IBoardStore>(MockBehavior.Strict), ct);
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(app.Urls.First()), "/api/v1/terminal/tabs/tab-1/start"));
+        request.Headers.Add("viberails_session", "session-token");
+        request.Headers.Add("viberails_tab", "tab-token");
+        request.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
+        using var response = await Client.SendAsync(request, ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(VibeRails.DB.SessionStart.TerminalCli, started!.Start);
+        Assert.Equal("claude", started.Cli);
+    }
+
     private static async Task<HttpResponseMessage> SendAsync(WebApplication app, HttpMethod method, string path, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(method, new Uri(new Uri(app.Urls.First()), path));

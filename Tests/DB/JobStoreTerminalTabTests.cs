@@ -31,6 +31,9 @@ public sealed class JobStoreTerminalTabTests : IDisposable
         await repository.CreateSessionAsync("worker-session", "claude", null, job.ProjectPath, Environment.ProcessId, runId);
 
         var run = await store.GetRunAsync(runId, token);
+        var actionId = Assert.Single(run!.Actions!).Id;
+        await repository.CreateSessionAsync("action-session", "shell", null, job.ProjectPath, Environment.ProcessId);
+        await store.LinkRunActionSessionAsync(runId, actionId, "action-session", token);
         Assert.Equal("worker-session", run!.SessionId);
         Assert.Equal("workflow-session", run.TerminalSessionId);
         await store.StartRunAsync(runId, Environment.ProcessId, token);
@@ -40,6 +43,34 @@ public sealed class JobStoreTerminalTabTests : IDisposable
         using var query = connection.CreateCommand();
         query.CommandText = "SELECT COUNT(*) FROM Sessions WHERE Id IN ('workflow-session','worker-session') AND JobRunId IS NULL;";
         Assert.Equal(2L, query.ExecuteScalar());
+        // Clearing the display tag must not erase archived origin for either recording, and each
+        // recording keeps the relationship that links it rather than looking like the run's main one.
+        foreach (var (session, relationship) in new[] { ("workflow-session", "terminal"), ("worker-session", "main"), ("action-session", "action") })
+        {
+            var provenance = Assert.Single(await store.GetSessionLaunchesAsync(session, token));
+            Assert.Equal(runId, provenance.RunId);
+            Assert.Equal(session, provenance.SessionId);
+            Assert.Equal("Manual", provenance.TriggerKind);
+            Assert.Equal([relationship], provenance.Relationships);
+        }
+    }
+
+    [Fact]
+    public void SessionArchiveIndexesAreAdoptedWhenTheirReceiptIsMissing()
+    {
+        StateDatabaseSchema.Ensure(ConnectionString);
+        _ = new JobStore(ConnectionString);
+        using (var connection = SqliteConnectionFactory.Open(ConnectionString))
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "DELETE FROM SchemaMigrations WHERE Component = 'job-session-archive';";
+            command.ExecuteNonQuery();
+        }
+        _ = new JobStore(ConnectionString);
+        using var upgraded = SqliteConnectionFactory.Open(ConnectionString);
+        using var query = upgraded.CreateCommand();
+        query.CommandText = "SELECT COUNT(*) FROM SchemaMigrations WHERE Component = 'job-session-archive';";
+        Assert.Equal(1L, query.ExecuteScalar());
     }
 
     [Fact]
@@ -75,6 +106,10 @@ public sealed class JobStoreTerminalTabTests : IDisposable
         {
             // Disposable fixture reproduces the schema predating this additive migration.
             command.CommandText = """
+                DROP INDEX idx_job_runs_session;
+                DROP INDEX idx_job_runs_terminal_session;
+                DROP INDEX idx_job_run_actions_session;
+                DELETE FROM SchemaMigrations WHERE Component = 'job-session-archive';
                 ALTER TABLE Jobs DROP COLUMN LaunchInTerminalTab;
                 ALTER TABLE JobRuns DROP COLUMN LaunchInTerminalTab;
                 ALTER TABLE JobRuns DROP COLUMN TerminalSessionId;
@@ -92,6 +127,8 @@ public sealed class JobStoreTerminalTabTests : IDisposable
         // An older binary can continue inserting Jobs without the newly added column.
         query.CommandText = "INSERT INTO Jobs (Name, ProjectPath, TimeoutMinutes, Enabled, CreatedUTC, UpdatedUTC) SELECT 'old writer', ProjectPath, TimeoutMinutes, Enabled, CreatedUTC, UpdatedUTC FROM Jobs LIMIT 1;";
         Assert.Equal(1, query.ExecuteNonQuery());
+        query.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name IN ('idx_job_runs_session','idx_job_runs_terminal_session','idx_job_run_actions_session');";
+        Assert.Equal(3L, query.ExecuteScalar());
     }
 
     public void Dispose()

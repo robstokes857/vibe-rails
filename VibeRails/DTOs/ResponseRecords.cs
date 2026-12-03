@@ -1330,6 +1330,14 @@ namespace VibeRails.DTOs
         /// <summary>Only the authenticated parent sends this claim in private child headers.</summary>
         [JsonIgnore]
         public VibeRails.Launches.LaunchClaim? LaunchClaim { get; init; }
+
+        /// <summary>
+        /// Server-only: where this session started (VIBE-51). The root process sets it and sends it to
+        /// the tab's process in private headers; it is never read from the JSON body, so a browser
+        /// cannot choose it. Null records no start.
+        /// </summary>
+        [JsonIgnore]
+        public VibeRails.DB.SessionStart? Start { get; init; }
     }
 
     public record TerminalInputRequest(

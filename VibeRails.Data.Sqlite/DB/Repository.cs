@@ -30,14 +30,19 @@ namespace VibeRails.DB
         private readonly ILogger<Repository>? _logger;
         private readonly IProxyExchangeArchiveReader? _proxyArchiveReader;
         private readonly Func<VibeRails.Services.Board.IBoardStore>? _boardStoreFactory;
+        private readonly Func<VibeRails.Launches.ILaunchStore>? _launchStoreFactory;
+        private readonly Func<IJobStore>? _jobStoreFactory;
 
         public Repository(string connectionString, ILogger<Repository>? logger = null,
-            IProxyExchangeArchiveReader? proxyArchiveReader = null, Func<VibeRails.Services.Board.IBoardStore>? boardStoreFactory = null)
+            IProxyExchangeArchiveReader? proxyArchiveReader = null, Func<VibeRails.Services.Board.IBoardStore>? boardStoreFactory = null,
+            Func<VibeRails.Launches.ILaunchStore>? launchStoreFactory = null, Func<IJobStore>? jobStoreFactory = null)
         {
             _connectionString = connectionString;
             _logger = logger;
             _proxyArchiveReader = proxyArchiveReader;
             _boardStoreFactory = boardStoreFactory;
+            _launchStoreFactory = launchStoreFactory;
+            _jobStoreFactory = jobStoreFactory;
             InitializeDatabase();
         }
 
@@ -1011,7 +1016,8 @@ namespace VibeRails.DB
 
         #region Session Lifecycle
 
-        public async Task CreateSessionAsync(string sessionId, string cli, string? envName, string workDir, int ownerPid, string? jobRunId = null)
+        public async Task CreateSessionAsync(string sessionId, string cli, string? envName, string workDir, int ownerPid, string? jobRunId = null,
+            SessionStart? start = null)
         {
             await using var connection = await OpenConnectionAsync();
 
@@ -1032,6 +1038,9 @@ namespace VibeRails.DB
             // A non-null JobRunId marks this as an automated Job session: hidden from Chat History
             // (SelectChatHistoryBase filters JobRunId IS NULL) and linked back to its JobRun.
             cmd.Parameters.AddWithValue("$jobRunId", jobRunId ?? (object)DBNull.Value);
+            // Written once, here, and never updated: an uploaded backup can never be changed.
+            cmd.Parameters.AddWithValue("$startSource", start?.Source ?? (object)DBNull.Value);
+            cmd.Parameters.AddWithValue("$startIntent", start?.Intent ?? (object)DBNull.Value);
 
             await cmd.ExecuteNonQueryAsync();
         }
@@ -1474,6 +1483,7 @@ namespace VibeRails.DB
             string? parentSessionId;
             string? sessionDisplayName;
             string? jobRunId;
+            SessionStart? start;
 
             await using (var cmd = connection.CreateCommand())
             {
@@ -1498,6 +1508,8 @@ namespace VibeRails.DB
                 parentSessionId = NullIfEmpty(reader.IsDBNull(8) ? null : reader.GetString(8));
                 sessionDisplayName = NullIfEmpty(reader.IsDBNull(9) ? null : reader.GetString(9));
                 jobRunId = NullIfEmpty(reader.IsDBNull(10) ? null : reader.GetString(10));
+                start = SessionStart.FromStored(reader.IsDBNull(11) ? null : reader.GetString(11),
+                    reader.IsDBNull(12) ? null : reader.GetString(12));
             }
 
             if (!Guid.TryParse(id, out var sourceId) || sourceId == Guid.Empty)
@@ -1505,7 +1517,7 @@ namespace VibeRails.DB
 
             await using var writer = new Utf8JsonWriter(destination);
             writer.WriteStartObject();
-            writer.WriteNumber("schemaVersion", 2);
+            writer.WriteNumber("schemaVersion", SessionEnvelopeSchema.Current);
             writer.WriteString("kind", "session");
             writer.WriteString("sourceId", sourceId);
 
@@ -1522,6 +1534,14 @@ namespace VibeRails.DB
             WriteNullableString(writer, "parentSessionId", parentSessionId);
             WriteNullableString(writer, "sessionDisplayName", sessionDisplayName);
             WriteNullableString(writer, "jobRunId", jobRunId);
+            writer.WriteEndObject();
+
+            // Where the session started (schema 3). Top level, not inside "session": viberails.ai's
+            // shared replay copies "session" whole and drops top-level sections it does not know.
+            writer.WritePropertyName("start");
+            writer.WriteStartObject();
+            WriteNullableString(writer, "source", start?.Source);
+            WriteNullableString(writer, "intent", start?.Intent);
             writer.WriteEndObject();
 
             // userInputs are written before the log BLOBs so the server can copy them into SQL
@@ -1681,6 +1701,41 @@ namespace VibeRails.DB
             }
             writer.WriteEndArray();
 
+            // What the desktop already records about how this session was linked and launched
+            // (VIBE-51 Part B), gathered through the owning stores and keyed by the recording, never
+            // by title or prompt. Best effort: each section is read in full before it is written, and
+            // a store that is missing or fails writes null for its section (unknown) and never blocks
+            // the upload. A backup can never be changed later, so nothing here may cost the recording.
+            var cardLinks = _boardStoreFactory is null ? null : await ReadBestEffortAsync("card links", sessionId,
+                () => _boardStoreFactory().GetSessionCardLinksAsync(sessionId, cancellationToken), cancellationToken);
+            writer.WritePropertyName("cardLinks");
+            if (cardLinks is null) writer.WriteNullValue();
+            else
+            {
+                writer.WriteStartArray();
+                foreach (var link in cardLinks)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("cardKey", link.CardKey);
+                    writer.WriteString("displayId", link.DisplayId);
+                    writer.WriteString("origin", link.Origin);
+                    writer.WriteString("selection", link.Selection);
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+            }
+
+            var provenance = _launchStoreFactory is null || _jobStoreFactory is null ? null
+                : await ReadBestEffortAsync("launch provenance", sessionId, async () =>
+                {
+                    var launchRecords = await _launchStoreFactory().GetSessionLaunchesAsync(sessionId, cancellationToken);
+                    var jobRecords = await _jobStoreFactory().GetSessionLaunchesAsync(sessionId, cancellationToken);
+                    return new SessionLaunchProvenance(1, id, [.. launchRecords, .. jobRecords]);
+                }, cancellationToken);
+            writer.WritePropertyName("launchProvenance");
+            if (provenance is null) writer.WriteNullValue();
+            else JsonSerializer.Serialize(writer, provenance, StorageJsonSerializerContext.Default.SessionLaunchProvenance);
+
             writer.WritePropertyName("proxyCoverage");
             writer.WriteStartObject();
             writer.WriteString("status", proxy.Status);
@@ -1703,7 +1758,20 @@ namespace VibeRails.DB
                 await destination.WriteAsync("}"u8.ToArray(), cancellationToken);
             }
             await transaction.CommitAsync(cancellationToken);
-            return new SessionDataExportDescriptor(2, "session", sourceId, proxy.Status, proxy.MaxRowId);
+            return new SessionDataExportDescriptor(SessionEnvelopeSchema.Current, "session", sourceId, proxy.Status, proxy.MaxRowId);
+        }
+
+        /// <summary>A backup section read that never fails the export: a failure is logged and is null.</summary>
+        private static async Task<T?> ReadBestEffortAsync<T>(string section, string sessionId, Func<Task<T>> read,
+            CancellationToken cancellationToken) where T : class
+        {
+            try { return await read(); }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                Log.Warning("[Export] Could not read {Section} for session {SessionId}; the backup records them as unknown: {Error}",
+                    section, sessionId, ex.GetType().Name);
+                return null;
+            }
         }
 
         public async Task<bool> SessionAwaitsExportAsync(

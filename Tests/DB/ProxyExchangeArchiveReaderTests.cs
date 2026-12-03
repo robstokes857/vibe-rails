@@ -23,7 +23,7 @@ public sealed class ProxyExchangeArchiveReaderTests : IDisposable
         await repository.CompleteSessionAsync(sessionId, 0);
         await using var output = new MemoryStream();
         var descriptor = await repository.WriteSessionExportAsync(sessionId, output, TestContext.Current.CancellationToken);
-        Assert.Equal(2, descriptor!.SchemaVersion);
+        Assert.Equal(3, descriptor!.SchemaVersion);
         using var document = JsonDocument.Parse(output.ToArray());
         var root = document.RootElement;
         Assert.Equal("preserved prompt", root.GetProperty("userInputs")[0].GetProperty("inputText").GetString());

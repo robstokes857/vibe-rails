@@ -140,6 +140,8 @@ public sealed class BoardManagerLaunchTests : IDisposable
         Assert.False(launched.Reused); Assert.Equal("base:codex", launched.Selection); Assert.Equal("tab-1", launched.TabId);
         var request = Assert.Single(_requests);
         Assert.Equal("codex", request.Cli); Assert.Equal(options, request.BaseLlmOptions); Assert.True(request.AuthorizeBoardTools);
+        // The board manager is a Board start with the manager intent (VIBE-51).
+        Assert.Equal(SessionStart.Board(SessionStart.ManagerIntent), request.Start);
         Assert.Equal(_root, request.WorkingDirectory);
         // The prompt carries the launch's context, so the tab child must not prepend it again.
         Assert.Equal(boardId, request.ContextBoardId); Assert.True(request.ContextIncluded);
@@ -210,6 +212,7 @@ public sealed class BoardManagerLaunchTests : IDisposable
         Assert.Equal("base:codex", response.Selection); Assert.Equal(card.Id, response.CardId);
         var request = Assert.Single(_requests);
         Assert.StartsWith("You are the AI board manager for the VibeRails board", request.InitialPrompt);
+        Assert.Equal(SessionStart.Board(SessionStart.ManagerIntent), request.Start);
         Assert.Equal(BoardSessionRecord.ManagerOrigin, Assert.Single((await _store.GetCardDetailAsync(_root, card.Id, Ct))!.Sessions).Origin);
         Assert.Equal(response.SessionId, Assert.Single(await _store.GetBoardManagerSessionsAsync(_root, boardId, 10, Ct)).SessionId);
 
@@ -224,6 +227,7 @@ public sealed class BoardManagerLaunchTests : IDisposable
         var ownManaged = await _store.CreateCardAsync(_root, Card("Own", BoardWorkflowModes.Agent, "base:codex"), Ct);
         await Launcher().LaunchAsync(_root, ownManaged.Id, null, Ct);
         Assert.StartsWith("You are the manager agent for this card's Agent workflow", _requests[^1].InitialPrompt);
+        Assert.Equal(SessionStart.Board(SessionStart.ManagerIntent), _requests[^1].Start);
     }
 
     [Fact]

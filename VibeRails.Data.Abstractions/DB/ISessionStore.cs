@@ -4,7 +4,10 @@ namespace VibeRails.DB;
 
 public interface ISessionStore
 {
-    Task CreateSessionAsync(string sessionId, string cli, string? envName, string workDir, int ownerPid, string? jobRunId = null);
+    /// <summary>Inserts the session row. <paramref name="start"/> says where the session started; it is
+    /// written only here and never changed (VIBE-51).</summary>
+    Task CreateSessionAsync(string sessionId, string cli, string? envName, string workDir, int ownerPid, string? jobRunId = null,
+        SessionStart? start = null);
 
     Task LogSessionOutputAsync(string sessionId, byte[] content, bool isError = false);
 

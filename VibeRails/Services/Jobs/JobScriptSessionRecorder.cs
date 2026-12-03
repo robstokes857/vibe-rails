@@ -20,7 +20,8 @@ internal sealed class JobScriptSessionRecorder(IRepository repository, string se
     {
         var repository = services.GetRequiredService<IRepository>();
         var id = Guid.NewGuid().ToString();
-        await repository.CreateSessionAsync(id, "Shell", run.JobName, workingDirectory, Environment.ProcessId, run.Id);
+        await repository.CreateSessionAsync(id, "Shell", run.JobName, workingDirectory, Environment.ProcessId, run.Id,
+            VibeRails.DB.SessionStart.Automation);
         var recorder = new JobScriptSessionRecorder(repository, id);
         recorder._writer.Initialize(id);
         try

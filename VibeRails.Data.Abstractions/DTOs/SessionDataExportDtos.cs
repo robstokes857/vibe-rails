@@ -15,6 +15,19 @@ namespace VibeRails.DTOs;
 /// <paramref name="ProxyCoverage"/> it bounds what retention may prune: an exchange written after
 /// the snapshot has a larger rowid and was never uploaded, whatever its CreatedUTC says.
 /// </param>
+public static class SessionEnvelopeSchema
+{
+    /// <summary>
+    /// The session envelope version this build writes. 2 added proxy exchanges; 3 adds the
+    /// top-level "start" (where the session started, <see cref="VibeRails.DB.SessionStart"/>).
+    /// Frozen spools of earlier versions keep uploading unchanged.
+    /// </summary>
+    public const int Current = 3;
+
+    /// <summary>Version 2 and later can carry proxy exchanges.</summary>
+    public const int FirstWithProxyExchanges = 2;
+}
+
 public sealed record SessionDataExportDescriptor(
     int SchemaVersion,
     string Kind,

@@ -217,7 +217,10 @@ public static class CliLoop
             authorizeBoardTools: boardCardKey is not null,
             contextBoardId: contextBoardId,
             contextProjectPath: launchProjectPath,
-            contextIncluded: contextIncluded);
+            contextIncluded: contextIncluded,
+            // vb --env typed in the user's own terminal, or opened by a sandbox launch. The retired
+            // Job runner is the only caller with a Job run (VIBE-51).
+            start: jobRunId is null ? VibeRails.DB.SessionStart.CommandLine : VibeRails.DB.SessionStart.Automation);
         Environment.ExitCode = exitCode;
         return exitCode;
     }

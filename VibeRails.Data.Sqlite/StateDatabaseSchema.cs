@@ -133,6 +133,14 @@ internal static class StateDatabaseSchema
             // before this column existed stay NULL and are therefore never pruned.
             SqliteSchema.AdoptStatement(db, transaction, SqlStrings.MigrateSessionsAddExportedProxyMaxRowId);
         });
+        SqliteMigrationRunner.Apply(connection, "state", 5, MigrationKind.Additive, (db, transaction) =>
+        {
+            // Where each session started (SessionStart), written once when the row is created and
+            // carried in the session backup from envelope schema 3 (VIBE-51). Existing rows stay
+            // NULL: not recorded. No backfill.
+            SqliteSchema.AdoptStatement(db, transaction, SqlStrings.MigrateSessionsAddStartSource);
+            SqliteSchema.AdoptStatement(db, transaction, SqlStrings.MigrateSessionsAddStartIntent);
+        });
         SqliteMigrationRunner.Apply(connection, "search-component-writer", 1, MigrationKind.Additive, (db, transaction) =>
         {
             // Only new writes opt in. Existing records and older binaries retain their legacy

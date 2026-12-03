@@ -37,6 +37,8 @@ public interface IJobStore
     Task<IReadOnlyList<JobRunRecord>> GetRunsAsync(long? jobId = null, int limit = 100, CancellationToken cancellationToken = default);
     Task<JobRunPageRecord> GetRunsPageAsync(long jobId, int page = 1, int pageSize = 50, CancellationToken cancellationToken = default);
     Task<JobRunRecord?> GetRunAsync(string runId, CancellationToken cancellationToken = default);
+    /// <summary>Private backup metadata for retained runs linked to a main, terminal or action recording.</summary>
+    Task<IReadOnlyList<SessionLaunchReference>> GetSessionLaunchesAsync(string sessionId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<JobRunSummaryRecord>> GetRunSummariesAsync(string projectPath, CancellationToken cancellationToken = default);
     Task<(int Deleted, int Skipped)> SoftDeleteRunsAsync(IReadOnlyList<string> runIds, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<JobRunRecord>> GetQueuedRunsAsync(CancellationToken cancellationToken = default);

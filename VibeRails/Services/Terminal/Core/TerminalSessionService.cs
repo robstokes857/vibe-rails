@@ -125,9 +125,9 @@ public class TerminalSessionService : ITerminalSessionService
         _localClientTracker = localClientTracker;
     }
 
-    public async Task<bool> StartSessionAsync(LLM llm, string workingDirectory, string? environmentName = null, string[]? extraArgs = null, string? title = null, bool makeRemote = false, Func<Task<ResolvedPrompt>>? resolveInitialPrompt = null, string summary = "", bool authorizeBoardTools = false, string? contextBoardId = null, bool contextIncluded = false)
+    public async Task<bool> StartSessionAsync(LLM llm, string workingDirectory, string? environmentName = null, string[]? extraArgs = null, string? title = null, bool makeRemote = false, Func<Task<ResolvedPrompt>>? resolveInitialPrompt = null, string summary = "", bool authorizeBoardTools = false, string? contextBoardId = null, bool contextIncluded = false, VibeRails.DB.SessionStart? start = null)
         => await StartCoreAsync(llm, workingDirectory, environmentName, extraArgs, title, makeRemote, resolveInitialPrompt,
-            summary, authorizeBoardTools, contextBoardId, contextIncluded);
+            summary, authorizeBoardTools, contextBoardId, contextIncluded, start: start);
 
     public Task<bool> StartLaunchSessionAsync(VibeRails.Services.Launches.LaunchExecution launch, Func<Task<ResolvedPrompt>> resolvePrompt)
     {
@@ -145,7 +145,8 @@ public class TerminalSessionService : ITerminalSessionService
     private async Task<bool> StartCoreAsync(LLM llm, string workingDirectory, string? environmentName, string[]? extraArgs,
         string? title, bool makeRemote, Func<Task<ResolvedPrompt>>? resolveInitialPrompt, string summary,
         bool authorizeBoardTools, string? contextBoardId, bool contextIncluded,
-        VibeRails.Services.Launches.LaunchExecution? launch = null, string? contextProjectPath = null)
+        VibeRails.Services.Launches.LaunchExecution? launch = null, string? contextProjectPath = null,
+        VibeRails.DB.SessionStart? start = null)
     {
         await s_lifecycleGate.WaitAsync();
 
@@ -182,6 +183,7 @@ public class TerminalSessionService : ITerminalSessionService
                 contextProjectPath: contextProjectPath,
                 contextIncluded: contextIncluded,
                 launch: launch,
+                start: start,
                 onRemoteTakeoverAuthorized: trigger =>
                 {
                     Log.Information(

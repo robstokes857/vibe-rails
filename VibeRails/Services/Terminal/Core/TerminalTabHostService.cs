@@ -1416,6 +1416,11 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
             timeout.Token);
     }
 
+    /// <summary>Private headers from the root process to a terminal tab's process carrying
+    /// <see cref="StartTerminalRequest.Start"/>; the tab's process honours only fixed values.</summary>
+    internal const string StartSourceHeader = "X-VibeRails-Start-Source";
+    internal const string StartIntentHeader = "X-VibeRails-Start-Intent";
+
     // Header-only base. No payload overload participates in its resolution, so — unlike the old
     // pattern where a typed overload reached the base by passing a (StartTerminalRequest?)null cast —
     // no overload can accidentally recurse into itself if that argument is ever changed.
@@ -1447,6 +1452,11 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
             }
             if (payload.AuthorizeBoardTools)
                 request.Headers.Add("X-VibeRails-Board-Authorization", "true");
+            if (payload.Start is { } start)
+            {
+                request.Headers.Add(StartSourceHeader, start.Source);
+                if (start.Intent is not null) request.Headers.Add(StartIntentHeader, start.Intent);
+            }
             if (payload.LaunchClaim is { } claim)
             {
                 request.Headers.Add("X-VibeRails-Launch-Run", claim.RunId);

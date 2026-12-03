@@ -61,7 +61,8 @@ public sealed class NativeConsoleGeometryTests
                 "nightly",
                 "C:\\source\\project",
                 It.IsAny<int>(),
-                "run-123"))
+                "run-123",
+                It.IsAny<VibeRails.DB.SessionStart?>()))
             .Returns(Task.CompletedTask);
         var persisted = new List<(string SessionId, TerminalOutputWrite Row)>();
         repository

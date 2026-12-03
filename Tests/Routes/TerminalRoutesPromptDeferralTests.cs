@@ -86,6 +86,45 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
         finally { await StopAsync(app); }
     }
 
+    /// <summary>
+    /// Where the session started arrives only in the private headers the root process sends a tab's
+    /// process (VIBE-51). Only that process honours them, only for fixed values, and never the body.
+    /// </summary>
+    [Theory]
+    [InlineData(true, "board", "chat", "board", "chat")]
+    [InlineData(true, "terminal_cli", null, "terminal_cli", null)]
+    [InlineData(true, "board", null, null, null)]
+    [InlineData(true, "Board", "work", null, null)]
+    [InlineData(true, "terminal_cli", "work", null, null)]
+    [InlineData(true, "sandbox", null, null, null)]
+    [InlineData(true, null, null, null, null)]
+    [InlineData(false, "board", "work", null, null)]
+    public async Task OnlyATabChildRecordsTheStartItsParentSent(bool tabChild, string? source, string? intent,
+        string? expectedSource, string? expectedIntent)
+    {
+        var (app, terminal, _) = await StartAppAsync(tabChild);
+        try
+        {
+            SessionStart? recorded = null;
+            terminal.Setup(item => item.StartSessionAsync(
+                    LLM.Claude, It.IsAny<string>(), null, It.IsAny<string[]>(), It.IsAny<string>(), It.IsAny<bool>(),
+                    It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<bool>(),
+                    It.IsAny<SessionStart?>()))
+                .Callback((LLM _, string _, string? _, string[]? _, string? _, bool _, Func<Task<ResolvedPrompt>>? _, string _, bool _,
+                    string? _, bool _, SessionStart? start) => recorded = start)
+                .ReturnsAsync(true);
+            using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(app.Urls.First()), "/api/v1/terminal/start"));
+            message.Content = new StringContent("{\"cli\":\"Claude\",\"start\":{\"source\":\"board\",\"intent\":\"work\"}}",
+                System.Text.Encoding.UTF8, "application/json");
+            if (source is not null) message.Headers.Add("X-VibeRails-Start-Source", source);
+            if (intent is not null) message.Headers.Add("X-VibeRails-Start-Intent", intent);
+            using var response = await SharedClient.SendAsync(message, TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal((expectedSource, expectedIntent), (recorded?.Source, recorded?.Intent));
+        }
+        finally { await StopAsync(app); }
+    }
+
     [Fact]
     public async Task BaseOptionsBecomeDiscreteArguments_AndACodexModeIsDroppedNotTyped()
     {
@@ -137,7 +176,7 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
                 .Setup(item => item.StartSessionAsync(
                     It.IsAny<LLM>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string[]>(),
                     It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<string>(), It.IsAny<bool>()))
-                .Callback((LLM _, string _, string? _, string[]? _, string? _, bool _, Func<Task<ResolvedPrompt>>? resolve, string _, bool _, string? _, bool _) =>
+                .Callback((LLM _, string _, string? _, string[]? _, string? _, bool _, Func<Task<ResolvedPrompt>>? resolve, string _, bool _, string? _, bool _, SessionStart? _) =>
                 {
                     // Sampled at the moment the slot is claimed, not after the response: this is
                     // the window a losing concurrent request would have had to run the command in.
@@ -229,7 +268,7 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
                 .Setup(item => item.StartSessionAsync(
                     It.IsAny<LLM>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string[]>(),
                     It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<string>(), It.IsAny<bool>(), "selected-board", true))
-                .Callback((LLM _, string _, string? _, string[]? _, string? _, bool _, Func<Task<ResolvedPrompt>>? resolve, string _, bool _, string? board, bool included) =>
+                .Callback((LLM _, string _, string? _, string[]? _, string? _, bool _, Func<Task<ResolvedPrompt>>? resolve, string _, bool _, string? board, bool included, SessionStart? _) =>
                 {
                     captured = resolve;
                     capturedBoard = board;
@@ -272,7 +311,7 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
                 .Setup(item => item.StartSessionAsync(
                     It.IsAny<LLM>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string[]>(),
                     It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<string>(), It.IsAny<bool>()))
-                .Returns(async (LLM _, string _, string? _, string[]? _, string? _, bool _, Func<Task<ResolvedPrompt>>? resolve, string _, bool _, string? _, bool _) =>
+                .Returns(async (LLM _, string _, string? _, string[]? _, string? _, bool _, Func<Task<ResolvedPrompt>>? resolve, string _, bool _, string? _, bool _, SessionStart? _) =>
                 {
                     // Awaited, not observed: the real service lets the throw escape the gate so
                     // the route can answer with the message instead of starting a session.
@@ -335,7 +374,7 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
     private static async Task<(
         WebApplication App,
         Mock<ITerminalSessionService> Terminal,
-        Mock<IPromptPlaceholderService> Placeholders)> StartAppAsync()
+        Mock<IPromptPlaceholderService> Placeholders)> StartAppAsync(bool tabChild = true)
     {
         var terminal = new Mock<ITerminalSessionService>();
         var placeholders = new Mock<IPromptPlaceholderService>();
@@ -352,7 +391,7 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
         builder.Services.AddSingleton<ILlmParser, LlmParser>();
         builder.Services.AddSingleton(new Mock<IRepository>().Object);
         builder.Services.AddSingleton(new Mock<ISessionResumeService>().Object);
-        builder.Services.AddSingleton(new VibeRails.ProcessRole(false, true));
+        builder.Services.AddSingleton(new VibeRails.ProcessRole(!tabChild, tabChild));
 
         var app = builder.Build();
         TerminalRoutes.Map(app, Path.GetTempPath());

@@ -79,6 +79,8 @@ public class ChatHistorySqlTests
         cmd.Parameters.AddWithValue("$ownerPid", 1234);
         // Not a Job run: these sessions must stay visible to Chat History.
         cmd.Parameters.AddWithValue("$jobRunId", DBNull.Value);
+        cmd.Parameters.AddWithValue("$startSource", DBNull.Value);
+        cmd.Parameters.AddWithValue("$startIntent", DBNull.Value);
         await cmd.ExecuteNonQueryAsync(cancellationToken);
     }
 

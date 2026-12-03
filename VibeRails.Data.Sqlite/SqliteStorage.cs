@@ -51,7 +51,9 @@ public static class SqliteStorage
         // Ordinary session/env consumers must not depend on Board health; resolve it only for export.
         services.TryAddScoped<IRepository>(sp => new Repository(StateConnectionString(sp),
             sp.GetService<ILogger<Repository>>(), sp.GetRequiredService<IProxyExchangeArchiveReader>(),
-            () => sp.GetRequiredService<IBoardStore>()));
+            () => sp.GetRequiredService<IBoardStore>(),
+            () => sp.GetRequiredService<VibeRails.Launches.ILaunchStore>(),
+            () => sp.GetRequiredService<IJobStore>()));
         services.TryAddScoped<ISessionStore>(sp => sp.GetRequiredService<IRepository>());
         services.TryAddScoped<ISessionArchiveReader>(sp => sp.GetRequiredService<IRepository>());
         services.TryAddScoped<IUserInputStore>(sp => sp.GetRequiredService<IRepository>());

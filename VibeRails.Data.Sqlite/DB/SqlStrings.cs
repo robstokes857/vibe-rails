@@ -751,8 +751,8 @@ namespace VibeRails.DB
 
         // Session CRUD
         public const string InsertSession = """
-            INSERT INTO Sessions (Id, Cli, EnvironmentName, WorkingDirectory, ProjectDisplayName, StartedUTC, OwnerPid, OwnershipTracked, JobRunId, ConversationTitleEligible)
-            VALUES ($id, $cli, $envName, $workDir, $projectDisplayName, $startedUTC, $ownerPid, 1, $jobRunId, 1);
+            INSERT INTO Sessions (Id, Cli, EnvironmentName, WorkingDirectory, ProjectDisplayName, StartedUTC, OwnerPid, OwnershipTracked, JobRunId, ConversationTitleEligible, StartSource, StartIntent)
+            VALUES ($id, $cli, $envName, $workDir, $projectDisplayName, $startedUTC, $ownerPid, 1, $jobRunId, 1, $startSource, $startIntent);
             """;
         public const string SelectLatestProjectDisplayNameByWorkingDirectory = """
             SELECT ProjectDisplayName
@@ -885,7 +885,8 @@ namespace VibeRails.DB
 
         public const string SelectSessionForExport = """
             SELECT Id, Cli, EnvironmentName, WorkingDirectory, ProjectDisplayName,
-                   StartedUTC, EndedUTC, ExitCode, ParentSessionId, SessionDisplayName, JobRunId
+                   StartedUTC, EndedUTC, ExitCode, ParentSessionId, SessionDisplayName, JobRunId,
+                   StartSource, StartIntent
             FROM Sessions
             WHERE Id = $sessionId
               AND EndedUTC IS NOT NULL
@@ -949,6 +950,10 @@ namespace VibeRails.DB
             "ALTER TABLE Sessions ADD COLUMN ExportedProxyCoverage TEXT NULL";
         public const string MigrateSessionsAddExportedProxyMaxRowId =
             "ALTER TABLE Sessions ADD COLUMN ExportedProxyMaxRowId INTEGER NULL";
+        public const string MigrateSessionsAddStartSource =
+            "ALTER TABLE Sessions ADD COLUMN StartSource TEXT NULL";
+        public const string MigrateSessionsAddStartIntent =
+            "ALTER TABLE Sessions ADD COLUMN StartIntent TEXT NULL";
         public const string SelectSessionLogChunks = """
             SELECT Id, Timestamp, Content
             FROM SessionLogs

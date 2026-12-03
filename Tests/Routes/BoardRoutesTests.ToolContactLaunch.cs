@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.AspNetCore.Http;
 using Moq;
 using VibeRails.Auth;
+using VibeRails.DB;
 using VibeRails.DTOs;
 using VibeRails.Routes;
 using Xunit;
@@ -69,6 +70,8 @@ public sealed partial class BoardRoutesTests
         Assert.NotNull(started);
         Assert.Equal("codex", started.Cli);
         Assert.NotEqual(true, started.BaseLlmOptions?.Yolo);
+        // An agent's start_board_agent is a Board start like a click (VIBE-51).
+        Assert.Equal(SessionStart.Board(SessionStart.WorkIntent), started.Start);
     }
 
     [Fact]

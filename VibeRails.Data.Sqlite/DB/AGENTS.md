@@ -105,6 +105,12 @@ running versions keep working where possible. Prefer retaining unused tables and
 forcing an incompatible cleanup. Never require database administration to use an update.
 
 Input recording and Git capture are orchestrated by `VibeRails/Services/UserInputRecordingService.cs`.
+Session export schema v3 (VIBE-51) adds a top-level `"start": { "source", "intent" }` straight
+after `"session"`: where the session started, from `Sessions.StartSource` / `StartIntent`
+(`state/5`, `SessionStart`). Both are written once with the row by `CreateSessionAsync`, only as
+fixed values, and are null when not recorded. Keep the section at the top level: viberails.ai's
+shared replay copies `"session"` whole. Every start gets a source; viberails.ai's summary worker
+holds the rule for which ones it sends. Frozen v1 and v2 spools keep uploading unchanged.
 Session export schema v2 includes a nested proxy-exchange archive. Retention uses the existing
 export acknowledgement, preserving open/unexported sessions and unattributed proxy records.
 Every retention write transaction touches one database file. SQLite's `BEGIN IMMEDIATE` also
@@ -600,6 +606,17 @@ embedding backfill job.
 When `JobRunId` is not NULL the session belongs to an Automated Job; a trigger
 (`Sessions_LinkJobRunSession`) atomically backlinks the `JobRuns.SessionId` inside the INSERT
 transaction and aborts if the claimed run no longer exists.
+
+New session backups also contain private top-level `cardLinks` (from
+`IBoardStore.GetSessionCardLinksAsync`) and `launchProvenance` (version 1) sections, bound to
+that envelope's session ID. `ILaunchStore.GetSessionLaunchesAsync` reads recorded
+run snapshots from `launches.db`; `IJobStore.GetSessionLaunchesAsync` reads retained Job runs
+linked through their main, terminal or action recording, including runs removed from the
+history UI. Both return narrow metadata projections, never current definitions or full prompts.
+See [the export contract](../../VibeRails/Services/Integrations/VibeCodeRemote/SessionLaunchProvenance.md).
+`launches/6` and `job-session-archive/1` add session lookup indexes automatically; no rows are
+rewritten. Missing evidence stays unknown. Both sections are best effort (VIBE-51): a failed
+read writes `null` for that section and never blocks the upload.
 
 ### SessionLogs
 

@@ -143,7 +143,7 @@ public sealed class RemoteTerminalRegistrationConsoleHostTests : IAsyncDisposabl
         var named = "never asked";
         var state = new Mock<ITerminalStateService>();
         state.Setup(s => s.CreateSessionAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<bool>(),
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<string?>()))
+                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<VibeRails.DB.SessionStart?>()))
             .Callback(new InvocationAction(call => named = (string?)call.Arguments[9]))
             .ThrowsAsync(new SessionWasAskedFor());
         var runner = new TerminalRunner(state.Object, Mock.Of<ICommandService>(), Mock.Of<ILocalToolApiContext>(),

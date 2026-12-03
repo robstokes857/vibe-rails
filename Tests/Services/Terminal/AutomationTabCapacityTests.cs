@@ -66,6 +66,46 @@ public sealed class AutomationTabCapacityTests
         }
     }
 
+    /// <summary>
+    /// Where a session started reaches the tab's process only in private headers (VIBE-51), never in
+    /// the JSON body the tab's route reads, and only when the root process set it.
+    /// </summary>
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("terminal_cli", null)]
+    [InlineData("board", "worker")]
+    public async Task TheStartTravelsToTheTabProcessOnlyInPrivateHeaders(string? source, string? intent)
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        string[] sentSource = [], sentIntent = [];
+        string? body = null;
+        using var http = new StatusHandler(async (request, ct) =>
+        {
+            sentSource = request.Headers.TryGetValues("X-VibeRails-Start-Source", out var sources) ? [.. sources] : [];
+            sentIntent = request.Headers.TryGetValues("X-VibeRails-Start-Intent", out var intents) ? [.. intents] : [];
+            body = await request.Content!.ReadAsStringAsync(ct);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"hasActiveSession\":true,\"sessionId\":\"started\"}") };
+        });
+        var host = Host(services, http);
+        var registry = Registry(host);
+        using var child = StartHarmlessProcess();
+        try
+        {
+            AddChild(registry, "tab", child, 1, null);
+            var start = source is null ? null : SessionStart.Parse(source, intent);
+            await host.StartSessionAsync("tab", new(Cli: "codex") { Start = start }, TestContext.Current.CancellationToken);
+            Assert.Equal(source is null ? [] : [source], sentSource);
+            Assert.Equal(intent is null ? [] : [intent], sentIntent);
+            Assert.DoesNotContain("\"start", body!, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            registry.Clear();
+            await host.DisposeAsync();
+            if (!child.HasExited) { child.Kill(true); await child.WaitForExitAsync(TestContext.Current.CancellationToken); }
+        }
+    }
+
     [Theory]
     [InlineData("503")]
     [InlineData("timeout")]

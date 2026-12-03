@@ -1968,6 +1968,12 @@ public sealed partial class JobStore : IJobStore
             SqliteSchema.AdoptStatement(db, transaction, "ALTER TABLE JobRuns ADD COLUMN ReviewLaunchJson TEXT"));
         SqliteMigrationRunner.Apply(connection, "job-run-purpose", 1, MigrationKind.Additive, (db, transaction) =>
             SqliteSchema.AdoptStatement(db, transaction, "ALTER TABLE JobRuns ADD COLUMN Purpose TEXT NOT NULL DEFAULT 'work'"));
+        SqliteMigrationRunner.Apply(connection, "job-session-archive", 1, MigrationKind.Additive, (db, transaction) =>
+            SqliteSchema.Execute(db, transaction, """
+                CREATE INDEX IF NOT EXISTS idx_job_runs_session ON JobRuns(SessionId);
+                CREATE INDEX IF NOT EXISTS idx_job_runs_terminal_session ON JobRuns(TerminalSessionId);
+                CREATE INDEX IF NOT EXISTS idx_job_run_actions_session ON JobRunActions(SessionId);
+                """));
         EnsureDependentSchema(connection);
     }
 

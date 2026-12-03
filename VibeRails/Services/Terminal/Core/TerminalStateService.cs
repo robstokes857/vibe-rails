@@ -85,10 +85,11 @@ public class TerminalStateService : ITerminalStateService, IDisposable
         string? jobRunId = null,
         int initialCols = Terminal.DefaultCols,
         int initialRows = Terminal.DefaultRows,
-        string? consoleHost = null)
+        string? consoleHost = null,
+        VibeRails.DB.SessionStart? start = null)
     {
         var sessionId = Guid.NewGuid().ToString();
-        await _repository.CreateSessionAsync(sessionId, cli, envName, workDir, Environment.ProcessId, jobRunId);
+        await _repository.CreateSessionAsync(sessionId, cli, envName, workDir, Environment.ProcessId, jobRunId, start);
 
         // Record the env's initial message (if any) as the session's first user input,
         // so it shows up in UserInputs at sequence=1 alongside subsequent typed inputs

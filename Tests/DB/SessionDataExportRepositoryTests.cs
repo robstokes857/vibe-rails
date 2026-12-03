@@ -35,6 +35,9 @@ public sealed partial class SessionDataExportRepositoryTests : IDisposable
 
         Assert.True(await ColumnExistsAsync(legacyConnectionString, "Sessions", "ExportedUTC"));
         Assert.True(await IndexExistsAsync(legacyConnectionString, "idx_sessions_unexported"));
+        // state/5 (VIBE-51): where each session started. Existing rows stay NULL; no backfill.
+        Assert.True(await ColumnExistsAsync(legacyConnectionString, "Sessions", "StartSource"));
+        Assert.True(await ColumnExistsAsync(legacyConnectionString, "Sessions", "StartIntent"));
 
         var cutoff = Utc(2026, 9, 3, 12, 0, 0);
         // Later than every deferral these rows could carry, so selection is exercised on
@@ -307,7 +310,7 @@ public sealed partial class SessionDataExportRepositoryTests : IDisposable
             TestContext.Current.CancellationToken);
 
         Assert.NotNull(descriptor);
-        Assert.Equal(2, descriptor!.SchemaVersion);
+        Assert.Equal(3, descriptor!.SchemaVersion);
         Assert.Equal("session", descriptor.Kind);
         Assert.Equal(Guid.Parse(sessionId), descriptor.SourceId);
 
@@ -315,7 +318,7 @@ public sealed partial class SessionDataExportRepositoryTests : IDisposable
         using (var document = JsonDocument.Parse(firstJson))
         {
             var root = document.RootElement;
-            Assert.Equal(2, root.GetProperty("schemaVersion").GetInt32());
+            Assert.Equal(3, root.GetProperty("schemaVersion").GetInt32());
             Assert.Equal("session", root.GetProperty("kind").GetString());
             Assert.Equal(Guid.Parse(sessionId), root.GetProperty("sourceId").GetGuid());
 
