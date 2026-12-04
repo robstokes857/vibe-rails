@@ -272,7 +272,9 @@ for the before/after comparison; it is loaded only as test code in that syntheti
 
 ### Dependency overrides
 
-The `minimatch` `^11.0.3` and `glob` `^14.0.3` overrides (GHSA-g3hv-75wg-m249, Dependabot alert #47) have the same cause. Only minimatch 11.0.1+ is patched, and `@vscode/vsce` and `mocha` still declare `minimatch ^10`, as does the `glob` 13 they share. glob 14 is the first glob line built on minimatch 11, so the two move together. Both are dev-only. vsce matches `.vscodeignore` with minimatch, and the per-target `!bin/<target>/**` re-include goes through the same negation path. A `win32-x64` VSIX built with the overrides was byte-identical to the one built without them, apart from `package.json`. The test runner adds files with `mocha.addFile`, so it never calls minimatch. Drop both overrides once `npm view @vscode/vsce dependencies.minimatch` and `npm view mocha dependencies.minimatch` allow `^11`.
+The `minimatch` `^11.0.8` and `glob` `^14.0.6` overrides keep the dev-only tooling on patched versions. The overrides originally addressed GHSA-g3hv-75wg-m249 (Dependabot #47): `@vscode/vsce` and `mocha` still declare `minimatch ^10`, as does the `glob` 13 they share. glob 14 is the first glob line built on minimatch 11, so the two move together. VIBE-387 raises the minimum versions for GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4, GHSA-hqmv-qgp3-jx75 and GHSA-qxr8-q827-836c (Dependabot #50–52).
+
+vsce matches `.vscodeignore` with minimatch, and the per-target `!bin/<target>/**` re-include goes through the same negation path. The original `win32-x64` VSIX comparison with and without the overrides was byte-identical apart from `package.json`; recheck package contents when updating them. The test runner adds files with `mocha.addFile`, so it never calls minimatch. Drop both overrides once the installed `@vscode/vsce` and `mocha` dependency ranges allow patched minimatch 11 and glob 14 versions without them.
 
 ## Agent Management
 
