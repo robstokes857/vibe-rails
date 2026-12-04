@@ -20,7 +20,9 @@ public sealed record SessionStart
     /// <summary>A built-in CLI or shell started in a terminal tab, including resume, Send to and Multi Run.</summary>
     public const string TerminalCliSource = "terminal_cli";
     /// <summary>Anything run by an Automation path: the Agents page or launch menu, a card's Run
-    /// button, lane Automations, schedules, commit and rule triggers, and Action steps.</summary>
+    /// button, lane Automations, schedules, commit and rule triggers, and Action steps. The desktop's
+    /// automatic upload skips these unless a Board card lists the session, and always skips them when
+    /// Cli is Shell (SessionUploadPolicy, VIBE-388).</summary>
     public const string AutomationSource = "automation";
     /// <summary><c>vb --env &lt;cli&gt;</c> typed in the user's own terminal, or a sandbox launch.</summary>
     public const string CommandLineSource = "command_line";

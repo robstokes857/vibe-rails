@@ -6,8 +6,9 @@ using VibeRails.Services.BertV2;
 namespace VibeRails.Data.Sqlite;
 
 /// <summary>
-/// Resumable, bounded retention. Acknowledged completed sessions are the deletion boundary;
-/// open/unexported sessions and unattributed proxy records are never inferred or removed.
+/// Resumable, bounded retention. Acknowledged completed sessions, and completed sessions the
+/// automatic upload decided not to send (<c>ExportSkippedUTC</c>, VIBE-388), are the deletion
+/// boundary; open/undecided sessions and unattributed proxy records are never inferred or removed.
 /// </summary>
 /// <remarks>
 /// Every write transaction here touches exactly one database file. SQLite's BEGIN IMMEDIATE takes
@@ -88,7 +89,7 @@ public sealed class SqliteDataRetentionStore(
                         delete.CommandText = $"""
                             {action} WHERE rowid IN (
                                 SELECT rowid FROM {table} WHERE ({predicate}) LIMIT $limit
-                            ) AND EXISTS (SELECT 1 FROM Sessions WHERE Id=$id AND EndedUTC < $cutoff AND ExportedUTC IS NOT NULL)
+                            ) AND EXISTS (SELECT 1 FROM Sessions WHERE Id=$id AND EndedUTC < $cutoff AND {Settled})
                               AND NOT EXISTS (SELECT 1 FROM SessionShareUploads WHERE SessionId=$id AND CompletedUTC IS NULL);
                             """;
                         delete.Parameters.AddWithValue("$id", sessionId);
@@ -122,8 +123,8 @@ public sealed class SqliteDataRetentionStore(
                     delete.CommandText = "UPDATE Sessions SET ParentSessionId='' WHERE ParentSessionId=$id;";
                     delete.Parameters.AddWithValue("$id", sessionId);
                     await delete.ExecuteNonQueryAsync(cancellationToken);
-                    delete.CommandText = """
-                        DELETE FROM Sessions WHERE Id=$id AND EndedUTC < $cutoff AND ExportedUTC IS NOT NULL
+                    delete.CommandText = $"""
+                        DELETE FROM Sessions WHERE Id=$id AND EndedUTC < $cutoff AND {Settled}
                         AND NOT EXISTS (SELECT 1 FROM SessionShareUploads WHERE SessionId=$id AND CompletedUTC IS NULL);
                         """;
                     delete.Parameters.AddWithValue("$cutoff", ToDb(nowUtc.AddMonths(-1)));
@@ -141,7 +142,13 @@ public sealed class SqliteDataRetentionStore(
     }
 
     /// <summary>
-    /// The oldest acknowledged completed sessions whose proxy exchanges are all gone. The proxy
+    /// A session retention may delete once it is old enough: uploaded and acknowledged, or one the
+    /// automatic upload decided not to send (VIBE-388), so it was never going to be backed up.
+    /// </summary>
+    private const string Settled = "(ExportedUTC IS NOT NULL OR ExportSkippedUTC IS NOT NULL)";
+
+    /// <summary>
+    /// The oldest settled completed sessions whose proxy exchanges are all gone. The proxy
     /// database is attached for this read only and detached again before any write transaction:
     /// a BEGIN IMMEDIATE would otherwise lock proxy_exchanges.db for every state batch.
     /// </summary>
@@ -152,12 +159,20 @@ public sealed class SqliteDataRetentionStore(
         {
             var candidates = new List<string>();
             using var select = state.CreateCommand();
-            select.CommandText = """
-                SELECT s.Id FROM Sessions s
-                WHERE s.EndedUTC IS NOT NULL AND s.EndedUTC < $cutoff AND s.ExportedUTC IS NOT NULL
+            var eligible = """
+                s.EndedUTC IS NOT NULL AND s.EndedUTC < $cutoff
                   AND NOT EXISTS (SELECT 1 FROM SessionShareUploads q WHERE q.SessionId=s.Id AND q.CompletedUTC IS NULL)
-                """ + (proxyUsable ? " AND NOT EXISTS (SELECT 1 FROM retention_proxy.ProxyExchanges p WHERE p.SessionId=s.Id)" : "")
-                + " ORDER BY s.EndedUTC, s.Id LIMIT 20;";
+                """ + (proxyUsable ? " AND NOT EXISTS (SELECT 1 FROM retention_proxy.ProxyExchanges p WHERE p.SessionId=s.Id)" : "");
+            // One arm per partial index (idx_sessions_retention, idx_sessions_retention_skipped):
+            // an OR of the two would scan every session instead.
+            select.CommandText = $"""
+                SELECT Id, EndedUTC FROM (SELECT s.Id, s.EndedUTC FROM Sessions s
+                    WHERE s.ExportedUTC IS NOT NULL AND {eligible} ORDER BY s.EndedUTC, s.Id LIMIT 20)
+                UNION
+                SELECT Id, EndedUTC FROM (SELECT s.Id, s.EndedUTC FROM Sessions s
+                    WHERE s.ExportSkippedUTC IS NOT NULL AND {eligible} ORDER BY s.EndedUTC, s.Id LIMIT 20)
+                ORDER BY EndedUTC, Id LIMIT 20;
+                """;
             select.Parameters.AddWithValue("$cutoff", ToDb(nowUtc.AddMonths(-1)));
             await using (var reader = await select.ExecuteReaderAsync(cancellationToken))
             {
@@ -252,7 +267,8 @@ public sealed class SqliteDataRetentionStore(
     /// Sessions whose acknowledged envelope proves which proxy rows were backed up, oldest first.
     /// State migrations 3 and 4 add the coverage proof and its rowid boundary. A state database
     /// that predates them cannot prove anything was backed up, so prune nothing rather than fall
-    /// back to ExportedUTC.
+    /// back to ExportedUTC. A session the automatic upload skipped (state/6, VIBE-388) is never
+    /// going to be backed up, so all of its exchanges age out with no rowid boundary.
     /// </summary>
     private async Task<List<(string SessionId, long MaxRowId)>> ReadProxyProofsAsync(CancellationToken cancellationToken)
     {
@@ -263,10 +279,15 @@ public sealed class SqliteDataRetentionStore(
             return proofs;
         using var select = state.CreateCommand();
         select.CommandText = """
-            SELECT Id, ExportedProxyMaxRowId FROM Sessions
-            WHERE EndedUTC IS NOT NULL AND ExportedUTC IS NOT NULL
-              AND NOT EXISTS (SELECT 1 FROM SessionShareUploads q WHERE q.SessionId=Sessions.Id AND q.CompletedUTC IS NULL)
-              AND ExportedProxyCoverage='included' AND ExportedProxyMaxRowId IS NOT NULL
+            SELECT Id, MaxRowId FROM (
+                SELECT Id, EndedUTC, ExportedProxyMaxRowId AS MaxRowId FROM Sessions
+                WHERE EndedUTC IS NOT NULL AND ExportedUTC IS NOT NULL AND ExportSkippedUTC IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM SessionShareUploads q WHERE q.SessionId=Sessions.Id AND q.CompletedUTC IS NULL)
+                  AND ExportedProxyCoverage='included' AND ExportedProxyMaxRowId IS NOT NULL
+                UNION ALL
+                SELECT Id, EndedUTC, 9223372036854775807 FROM Sessions
+                WHERE EndedUTC IS NOT NULL AND ExportSkippedUTC IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM SessionShareUploads q WHERE q.SessionId=Sessions.Id AND q.CompletedUTC IS NULL))
             ORDER BY EndedUTC, Id;
             """;
         await using var reader = await select.ExecuteReaderAsync(cancellationToken);

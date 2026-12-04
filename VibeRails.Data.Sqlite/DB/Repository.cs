@@ -1440,7 +1440,22 @@ namespace VibeRails.DB
             // instead of a read-modify-write race between two root backends.
             return new UnexportedSessionRef(
                 reader.GetString(0),
-                reader.IsDBNull(1) ? 0 : reader.GetInt32(1));
+                reader.IsDBNull(1) ? 0 : reader.GetInt32(1),
+                reader.IsDBNull(2) ? null : reader.GetString(2),
+                reader.GetString(3));
+        }
+
+        public async Task<bool> MarkSessionExportSkippedAsync(
+            string sessionId,
+            DateTime skippedUtc,
+            CancellationToken cancellationToken)
+        {
+            await using var connection = await OpenConnectionAsync(cancellationToken);
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandText = SqlStrings.MarkSessionExportSkipped;
+            cmd.Parameters.AddWithValue("$sessionId", sessionId);
+            cmd.Parameters.AddWithValue("$skippedUtc", skippedUtc.ToUniversalTime().ToString("O"));
+            return await cmd.ExecuteNonQueryAsync(cancellationToken) == 1;
         }
 
         public async Task<bool> DeferSessionExportAsync(

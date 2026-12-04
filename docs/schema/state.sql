@@ -110,6 +110,9 @@ CREATE INDEX idx_session_share_uploads_pending ON SessionShareUploads(KeyFingerp
 -- index idx_sessions_retention
 CREATE INDEX idx_sessions_retention ON Sessions(EndedUTC,Id) WHERE EndedUTC IS NOT NULL AND ExportedUTC IS NOT NULL;
 
+-- index idx_sessions_retention_skipped
+CREATE INDEX idx_sessions_retention_skipped ON Sessions(EndedUTC, Id) WHERE EndedUTC IS NOT NULL AND ExportSkippedUTC IS NOT NULL;
+
 -- index idx_sessions_started
 CREATE INDEX idx_sessions_started ON Sessions(StartedUTC DESC);
 
@@ -210,7 +213,7 @@ CREATE TABLE SessionLogs ( Id INTEGER PRIMARY KEY AUTOINCREMENT, SessionId TEXT 
 CREATE TABLE SessionShareUploads ( SessionId TEXT NOT NULL REFERENCES Sessions(Id) ON DELETE CASCADE, KeyFingerprint TEXT NOT NULL, RequestedUTC TEXT NOT NULL, CompletedUTC TEXT NULL, PRIMARY KEY (SessionId, KeyFingerprint) );
 
 -- table Sessions
-CREATE TABLE Sessions ( Id TEXT PRIMARY KEY, Cli TEXT NOT NULL, EnvironmentName TEXT, WorkingDirectory TEXT NOT NULL, ProjectDisplayName TEXT NOT NULL DEFAULT '', StartedUTC TEXT NOT NULL, EndedUTC TEXT, ExitCode INTEGER, Processed INTEGER NOT NULL DEFAULT 0, ParentSessionId TEXT DEFAULT '', SessionDisplayName TEXT DEFAULT '', OwnerPid INTEGER, OwnershipTracked INTEGER NOT NULL DEFAULT 1, JobRunId TEXT, ExportedUTC TEXT, ExportAttempts INTEGER NOT NULL DEFAULT 0, ExportNextAttemptUTC TEXT , AggregateEmbeddedUTC TEXT, AggregateEmbedFailureCount INTEGER NOT NULL DEFAULT 0, ExportedProxyCoverage TEXT NULL, ExportedProxyMaxRowId INTEGER NULL, StartSource TEXT NULL, StartIntent TEXT NULL, ConversationTitleEligible INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE Sessions ( Id TEXT PRIMARY KEY, Cli TEXT NOT NULL, EnvironmentName TEXT, WorkingDirectory TEXT NOT NULL, ProjectDisplayName TEXT NOT NULL DEFAULT '', StartedUTC TEXT NOT NULL, EndedUTC TEXT, ExitCode INTEGER, Processed INTEGER NOT NULL DEFAULT 0, ParentSessionId TEXT DEFAULT '', SessionDisplayName TEXT DEFAULT '', OwnerPid INTEGER, OwnershipTracked INTEGER NOT NULL DEFAULT 1, JobRunId TEXT, ExportedUTC TEXT, ExportAttempts INTEGER NOT NULL DEFAULT 0, ExportNextAttemptUTC TEXT , AggregateEmbeddedUTC TEXT, AggregateEmbedFailureCount INTEGER NOT NULL DEFAULT 0, ExportedProxyCoverage TEXT NULL, ExportedProxyMaxRowId INTEGER NULL, StartSource TEXT NULL, StartIntent TEXT NULL, ExportSkippedUTC TEXT NULL, ConversationTitleEligible INTEGER NOT NULL DEFAULT 0);
 
 -- table TerminalSessionLogs
 CREATE TABLE TerminalSessionLogs ( Id INTEGER PRIMARY KEY AUTOINCREMENT, SessionId TEXT NOT NULL, Sequence INTEGER NOT NULL, IsAlternateScreen INTEGER NOT NULL DEFAULT 0, Data BLOB NOT NULL, Cols INTEGER NOT NULL DEFAULT 80, Rows INTEGER NOT NULL DEFAULT 24, Timestamp TEXT NOT NULL, FOREIGN KEY (SessionId) REFERENCES Sessions(Id) );

@@ -86,7 +86,7 @@ public partial class Repository
             SELECT 1 FROM Sessions s WHERE s.Id = $id AND s.EndedUTC IS NOT NULL AND (
                 EXISTS (SELECT 1 FROM SessionShareUploads q WHERE q.SessionId = s.Id
                     AND q.CompletedUTC IS NULL AND q.KeyFingerprint IN ({keys}))
-                OR (s.ExportedUTC IS NULL AND NOT EXISTS (SELECT 1 FROM SessionShareUploads q
+                OR (s.ExportedUTC IS NULL AND s.ExportSkippedUTC IS NULL AND NOT EXISTS (SELECT 1 FROM SessionShareUploads q
                     WHERE q.SessionId = s.Id AND q.CompletedUTC IS NULL))) LIMIT 1;
             """;
         cmd.Parameters.AddWithValue("$id", sessionId);

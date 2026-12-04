@@ -11,7 +11,7 @@ using Xunit;
 
 namespace Tests.Jobs;
 
-public sealed class SessionDataDrainJobTests
+public sealed partial class SessionDataDrainJobTests
 {
     [Fact]
     public async Task ExecuteJob_PrioritizesSharedSession_WithoutReadingOrdinaryQueue()

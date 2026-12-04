@@ -859,17 +859,30 @@ namespace VibeRails.DB
             ORDER BY EndedUTC ASC
             LIMIT $limit;
             """;
+        // StartSource and Cli come out with the selection: the drain job decides from them whether
+        // the session is uploaded or stamped ExportSkippedUTC (VIBE-388).
         public const string SelectOldestUnexportedSession = """
-            SELECT Id, ExportAttempts
+            SELECT Id, ExportAttempts, StartSource, Cli
             FROM Sessions
             WHERE EndedUTC IS NOT NULL
               AND EndedUTC <= $endedBeforeUtc
               AND ExportedUTC IS NULL
+              AND ExportSkippedUTC IS NULL
               AND (ExportNextAttemptUTC IS NULL OR ExportNextAttemptUTC <= $nowUtc)
               AND NOT EXISTS (SELECT 1 FROM SessionShareUploads q
                   WHERE q.SessionId = Sessions.Id AND q.CompletedUTC IS NULL)
             ORDER BY EndedUTC ASC, Id ASC
             LIMIT 1;
+            """;
+        // The automatic upload will not send this session (VIBE-388). ExportedUTC stays NULL: nothing
+        // was delivered. A share still uploads it through SessionShareUploads.
+        public const string MarkSessionExportSkipped = """
+            UPDATE Sessions
+            SET ExportSkippedUTC = $skippedUtc
+            WHERE Id = $sessionId
+              AND EndedUTC IS NOT NULL
+              AND ExportedUTC IS NULL
+              AND ExportSkippedUTC IS NULL;
             """;
         // Records one failed attempt and defers the next. Never sets ExportedUTC: an undelivered
         // session stays undelivered, it just stops holding the queue head while it backs off.
@@ -935,7 +948,7 @@ namespace VibeRails.DB
             FROM Sessions
             WHERE Id = $sessionId
               AND EndedUTC IS NOT NULL
-              AND (ExportedUTC IS NULL OR EXISTS (SELECT 1 FROM SessionShareUploads q
+              AND ((ExportedUTC IS NULL AND ExportSkippedUTC IS NULL) OR EXISTS (SELECT 1 FROM SessionShareUploads q
                   WHERE q.SessionId = Sessions.Id AND q.CompletedUTC IS NULL))
             LIMIT 1;
             """;
@@ -954,6 +967,10 @@ namespace VibeRails.DB
             "ALTER TABLE Sessions ADD COLUMN StartSource TEXT NULL";
         public const string MigrateSessionsAddStartIntent =
             "ALTER TABLE Sessions ADD COLUMN StartIntent TEXT NULL";
+        public const string MigrateSessionsAddExportSkippedUTC =
+            "ALTER TABLE Sessions ADD COLUMN ExportSkippedUTC TEXT NULL";
+        public const string CreateSessionsRetentionSkippedIndex =
+            "CREATE INDEX IF NOT EXISTS idx_sessions_retention_skipped ON Sessions(EndedUTC, Id) WHERE EndedUTC IS NOT NULL AND ExportSkippedUTC IS NOT NULL";
         public const string SelectSessionLogChunks = """
             SELECT Id, Timestamp, Content
             FROM SessionLogs

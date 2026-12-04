@@ -25,10 +25,19 @@ public interface ISessionArchiveReader
         string? proxyCoverage, long? proxyMaxRowId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Oldest ended session whose independent data-export acknowledgement is absent and whose
-    /// retry backoff (if any) has elapsed, together with its recorded attempt count.
+    /// Oldest ended session whose independent data-export acknowledgement is absent, that the
+    /// automatic upload has not decided to skip, and whose retry backoff (if any) has elapsed,
+    /// together with its recorded attempt count and where it started.
     /// </summary>
     Task<UnexportedSessionRef?> GetOldestUnexportedSessionAsync(DateTime endedBeforeUtc, DateTime nowUtc, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Records that the automatic upload will not send this session (VIBE-388), which takes it out
+    /// of the ordinary queue and lets retention prune it like an uploaded one. Never sets
+    /// ExportedUTC, and never affects an explicit share. False when the session is not ended, is
+    /// already exported, or was already skipped.
+    /// </summary>
+    Task<bool> MarkSessionExportSkippedAsync(string sessionId, DateTime skippedUtc, CancellationToken cancellationToken);
 
     /// <summary>
     /// Records one failed attempt and defers the next until <paramref name="nextAttemptUtc"/>.

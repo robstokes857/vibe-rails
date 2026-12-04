@@ -322,6 +322,68 @@ public sealed class DataRetentionStoreTests : IDisposable
         Assert.True(idle.ProxyPruneComplete);
     }
 
+    /// <summary>
+    /// VIBE-388: a session the automatic upload decided not to send is never backed up, so it ages
+    /// out like an uploaded one: its exchanges after 7 days with no rowid proof, the session after a
+    /// month. An undecided session and one with a pending share are still kept.
+    /// </summary>
+    [Fact]
+    public async Task SkippedSessionsArePrunedOnTheUploadedSchedule()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(_directory);
+        var repository = new Repository(State);
+        var skippedOld = await Skipped(await Session(repository, "skipped-old", _now.AddMonths(-2), exported: false));
+        var skippedRecent = await Skipped(await Session(repository, "skipped-recent", _now.AddDays(-10), exported: false));
+        var undecided = await Session(repository, "undecided", _now.AddMonths(-2), exported: false);
+        var shared = await Skipped(await Session(repository, "skipped-shared", _now.AddMonths(-2), exported: false));
+        await repository.QueueSessionShareUploadAsync(shared, "key", _now, ct);
+        await repository.InsertUserInputAsync(skippedOld, 1, "commit message prompt", null);
+        SeedProxy(("old", skippedOld, _now.AddDays(-10)), ("recent-old", skippedRecent, _now.AddDays(-10)),
+            ("recent-fresh", skippedRecent, _now.AddDays(-2)), ("undecided", undecided, _now.AddDays(-10)),
+            ("shared", shared, _now.AddDays(-10)));
+
+        var result = await new SqliteDataRetentionStore(State, Proxy).PruneAsync(_now, ct);
+
+        Assert.Equal(2, result.ProxyExchangesDeleted);
+        Assert.Equal(1, result.SessionsDeleted);
+        Assert.Equal(1, result.StateRowsDeleted);
+        Assert.Null(await repository.GetSessionByIdAsync(skippedOld, ct));
+        foreach (var id in new[] { skippedRecent, undecided, shared })
+            Assert.NotNull(await repository.GetSessionByIdAsync(id, ct));
+        using var check = SqliteConnectionFactory.Open(new SqliteConnectionStringBuilder { DataSource = Proxy, Pooling = false }.ToString());
+        using var remaining = check.CreateCommand();
+        remaining.CommandText = "SELECT group_concat(Id, ',') FROM (SELECT Id FROM ProxyExchanges ORDER BY Id);";
+        Assert.Equal("recent-fresh,shared,undecided", remaining.ExecuteScalar());
+    }
+
+    /// <summary>A skipped session a share later uploaded still ages out with all of its exchanges.</summary>
+    [Fact]
+    public async Task ASkippedSessionUploadedByAShareIsPrunedWithoutItsRowidBoundary()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(_directory);
+        var repository = new Repository(State);
+        var id = await Skipped(await Session(repository, "shared-then-done", _now.AddMonths(-2), exported: true,
+            proxyMaxRowId: 1));
+        SeedProxy(("in-envelope", id, _now.AddDays(-10)), ("after-envelope", id, _now.AddDays(-10)));
+
+        var result = await new SqliteDataRetentionStore(State, Proxy).PruneAsync(_now, ct);
+
+        Assert.Equal(2, result.ProxyExchangesDeleted);
+        Assert.Equal(1, result.SessionsDeleted);
+    }
+
+    private async Task<string> Skipped(string id)
+    {
+        using var connection = SqliteConnectionFactory.Open(State);
+        using var update = connection.CreateCommand();
+        update.CommandText = "UPDATE Sessions SET ExportSkippedUTC=EndedUTC WHERE Id=$id;";
+        update.Parameters.AddWithValue("$id", id);
+        Assert.Equal(1, await update.ExecuteNonQueryAsync(TestContext.Current.CancellationToken));
+        return id;
+    }
+
     private void SeedProxy(params (string Id, string? Session, DateTime Time)[] rows)
     {
         using var proxy = SqliteConnectionFactory.Open(new SqliteConnectionStringBuilder { DataSource = Proxy, Pooling = false }.ToString());

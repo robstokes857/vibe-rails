@@ -113,6 +113,14 @@ shared replay copies `"session"` whole. Every start gets a source; viberails.ai'
 holds the rule for which ones it sends. Frozen v1 and v2 spools keep uploading unchanged.
 Session export schema v2 includes a nested proxy-exchange archive. Retention uses the existing
 export acknowledgement, preserving open/unexported sessions and unattributed proxy records.
+`state/6` (VIBE-388) adds nullable `Sessions.ExportSkippedUTC` and the partial index
+`idx_sessions_retention_skipped`. The drain job stamps it on sessions the automatic upload does
+not send: Automation Shell runs, and LLM Automation runs no Board card lists (see
+[session sharing](../../VibeRails/Services/Integrations/VibeCodeRemote/SessionSharing.md)).
+`ExportedUTC` stays NULL. The ordinary queue skips the stamped sessions, but a share still uploads
+them. Retention treats a stamped session like an acknowledged one: its proxy exchanges age out after
+7 days with no rowid proof, because nothing was backed up, and the session after a month. Older
+binaries ignore the column and still upload these sessions. Existing rows are not backfilled.
 Every retention write transaction touches one database file. SQLite's `BEGIN IMMEDIATE` also
 write-locks every `ATTACH`ed database, so a cross-file join inside a write transaction held the
 state.db writer lock for a 7-11 s proxy scan every 5 minutes per root backend (VB-U2CEM-80).

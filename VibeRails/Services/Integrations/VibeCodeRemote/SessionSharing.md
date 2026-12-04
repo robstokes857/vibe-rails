@@ -77,7 +77,14 @@ same origin and account id (VIBE-377). Another account's key never does.
 bypassing the ordinary one-minute settle delay. The existing one-minute cadence, low-resource
 scheduling, one-upload-at-a-time locks and exponential retry backoff remain. Live recordings
 never upload. Root backends must stay open; reopening resumes durable work, without a daemon.
-Ordinary selection excludes sessions with pending explicit shares. The exporter independently
+Ordinary selection excludes sessions with pending explicit shares, and Automation noise
+(VIBE-388, `SessionUploadPolicy`). Action steps and Automation scripts (source `automation`, Cli
+`Shell`) are never uploaded. An LLM Automation run is uploaded only when a Board card lists it:
+a lane Code review run is, while a launch-menu commit preset is not. If the Board cannot answer,
+the run uploads. Sessions started from a terminal tab, `vb --env`, Quick Launch or a Board card
+always upload. The job stamps a skipped session `ExportSkippedUTC` (`state/6`) instead of `ExportedUTC`,
+so it leaves the ordinary queue and retention prunes it on the uploaded sessions' schedule. A share
+still uploads it. The exporter independently
 checks eligibility against the key it captured (and that key's recorded same-account keys) before
 payload I/O, and uses the unchanged immutable Brotli/chunk/ACK protocol. A changed account cannot
 complete another account's request.

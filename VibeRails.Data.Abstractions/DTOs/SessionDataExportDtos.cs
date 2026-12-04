@@ -38,5 +38,8 @@ public sealed record SessionDataExportDescriptor(
 /// <summary>
 /// One session the drain job may attempt, with the number of attempts already recorded against it.
 /// The count travels with the selection so a failure can be persisted as a single UPDATE.
+/// <paramref name="StartSource"/> (<c>Sessions.StartSource</c>, null when not recorded) and
+/// <paramref name="Cli"/> come with the ordinary queue's selection so the drain job can decide
+/// whether to upload it; a share's selection leaves them null because a share always uploads.
 /// </summary>
-public sealed record UnexportedSessionRef(string SessionId, int Attempts);
+public sealed record UnexportedSessionRef(string SessionId, int Attempts, string? StartSource = null, string? Cli = null);
