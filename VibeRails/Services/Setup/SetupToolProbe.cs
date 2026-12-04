@@ -30,7 +30,8 @@ public sealed record SetupProbeEnvironment(
     Func<string, string> ExpandPath,
     Func<string, string?> ReadVersion,
     string? AppleShimDirectory = null,
-    IReadOnlyList<string>? AppleDeveloperDirectories = null)
+    IReadOnlyList<string>? AppleDeveloperDirectories = null,
+    Func<string, string>? ResolveLink = null)
 {
     /// <summary>
     /// This machine. <see cref="LaunchPath"/> is the PATH new terminals inherit from this process.
@@ -59,8 +60,14 @@ public sealed record SetupProbeEnvironment(
         return new SetupProbeEnvironment(isWindows, launch, current, extras, File.Exists,
             path => ExpandHomePath(path, home), path => ReadFileVersion(path, isWindows),
             mac ? "/usr/bin" : null,
-            mac ? AppleDeveloperDirectoriesForCurrentMachine() : null);
+            mac ? AppleDeveloperDirectoriesForCurrentMachine() : null,
+            ResolveLinkTarget);
     }
+
+    // Homebrew and winget put a link on PATH; the file it leads to says who installed the tool.
+    // A link that cannot be read throws: the caller then does not know, and must not guess.
+    private static string ResolveLinkTarget(string path) =>
+        File.ResolveLinkTarget(path, returnFinalTarget: true)?.FullName ?? path;
 
     // Where xcrun finds the real tools behind the shims: DEVELOPER_DIR, the xcode-select choice
     // (a symlink File.Exists follows), then its two defaults.
@@ -132,7 +139,31 @@ public static class SetupToolProbe
             : new SetupToolProbeResult(tool.Id, SetupToolState.RestartNeeded, elsewhere, environment.ReadVersion(elsewhere));
     }
 
-    private static string? Find(SetupTool tool, IEnumerable<string> directories, SetupProbeEnvironment environment)
+    /// <summary>
+    /// Every copy of the tool a terminal on this machine could start: on either PATH, in the
+    /// fallback directories and at the vendor paths. A copy that is a link is followed by the
+    /// file it leads to.
+    /// </summary>
+    public static List<string> FindInstalls(SetupTool tool, SetupProbeEnvironment environment)
+    {
+        var comparer = environment.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var directories = environment.LaunchPath.Concat(environment.CurrentPath).Concat(environment.ExtraDirectories);
+        var installs = new List<string>();
+        foreach (var copy in Candidates(tool, directories, environment)
+            .Concat(tool.KnownPaths.Select(environment.ExpandPath).Where(environment.FileExists)))
+        {
+            if (installs.Contains(copy, comparer)) continue;
+            installs.Add(copy);
+            var target = environment.ResolveLink?.Invoke(copy) ?? copy;
+            if (!installs.Contains(target, comparer)) installs.Add(target);
+        }
+        return installs;
+    }
+
+    private static string? Find(SetupTool tool, IEnumerable<string> directories, SetupProbeEnvironment environment) =>
+        Candidates(tool, directories, environment).FirstOrDefault();
+
+    private static IEnumerable<string> Candidates(SetupTool tool, IEnumerable<string> directories, SetupProbeEnvironment environment)
     {
         foreach (var directory in directories)
         {
@@ -151,11 +182,10 @@ public static class SetupToolProbe
                     string candidate;
                     try { candidate = Path.Combine(directory, name); }
                     catch (ArgumentException) { continue; }
-                    if (environment.FileExists(candidate)) return candidate;
+                    if (environment.FileExists(candidate)) yield return candidate;
                 }
             }
         }
-        return null;
     }
 
     private static bool HasAppleDeveloperTool(string command, SetupProbeEnvironment environment) =>

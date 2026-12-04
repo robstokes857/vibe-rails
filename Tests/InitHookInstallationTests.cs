@@ -74,6 +74,7 @@ public sealed class InitHookInstallationTests
                     repoPath,
                     externalHooks,
                     Missing("pre-commit"),
+                    Missing("prepare-commit-msg"),
                     Missing("commit-msg"),
                     Missing("post-commit"),
                     HooksPathOutsideGitDirectory: true));

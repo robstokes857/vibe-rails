@@ -15,15 +15,17 @@ public sealed class ConversationTitleStore : IConversationTitleStore
         StateDatabaseSchema.Ensure(connectionString);
     }
 
+    // $message and $characters are 0 for an input that does not count toward the first title
+    // (ConversationTitleInput.CountsTowardTitle): a bare slash command or a blank line.
     internal const string EnqueueSql = """
         INSERT OR IGNORE INTO ConversationTitleRequests
             (SessionId, UserInputId, RetryAfterUTC, MessageCount, CharacterCount, LatestInputId)
-        SELECT s.Id, $inputId, $now, 1, $characters, $inputId FROM Sessions s
+        SELECT s.Id, $inputId, $now, $message, $characters, $inputId FROM Sessions s
         WHERE s.Id=$sessionId AND s.ConversationTitleEligible=1 AND COALESCE(s.SessionDisplayName,'')=''
             AND s.JobRunId IS NULL AND COALESCE(s.ParentSessionId,'')='' AND lower(s.Cli)<>'shell'
             AND NOT EXISTS(SELECT 1 FROM UserInputs u WHERE u.SessionId=s.Id AND u.Id<>$inputId);
         UPDATE ConversationTitleRequests
-        SET MessageCount=MessageCount+1, CharacterCount=CharacterCount+$characters, LatestInputId=$inputId
+        SET MessageCount=MessageCount+$message, CharacterCount=CharacterCount+$characters, LatestInputId=$inputId
         WHERE SessionId=$sessionId AND UserInputId<>$inputId AND Cancelled=0;
         UPDATE ConversationTitleRequests
         SET Cancelled=0, LatestInputId=$inputId, RetryAfterUTC=$now

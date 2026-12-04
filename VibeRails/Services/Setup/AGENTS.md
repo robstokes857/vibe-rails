@@ -35,6 +35,23 @@ root-only.
   a running install; the panel built on return shares the window (so a second install cannot start
   beside it), and the re-check after an install goes to whichever panel is mounted, or only to the
   warning bar. A re-check that resolves after a newer install opened the window does not repaint it.
+- The CLI update popup shares this window. A CLI announces its own update in a terminal
+  ([CLI update notices](../Terminal/AGENTS.md#cli-update-notices)); the popup sends a catalog tool
+  ID and method ID like Setup does, and the window shows the update's exit status.
+  `SetupToolCatalog.UpdateRoutes` is the one list of those updates: the command text each CLI
+  prints, and the method that runs for it. A route either reuses an install method (Codex's
+  `npm install -g @openai/codex` is also its update) or names an update-only method, which
+  `FindMethod` resolves and the Setup page does not list:
+  - macOS: `codex` / `brew-upgrade`, `claude` / `brew-upgrade` and `claude` /
+    `brew-upgrade-latest` (the `claude-code@latest` cask), each `brew upgrade --cask <cask>`.
+  - Windows: `claude` / `winget-upgrade`, `winget upgrade Anthropic.ClaudeCode`.
+
+  A notice command with no route is not offered. Keep the texts in step with the CLIs.
+  A route's `InstalledUnder` is the part of an install path that shows its package manager owns
+  the copy (`/Caskroom/claude-code/`, `\Microsoft\WinGet\`). Claude Code's routes all have one, so
+  `MayAnnounceUpdate` skips the watch when `SetupToolProbe.FindInstalls` (every copy on either
+  PATH, in the fallback directories and at the vendor paths, links followed) finds only builds
+  that update themselves. A route without one, like Codex's, means any copy may announce.
 - `SetupInstallTerminalSession` reuses `Services/Terminal/PrivatePtySession` (shared with the
   Scripts run window). The socket's first message names a tool ID and method ID only. The catalog
   text runs as a single `-Command`/`-c` argument of pwsh, else Windows PowerShell 5.1 (so pwsh can

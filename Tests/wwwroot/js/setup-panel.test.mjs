@@ -173,7 +173,7 @@ test('an install keeps its owner when Settings is left and reopened', async () =
     // The panel built on return sees the running install and refuses a second one.
     assert.equal(second.installWindow, first.installWindow);
     let opened = 0;
-    second.installWindow.open = () => { opened++; };
+    second.installWindow._mount = () => { opened++; };
     second.status = { tools: [tool('claude', 'agent', 'missing', { methods: [method('native')] })] };
     const install = { dataset: { setupAction: 'install', tool: 'claude', method: 'native' } };
     second._onClick({ target: { closest: () => install } });

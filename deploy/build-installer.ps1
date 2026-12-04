@@ -43,7 +43,7 @@ try {
     $crtFiles = @('concrt140.dll', 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll',
         'msvcp140_atomic_wait.dll', 'msvcp140_codecvt_ids.dll', 'vcruntime140.dll',
         'vcruntime140_1.dll', 'vcruntime140_threads.dll')
-    $scripts = @('pre-commit-hook.sh', 'commit-msg-hook.sh', 'post-commit-hook.sh', 'download-bert-model.ps1', 'download-bert-model.sh',
+    $scripts = @('pre-commit-hook.sh', 'prepare-commit-msg-hook.sh', 'commit-msg-hook.sh', 'post-commit-hook.sh', 'download-bert-model.ps1', 'download-bert-model.sh',
         'download-reranker-model.ps1', 'download-reranker-model.sh')
     # Payload folders under Models\ that setup materializes into models\<lowercase name>:
     # the BERT embedder and the search re-ranker (VIBE-258).

@@ -40,6 +40,12 @@ test('detailed current hook status produces a protected health model', () => {
             current: true,
             message: 'Pre-commit is current.'
         },
+        prepareCommitMessage: {
+            state: 'Current',
+            installed: true,
+            current: true,
+            message: 'Prepare-commit-msg is current.'
+        },
         commitMessage: {
             state: 'Current',
             installed: true,
@@ -60,6 +66,7 @@ test('detailed current hook status produces a protected health model', () => {
     assert.equal(model.uninstallDisabled, false);
     assert.equal(model.showRepairRemoval, false);
     assert.equal(model.preCommit.label, 'Current');
+    assert.equal(model.prepareCommitMessage.label, 'Current');
     assert.equal(model.commitMessage.label, 'Current');
     assert.equal(model.postCommit.label, 'Current');
     assert.equal(model.autoInstall, 'Auto-install enabled');
@@ -107,6 +114,7 @@ test('original minimal status payload remains useful without inventing detailed 
 
     assert.equal(model.badge, 'Protected');
     assert.equal(model.preCommit.label, 'Installed');
+    assert.equal(model.prepareCommitMessage.label, 'Installed');
     assert.equal(model.postCommit.label, 'Installed');
     assert.match(model.preCommit.message, /not reported/i);
     assert.equal(model.repositoryPath, '');

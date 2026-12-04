@@ -1017,7 +1017,8 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
             StatusAvailable: status is not null,
             AutomationCompleted: automationCompleted,
             Owner: child.Owner,
-            ConsoleHost: status?.ConsoleHost);
+            ConsoleHost: status?.ConsoleHost,
+            CliUpdate: hasActiveSession ? status?.CliUpdate : null);
     }
 
     private async Task<TerminalChildProcess> SpawnChildAsync(CancellationToken cancellationToken)

@@ -54,7 +54,7 @@ import { cardOrganizeSection, bindCardOrganization } from './board-card-organize
 import { openBoardSharing } from './board-sharing.js';
 import { openRemoteBoards } from './board-remote.js';
 import { renderCardLinksSection, bindCardLinks } from './board-card-links.js';
-import { BoardSearch } from './board-search.js';
+import { BoardSearch, highlightSearchText, searchCardLocationHtml } from './board-search.js';
 import { openLocalCardEditor } from './board-local-card.js';
 import { cardAutomationControls, bindCardAutomations } from './board-card-automations.js';
 import { cardSharingSection, bindCardSharing } from './board-card-sharing.js';
@@ -426,7 +426,10 @@ export class BoardController {
                 : editor.isConnected && editor === document.querySelector('[data-board-card-editor]'));
         const abort = this._activityAbort = new AbortController();
         this._activityPending = true;
-        const loadedIds = [...new Set(this.state.cards.map(card => card.id))];
+        const searchCards = onBoard ? this.boardSearch?.cards?.filter(card =>
+            card.isCurrentProject && card.boardId === boardId) || [] : [];
+        const activityCards = [...this.state.cards, ...searchCards];
+        const loadedIds = [...new Set(activityCards.map(card => card.id))];
         // The editor's card rides along even when its tile is not loaded, so its stamp is known.
         const activityIds = onBoard && cardId && !loadedIds.includes(cardId) ? [...loadedIds, cardId] : loadedIds;
         const readActivity = async () => {
@@ -467,8 +470,11 @@ export class BoardController {
                 this.laneAgents.updateActivity(columnIds);
             }
             const byId = new Map(cards.map(card => [card.id, card]));
-            const tiles = new Map([...(root?.querySelectorAll('[data-card-id]') || [])].map(tile => [tile.dataset.cardId, tile]));
-            for (const card of onBoard ? this.state.cards : []) {
+            const laneTiles = new Map(), searchTiles = new Map();
+            for (const tile of root?.querySelectorAll('[data-card-id]') || []) {
+                (tile.dataset.boardSearchCard ? searchTiles : laneTiles).set(tile.dataset.cardId, tile);
+            }
+            for (const card of onBoard ? activityCards : []) {
                 const fresh = byId.get(card.id);
                 if (!fresh) continue;
                 const appNameChanged = card.desktopAppName !== fresh.desktopAppName;
@@ -482,7 +488,7 @@ export class BoardController {
                 card.hasActiveDesktopAgent = fresh.hasActiveDesktopAgent;
                 card.desktopAppName = fresh.desktopAppName;
                 if (!changed) continue;
-                const tile = tiles.get(card.id);
+                const tile = (searchCards.includes(card) ? searchTiles : laneTiles).get(card.id);
                 if (!tile) continue;
                 tile.classList.toggle('is-live', Boolean(card.activeTabId || card.hasActiveDesktopAgent));
                 tile.classList.toggle('is-desktop-live', Boolean(card.hasActiveDesktopAgent && !card.activeTabId));
@@ -495,14 +501,7 @@ export class BoardController {
                 if (card.hasActiveAutomation) aside?.insertAdjacentHTML('afterbegin', this.automationIndicator());
                 if (card.activeTabId) aside?.insertAdjacentHTML('beforeend', '<span class="board-live-dot" title="A terminal session is working this card" aria-label="Session open"></span>');
                 aside?.insertAdjacentHTML('beforeend', this.desktopAgentIndicator(card));
-                const chip = appNameChanged && !card.assignee && tile.querySelector('.board-assignee-chip');
-                if (chip) {
-                    const face = this.assigneeChipFace(card);
-                    chip.classList.toggle('is-empty', face.empty);
-                    chip.title = face.title;
-                    chip.setAttribute('aria-label', face.accessibleName);
-                    chip.innerHTML = face.content;
-                }
+                if (appNameChanged && !card.assignee) this.updateAssigneeChip(tile, card);
                 this.updateStartWorkButton(tile, card);
             }
             // Update only the rails and live controls. Never replace the user's draft fields.
@@ -903,7 +902,12 @@ export class BoardController {
         this.boardSearch = new BoardSearch(this.root, {
             currentBoardId: () => this.state.boardId,
             filters: () => this.state.filters,
-            onResults: () => this.renderToolbar(),
+            onResults: () => {
+                this.renderToolbar();
+                if (this.boardSearch.cards.some(card => card.isCurrentProject && card.boardId === this.state.boardId))
+                    void this.refreshSessionActivity();
+            },
+            renderCard: (card, query) => this.renderCard(card, { query }),
             openCard: card => card.isCurrentProject === true
                 ? this.openCardEditor(card.id) : this.openLocalCard(card.id)
         });
@@ -1113,15 +1117,29 @@ export class BoardController {
             content: `${this.avatarHtml(avatar, 18)}<span class="board-assignee-name">${escapeHtml(name)}</span><i class="fa-solid fa-chevron-down board-assign-caret-mark" aria-hidden="true"></i>` };
     }
 
-    renderCard(card) {
+    updateAssigneeChip(tile, card) {
+        const chip = tile?.querySelector('.board-assignee-chip');
+        if (!chip) return;
+        const face = this.assigneeChipFace(card);
+        chip.classList.toggle('is-empty', face.empty);
+        chip.title = face.title;
+        chip.setAttribute('aria-label', face.accessibleName);
+        chip.innerHTML = face.content;
+    }
+
+    renderCard(card, search = null) {
+        const text = search ? value => highlightSearchText(value, search.query) : escapeHtml;
         const manager = card.workflowMode === 'agent' ? this.assigneeInfo(card.managerSelection) : null;
         // VIBE-204: an Agent card without its own manager is run by the board manager.
-        const boardManager = !manager && this.isBoardManaged(card) && this.boardManagerAvailable() ? this.assigneeInfo(this.state.boardManager.selection) : null;
+        const boardManager = !manager && this.isBoardManaged(card) && this.boardManagerAvailable(card.boardId)
+            ? this.assigneeInfo(this.state.boardManager.selection) : null;
         const type = cardType(card.type);
         const live = card.activeTabId
             ? `<span class="board-live-dot" title="A terminal session is working this card" aria-label="Session open"></span>`
             : '';
-        const excerpt = toPlainPreview(card.description || '', 110);
+        const excerpt = search
+            ? highlightSearchText(card.snippet, search.query, 28)
+            : escapeHtml(toPlainPreview(card.description || '', 110));
         const commentCount = Number(card.commentCount) || 0;
         const comments = commentCount > 0
             ? `<span class="board-card-comments" title="${commentCount} comment${commentCount === 1 ? '' : 's'}">
@@ -1131,43 +1149,51 @@ export class BoardController {
         // just a mark. The whole chip is one button that opens the assignee menu (VIBE-145); it
         // never filters the board, so a click meant to reassign cannot make cards vanish. The
         // toolbar's assignee filter is the way to filter.
-        const id = escapeHtml(cardDisplayId(card));
+        const displayId = cardDisplayId(card);
+        const id = escapeHtml(displayId);
         const ghost = ghostSummary(card);
         const running = this.hasRunningSession(card);
         const startLabel = running ? (card.workflowMode === 'agent' ? 'Go to manager' : 'Go to agent') : 'Start work';
-        const readOnly = this.boardById(card.boardId)?.shared === true;
+        const readOnly = (search && card.isCurrentProject !== true) || card.shared === true || this.boardById(card.boardId)?.shared === true;
         const startWork = readOnly ? '' : `<button type="button" class="btn btn-sm btn-outline-success board-card-start-work"
                 data-board-action="start-work" data-board-start-card-work
                 aria-label="${startLabel} on ${id}" ${this._startingCards.has(card.id) ? 'disabled' : ''}>
                 <i class="fa-solid ${running ? 'fa-terminal' : 'fa-play'}" aria-hidden="true"></i>
                 <span data-board-start-work-label>${startLabel}</span></button>`;
         const face = this.assigneeChipFace(card);
-        const assignee = `<button type="button" class="board-assignee-chip${face.empty ? ' is-empty' : ''}" data-board-action="${ASSIGN_ACTION}" tabindex="-1" ${readOnly ? 'disabled' : ''}
+        const chipClass = `board-assignee-chip${face.empty ? ' is-empty' : ''}`;
+        const assignee = `<button type="button" class="${chipClass}" data-board-action="${ASSIGN_ACTION}" ${search ? '' : 'tabindex="-1"'} ${readOnly ? 'disabled' : ''}
                 aria-haspopup="dialog" aria-expanded="false"
                 title="${escapeHtml(face.title)}" aria-label="${escapeHtml(face.accessibleName)}"
                 >${face.content}</button>`;
-
-        // is-live paints the marching "an agent is on this" border (see the template CSS).
-        return `
-            <article class="board-card${card.flagged ? ' is-flagged' : ''}${card.blocked ? ' is-blocked' : ''}${card.activeTabId || card.hasActiveDesktopAgent ? ' is-live' : ''}${card.hasActiveDesktopAgent && !card.activeTabId ? ' is-desktop-live' : ''}" data-card-id="${escapeHtml(card.id)}"
-                ${this.cardSelection?.active ? 'role="group"' : 'tabindex="0" role="button"'} aria-label="${escapeHtml(cardDisplayId(card))}: ${escapeHtml(card.title)}${card.agentMade ? ` — ${escapeHtml(agentMadeSummary(card))}` : ''}${card.flagged ? ' — Needs your attention' : ''}${ghost ? ` — ${escapeHtml(ghost)}` : ''}">
-                <span class="board-card-rail" data-priority="${escapeHtml(card.priority)}"
-                    title="${escapeHtml(card.priority)} priority"></span>
-                <div class="board-card-body">
-                    ${this.cardSelection?.cardControl(card) || ''}
-                    <div class="board-card-top">
-                        <span class="board-key${ghost ? ' has-ghost' : ''}"${ghost ? ` title="${escapeHtml(ghost)}"` : ''}>${ghostKeyHtml(`${card.flagged ? '<i class="fa-solid fa-flag board-attention-flag" title="Needs your attention" aria-hidden="true"></i> ' : ''}${card.agentMade ? `<i class="fa-solid fa-robot board-agent-mark" title="${escapeHtml(agentMadeSummary(card))}" aria-label="${escapeHtml(agentMadeSummary(card))}"></i> ` : ''}${escapeHtml(cardDisplayId(card))}`, card)}</span>
-                        <button type="button" class="board-icon-btn board-card-pin${card.pinned ? ' is-pinned' : ''}" data-board-action="toggle-pin" ${readOnly ? 'disabled' : ''}
+        const label = escapeHtml(`${displayId}: ${card.title}${card.agentMade ? ` — ${agentMadeSummary(card)}` : ''}${card.flagged ? ' — Needs your attention' : ''}${ghost ? ` — ${ghost}` : ''}`);
+        const cardAttributes = search ? `data-board-search-card="${escapeHtml(card.id)}"`
+            : `${this.cardSelection?.active ? 'role="group"' : 'tabindex="0" role="button"'} aria-label="${label}"`;
+        const title = search ? `<button type="button" class="board-search-open" title="${escapeHtml(card.title)}"
+                aria-label="${label}" aria-haspopup="dialog">${text(card.title)}</button>` : text(card.title);
+        const pin = `<button type="button" class="board-icon-btn board-card-pin${card.pinned ? ' is-pinned' : ''}" data-board-action="toggle-pin" ${readOnly ? 'disabled' : ''}
                             aria-label="${card.pinned ? 'Unpin' : 'Pin'} ${id}" aria-pressed="${Boolean(card.pinned)}"
                             title="${card.pinned ? 'Unpin: allow activity to move this card' : 'Pin this card in place'}">
                             <i class="fa-solid fa-thumbtack" aria-hidden="true"></i>
-                        </button>
+                        </button>`;
+
+        // is-live paints the marching "an agent is on this" border (see the template CSS).
+        return `
+            <article class="board-card${card.flagged ? ' is-flagged' : ''}${card.blocked ? ' is-blocked' : ''}${card.activeTabId || card.hasActiveDesktopAgent ? ' is-live' : ''}${card.hasActiveDesktopAgent && !card.activeTabId ? ' is-desktop-live' : ''}" data-card-id="${escapeHtml(card.id)}" ${cardAttributes}>
+                <span class="board-card-rail" data-priority="${escapeHtml(card.priority)}"
+                    title="${escapeHtml(card.priority)} priority"></span>
+                <div class="board-card-body">
+                    ${search ? '' : this.cardSelection?.cardControl(card) || ''}
+                    <div class="board-card-top">
+                        <span class="board-key${ghost ? ' has-ghost' : ''}"${ghost ? ` title="${escapeHtml(ghost)}"` : ''}>${ghostKeyHtml(`${card.flagged ? '<i class="fa-solid fa-flag board-attention-flag" title="Needs your attention" aria-hidden="true"></i> ' : ''}${card.agentMade ? `<i class="fa-solid fa-robot board-agent-mark" title="${escapeHtml(agentMadeSummary(card))}" aria-label="${escapeHtml(agentMadeSummary(card))}"></i> ` : ''}${text(displayId)}`, card)}</span>
+                        ${pin}
                     </div>
+                    ${search ? searchCardLocationHtml(card) : ''}
                     ${cardTracker(card) ? `<div class="board-card-origin">${this.remoteBadge(card)}</div>` : ''}
-                    <h3 class="board-card-title">${escapeHtml(card.title)}</h3>
+                    <h3 class="board-card-title">${title}</h3>
                     ${card.hasWaitingAutomation ? this.waitingAutomationIndicator() : ''}
                     ${this.agentSkipIndicator(card.agentSkip)}
-                    ${excerpt ? `<p class="board-card-excerpt">${escapeHtml(excerpt)}</p>` : ''}
+                    ${excerpt ? `<p class="board-card-excerpt">${excerpt}</p>` : ''}
                     <div class="board-card-meta">
                         <span class="board-card-badges">
                             <span class="board-type-chip" data-type="${escapeHtml(type.value)}"
@@ -1584,6 +1610,10 @@ export class BoardController {
     // Events
     // ============================================
 
+    cardForTile(cardId) {
+        return this.boardSearch?.cards?.find(card => card.id === cardId) || this.state.cards.find(card => card.id === cardId);
+    }
+
     onClick(event) {
         if (this.cardSelection?.handleClick(event)) return;
         const trigger = event.target.closest('[data-board-action]');
@@ -1594,14 +1624,15 @@ export class BoardController {
         // The assignee chip opens the menu; the card body behind it must not open the editor.
         if (action === ASSIGN_ACTION && cardEl) {
             event.stopPropagation();
-            const card = this.state.cards.find(item => item.id === cardEl.dataset.cardId);
+            const card = this.cardForTile(cardEl.dataset.cardId);
             if (card) this.cardAssign.open(trigger, card);
             return;
         }
 
         if (cardEl && !trigger) {
             // A link on the tile (the tracker badge) opens its own page, not the editor too.
-            if (!event.target.closest('a[href]')) this.openCardEditor(cardEl.dataset.cardId);
+            if (cardEl.dataset.cardId && !cardEl.dataset.boardSearchCard && !event.target.closest('a[href]'))
+                this.openCardEditor(cardEl.dataset.cardId);
             return;
         }
 
@@ -1665,7 +1696,8 @@ export class BoardController {
     }
 
     onKeydown(event) {
-        if ((event.key === 'Enter' || event.key === ' ') && event.target.classList?.contains('board-card')) {
+        if ((event.key === 'Enter' || event.key === ' ') && event.target.classList?.contains('board-card')
+            && event.target.dataset.cardId && !event.target.dataset.boardSearchCard) {
             event.preventDefault();
             this.openCardEditor(event.target.dataset.cardId);
         }
@@ -1680,7 +1712,7 @@ export class BoardController {
         const assignee = canonicalLlmSelection(selection);
         // The menu may hold a summary from before a background refresh; the no-op test reads the
         // board's current one so a choice that differs from what is saved is never dropped.
-        const current = this.state.cards.find(item => item.id === card.id) || card;
+        const current = this.cardForTile(card.id) || card;
         if (assignee === canonicalLlmSelection(current.assignee)) return;
         let saved;
         try {
@@ -1696,7 +1728,14 @@ export class BoardController {
         this.app.showToast('Board', assignee ? `${cardDisplayId(card)} assigned to ${label}.` : `${cardDisplayId(card)} unassigned.`, 'success');
         if (root !== this.root || !root?.isConnected) return;
         const listed = this.state.cards.find(item => item.id === card.id);
-        if (listed) Object.assign(listed, { assignee: saved?.assignee ?? (assignee || null), baseLlmOptions: saved?.baseLlmOptions ?? null });
+        const changes = { assignee: saved?.assignee ?? (assignee || null), baseLlmOptions: saved?.baseLlmOptions ?? null };
+        if (listed) Object.assign(listed, changes);
+        const searchCard = this.boardSearch?.cards?.find(item => item.id === card.id);
+        if (searchCard) {
+            Object.assign(searchCard, changes);
+            const tile = this.queryAll('[data-board-search-card]').find(element => element.dataset.boardSearchCard === card.id);
+            this.updateAssigneeChip(tile, searchCard);
+        }
         this.renderAll();
         await this.refreshBoardSnapshot();
     }
@@ -3082,12 +3121,13 @@ export class BoardController {
         return Boolean((workflowMode !== 'agent' || card?.workflowMode === 'agent') && card?.activeSessionId
             || card?.sessions?.some(session => this.isWorkingSession(session)
             && (workflowMode !== 'agent' || session.origin === 'agent_manager'))
-            || workflowMode === 'agent' && this.isBoardManaged(card) && this.boardManagerAvailable() && this.state.boardManager.active);
+            || workflowMode === 'agent' && this.isBoardManaged(card) && this.boardManagerAvailable(card?.boardId) && this.state.boardManager.active);
     }
 
     /** The board's manager is usable: Settings > AI board manager is on and this board has one saved (VIBE-204). */
-    boardManagerAvailable() {
-        return this.state.boardManager?.enabled === true && Boolean(this.state.boardManager.selection);
+    boardManagerAvailable(boardId = this.state.boardId) {
+        return (!boardId || boardId === this.state.boardId)
+            && this.state.boardManager?.enabled === true && Boolean(this.state.boardManager.selection);
     }
 
     /** An Agent card without a manager of its own belongs to the board manager. */
@@ -3115,7 +3155,7 @@ export class BoardController {
             && this.app.currentView === 'board';
         const request = new AbortController();
         this._startingCards.set(cardId, request);
-        const listed = this.state.cards.find(card => card.id === cardId);
+        const listed = this.cardForTile(cardId);
         if (listed) this.updateCardStartWorkButtons(listed);
         try {
             const card = await BoardApi.getBoardCardAsync(cardId, { signal: request.signal });
@@ -3126,7 +3166,7 @@ export class BoardController {
             }
             const manager = card.workflowMode === 'agent';
             // A board-managed card sends no selection: the server starts or joins the board manager.
-            const boardManaged = manager && this.isBoardManaged(card) && this.boardManagerAvailable();
+            const boardManaged = manager && this.isBoardManaged(card) && this.boardManagerAvailable(card.boardId);
             const selection = boardManaged ? this.state.boardManager.selection : manager ? card.managerSelection : card.assignee;
             if (!selection) {
                 this._startingCards.delete(cardId);
@@ -3145,7 +3185,7 @@ export class BoardController {
                 this.app.showToast('Board', error?.message || 'Failed to start work on the card.', 'error');
         } finally {
             if (this._startingCards.get(cardId) === request) this._startingCards.delete(cardId);
-            const card = this.state.cards.find(item => item.id === cardId);
+            const card = this.cardForTile(cardId);
             if (current() && card) this.updateCardStartWorkButtons(card);
         }
     }
@@ -3220,7 +3260,7 @@ export class BoardController {
         const manager = (editor?.querySelector('#board-card-workflow')?.value || card.workflowMode) === 'agent';
         // The board manager's one tab belongs to the board: focus it under the board's name, never
         // relabel it as whichever card asked.
-        if (manager && this.isBoardManaged(card) && this.boardManagerAvailable() && this.state.boardManager.active?.tabId) {
+        if (manager && this.isBoardManaged(card) && this.boardManagerAvailable(card.boardId) && this.state.boardManager.active?.tabId) {
             await this.focusManagerTab(this.state.boardManager.active.tabId, this.state.boardManager.selection);
             return;
         }
@@ -3239,7 +3279,7 @@ export class BoardController {
                 session = { id: card.activeSessionId, tabId: card.activeTabId, selection, displayName: card.title };
         }
         if (session) await this.focusSessionTab(card, session);
-        else if (manager && this.isBoardManaged(card) && this.state.boardManager?.active?.tabId)
+        else if (manager && this.isBoardManaged(card) && this.boardManagerAvailable(card.boardId) && this.state.boardManager.active?.tabId)
             await this.focusManagerTab(this.state.boardManager.active.tabId, this.state.boardManager.selection);
         else this.app.showToast('Board', 'The agent terminal is no longer available. You can replay its session from Sessions.', 'info');
     }
@@ -3323,13 +3363,15 @@ export class BoardController {
     }
 
     async toggleCardPin(cardId, button) {
-        const card = this.state.cards.find(item => item.id === cardId);
+        const card = this.cardForTile(cardId);
         if (!card || button.disabled) return;
         button.disabled = true;
         try {
             const saved = await BoardApi.setBoardCardPinnedAsync(card.id, !card.pinned);
             if (!this.root?.isConnected) return;
             card.pinned = saved.pinned;
+            const listed = this.state.cards.find(item => item.id === cardId);
+            if (listed) listed.pinned = saved.pinned;
             button.classList.toggle('is-pinned', Boolean(card.pinned));
             button.setAttribute('aria-pressed', String(Boolean(card.pinned)));
             button.setAttribute('aria-label', `${card.pinned ? 'Unpin' : 'Pin'} ${cardDisplayId(card)}`);

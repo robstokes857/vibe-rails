@@ -287,7 +287,6 @@ public sealed partial class BoardService(
 
     private async Task<BoardCardListResponse> GetCardListResponseAsync(string projectPath, IReadOnlyList<BoardCardRecord> cards, CancellationToken cancellationToken)
     {
-        var desktopCards = await store.GetDesktopActivityAsync(projectPath, cards.Select(card => card.Id).ToList(), DateTime.UtcNow, cancellationToken);
         var live = await liveSessions.GetLiveSessionsAsync(cancellationToken);
         var activeByCard = new Dictionary<string, (string SessionId, string TabId)>(StringComparer.Ordinal);
         var waiting = (await GetWaitingLaunchCardsAsync(projectPath, cards.Select(c => c.Id).ToList(), cancellationToken))
@@ -314,17 +313,31 @@ public sealed partial class BoardService(
             }
         }
 
-        var issueUrls = await GetRemoteIssueUrlsAsync(projectPath, cards, cancellationToken);
-        var skips = await GetAgentSkipsAsync(projectPath, cards.Select(c => c.Id).ToList(), cancellationToken);
-        return new BoardCardListResponse(cards.Select(card =>
+        var tiles = await GetCardTileSummariesAsync(projectPath, cards, cancellationToken);
+        return new BoardCardListResponse(tiles.Select(card =>
         {
             activeByCard.TryGetValue(card.Id, out var active);
-            var desktop = desktopCards?.GetValueOrDefault(card.Id);
-            return ToSummary(card, active.SessionId, active.TabId) with {
-                HasActiveAutomation = automationCards.Contains(card.Id), HasWaitingAutomation = waiting.Contains(card.Id),
-                HasActiveDesktopAgent = desktop?.IsActive == true, DesktopAppName = desktop?.AppName,
-                RemoteIssueUrl = issueUrls.GetValueOrDefault(card.Id), AgentSkip = skips.GetValueOrDefault(card.Id) };
+            return card with { ActiveSessionId = active.SessionId, ActiveTabId = active.TabId,
+                HasActiveAutomation = automationCards.Contains(card.Id), HasWaitingAutomation = waiting.Contains(card.Id) };
         }).ToList());
+    }
+
+    private async Task<List<BoardCardSummaryResponse>> GetCardTileSummariesAsync(string projectPath,
+        IReadOnlyList<BoardCardRecord> cards, CancellationToken cancellationToken)
+    {
+        var ids = cards.Select(card => card.Id).ToList();
+        var desktopCards = await store.GetDesktopActivityAsync(projectPath, ids, DateTime.UtcNow, cancellationToken);
+        var issueUrls = await GetRemoteIssueUrlsAsync(projectPath, cards, cancellationToken);
+        var skips = await GetAgentSkipsAsync(projectPath, ids, cancellationToken);
+        return cards.Select(card =>
+        {
+            var desktop = desktopCards?.GetValueOrDefault(card.Id);
+            return ToSummary(card, null, null) with
+            {
+                HasActiveDesktopAgent = desktop?.IsActive == true, DesktopAppName = desktop?.AppName,
+                RemoteIssueUrl = issueUrls.GetValueOrDefault(card.Id), AgentSkip = skips.GetValueOrDefault(card.Id)
+            };
+        }).ToList();
     }
 
     /// <summary>The newest open agent skip per card, with how many are open (VIBE-338).</summary>

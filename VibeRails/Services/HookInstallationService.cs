@@ -30,6 +30,7 @@ namespace VibeRails.Services
         private const string PRE_COMMIT_MARKER = "# Vibe Rails Pre-Commit Hook";
         private const string COMMIT_MSG_MARKER = "# Vibe Rails Commit-Msg Hook";
         private const string POST_COMMIT_MARKER = "# Vibe Rails Post-Commit Hook";
+        private const string PREPARE_COMMIT_MSG_MARKER = "# Vibe Rails Prepare-Commit-Msg Hook";
         private const string END_MARKER = "# End Vibe Rails Hook";
         private const string DISABLED_MARKER = "# VibeRails: disabled";
         private const string HOOK_MARKER = "# Vibe Rails Pre-Commit Hook"; // Legacy compatibility
@@ -111,6 +112,7 @@ namespace VibeRails.Services
             // GetStatusAsync so worktrees and core.hooksPath are resolved by Git.
             var hooksPath = Path.Combine(repoPath, ".git", "hooks");
             return InspectHookFile(Path.Combine(hooksPath, "pre-commit"), "pre-commit", PRE_COMMIT_MARKER).IsCurrent
+                && InspectHookFile(Path.Combine(hooksPath, "prepare-commit-msg"), "prepare-commit-msg", PREPARE_COMMIT_MSG_MARKER).IsCurrent
                 && InspectHookFile(Path.Combine(hooksPath, "commit-msg"), "commit-msg", COMMIT_MSG_MARKER).IsCurrent
                 && InspectHookFile(Path.Combine(hooksPath, "post-commit"), "post-commit", POST_COMMIT_MARKER).IsCurrent;
         }
@@ -125,6 +127,7 @@ namespace VibeRails.Services
                 Path.GetFullPath(repoPath),
                 hooksPath,
                 InspectHookFile(Path.Combine(hooksPath, "pre-commit"), "pre-commit", PRE_COMMIT_MARKER),
+                InspectHookFile(Path.Combine(hooksPath, "prepare-commit-msg"), "prepare-commit-msg", PREPARE_COMMIT_MSG_MARKER),
                 InspectHookFile(Path.Combine(hooksPath, "commit-msg"), "commit-msg", COMMIT_MSG_MARKER),
                 InspectHookFile(Path.Combine(hooksPath, "post-commit"), "post-commit", POST_COMMIT_MARKER),
                 HooksPathOutsideGitDirectory: !location.IsInsideGitDirectory);
@@ -207,6 +210,25 @@ namespace VibeRails.Services
                     return preCommitResult;
                 }
 
+                var prepareResult = await InstallPrepareCommitMsgHookAsync(repoPath, confirmedHooksPath, cancellationToken);
+                if (!prepareResult.Success)
+                {
+                    _logger.LogError("Prepare-commit-msg hook installation failed: {Error}", prepareResult.ErrorMessage);
+                    var rollback = await RestoreSnapshotsAsync(snapshots, CancellationToken.None);
+                    if (!rollback.Success)
+                    {
+                        return HookInstallationResult.Fail(
+                            HookInstallationError.PartialInstallationFailure,
+                            "Prepare-commit-msg hook installation failed and rollback was incomplete",
+                            FormatFailureWithRollback(prepareResult, rollback));
+                    }
+
+                    return HookInstallationResult.Fail(
+                        HookInstallationError.PartialInstallationFailure,
+                        "Prepare-commit-msg hook installation failed; previous hooks were restored",
+                        prepareResult.ErrorMessage);
+                }
+
                 var commitMsgResult = await InstallCommitMsgHookAsync(repoPath, confirmedHooksPath, cancellationToken);
                 if (!commitMsgResult.Success)
                 {
@@ -256,7 +278,7 @@ namespace VibeRails.Services
             catch (OperationCanceledException cancellationException) when (cancellationToken.IsCancellationRequested)
             {
                 // Cancellation must not interrupt rollback. Once the first hook is touched,
-                // the three-hook install is a transaction and restores from its snapshots.
+                // the install of all the hooks is a transaction and restores from its snapshots.
                 _logger.LogInformation("Hook installation was cancelled; restoring hook snapshots");
                 var rollback = await RestoreSnapshotsAsync(snapshots, CancellationToken.None);
                 if (!rollback.Success)
@@ -301,16 +323,18 @@ namespace VibeRails.Services
             }
 
             var preCommitResult = await UninstallPreCommitHookAsync(repoPath, cancellationToken);
+            var prepareResult = await UninstallPrepareCommitMsgHookAsync(repoPath, cancellationToken);
             var commitMsgResult = await UninstallCommitMsgHookAsync(repoPath, cancellationToken);
             var postCommitResult = await UninstallPostCommitHookAsync(repoPath, cancellationToken);
 
-            if (!preCommitResult.Success || !commitMsgResult.Success || !postCommitResult.Success)
+            if (!preCommitResult.Success || !prepareResult.Success || !commitMsgResult.Success || !postCommitResult.Success)
             {
                 _logger.LogWarning("Some hooks failed to uninstall");
                 return HookInstallationResult.Fail(
                     HookInstallationError.PartialInstallationFailure,
                     "One or more hooks failed to uninstall",
-                    $"Pre-commit: {preCommitResult.Success}, Commit-msg: {commitMsgResult.Success}, Post-commit: {postCommitResult.Success}"
+                    $"Pre-commit: {preCommitResult.Success}, Prepare-commit-msg: {prepareResult.Success}, "
+                        + $"Commit-msg: {commitMsgResult.Success}, Post-commit: {postCommitResult.Success}"
                 );
             }
 
@@ -388,6 +412,89 @@ namespace VibeRails.Services
             _logger.LogInformation("Uninstalling commit-msg hook for repository: {RepoPath}", repoPath);
             return await UninstallHookAsync(repoPath, "commit-msg", COMMIT_MSG_MARKER, cancellationToken);
         }
+
+        private async Task<HookInstallationResult> InstallPrepareCommitMsgHookAsync(
+            string repoPath,
+            string? confirmedHooksPath,
+            CancellationToken cancellationToken)
+        {
+            _logger.LogInformation("Installing prepare-commit-msg hook for repository: {RepoPath}", repoPath);
+            return await InstallHookAsync(repoPath, "prepare-commit-msg", PREPARE_COMMIT_MSG_MARKER, "prepare-commit-msg-hook.sh", confirmedHooksPath, cancellationToken);
+        }
+
+        private async Task<HookInstallationResult> UninstallPrepareCommitMsgHookAsync(string repoPath, CancellationToken cancellationToken)
+        {
+            _logger.LogInformation("Uninstalling prepare-commit-msg hook for repository: {RepoPath}", repoPath);
+            return await UninstallHookAsync(repoPath, "prepare-commit-msg", PREPARE_COMMIT_MSG_MARKER, cancellationToken);
+        }
+
+        /// <summary>
+        /// Whether the pre-commit hook Git runs here has a live VibeRails section that starts the same
+        /// program as the prepare-commit-msg hook. That hook is running when this is asked, so a match
+        /// means pre-commit starts this VibeRails too, and a passing check leaves its note
+        /// (<see cref="VibeRails.Services.VCA.Hooks.PreCommitPassFile"/>). The hook version stamp is
+        /// not compared: an updated VibeRails still leaves the note from hooks an older one installed.
+        /// </summary>
+        internal async Task<bool> PreCommitStartsTheSameVibeRailsAsync(string repoPath, CancellationToken cancellationToken)
+        {
+            var hooksPath = await ResolveHooksDirectoryAsync(repoPath, cancellationToken);
+            var preCommitPath = Path.Combine(hooksPath, "pre-commit");
+            var preCommit = ReadManagedSection(preCommitPath, PRE_COMMIT_MARKER);
+            var prepare = ReadManagedSection(Path.Combine(hooksPath, "prepare-commit-msg"), PREPARE_COMMIT_MSG_MARKER);
+            if (preCommit is null
+                || prepare is null
+                || preCommit.Contains(DISABLED_MARKER, StringComparison.OrdinalIgnoreCase)
+                || !preCommit.Contains("--vca-hook pre-commit", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            // Git does not run a hook file without an execute bit, and then nothing leaves a note.
+            if (!OperatingSystem.IsWindows()
+                && (File.GetUnixFileMode(preCommitPath)
+                    & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) == 0)
+            {
+                return false;
+            }
+
+            var preCommitLaunch = LaunchLines(preCommit);
+            return preCommitLaunch.Count == 2 && preCommitLaunch.SequenceEqual(LaunchLines(prepare), StringComparer.Ordinal);
+        }
+
+        /// <summary>The VibeRails section of a hook file, or null when the file or the section is missing.</summary>
+        private static string? ReadManagedSection(string hookPath, string marker)
+        {
+            try
+            {
+                if (!File.Exists(hookPath))
+                {
+                    return null;
+                }
+
+                var content = File.ReadAllText(hookPath);
+                var startIndex = content.IndexOf(marker, StringComparison.Ordinal);
+                if (startIndex < 0)
+                {
+                    return null;
+                }
+
+                var endIndex = content.IndexOf(END_MARKER, startIndex, StringComparison.Ordinal);
+                return endIndex < 0 ? content[startIndex..] : content[startIndex..(endIndex + END_MARKER.Length)];
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>The two lines of a managed section that name the program the hook starts.</summary>
+        private static List<string> LaunchLines(string section) =>
+            section.Replace("\r\n", "\n", StringComparison.Ordinal)
+                .Split('\n')
+                .Select(line => line.Trim())
+                .Where(line => line.StartsWith("VIBERAILS_EXECUTABLE='", StringComparison.Ordinal)
+                    || line.StartsWith("VIBERAILS_EXECUTABLE_ARGUMENT='", StringComparison.Ordinal))
+                .ToList();
 
         private async Task<HookInstallationResult> InstallPostCommitHookAsync(
             string repoPath,
@@ -994,6 +1101,7 @@ namespace VibeRails.Services
 
                 var expectedInvocation = hookName switch
                 {
+                    "prepare-commit-msg" => "--vca-hook prepare-commit-msg",
                     "commit-msg" => "--vca-hook commit-msg --enqueue-automations",
                     "post-commit" => "--job-trigger post-commit",
                     _ => "--vca-hook pre-commit --enqueue-automations"
@@ -1272,6 +1380,8 @@ namespace VibeRails.Services
                      {
                          "pre-commit",
                          "pre-commit" + CHAINED_HOOK_SUFFIX,
+                         "prepare-commit-msg",
+                         "prepare-commit-msg" + CHAINED_HOOK_SUFFIX,
                          "commit-msg",
                          "commit-msg" + CHAINED_HOOK_SUFFIX,
                          "post-commit",

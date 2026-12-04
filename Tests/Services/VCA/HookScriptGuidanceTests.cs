@@ -14,6 +14,7 @@ public sealed class HookScriptGuidanceTests
 
     [Theory]
     [InlineData("pre-commit-hook.sh")]
+    [InlineData("prepare-commit-msg-hook.sh")]
     [InlineData("commit-msg-hook.sh")]
     [InlineData("post-commit-hook.sh")]
     public void HookScriptsNeverSuggestSkippingEveryHook(string script)

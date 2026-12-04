@@ -4424,6 +4424,80 @@ for (const width of [1440, 390]) {
     });
 }
 
+test('search cards reuse lane card details, fly in on first entry and respect reduced motion', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 750 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.addInitScript(() => {
+        const animate = Element.prototype.animate;
+        window.searchReveals = [];
+        Element.prototype.animate = function (frames, options) {
+            if (options?.id === 'board-search-reveal') {
+                window.searchReveals.push({ id: this.dataset.boardSearchCard, from: frames[0].transform, to: frames[1].transform });
+            }
+            return animate.call(this, frames, options);
+        };
+    });
+    let firstCard;
+    await openBoard(page, { onCard: card => {
+        Object.assign(card, { agentMade: true, agentMadeBy: 'Codex', assignee: 'base:codex', commentCount: 2,
+            ghostReason: 'no-code', pinned: true, hasActiveAutomation: true });
+        firstCard = card;
+    } });
+    const cards = Array.from({ length: 36 }, (_, index) => ({
+        id: index ? `match-${index}` : firstCard.id, key: `VB-${index + 10}`, title: `Terminal search match ${index + 1}`,
+        type: index % 2 === 0 ? 'feature' : 'task', priority: index % 3 === 0 ? 'high' : 'medium',
+        assignee: index % 2 === 0 ? 'base:codex' : 'base:claude', boardName: 'Main', columnName: 'Ready',
+        isCurrentProject: true, snippet: 'Details from a saved terminal comment with enough text to wrap neatly across two lines.'
+    }));
+    const tiles = cards.map((hit, index) => ({
+        card: index ? { ...hit, boardId: 'brd_main' } : { ...firstCard, description: '', hasActiveAutomation: false },
+        boardName: 'Main', columnName: 'Ready', isCurrentProject: true, shared: false
+    }));
+    await page.route('**/api/v1/board/cards/search?*', route => route.fulfill({ json: { cards, tiles } }));
+    await page.route('**/api/v1/board/cards/match-1/pin', async route => {
+        expect(route.request().postDataJSON()).toEqual({ pinned: true });
+        await route.fulfill({ json: { pinned: true } });
+    });
+    const search = page.locator('[data-board-search]');
+    const region = page.getByRole('region', { name: 'Card search results' });
+    const revealed = () => page.evaluate(() => window.searchReveals.map(reveal => reveal.id));
+    const readFace = tile => tile.locator('.board-agent-mark, .board-ghost-mark, .board-card-comments, .board-card-pin, .board-assignee-name, .board-card-start-work')
+        .evaluateAll(nodes => nodes.map(node => [node.className, node.textContent.trim()]));
+    const laneFace = await readFace(page.locator('[data-board-canvas] .board-card'));
+    const lastId = cards.at(-1).id;
+    await search.fill('terminal');
+    await expect.poll(revealed).toContain(cards[0].id);
+    expect(await page.evaluate(id => window.searchReveals.find(reveal => reveal.id === id), cards[0].id))
+        .toMatchObject({ from: 'translateY(16px)', to: 'translateY(0)' });
+    expect(await revealed()).not.toContain(lastId);
+    const firstTile = region.locator('[data-board-search-card]').first();
+    expect(await readFace(firstTile)).toEqual(laneFace);
+    await expect(firstTile.locator('.board-search-location strong')).toHaveText('Main');
+    await expect(firstTile.locator('.board-automation-running')).toBeVisible();
+    const pin = region.locator('[data-board-search-card="match-1"]').getByRole('button', { name: 'Pin VB-11', exact: true });
+    await pin.click();
+    await expect(pin).toHaveCount(0);
+    await expect(region.getByRole('button', { name: 'Unpin VB-11', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('[data-board-card-editor]')).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath('search-grid-desktop.png'), animations: 'disabled' });
+    await region.evaluate(pane => { pane.scrollTop = pane.scrollHeight; });
+    await expect.poll(revealed).toContain(lastId);
+    await region.evaluate(pane => { pane.scrollTop = 0; });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect((await revealed()).filter(id => id === cards[0].id)).toHaveLength(1);
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 390, height: 750 });
+    await page.evaluate(() => { window.searchReveals = []; });
+    await search.fill('saved');
+    await expect(region.locator('mark').first()).toHaveText('saved');
+    await region.locator('[data-board-search-card]').last().scrollIntoViewIfNeeded();
+    await expect(region.locator('[data-board-search-card]').last()).toBeInViewport();
+    expect(await revealed()).toEqual([]);
+    await region.evaluate(pane => { pane.scrollTop = 0; });
+    await page.screenshot({ path: testInfo.outputPath('search-grid-phone.png') });
+});
+
 for (const width of [1440, 390]) {
     test(`full-text board search combines every filter at ${width}px`, async ({ page }, testInfo) => {
         await page.setViewportSize({ width, height: 950 });
@@ -4451,7 +4525,16 @@ for (const width of [1440, 390]) {
         const results = page.locator('[data-board-search-card]');
         await search.fill('cobalt');
         await expect(results).toHaveCount(3);
-        await expect(page.getByRole('heading', { name: 'Search results', exact: true })).toBeVisible();
+        await expect(page.getByRole('region', { name: 'Card search results' })).toBeVisible();
+        await expect(results.first()).toHaveClass(/\bboard-card\b/);
+        const [first, second] = await Promise.all([results.nth(0).boundingBox(), results.nth(1).boundingBox()]);
+        if (width === 1440) {
+            expect(second.y).toBe(first.y);
+            expect(second.x).toBeGreaterThan(first.x);
+        } else {
+            expect(second.x).toBe(first.x);
+            expect(second.y).toBeGreaterThan(first.y);
+        }
         await expect(results.first().locator('mark')).toHaveText('cobalt');
         await expect(results.first()).toContainText('inside a comment');
         for (const [key, value, count] of [
@@ -4522,10 +4605,14 @@ for (const width of [1440, 390]) {
         await expect(results.first()).toContainText('Description images');
         await expect(results.last()).toContainText('Another project');
         await expect(results.last()).toContainText('C:/other/<project>');
+        await expect(results.last().locator('.board-search-location strong')).toHaveText('Outside <board>');
+        await expect(results.last().locator('[data-board-action="toggle-pin"]')).toBeDisabled();
+        await expect(results.last().locator('[data-board-start-card-work]')).toHaveCount(0);
+        await expect(results.last().locator('.board-search-location')).toHaveAttribute('title', /Another project.*C:\/other\/<project>/);
         await expect(page.locator('[data-board-filter-type]')).toBeEnabled();
         await expect(page.locator('[data-board-canvas]')).toBeHidden();
         expect(await page.evaluate(() => window.__searchXss)).toBeUndefined();
-        await results.last().click();
+        await results.last().getByRole('button', { name: /Authentication recovery/ }).press('Enter');
         const editor = page.locator('[data-local-board-card-editor]');
         await expect(editor).toContainText("another project's board");
         await expect(editor).toContainText('Outside <board>');

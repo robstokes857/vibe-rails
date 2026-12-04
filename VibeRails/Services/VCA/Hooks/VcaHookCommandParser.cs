@@ -47,6 +47,7 @@ public sealed class VcaHookCommandParser : IVcaHookCommandParser
         var requirements = new List<string>();
         string? reviewReference = null;
         string? bypassRequest = null;
+        string? commitSource = null;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -180,6 +181,12 @@ public sealed class VcaHookCommandParser : IVcaHookCommandParser
                 continue;
             }
 
+            if (arg.Equals("--commit-source", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+            {
+                commitSource = args[++i];
+                continue;
+            }
+
             if (arg.Equals("--demo-duration-ms", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
             {
                 if (int.TryParse(args[++i], out var ms) && ms > 0)
@@ -210,7 +217,10 @@ public sealed class VcaHookCommandParser : IVcaHookCommandParser
                 ? new HumanSignaturePopupArguments(treeId, baseTree, approvers, requirements)
                 : null,
             ReviewReference: kind == VcaHookKind.SignReview ? reviewReference : null,
-            BypassRequest: kind == VcaHookKind.SignStopBypass ? bypassRequest : null);
+            BypassRequest: kind == VcaHookKind.SignStopBypass ? bypassRequest : null,
+            CommitSource: kind == VcaHookKind.PrepareCommitMessage && !string.IsNullOrWhiteSpace(commitSource)
+                ? commitSource.Trim()
+                : null);
     }
 
     private static VcaHookKind ParseKind(string value)
@@ -224,6 +234,8 @@ public sealed class VcaHookCommandParser : IVcaHookCommandParser
             "commit-message" => VcaHookKind.CommitMessage,
             "clean-commit-msg" => VcaHookKind.CleanCommitMessage,
             "clean-commit-message" => VcaHookKind.CleanCommitMessage,
+            "prepare-commit-msg" => VcaHookKind.PrepareCommitMessage,
+            "prepare-commit-message" => VcaHookKind.PrepareCommitMessage,
             "ack" => VcaHookKind.AcknowledgeCommitMessage,
             "acknowledge" => VcaHookKind.AcknowledgeCommitMessage,
             "acknowledge-commit-msg" => VcaHookKind.AcknowledgeCommitMessage,

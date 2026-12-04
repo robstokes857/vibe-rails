@@ -65,6 +65,13 @@ public static class VcaHookProcessHost
             return await RunCommitMessageCleanupAsync(invocation, output, error, cancellationToken);
         }
 
+        // Git runs this hook even when it was told to skip hooks. Like cleanup it builds no service
+        // graph: it reads one note in the git directory and answers.
+        if (invocation.Kind == VcaHookKind.PrepareCommitMessage)
+        {
+            return await new SkippedChecksGate().RunAsync(invocation, error, cancellationToken);
+        }
+
         // When --console-window is requested and we're not already the respawned child,
         // re-launch ourselves with CREATE_NEW_CONSOLE. This produces a visible popup in
         // every Windows commit scenario (terminal, VS Code SCM panel, GUI Git client).
@@ -330,7 +337,8 @@ public static class VcaHookProcessHost
             {
                 var suffix = removed == 1 ? "trailer" : "trailers";
                 await output.WriteLineAsync(
-                    $"VibeRails removed {removed} {suffix} from the commit message (Co-authored-by / Claude-Session cleanup).");
+                    $"VibeRails removed {removed} {suffix} from the commit message (Co-authored-by / Claude-Session cleanup). "
+                    + CommitMessageCoAuthorCleaner.PolicyNote);
             }
         }
         catch (OperationCanceledException)

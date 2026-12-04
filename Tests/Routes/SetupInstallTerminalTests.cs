@@ -45,6 +45,8 @@ public sealed class SetupInstallTerminalTests : IAsyncLifetime
     [Theory]
     [InlineData("""{"tool":"calc","method":"native","cols":80,"rows":24}""")]
     [InlineData("""{"tool":"claude","method":"shell","cols":80,"rows":24}""")]
+    // An update-only method belongs to the tool whose notice names it.
+    [InlineData("""{"tool":"copilot","method":"brew-upgrade","cols":80,"rows":24}""")]
     // Extra fields are not part of the request contract; there is no way to send a command.
     [InlineData("""{"tool":"claude","method":"custom","command":"calc.exe","cols":80,"rows":24}""")]
     public async Task UnknownToolOrMethodIsRejectedBeforeAnythingStarts(string request)

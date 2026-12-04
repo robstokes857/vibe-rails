@@ -232,11 +232,6 @@ export class SetupPanel {
         } else if (action === 'install') {
             const { tool, method } = this._find(toolId, methodId);
             if (!tool || !method) return;
-            if (this.installWindow.running) {
-                this.installWindow.show();
-                this.app.showToast('Setup', 'Finish or stop the current install first.', 'warning');
-                return;
-            }
             this.installWindow.open(tool, method);
         }
     }

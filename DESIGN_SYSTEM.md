@@ -42,6 +42,16 @@ Keep the selected colors exact. Orange on `#33251F` has approximately 4.68:1 con
 - Keep the app customer-facing. Do not add administration features or expose new GUIDs in routes, labels or links.
 - Preview through the feature harness named in `VibeRails-Front/AGENTS.md`; do not start the configured application solely to check styling.
 
+## Board search
+
+Use the Board's card tiles in a responsive grid, including their badges, provider marks,
+activity indicators and available controls. Above the title, show the board name in the accent
+color and the lane in muted text on the same line. Keep the foreign-project marker, search order,
+literal highlights and two-line preview. The existing count and brief status cover search feedback.
+
+As each card first enters view, it rises 16px and fades to full opacity over 240ms with an ease-out
+curve. Keyboard-focused cards and people who prefer reduced motion see cards immediately in place.
+
 ## Board sync settings
 
 Local Boards sync automatically with the connected viberails.ai account while a desktop backend

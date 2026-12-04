@@ -622,6 +622,9 @@ export class TerminalManager {
         const tabs = Array.isArray(response?.tabs) ? response.tabs : [];
         tabs.forEach((tabInfo) => {
             if (this.closedAutomationTabs.has(tabInfo.tabId)) return;
+            // A live session's CLI announced its own update before this page loaded.
+            if (tabInfo.hasActiveSession && tabInfo.cliUpdate?.sessionId === tabInfo.sessionId)
+                this.app.settingsController?.offerCliUpdate(tabInfo.cliUpdate);
             // A view's own tab (the script workbench's agent) is drawn by that view only.
             if (isOwnedTab(tabInfo)) return;
             if (isAutomationTab(tabInfo)) {
@@ -3519,6 +3522,7 @@ export class TerminalController {
      * Safe to call before the manager is created — handlers null-check this.manager.
      */
     bindSessionEvents(appEventClient) {
+        appEventClient.on('cli_update_available', payload => this.app.settingsController?.offerCliUpdate(payload));
         appEventClient.on('agent_terminal_closed', payload => {
             const tabId = cleanString(payload?.tabId);
             const sessionId = cleanString(payload?.sessionId);

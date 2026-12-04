@@ -1164,6 +1164,8 @@ export class TerminalTab {
             this.state.cli = response?.cli || body?.cli || null;
             if (this.state.hasActiveSession) {
                 this.setConsoleHostFromStatus(response);
+                if (response.cliUpdate?.sessionId === this.state.sessionId)
+                    this.manager.app.settingsController?.offerCliUpdate(response.cliUpdate);
             } else {
                 this.forgetConsoleHost();
             }

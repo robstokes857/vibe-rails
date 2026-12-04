@@ -303,7 +303,14 @@ async function searchBoardCardsAsync(query, { filters = {}, ...extra } = {}) {
     const params = ['assignee', 'type', 'priority', 'origin', 'ghost']
         .filter(key => filters[key]).map(key => `${key}=${enc(filters[key])}`);
     const response = await call(`/cards/search?q=${enc(query)}${params.length ? '&' + params.join('&') : ''}`, 'GET', null, extra);
-    return response?.cards || [];
+    const hits = response?.cards || [];
+    if (!Array.isArray(response?.tiles)) return hits;
+    const tiles = new Map(response.tiles.map(tile => [tile.card.id, tile]));
+    return hits.map(hit => {
+        const tile = tiles.get(hit.id);
+        return tile ? { ...hit, ...tile.card, boardName: tile.boardName, columnName: tile.columnName,
+            isCurrentProject: tile.isCurrentProject, shared: tile.shared } : hit;
+    });
 }
 
 // Explicit local discovery routes resolve the card's owning project server-side.

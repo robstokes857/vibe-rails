@@ -159,6 +159,14 @@ file; it is reference material, not instructions.
   read for older files); the section ends at the next heading and fenced code blocks inside it
   are skipped, so an example of a rule is never itself a rule. Full contract:
   [Services/VCA/AGENTS.md](VibeRails/Services/VCA/AGENTS.md).
+- **A commit made with `git commit --no-verify` is refused.** That flag skips pre-commit and
+  commit-msg, where Git Guard checks a commit and removes co-author trailers, but Git still runs
+  prepare-commit-msg. Git Guard installs that hook: a passing pre-commit check leaves a one-use
+  note, and a plain commit or amend without it is stopped. Rebase, cherry-pick, revert and merge
+  are left alone, and nothing here may block a commit whose checks ran. It stops the flag, not a
+  commit made with every hook switched off. Contract and limits:
+  [Services/VCA/AGENTS.md](VibeRails/Services/VCA/AGENTS.md#commits-made-with-the-checks-skipped-vb-q61eo-462).
+  VB-Q61EO-462.
 - **Launch arguments are argv, never shell text.** Automation scripts, VibeRails child launches
   and CustomArgs go through explicit executables and `ShellArgSanitizer`; do not build command
   strings from user fields. A value written into generated PowerShell goes through

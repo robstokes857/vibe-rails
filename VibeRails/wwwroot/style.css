@@ -11397,7 +11397,7 @@ button.git-guard-menu-button:focus-visible {
 
 .git-guard-hook-grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.75rem;
     padding-top: 1.2rem;
 }
@@ -17037,10 +17037,6 @@ body.vb-terminal-focus-active .app-subnav .nav-exit-btn-sm {
     justify-content: flex-end;
     gap: 0.5rem;
     margin-top: 1rem;
-}
-
-@media (max-width: 1120px) {
-    .git-guard-hook-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 960px) {

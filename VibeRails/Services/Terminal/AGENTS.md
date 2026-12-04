@@ -38,6 +38,68 @@ repository. Its local checkout location is developer-specific.
 
 ## Core Architecture
 
+### CLI update notices
+
+A CLI that announces its own update on screen is offered as a popup, the same way for every CLI.
+The code is in `Services/Terminal/Updates/`:
+
+- **Off by default.** App settings > **CLI update offers** (`Settings.AutoUpdateHarness`,
+  `autoUpdateHarness` on the settings API) turns it on (owner decision, 2026-12-04).
+  `TerminalRunner.OffersCliUpdates` reads it when a terminal starts, before anything else below
+  runs; off, or a settings file that cannot be read, means no install lookup and no watch. A
+  terminal keeps the choice it started with.
+- `CliUpdateObserver` does the watching, once for all CLIs. `TerminalRunner` attaches it to a
+  managed tab's existing backend emulator before the read loop starts (not to a native console).
+  It reads the rows a write changed and never touches the PTY stream: no byte is read, changed or
+  added. It watches the first two minutes of a session (`StartupWindow`) and stops at the first
+  notice or on any failure. A notice a CLI first shows later is found the next time that CLI is
+  launched; a running session is not watched for its whole life (owner decision, 2026-12-04).
+- A `CliUpdateRecognizer` says what one CLI's notice looks like. `CliUpdateRecognizer.For(llm)`
+  lists them; a CLI without one is not watched.
+  - `CodexUpdateBanner`: the seven-row box Codex draws when its TUI starts. Checked against
+    Codex 0.172.0.
+  - `ClaudeUpdateNotice`: the line `Update available · run <command>` that Claude Code
+    right-aligns beside its prompt for a Homebrew or winget install, with an optional
+    ` (auto-update failed)`. It names no versions. Claude Code also checks every 30 minutes
+    while it runs; that is not a reason to watch longer. Checked against Claude Code 2.1.336.
+- A session is not watched at all when no copy of its CLI can announce an update VibeRails
+  offers (`CliUpdateRecognizer.ForNewSession`, `SetupToolCatalog.MayAnnounceUpdate`). Claude Code
+  shows its notice only from a Homebrew or winget copy; its native and npm builds update
+  themselves, so a machine with only those gets no watch. The copies are found with file checks
+  (`SetupToolProbe.FindInstalls`), never by running the CLI. When no copy is found, or a link
+  cannot be read, the session is watched: the tab's shell may know a PATH this process does not.
+  Codex announces from any copy and is always watched.
+- The command in the notice must be an update route in `SetupToolCatalog` for this platform
+  (`MatchUpdateCommand`, compared exactly). The notice then carries the catalog's tool ID, method
+  ID and command text, never text read from the terminal.
+- The live session keeps the notice for status reads (`cliUpdate` on the status and tab-list
+  responses). `cli_update_available` carries the same `CliUpdateNotice` through the app event
+  relay. The popup (`wwwroot/js/modules/cli-update-offer.js`) stays outside the terminal stream
+  and opens the private Setup window on a click.
+
+To cover another CLI: add a recognizer, list it in `For`, and add its commands to the catalog's
+update routes (with `InstalledUnder` when the CLI announces only from a package manager's copy).
+The notice, status field, event and popup need no change.
+
+Three rules that are easy to break:
+
+- The observer runs inside the emulator's write, on the PTY read loop. On the bundled console
+  host the rest of the PTY chunk and its device queries are fed after that event, so an exception
+  there must not escape. `CliUpdateObserver` catches everything and stops watching.
+- Read rows with the emulator's `GetRowText` (`TerminalEmulator.Terminal`), which reads the live
+  grid. Do not take a snapshot of the whole grid on each render: the watch covers startup,
+  when a CLI repaints the most.
+- A recognizer needs the complete notice in its place on the screen (the whole box; a
+  right-aligned line), because a reply or a file listing can contain the same words.
+
+`SessionStartedUtc` on the notice is when the watch began. A session that started before an
+update still runs the old version and keeps announcing it, so the popup ignores notices from
+sessions older than the last update it installed.
+
+Tests: `CliUpdateObserverTests`, `AppSettingsCliUpdateOffersTests`, `SetupToolCatalogTests`,
+`SetupToolProbeTests`, `cli-update-offer.test.mjs`, `settings-cli-update-offers.test.mjs`,
+`UITests/tests/terminal-cli-update.spec.js` (static config `playwright.terminal-input.config.js`).
+
 ### Agent self-completion and terminal menu (VIBE-49)
 
 `end_agent_session` schedules only the calling CLI's current PTY for closure after 30 seconds.

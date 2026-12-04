@@ -20,6 +20,12 @@ public interface ICommitMessageCoAuthorCleaner
 /// </summary>
 public sealed class CommitMessageCoAuthorCleaner : ICommitMessageCoAuthorCleaner
 {
+    /// <summary>
+    /// Said wherever a removal is reported. An agent that read the bare "removed 1 trailer" line took it
+    /// for a side effect and amended the trailer back in with hooks skipped; this says it is the policy.
+    /// </summary>
+    internal const string PolicyNote = "Git Guard removes these on purpose: leave them off and do not amend them back.";
+
     /// <summary>Git's default <c>core.commentChar</c>. Comment lines never survive into the commit.</summary>
     private const char CommentChar = '#';
 

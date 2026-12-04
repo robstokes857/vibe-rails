@@ -72,6 +72,8 @@ public sealed class VcaHookRunner : IVcaHookRunner
             var summary = preflightResult.VcaSummary;
             if (summary == null)
             {
+                if (commitHook && invocation.Kind == VcaHookKind.PreCommit)
+                    RecordPreCommitOutcome(preflightResult, passed: false);
                 if (preflightResult.Status == GitPreflightStepStatus.Cancelled)
                 {
                     return 1;
@@ -112,7 +114,8 @@ public sealed class VcaHookRunner : IVcaHookRunner
                     invocation,
                     workingDirectory,
                     preflightRequest,
-                    summary,
+                    preflightResult,
+                    recordOutcome: commitHook && invocation.Kind == VcaHookKind.PreCommit,
                     cancellationToken)
             };
         }
@@ -149,7 +152,8 @@ public sealed class VcaHookRunner : IVcaHookRunner
         {
             var suffix = removedCount == 1 ? "trailer" : "trailers";
             await _presenter.WriteWarningAsync(
-                $"Removed {removedCount} {suffix} from the commit message (Co-authored-by / Claude-Session cleanup).");
+                $"Removed {removedCount} {suffix} from the commit message (Co-authored-by / Claude-Session cleanup). "
+                + CommitMessageCoAuthorCleaner.PolicyNote);
         }
     }
 
@@ -304,12 +308,36 @@ public sealed class VcaHookRunner : IVcaHookRunner
         VcaHookInvocation invocation,
         string workingDirectory,
         GitPreflightRequest preflightRequest,
-        VcaHookValidationSummary summary,
+        GitPreflightRunResult preflightResult,
+        bool recordOutcome,
         CancellationToken cancellationToken)
     {
-        if (!_analyzer.ShouldBlockPreCommit(summary))
-            return 0;
-        return await TryStopBypassAsync(invocation, workingDirectory, preflightRequest, summary, cancellationToken) ? 0 : 1;
+        // The check that lets the commit continue: the first one, or the recheck after a signed exception.
+        GitPreflightRunResult? passing = preflightResult;
+        if (preflightResult.VcaSummary is not { } summary)
+            passing = null;
+        else if (_analyzer.ShouldBlockPreCommit(summary))
+            passing = await TryStopBypassAsync(invocation, workingDirectory, preflightRequest, summary, cancellationToken);
+        if (recordOutcome)
+            RecordPreCommitOutcome(passing ?? preflightResult, passed: passing is not null);
+        return passing is null ? 1 : 0;
+    }
+
+    /// <summary>
+    /// Leaves the note prepare-commit-msg looks for when a commit's pre-commit check passes, and takes
+    /// an older one away when it does not (<see cref="PreCommitPassFile"/>). Git skips this check and
+    /// commit-msg together when it is told to skip hooks, so a commit that arrives at
+    /// prepare-commit-msg without the note had both skipped (<see cref="SkippedChecksGate"/>). Only the
+    /// installed pre-commit hook records it; a preview or a manual check never does.
+    /// </summary>
+    private static void RecordPreCommitOutcome(GitPreflightRunResult result, bool passed)
+    {
+        if (result.GitDirectory is not { Length: > 0 } gitDirectory)
+            return;
+        if (passed && result.StagedIdentity is { } identity)
+            PreCommitPassFile.Write(gitDirectory, identity, DateTimeOffset.UtcNow);
+        else
+            PreCommitPassFile.Clear(gitDirectory);
     }
 
     /// <summary>
@@ -317,9 +345,9 @@ public sealed class VcaHookRunner : IVcaHookRunner
     /// (VIBE-331). Offered only while nothing else blocks (an error is not something to sign away) and
     /// only where the hook resolves stored exceptions, so the approval is one the recheck can see; the
     /// commit-msg hook then writes its reason into the message. The recheck, not the prompt's answer,
-    /// decides whether the commit continues.
+    /// decides whether the commit continues: it is returned when it passes, and null means still blocked.
     /// </summary>
-    private async Task<bool> TryStopBypassAsync(
+    private async Task<GitPreflightRunResult?> TryStopBypassAsync(
         VcaHookInvocation invocation,
         string workingDirectory,
         GitPreflightRequest preflightRequest,
@@ -335,14 +363,14 @@ public sealed class VcaHookRunner : IVcaHookRunner
             || !invocation.EnqueueAutomatedJobs
             || !invocation.PromptForAcknowledgment)
         {
-            return false;
+            return null;
         }
 
         var blocked = (summary.Findings ?? []).Count(finding => finding.Kind == VcaRuleFindingKind.Blocked);
         if (blocked == 0
             || !await _stopBypassPrompt.OfferAsync(invocation, workingDirectory, blocked, cancellationToken))
         {
-            return false;
+            return null;
         }
 
         await _presenter.WriteSuccessAsync("Exception approved. Checking the commit again...");
@@ -351,12 +379,12 @@ public sealed class VcaHookRunner : IVcaHookRunner
         {
             await _presenter.WriteSuccessAsync(
                 "The signed exception covers this commit. Git Guard adds its reason to the commit message.");
-            return true;
+            return recheck;
         }
 
         await _presenter.WriteFailureAsync(
             "The commit is still blocked. If the staged changes moved while the window was open, commit again to start over.");
-        return false;
+        return null;
     }
 
     private async Task<int> RunCommitMessageValidationAsync(

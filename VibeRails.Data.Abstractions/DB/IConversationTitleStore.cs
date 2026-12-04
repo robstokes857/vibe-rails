@@ -4,6 +4,25 @@ namespace VibeRails.DB;
 public sealed record ConversationTitleWork(string SessionId, string CurrentName,
     string Lease, int Attempts, bool Eligible, long InputId, int Generation);
 
+/// <summary>Which captured inputs say something about a conversation's topic.</summary>
+public static class ConversationTitleInput
+{
+    /// <summary>
+    /// A bare slash command (<c>/clear</c>, <c>/model</c>, a half-typed <c>/re</c>) names no topic.
+    /// The title request leaves it out unless it is all there is, and it does not count toward the
+    /// first title, so a conversation that starts with commands is not titled from them alone.
+    /// </summary>
+    public static bool IsBareCommand(string trimmedText) =>
+        trimmedText.Length > 0 && trimmedText[0] == '/' && !trimmedText.Any(char.IsWhiteSpace);
+
+    /// <summary>Whether a captured input counts toward the first title: not blank, not a bare command.</summary>
+    public static bool CountsTowardTitle(string inputText)
+    {
+        var trimmed = inputText.Trim();
+        return trimmed.Length > 0 && !IsBareCommand(trimmed);
+    }
+}
+
 /// <summary>Durable title work shared by root backends using the normal state database.</summary>
 public interface IConversationTitleStore
 {

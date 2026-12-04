@@ -22,7 +22,11 @@ public enum VcaHookKind
     // posted to viberails.ai instead of a commit message.
     SignReview,
     // Human approval of a captured STOP exception; no password is accepted in argv or MCP.
-    SignStopBypass
+    SignStopBypass,
+
+    // The hook Git still runs when it is told to skip hooks: refuses a plain commit or amend whose
+    // pre-commit check did not run (SkippedChecksGate). No validation, no UI and no service graph.
+    PrepareCommitMessage
 }
 
 public sealed record VcaHookInvocation(
@@ -50,7 +54,10 @@ public sealed record VcaHookInvocation(
     // SignReview only: the viberails.ai reference (rvw_…) of the request to approve. The popup
     // fetches the bundle itself; nothing about its content travels in argv.
     string? ReviewReference = null,
-    string? BypassRequest = null);
+    string? BypassRequest = null,
+    // PrepareCommitMessage only: where Git says the message came from (message, template, merge,
+    // squash, commit), or null for a plain commit that opens the editor.
+    string? CommitSource = null);
 
 /// <summary>
 /// Arguments of the signing popup. The tree is computed by the commit-msg hook that opens the popup;

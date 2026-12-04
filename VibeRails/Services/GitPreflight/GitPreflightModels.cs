@@ -172,6 +172,17 @@ public sealed record GitPreflightRunResult(
 {
     public VcaHookValidationSummary? VcaSummary =>
         Steps.FirstOrDefault(step => step.StepId == VcaPreflightStep.Id)?.VcaSummary;
+
+    /// <summary>
+    /// The worktree's git directory, when the capture asked git for it (<see cref="GitStagedSnapshot.GitDirectory"/>).
+    /// The pre-commit hook leaves its pass note there without starting git again. Runtime only.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? GitDirectory { get; init; }
+
+    /// <summary>The base and staged trees this run checked. Staged-index scope only; runtime only.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public GitStagedSnapshotIdentity? StagedIdentity { get; init; }
 }
 
 public interface IGitStagedSnapshotProvider

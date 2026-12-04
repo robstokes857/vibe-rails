@@ -55,9 +55,11 @@ No schema migration, backend daemon or OS registration is introduced.
 The generic Settings signing route refuses the STOP-bypass payload prefix. Neither MCP method
 accepts a password or key material. The popup refuses redirected input, non-popup execution and
 CI. These are the same local threat boundaries as existing signing: a process with the user's
-password or full control of their desktop is not contained by a Git hook, and `--no-verify`
-can still skip local hooks. This feature provides explicit, signed audit evidence for normal
-VibeRails commit validation.
+password or full control of their desktop is not contained by a Git hook. `git commit --no-verify`
+is refused by the prepare-commit-msg hook
+([VCA guide](AGENTS.md#commits-made-with-the-checks-skipped-vb-q61eo-462)), but a commit made
+with every hook switched off (`core.hooksPath`, edited hook files) still skips them. This feature
+provides explicit, signed audit evidence for normal VibeRails commit validation.
 
 Regressions: `Tests/Services/Mcp/StopBypassTests.cs`, `SigningKeyServiceTests`,
 `CommitSignatureVerifierTests`, MCP HTTP discovery, and `vca-git-guard.test.mjs`.

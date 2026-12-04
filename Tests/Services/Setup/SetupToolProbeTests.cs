@@ -124,6 +124,31 @@ public sealed class SetupToolProbeTests
     }
 
     [Fact]
+    public void FindInstallsListsEveryCopyATerminalCouldStartAndWhereItsLinksLead()
+    {
+        var homebrew = Dir("homebrew-bin");
+        var local = Dir("local-bin");
+        var link = Path.Combine(homebrew, "claude");
+        var native = Path.Combine(local, "claude");
+        var cask = Path.Combine(Dir("Caskroom"), "claude-code", "2.1.336", "claude");
+        var environment = Machine([link, native], launch: [local], current: [local, homebrew], isWindows: false) with
+        {
+            ExtraDirectories = [homebrew],
+            ResolveLink = path => path == link ? cask : path
+        };
+        var claude = SetupToolCatalog.For(SetupPlatform.MacOS).Single(tool => tool.Id == "claude") with
+        {
+            KnownPaths = [native, Path.Combine(Dir("missing"), "claude")]
+        };
+
+        // Each copy once, in the order a terminal would meet them, a link followed by its file.
+        Assert.Equal([native, link, cask], SetupToolProbe.FindInstalls(claude, environment));
+        Assert.Empty(SetupToolProbe.FindInstalls(claude, Machine([], isWindows: false)));
+        // Probe still reports the first copy only.
+        Assert.Equal(native, SetupToolProbe.Probe(claude, environment).Path);
+    }
+
+    [Fact]
     public void RelativePathEntriesAreNeverSearched()
     {
         var result = SetupToolProbe.Probe(Tool("git"), Machine([Path.Combine("relative", "git.exe")], launch: ["relative"]));

@@ -22,17 +22,25 @@ export class SetupInstallWindow {
 
     get isOpen() { return Boolean(this.layer); }
 
-    open(tool, method) {
+    open(tool, method, { update = false } = {}) {
+        if (this.running) {
+            this.show();
+            this.app.showToast('Setup', 'Finish or stop the current install first.', 'warning');
+            return false;
+        }
         this.close();
         this.tool = tool;
         this.method = method;
+        this.updating = update;
         this._previousFocus = document.activeElement;
         try {
             this._mount();
             this._execute();
+            return true;
         } catch (error) {
             this.app.showError(error?.message || 'Could not open the installer.');
             this.close();
+            return false;
         }
     }
 
@@ -95,7 +103,7 @@ export class SetupInstallWindow {
             this._paintState('Stopping…', 'waiting');
             token.socket.send('stop');
         } else {
-            this._finish(token, 'Install cancelled', 'neutral', null);
+            this._finish(token, this.updating ? 'Update cancelled' : 'Install cancelled', 'neutral', null);
         }
     }
 
@@ -123,13 +131,17 @@ export class SetupInstallWindow {
                 this.terminal?.write(new Uint8Array(event.data));
             } else if (event.data === 'ready') {
                 token.ready = true;
-                this._paintState('Installing…', 'waiting');
+                this._paintState(this.updating ? 'Updating…' : 'Installing…', 'waiting');
                 this.terminal?.focus();
             } else if (event.data.startsWith('exit:')) {
                 const exitCode = Number(event.data.slice(5));
                 if (!Number.isInteger(exitCode)) return;
-                this._finish(token, exitCode === 0 ? 'Finished · checking…' : `Exited with code ${exitCode} · checking…`,
-                    exitCode === 0 ? 'success' : 'danger', exitCode);
+                const success = exitCode === 0;
+                const outcome = success ? 'Finished' : `Exited with code ${exitCode}`;
+                const message = this.updating
+                    ? (success ? `Update finished. Open a new ${this.tool.name} session to use it.` : `Update failed (exit ${exitCode}).`)
+                    : `${outcome} · checking…`;
+                this._finish(token, message, success ? 'success' : 'danger', exitCode);
             } else if (event.data === 'stopped') {
                 this._finish(token, 'Stopped', 'neutral', null);
             } else if (event.data.startsWith('error:')) {
@@ -151,10 +163,10 @@ export class SetupInstallWindow {
         if (exitCode === null) return;
         // Installers report "already installed" and reboot-pending as non-zero, so the
         // re-check, not the exit code, decides what the page shows.
-        const tool = this.tool;
-        const status = await this.onFinished?.(tool, exitCode);
+        const { tool, updating } = this;
+        const status = await this.onFinished?.(tool, exitCode, { update: updating });
         // The window is free while the re-check runs; a newer install there owns the status line.
-        if (!this.layer || this._run !== token) return;
+        if (updating || !this.layer || this._run !== token) return;
         const state = status?.tools?.find(item => item.id === tool.id)?.state;
         if (state === 'ready') this._paintState(`${tool.name} is installed and ready.`, 'success');
         else if (state === 'restart') this._paintState(`${tool.name} is installed. Restart VibeRails so new terminals can find it.`, 'success');
@@ -213,7 +225,7 @@ export class SetupInstallWindow {
         return `<section class="vb-run-window vb-setup-install-window" role="dialog" aria-modal="false" aria-labelledby="vb-setup-install-title">
             <div class="vb-run-titlebar">
                 <i class="fa-solid fa-download" aria-hidden="true"></i>
-                <h5 id="vb-setup-install-title">Installing ${name}</h5>
+                <h5 id="vb-setup-install-title">${this.updating ? 'Updating' : 'Installing'} ${name}</h5>
                 <span class="vb-run-runtime">${escapeHtml(this.method.label)}</span>
                 <div class="vb-run-window-controls">
                     <button type="button" data-run-action="stop" aria-label="Stop" title="Stop installer"><i class="fa-solid fa-stop" aria-hidden="true"></i></button>

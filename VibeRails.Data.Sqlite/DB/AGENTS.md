@@ -193,7 +193,10 @@ It stores references and counts, never prompt copies or API keys. The additive
 `Sessions.ConversationTitleEligible` flag defaults to zero; only newly created sessions opt in.
 Setup never enrolls existing history. Input capture updates counts in its existing transaction.
 A conversation is first due at 300 trimmed user-input characters or two captured user messages,
-or when its session ends (`Sessions.EndedUTC`), with whatever it has. After a successful title,
+or when its session ends (`Sessions.EndedUTC`), with whatever it has. Bare slash commands
+(`/clear`, a half-typed `/re`) and blank inputs count toward neither number
+(`ConversationTitleInput.CountsTowardTitle`): the request leaves them out whenever anything else
+exists, and two of them used to spend the conversation's request on a "no topic" answer. After a successful title,
 capture reopens the request after four more input rows beyond `LastInputId`, scoped to that session.
 The same rule applies to successful one-shot titles from older versions on new input; startup
 does not reopen them. Completion closes the milestone with `Cancelled=1`, unless four inputs

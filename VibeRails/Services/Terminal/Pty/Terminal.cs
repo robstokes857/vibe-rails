@@ -1,6 +1,8 @@
 using Pty.Net;
 using Serilog;
 using System.Text;
+using VibeRails.DTOs;
+using VibeRails.Services.Setup;
 using VibeRails.Services.Terminal.Consumers;
 using VibeRails.Utils;
 
@@ -47,6 +49,7 @@ public sealed class Terminal : IAsyncDisposable
     // Set only for a PTY whose console host forwards terminal queries (a bundled conpty.dll).
     private TerminalQueryResponder? _queryResponder;
     private QueryAnsweringEmulatorConsumer? _queryConsumer;
+    private CliUpdateNotice? _cliUpdate;
 
     /// <summary>
     /// How long the read loop may keep draining after the PTY process itself has exited before the
@@ -302,6 +305,26 @@ public sealed class Terminal : IAsyncDisposable
         }
 
         Subscribe(new TerminalEmulatorConsumer(_emulator, _emulatorLock));
+    }
+
+    /// <summary>The update this terminal's CLI announced on its own screen, once seen.</summary>
+    internal CliUpdateNotice? CliUpdate => Volatile.Read(ref _cliUpdate);
+
+    /// <summary>
+    /// Watches the emulator's screen for the CLI's own update notice, keeps the first one for
+    /// status reads and hands it to <paramref name="publish"/>. Only the screen is read: nothing
+    /// is written to the PTY and no output byte changes. Call before the read loop starts.
+    /// </summary>
+    internal void WatchForCliUpdate(string sessionId, CliUpdateRecognizer recognizer, Action<CliUpdateNotice> publish)
+    {
+        lock (_emulatorLock)
+        {
+            _ = new CliUpdateObserver(_emulator, sessionId, recognizer, SetupToolCatalog.Current, notice =>
+            {
+                Volatile.Write(ref _cliUpdate, notice);
+                publish(notice);
+            });
+        }
     }
 
     private static string GetFallbackTerminalName(string workingDirectory)

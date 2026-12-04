@@ -261,6 +261,45 @@ public sealed class ConversationTitleStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task BareSlashCommandsAndBlankInputsDoNotSpendTheFirstTitle()
+    {
+        // 2026-12-04: a Claude tab opened with "/re" twice (a half-typed /resume) was due at "two
+        // messages", the API found no topic in two commands, and the one request was spent before
+        // the user said what the conversation was about. Commands and blank lines no longer count.
+        var repository = new Repository(ConnectionString);
+        var store = new ConversationTitleStore(ConnectionString);
+        await repository.CreateSessionAsync("commands", "claude", null, ".", 1);
+        await repository.InsertUserInputAsync("commands", 1, "/re", null);
+        await repository.InsertUserInputAsync("commands", 2, "  /model  ", null);
+        await repository.InsertUserInputAsync("commands", 3, "   ", null);
+        Assert.Null(await store.ClaimAsync(DateTime.UtcNow.AddSeconds(1), Ct));
+        Assert.Equal(0L, Scalar("SELECT MessageCount FROM ConversationTitleRequests WHERE SessionId='commands'"));
+        Assert.Equal(0L, Scalar("SELECT CharacterCount FROM ConversationTitleRequests WHERE SessionId='commands'"));
+
+        await repository.InsertUserInputAsync("commands", 4, "Find the conversation that crashed", null);
+        Assert.Null(await store.ClaimAsync(DateTime.UtcNow.AddSeconds(1), Ct));
+        // A command with an argument says what it is about, so it counts.
+        await repository.InsertUserInputAsync("commands", 5, "/review the title job", null);
+        var work = Assert.IsType<ConversationTitleWork>(await store.ClaimAsync(DateTime.UtcNow.AddSeconds(1), Ct));
+        Assert.Equal("commands", work.SessionId);
+        Assert.Equal(2L, Scalar("SELECT MessageCount FROM ConversationTitleRequests WHERE SessionId='commands'"));
+    }
+
+    [Fact]
+    public async Task AConversationOfOnlyCommandsIsStillDueWhenItsSessionEnds()
+    {
+        var repository = new Repository(ConnectionString);
+        var store = new ConversationTitleStore(ConnectionString);
+        await repository.CreateSessionAsync("only-commands", "claude", null, ".", 1);
+        await repository.InsertUserInputAsync("only-commands", 1, "/clear", null);
+        await repository.InsertUserInputAsync("only-commands", 2, "/model", null);
+        Assert.Null(await store.ClaimAsync(DateTime.UtcNow.AddSeconds(1), Ct));
+
+        Execute("UPDATE Sessions SET EndedUTC='2026-10-12T13:00:00.0000000Z' WHERE Id='only-commands'");
+        Assert.NotNull(await store.ClaimAsync(DateTime.UtcNow.AddSeconds(1), Ct));
+    }
+
+    [Fact]
     public async Task TwoMessagesTriggerFirstTitle_ThenEveryFourInputsRefreshAcrossInstances()
     {
         var repository = new Repository(ConnectionString);

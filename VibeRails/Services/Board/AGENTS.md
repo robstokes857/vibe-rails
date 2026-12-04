@@ -205,6 +205,10 @@ Comments, retained notes and handoffs, excluding change history and deleted/hidd
 Dashboard type, assignee, priority and origin filters remain available during search and apply
 before ranking and the result limit. Creation/tracker provenance travels with the indexed card
 metadata; searches do not fetch canonical cards to apply these filters.
+The dashboard projects the ranked IDs into the same lane-card summaries from `IBoardStore`,
+with their current board and lane names. This bounded read omits descriptions and stale deleted
+hits. It leaves ranking, snippets and MCP/link discovery on the index. Live terminal and queued
+launch indicators for the open board use the ordinary dashboard activity poll.
 VIBE-55 derives complete sources through `IBoardStore` into the shared `search.db` component.
 The existing root indexing jobs build token-aware BGE chunks and sqlite-vec vectors; searches
 never index content or enrich results from state.db. Legacy JSON caches remain stored but unused.

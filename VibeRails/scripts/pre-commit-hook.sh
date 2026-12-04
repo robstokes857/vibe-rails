@@ -75,6 +75,13 @@ if [ -n "$VIBERAILS_CHAINED_HOOK" ] && [ -f "$VIBERAILS_CHAINED_HOOK" ]; then
     "$VIBERAILS_CHAINED_HOOK" "$@"
     viberails_exit_code=$?
     if [ "$viberails_exit_code" -ne 0 ]; then
+        # The check above passed and left its note for prepare-commit-msg, but this commit stops
+        # here. Empty the note, or it would let the next commit through with its checks skipped.
+        # `true`, not `:`, whose failed redirection would end a POSIX shell with another code.
+        viberails_pass="${GIT_DIR:-.git}/viberails-pre-commit-pass"
+        if [ -f "$viberails_pass" ]; then
+            true 2>/dev/null > "$viberails_pass" || true
+        fi
         exit "$viberails_exit_code"
     fi
 fi

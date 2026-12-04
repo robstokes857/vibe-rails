@@ -8,6 +8,7 @@ using VibeRails.Services.AgentTools;
 using VibeRails.Services.Environments.Steps;
 using VibeRails.Services.LlmClis;
 using VibeRails.Services.LlmProxy;
+using VibeRails.Services.Setup;
 using VibeRails.Services.Workspaces;
 
 using VibeRails.Utils;
@@ -353,6 +354,16 @@ public class TerminalRunner
             // Attach after startup's synthetic output and before either caller starts the PTY reader.
             AgentIdleConsumer.Attach(terminal, launch?.Run.Snapshot.Preset,
                 interactive: launch?.Run.Snapshot.IsInteractiveTerminal == true, unattended: closeWhenIdle);
+            // A CLI that announces its own update on screen is offered as a popup (the same event
+            // and status field for every CLI), only while App settings allow it (off by default).
+            // A native console has no browser to show one, and a CLI that updates itself has
+            // nothing to announce.
+            if (!isNativeCli && OffersCliUpdates()
+                && CliUpdateRecognizer.ForNewSession(llm, SetupToolCatalog.Current) is { } updateRecognizer)
+            {
+                terminal.WatchForCliUpdate(sessionId, updateRecognizer, notice => _appEventBus.Publish(
+                    CliUpdateObserver.AvailableEvent, notice, AppJsonSerializerContext.Default.CliUpdateNotice));
+            }
             return (terminal, sessionId, activeRemoteConn);
         }
         catch
@@ -413,6 +424,24 @@ public class TerminalRunner
         {
             Log.Warning(ex, "[Terminal] Could not read the console host setting; using the default console host");
             return BundledConsoleHost.ResolveForNewTerminal(new Settings(), isNativeCli);
+        }
+    }
+
+    /// <summary>
+    /// Whether a new terminal watches for its CLI's own update notice
+    /// (<see cref="Settings.AutoUpdateHarness"/>, default off). Read per start, never cached, so
+    /// the choice follows the shared settings file. A file that cannot be read means the default.
+    /// </summary>
+    internal bool OffersCliUpdates()
+    {
+        try
+        {
+            return _loadSettings().AutoUpdateHarness;
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "[Terminal] Could not read the CLI update setting; not watching for CLI updates");
+            return false;
         }
     }
 

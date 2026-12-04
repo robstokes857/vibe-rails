@@ -42,6 +42,18 @@ if [ -n ""$VIBERAILS_CHAINED_HOOK"" ]; then ""$VIBERAILS_CHAINED_HOOK"" ""$@""; 
 ";
             File.WriteAllText(Path.Combine(_scriptsDir, "pre-commit-hook.sh"), preCommitScript);
 
+            var prepareCommitMsgScript = @"#!/bin/sh
+# Vibe Rails Prepare-Commit-Msg Hook
+# VibeRails Hook Version: __VIBERAILS_HOOK_VERSION__
+VIBERAILS_EXECUTABLE='__VIBERAILS_EXECUTABLE__'
+VIBERAILS_EXECUTABLE_ARGUMENT='__VIBERAILS_EXECUTABLE_ARGUMENT__'
+VIBERAILS_CHAINED_HOOK='__VIBERAILS_CHAINED_HOOK__'
+vb --vca-hook prepare-commit-msg --commit-message ""$1""
+if [ -n ""$VIBERAILS_CHAINED_HOOK"" ]; then ""$VIBERAILS_CHAINED_HOOK"" ""$@""; fi
+# End Vibe Rails Hook
+";
+            File.WriteAllText(Path.Combine(_scriptsDir, "prepare-commit-msg-hook.sh"), prepareCommitMsgScript);
+
             var commitMsgScript = @"#!/bin/sh
 # Vibe Rails Commit-Msg Hook
 # VibeRails Hook Version: __VIBERAILS_HOOK_VERSION__
@@ -220,7 +232,7 @@ echo ""Old hook""
             Assert.True((await version192.GetStatusAsync(
                 _testRepoPath,
                 TestContext.Current.CancellationToken)).IsInstalled);
-            foreach (var hookName in new[] { "pre-commit", "commit-msg", "post-commit" })
+            foreach (var hookName in new[] { "pre-commit", "prepare-commit-msg", "commit-msg", "post-commit" })
             {
                 Assert.Contains(
                     "# VibeRails Hook Version: 1.9.2",
@@ -238,6 +250,7 @@ echo ""Old hook""
                 _testRepoPath,
                 TestContext.Current.CancellationToken);
             Assert.Equal(GitHookFileState.Stale, stale.PreCommit.State);
+            Assert.Equal(GitHookFileState.Stale, stale.PrepareCommitMessage.State);
             Assert.Equal(GitHookFileState.Stale, stale.CommitMessage.State);
             Assert.Equal(GitHookFileState.Stale, stale.PostCommit.State);
 
@@ -247,7 +260,7 @@ echo ""Old hook""
             Assert.True((await version193.GetStatusAsync(
                 _testRepoPath,
                 TestContext.Current.CancellationToken)).IsInstalled);
-            foreach (var hookName in new[] { "pre-commit", "commit-msg", "post-commit" })
+            foreach (var hookName in new[] { "pre-commit", "prepare-commit-msg", "commit-msg", "post-commit" })
             {
                 var content = await File.ReadAllTextAsync(
                     Path.Combine(_hooksDir, hookName),

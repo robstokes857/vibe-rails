@@ -64,19 +64,119 @@ public static class SetupToolCatalog
     public const string Python = "python";
     public const string Winget = "winget";
     public const string Homebrew = "brew";
+    internal const string Claude = "claude";
+    internal const string Codex = "codex";
 
     public static SetupPlatform Current =>
         OperatingSystem.IsWindows() ? SetupPlatform.Windows
         : OperatingSystem.IsMacOS() ? SetupPlatform.MacOS
         : SetupPlatform.Linux;
 
-    /// <summary>Looks up one tool's install method; null when either ID is not in the catalog.</summary>
+    /// <summary>
+    /// Looks up one tool's install method, or one of its update-only methods (which the Setup
+    /// page does not list); null when either ID is not in the catalog for that platform.
+    /// </summary>
     public static (SetupTool Tool, SetupInstallMethod Method)? FindMethod(SetupPlatform platform, string? toolId, string? methodId)
     {
         var tool = For(platform).FirstOrDefault(candidate => string.Equals(candidate.Id, toolId, StringComparison.Ordinal));
-        var method = tool?.Methods.FirstOrDefault(candidate => string.Equals(candidate.Id, methodId, StringComparison.Ordinal));
-        return tool is null || method is null ? null : (tool, method);
+        if (tool is null) return null;
+        var method = tool.Methods.FirstOrDefault(candidate => string.Equals(candidate.Id, methodId, StringComparison.Ordinal))
+            ?? UpdateRoutes(platform).FirstOrDefault(route => route.ToolId == tool.Id
+                && string.Equals(route.Method.Id, methodId, StringComparison.Ordinal))?.Method;
+        return method is null ? null : (tool, method);
     }
+
+    /// <summary>
+    /// Maps the command a CLI's own update notice names to the fixed operation the update popup
+    /// runs. The text is compared exactly; a command with no route is not an update VibeRails offers.
+    /// </summary>
+    internal static (SetupTool Tool, SetupInstallMethod Method)? MatchUpdateCommand(
+        SetupPlatform platform, string toolId, ReadOnlySpan<char> command)
+    {
+        foreach (var route in UpdateRoutes(platform))
+        {
+            if (route.ToolId != toolId) continue;
+            foreach (var noticeCommand in route.NoticeCommands)
+            {
+                if (command.SequenceEqual(noticeCommand))
+                    return FindMethod(platform, toolId, route.Method.Id);
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// False when no copy of the CLI on this machine can announce an update VibeRails offers, so
+    /// a new session is not watched at all. That is a platform with no route for the tool, or a
+    /// CLI whose routes all belong to a package manager while none of its copies was installed by
+    /// one: a build that updates itself, such as Claude Code's native installer. The copies
+    /// (<paramref name="installs"/>, full paths with links followed) are asked for only when
+    /// they decide the answer. When none is found the answer is true: the tab's shell may know
+    /// a PATH this process does not.
+    /// </summary>
+    internal static bool MayAnnounceUpdate(SetupPlatform platform, string toolId,
+        Func<SetupTool, IReadOnlyCollection<string>> installs)
+    {
+        var routes = UpdateRoutes(platform).Where(route => route.ToolId == toolId).ToList();
+        if (routes.Count == 0) return false;
+        if (routes.Any(route => route.InstalledUnder is null)) return true;
+
+        var found = installs(For(platform).First(tool => tool.Id == toolId));
+        if (found.Count == 0) return true;
+        var windows = platform == SetupPlatform.Windows;
+        var comparison = windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return found.Any(path => routes.Any(route =>
+            (windows ? path.Replace('/', '\\') : path).Contains(route.InstalledUnder!, comparison)));
+    }
+
+    /// <summary>
+    /// An update a CLI announces on its own screen. <see cref="NoticeCommands"/> are the command
+    /// texts the CLI prints; <see cref="Method"/> is the operation the update popup runs for
+    /// them, either one of the tool's install methods (an npm install is also the update) or an
+    /// update-only method. <see cref="InstalledUnder"/> is for a CLI that announces the update
+    /// only from a copy that package manager installed: the part of that copy's path which says
+    /// so. Null when any copy may announce it.
+    /// </summary>
+    private sealed record UpdateRoute(string ToolId, SetupInstallMethod Method, string[] NoticeCommands,
+        string? InstalledUnder = null);
+
+    /// <summary>
+    /// Every update VibeRails offers from a CLI's own notice. Texts were read from the CLIs
+    /// themselves (Codex 0.172.0, Claude Code 2.1.336); keep them in step with new releases.
+    /// To cover another CLI, add its routes here and a recognizer beside
+    /// <c>Services/Terminal/Updates/CliUpdateRecognizer.cs</c>.
+    /// </summary>
+    private static List<UpdateRoute> UpdateRoutes(SetupPlatform platform)
+    {
+        var codexNpm = NpmPackage("@openai/codex");
+        // Codex announces an update from any copy and does not update itself.
+        var routes = new List<UpdateRoute> { new(Codex, codexNpm, [codexNpm.Command]) };
+        if (platform == SetupPlatform.MacOS)
+        {
+            // Codex before it became a cask printed the command without --cask.
+            routes.Add(new(Codex, BrewUpgrade("brew-upgrade", "codex"), ["brew upgrade --cask codex", "brew upgrade codex"]));
+            // Claude Code names its cask without --cask. "@latest" is its faster-moving cask.
+            // It shows the notice only when it runs from a package manager's directory, which
+            // it tells from its own path; its native and npm builds update themselves.
+            routes.Add(new(Claude, BrewUpgrade("brew-upgrade", "claude-code"), ["brew upgrade claude-code"],
+                "/Caskroom/claude-code/"));
+            routes.Add(new(Claude, BrewUpgrade("brew-upgrade-latest", "claude-code@latest"), ["brew upgrade claude-code@latest"],
+                "/Caskroom/claude-code@latest/"));
+        }
+        if (platform == SetupPlatform.Windows)
+        {
+            const string claudeWinget = "winget upgrade Anthropic.ClaudeCode";
+            // winget keeps the program under WinGet\Packages and a link to it under WinGet\Links.
+            routes.Add(new(Claude, new("winget-upgrade", "winget", claudeWinget, Requires: Winget), [claudeWinget],
+                @"\Microsoft\WinGet\"));
+        }
+        return routes;
+    }
+
+    /// <summary>The update-only methods of one platform, by tool ID. For tests.</summary>
+    internal static IEnumerable<(string ToolId, SetupInstallMethod Method, IReadOnlyList<string> NoticeCommands)> UpdateMethods(
+        SetupPlatform platform) =>
+        UpdateRoutes(platform).Select(route => (route.ToolId, route.Method, (IReadOnlyList<string>)route.NoticeCommands));
 
     public static IReadOnlyList<SetupTool> For(SetupPlatform platform)
     {
@@ -113,7 +213,7 @@ public static class SetupToolCatalog
         }
 
         // ---- AI coding CLIs --------------------------------------------------------------
-        tools.Add(new SetupTool("claude", "Claude Code", SetupToolGroup.AgentCli,
+        tools.Add(new SetupTool(Claude, "Claude Code", SetupToolGroup.AgentCli,
             "Anthropic's coding agent.",
             "https://code.claude.com/docs/en/setup",
             ["claude"],
@@ -127,7 +227,7 @@ public static class SetupToolCatalog
                    NpmPackage("@anthropic-ai/claude-code")],
             Brand: "claude"));
 
-        tools.Add(new SetupTool("codex", "Codex", SetupToolGroup.AgentCli,
+        tools.Add(new SetupTool(Codex, "Codex", SetupToolGroup.AgentCli,
             "OpenAI's coding agent.",
             "https://github.com/openai/codex#readme",
             ["codex"],
@@ -269,4 +369,7 @@ public static class SetupToolCatalog
 
     private static SetupInstallMethod BrewCask(string cask) =>
         new(Homebrew, "Homebrew", $"brew install --cask {cask}", Requires: Homebrew);
+
+    private static SetupInstallMethod BrewUpgrade(string id, string cask) =>
+        new(id, "Homebrew", $"brew upgrade --cask {cask}", Requires: Homebrew);
 }

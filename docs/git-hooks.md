@@ -34,10 +34,19 @@ VibeRails includes a sophisticated git hook installation system that automatical
    - Blocks STOP violations and validation errors; COMMIT violations continue to commit-msg
    - For a deliberate change blocked only by STOP, asks a person for a reason and a signed exception (VIBE-331, [STOP_BYPASS.md](../VibeRails/Services/VCA/STOP_BYPASS.md))
 
-2. **commit-msg-hook.sh** - Validates COMMIT-level acknowledgments
+2. **prepare-commit-msg-hook.sh** - Refuses a commit made with the checks skipped (VB-Q61EO-462)
+   - Git runs this hook even for `git commit --no-verify`, which skips pre-commit and commit-msg
+   - A passing pre-commit check leaves a one-use note; a plain commit or amend without it is refused
+   - An ordinary commit starts no program here; rebase, cherry-pick, revert and merge are left alone
+   - Contract and limits: [VCA guide](../VibeRails/Services/VCA/AGENTS.md#commits-made-with-the-checks-skipped-vb-q61eo-462)
+
+3. **commit-msg-hook.sh** - Validates COMMIT-level acknowledgments
    - Runs `vb --vca-hook commit-msg` through the same validation engine
    - Ensures required acknowledgment tokens include a non-empty reason
    - Enforces COMMIT-level rule compliance
+
+4. **post-commit-hook.sh** - Queues after-commit Automations and links the commit to its card
+   - Starts `vb --job-trigger post-commit` in the background; Git does not wait for it
 
 **Installation Behavior**:
 - **Auto-install on startup** - Hooks installed automatically when VibeRails starts (configurable)
@@ -52,7 +61,7 @@ VibeRails includes a sophisticated git hook installation system that automatical
 **Key Methods**:
 
 ```csharp
-// Install both pre-commit and commit-msg hooks
+// Install all four hooks (pre-commit, prepare-commit-msg, commit-msg, post-commit)
 Task<HookInstallationResult> InstallHooksAsync(string repoPath, CancellationToken ct);
 
 // Same, also writing into a core.hooksPath outside the git directory when it equals confirmedHooksPath
@@ -163,6 +172,7 @@ dotnet test --filter "HookInstallationServiceTests"
 VibeRails/
 ├── scripts/                          # Hook script templates
 │   ├── pre-commit-hook.sh           # Pre-commit validation script
+│   ├── prepare-commit-msg-hook.sh   # Refuses a commit made with the checks skipped
 │   ├── commit-msg-hook.sh           # Commit message validation script
 │   └── post-commit-hook.sh          # Post-commit (job trigger) script; runs vb in the background
 ├── Services/
@@ -172,7 +182,9 @@ VibeRails/
 
 .git/hooks/                           # Git hooks directory (per repo)
 ├── pre-commit                        # Installed pre-commit hook
-└── commit-msg                        # Installed commit-msg hook
+├── prepare-commit-msg                # Installed prepare-commit-msg hook
+├── commit-msg                        # Installed commit-msg hook
+└── post-commit                       # Installed post-commit hook
 ```
 
 **Logging Output**:

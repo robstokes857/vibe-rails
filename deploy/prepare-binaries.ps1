@@ -288,7 +288,7 @@ foreach ($platform in $platforms) {
     # Assert the git hook scripts shipped. HookInstallationService loads them from
     # <base>/scripts at runtime; without them Git Guard's Install/Repair fails on the
     # user's machine with "Hook script 'pre-commit-hook.sh' not found".
-    foreach ($hookScript in @('pre-commit-hook.sh', 'commit-msg-hook.sh')) {
+    foreach ($hookScript in @('pre-commit-hook.sh', 'prepare-commit-msg-hook.sh', 'commit-msg-hook.sh', 'post-commit-hook.sh')) {
         $shipped = @(Get-ChildItem -Path $platformDir -Directory | Where-Object { $_.Name -ieq 'scripts' }) |
             Where-Object { Test-Path (Join-Path $_.FullName $hookScript) }
         if (-not $shipped) {

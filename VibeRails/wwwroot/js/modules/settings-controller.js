@@ -3,6 +3,7 @@ import { remotePasswordError } from './remote-access-password.js';
 import { SettingsKeysPanel } from './settings-keys.js';
 import { SetupPanel, refreshSetupStatus } from './setup-panel.js';
 import { SetupInstallWindow } from './setup-install-window.js';
+import { CliUpdateOffers } from './cli-update-offer.js';
 import { AiBoardManagerSettingsPanel } from './settings-ai-board-manager.js';
 import { applyGatewaySettings, gatewayCredentialEdits, initGatewaySettings } from './settings-enterprise-gateway.js';
 import { ContextController } from './context-controller.js';
@@ -35,6 +36,10 @@ export class SettingsController {
         this._setupPanel = null;
         // Outlives the Setup panel (see _mountSetupPanel), so it is never cleared on unload.
         this._setupInstallWindow = null;
+        this._cliUpdateOffers = new CliUpdateOffers({
+            showToast: (...args) => this.app.showToast(...args),
+            openInstaller: (tool, method) => this._getSetupInstallWindow().open(tool, method, { update: true })
+        });
         this._selectSettingsTab = null;
         this._activeTab = '';
         this._viewData = {};
@@ -124,6 +129,7 @@ export class SettingsController {
             const useVsCodeThemeToggle = root.querySelector('#setting-use-vscode-theme');
             const vsCodeSpellCheckToggle = root.querySelector('#setting-vscode-spell-check');
             const builtInConsoleHostToggle = root.querySelector('#setting-built-in-console-host');
+            const autoUpdateHarnessToggle = root.querySelector('#setting-auto-update-harness');
             const mcpEnabledToggle = root.querySelector('#setting-enable-mcp');
             const computerNameInput = root.querySelector('#setting-computer-name');
             const codexEnterpriseNetworkProxyInput = root.querySelector('#setting-codex-enterprise-network-proxy');
@@ -165,6 +171,7 @@ export class SettingsController {
             }
             if (vsCodeSpellCheckToggle) vsCodeSpellCheckToggle.checked = settings.vsCodeSpellCheck === true;
             this._applyConsoleHost(root, settings);
+            if (autoUpdateHarnessToggle) autoUpdateHarnessToggle.checked = settings.autoUpdateHarness === true;
             if (mcpEnabledToggle) {
                 mcpEnabledToggle.checked = true;
                 mcpEnabledToggle.disabled = true;
@@ -265,7 +272,8 @@ export class SettingsController {
                                 && root.querySelector('#setting-built-in-console-host-row')?.hidden !== true
                                 ? builtInConsoleHostToggle.checked : null,
                             antigravityApiKeyInput ? antigravityApiKeyInput.value : null,
-                            antigravityApiKeyClear ? antigravityApiKeyClear.checked === true : null
+                            antigravityApiKeyClear ? antigravityApiKeyClear.checked === true : null,
+                            autoUpdateHarnessToggle ? autoUpdateHarnessToggle.checked : null
                         );
                         if (savedSettings) {
                             await this._reconcileSavedApiKey(savedSettings, linkedKeyVersion);
@@ -317,7 +325,7 @@ export class SettingsController {
         this._updateDirtyState(root);
     }
 
-    async saveSettings(remoteAccess, apiKey, useVsCodeTheme, mcpEnabled, computerName, codexEnterpriseNetworkProxy, codexLlmProxyMode, claudeEnterpriseNetworkProxy, openCodeEnterpriseNetworkProxy, grokEnterpriseNetworkProxy, grokLlmProxyMode, claudeTokenSaverEnabled, codexTokenSaverEnabled, openCodeTokenSaverEnabled, grokTokenSaverEnabled, clearApiKey = false, gatewayCredentials = {}, vsCodeSpellCheck = false, builtInConsoleHost = null, antigravityApiKey = null, clearAntigravityApiKey = null) {
+    async saveSettings(remoteAccess, apiKey, useVsCodeTheme, mcpEnabled, computerName, codexEnterpriseNetworkProxy, codexLlmProxyMode, claudeEnterpriseNetworkProxy, openCodeEnterpriseNetworkProxy, grokEnterpriseNetworkProxy, grokLlmProxyMode, claudeTokenSaverEnabled, codexTokenSaverEnabled, openCodeTokenSaverEnabled, grokTokenSaverEnabled, clearApiKey = false, gatewayCredentials = {}, vsCodeSpellCheck = false, builtInConsoleHost = null, antigravityApiKey = null, clearAntigravityApiKey = null, autoUpdateHarness = null) {
         try {
             const previous = this.app.appSettings || {};
             // A new gateway receives that CLI's traffic and credentials; clearing one does not
@@ -340,6 +348,8 @@ export class SettingsController {
                 vsCodeSpellCheck,
                 // Omitted unless the page shows the switch: the server keeps an omitted value.
                 ...(typeof builtInConsoleHost === 'boolean' ? { builtInConsoleHost } : {}),
+                // Omitted by a caller that does not pass it: the server keeps the saved choice.
+                ...(typeof autoUpdateHarness === 'boolean' ? { autoUpdateHarness } : {}),
                 ...(typeof antigravityApiKey === 'string' ? { antigravityApiKey } : {}),
                 ...(typeof clearAntigravityApiKey === 'boolean' ? { clearAntigravityApiKey } : {}),
                 mcpEnabled: mcpEnabled,
@@ -602,6 +612,7 @@ export class SettingsController {
             '#setting-use-vscode-theme',
             '#setting-vscode-spell-check',
             '#setting-built-in-console-host',
+            '#setting-auto-update-harness',
             '#setting-computer-name',
             '#setting-codex-gateway-auth-mode',
             '#setting-codex-gateway-api-key-header',
@@ -638,6 +649,7 @@ export class SettingsController {
             useVsCodeTheme: isChecked('#setting-use-vscode-theme'),
             vsCodeSpellCheck: isChecked('#setting-vscode-spell-check'),
             builtInConsoleHost: isChecked('#setting-built-in-console-host'),
+            autoUpdateHarness: isChecked('#setting-auto-update-harness'),
             computerName: valueOf('#setting-computer-name'),
             codexEnterpriseNetworkProxy: (root.querySelector('#setting-codex-enterprise-network-proxy')?.value || '').trim(),
             codexLlmProxyMode: this._getCodexLlmProxyMode(root),
@@ -790,6 +802,8 @@ export class SettingsController {
         if (useVsCodeThemeToggle) useVsCodeThemeToggle.checked = settings.useVsCodeTheme === true;
         if (vsCodeSpellCheckToggle) vsCodeSpellCheckToggle.checked = settings.vsCodeSpellCheck === true;
         this._applyConsoleHost(root, settings);
+        const autoUpdateHarnessToggle = root.querySelector('#setting-auto-update-harness');
+        if (autoUpdateHarnessToggle) autoUpdateHarnessToggle.checked = settings.autoUpdateHarness === true;
         if (computerNameInput) {
             computerNameInput.value = settings.computerName || '';
             if (settings.machineName) computerNameInput.placeholder = settings.machineName;
@@ -958,22 +972,32 @@ export class SettingsController {
         if (SETTINGS_VIEWS.has(this.app.currentView)) this.app.updateCurrentViewData?.({ ...this._viewData });
     }
 
-    // Leaving Settings drops the panel but not an install in progress: every panel shares one
-    // install window, so a second install cannot start beside it, and the re-check it runs when
-    // it finishes goes to whichever panel is mounted by then (or only to the warning bar).
-    _mountSetupPanel(container) {
-        this._setupInstallWindow ??= new SetupInstallWindow(this.app, {
-            onFinished: async () => {
+    // One install window for the Setup page and the CLI update popup. Leaving Settings drops the
+    // panel but not an install in progress: a second install cannot start beside it, and the
+    // re-check it runs when it finishes goes to whichever panel is mounted by then (or only to
+    // the warning bar).
+    _getSetupInstallWindow() {
+        return this._setupInstallWindow ??= new SetupInstallWindow(this.app, {
+            onFinished: async (tool, exitCode, { update = false } = {}) => {
+                if (update && exitCode === 0) this._cliUpdateOffers.markUpdated(tool?.id);
                 if (this._setupPanel) return this._setupPanel.refresh();
                 const status = await refreshSetupStatus(this.app);
                 if (status) this.app.setupAlert?.update(status);
                 return status;
             }
         });
+    }
+
+    _mountSetupPanel(container) {
         return new SetupPanel(this.app, container, {
-            installWindow: this._setupInstallWindow,
+            installWindow: this._getSetupInstallWindow(),
             onStatus: (status) => this.app.setupAlert?.update(status)
         });
+    }
+
+    // A CLI announced its own update in a terminal: any CLI the server recognizes (cli-update-offer.js).
+    offerCliUpdate(notice) {
+        this._cliUpdateOffers.offer(notice);
     }
 
     // ── PIN section ────────────────────────────────────────────────────────

@@ -3,8 +3,10 @@
 `~/.vibe_rails/search.db` is the normal per-user search component in every build, including
 Debug and stdio MCP. `state.db` remains authoritative for captured inputs, sessions and file
 changes; `board.db` remains authoritative for cards. Search queries, ranking, snippets and
-result metadata use only the derived search database. `BoardSearchService` is shared by the
+filter metadata use only the derived search database. `BoardSearchService` is shared by the
 dashboard, link candidates, `search_board_cards` and card discovery in `search_history`.
+After ranking, the dashboard reads lane tile summaries and current ownership for its bounded
+set of hits from `board.db`. Indexed snippets and ranking remain independent of that presentation.
 
 The existing root-only `BertEmbeddingBackfillJob` sweeps every source corpus and then runs bounded
 inference rounds, subject to the resource-pressure policy below. An idle root ticks every five

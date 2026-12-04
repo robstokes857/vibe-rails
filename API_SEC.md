@@ -633,7 +633,9 @@ See [Board instructions](VibeRails/Services/Board/AGENTS.md),
   It does not broaden launches or permit cross-project moves/merges. Explicit session attachment
   to another project's card is allowed since VIBE-352 (owner request), below.
 - Search returns bounded current-text snippets (query ≤1,000 characters, ≤50 results); deleted/
-  hidden discussion and change history are excluded. `currentProjectOnly` filters draft reference
+  hidden discussion and change history are excluded. Dashboard tile summaries are read only for
+  the ranked live card IDs under the same local scope, with the current ownership and no full descriptions.
+  `currentProjectOnly` filters draft reference
   candidates before ranking/limits using the server's project. Related-card targets are checked
   live inside the write transaction, including draft creation; foreign targets need full keys/IDs.
   Cross-project links and target metadata are excluded from hosted activity publication.
@@ -886,6 +888,25 @@ No request field reaches that text. The capability is "download and run a fixed 
 as the local user", the same as the user pasting the shown command. Status/refresh probe only
 file existence and file version metadata, and start no processes. Results live in GlobalCache.
 
+**CLI update popup.** A CLI's own "update available" notice in a terminal (Codex, Claude Code)
+is offered as a popup that opens the same installer. Terminal output is untrusted, and a session
+can print anything, so it selects and never supplies:
+
+- The backend emulator's screen is read for the complete notice. The command it names is
+  compared exactly with the fixed update routes of `SetupToolCatalog` for the current OS; anything
+  else is ignored.
+- The notice sent to the browser (`cli_update_available`, and `cliUpdate` on terminal status)
+  holds a session ID, the catalog's tool ID, method ID, label and command text, the time the
+  session started, and for Codex two parsed `major.minor.patch` versions. No text from the
+  terminal is in it.
+- Nothing starts until the user clicks the popup's button. The installer then receives the tool
+  ID and method ID and resolves the command itself, as for Setup. The update-only methods
+  (`brew-upgrade`, `brew-upgrade-latest`, `winget-upgrade`) resolve only for their own tool and OS.
+- The worst a forged notice can do is show a popup offering the vendor's update command for an
+  installed CLI. The watch never writes to the PTY and never changes its output.
+- Whether a new session is watched at all is decided from where the CLI is installed: file
+  existence and link targets on PATH and at the vendor paths. Nothing is run to find out.
+
 - Root-only filesystem browsing returns bounded single-level metadata, never contents. Reject
   relative, UNC/device, mapped/unknown Windows-drive and symlink/junction/reparse-component
   paths. Linked rows are metadata-only. Unix network mounts cannot be classified portably;
@@ -999,10 +1020,13 @@ see [the component contract](VibeRails/Services/ReviewRequests/README.md).
 ### Automatic conversation titles (VIBE-149)
 
 The owner authorized automatic title requests on 2026-10-12. Only newly created,
-eligible conversations enroll, and each makes **one** request (owner decision 2026-10-14): once it
-has 300 cumulative user-input characters or two messages, or else when its session ends, with
-whatever it has. There is no refresh. Root-only background work sends the user's own captured
-messages (bare slash commands omitted unless they are all there is; at most 20,000 characters)
+eligible conversations enroll. The first request goes once a conversation has 300 cumulative
+user-input characters or two messages, or else when its session ends, with whatever it has. Bare
+slash commands and blank inputs are not counted toward either number. After a title is saved,
+every four more captured inputs send one refresh request carrying the previous title (2026-11-12;
+the one-request rule of 2026-10-14 is superseded). A request that is answered with no topic, or
+that gives up after failing, closes the conversation's titling: later input does not reopen it.
+Root-only background work sends the user's own captured messages (bare slash commands omitted unless they are all there is; at most 20,000 characters)
 through the credential redactor to fixed `https://viberails.ai/api/v1/conversation-title`. It does
 not send the screen transcript or agent output, so launch prompts such as the story-tracking nudge,
 which are never captured as user input, cannot reach the API. Conversations linked to a Board card

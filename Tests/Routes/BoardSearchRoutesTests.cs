@@ -19,18 +19,34 @@ public sealed partial class BoardRoutesTests
         var foreign = _project + "-foreign";
         await store.EnsureDefaultColumnsAsync(foreign, ct);
         var target = await store.CreateCardAsync(foreign,
-            new(null, "Retry fix", "Deep cobalt detail", "base:codex", "high", null, [], false, Type: "bug", AgentMade: true), ct);
+            new(null, "Retry fix", "Deep cobalt detail", "base:codex", "high", null, [], false, Type: "bug",
+                AgentMade: true, AgentMadeBy: "Codex"), ct);
         await store.AddCommentAsync(foreign, target.Id, BoardAuthor.User(), "ultraviolet discussion", ct);
         IndexBoard();
+        await store.RenameBoardAsync(foreign, target.BoardId, "Release board", displayPrefix: null, cancellationToken: ct);
+        await store.SetCardPinnedAsync(foreign, target.Id, true, ct);
         foreach (var query in new[] { "cobalt", "ultraviolet" })
         {
             using var response = await GetJsonAsync($"/api/v1/board/cards/search?q={query}&count=1&assignee=base%3Acodex&type=bug&priority=high&origin=agent");
             var card = Assert.Single(response.RootElement.GetProperty("cards").EnumerateArray());
             Assert.Equal(target.Id, card.GetProperty("id").GetString());
             Assert.False(card.GetProperty("isCurrentProject").GetBoolean());
+            var tile = Assert.Single(response.RootElement.GetProperty("tiles").EnumerateArray());
+            Assert.Equal("Release board", tile.GetProperty("boardName").GetString());
+            Assert.False(tile.GetProperty("isCurrentProject").GetBoolean());
+            var face = tile.GetProperty("card");
+            Assert.Equal(target.Id, face.GetProperty("id").GetString());
+            Assert.True(face.GetProperty("agentMade").GetBoolean());
+            Assert.Equal("Codex", face.GetProperty("agentMadeBy").GetString());
+            Assert.Equal(1, face.GetProperty("commentCount").GetInt32());
+            Assert.True(face.GetProperty("pinned").GetBoolean());
+            Assert.Empty(face.GetProperty("description").GetString()!);
         }
         using var noMatch = await GetJsonAsync("/api/v1/board/cards/search?q=cobalt&type=feature");
         Assert.Empty(noMatch.RootElement.GetProperty("cards").EnumerateArray());
+        Assert.True(await store.DeleteCardAsync(foreign, target.Id, ct));
+        using var stale = await GetJsonAsync("/api/v1/board/cards/search?q=ultraviolet");
+        Assert.Empty(stale.RootElement.GetProperty("cards").EnumerateArray());
     }
 
     [Theory]

@@ -4,7 +4,7 @@ process.env.VIBERAILS_TERMINAL_INPUT_STATIC = '1';
 // Static frontend only: no global backend setup, database, profile, or installed CLI.
 module.exports = defineConfig({
     testDir: './tests',
-    testMatch: 'terminal-input-focus.spec.js',
+    testMatch: ['terminal-input-focus.spec.js', 'terminal-cli-update.spec.js'],
     workers: 1,
     reporter: 'list',
     use: {

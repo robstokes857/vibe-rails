@@ -205,6 +205,9 @@ public static class AppSettingsRoutes
             // Read when a terminal starts (BundledConsoleHost), so nothing running is touched.
             if (settingsDto.BuiltInConsoleHost.HasValue)
                 settings.BuiltInConsoleHost = settingsDto.BuiltInConsoleHost.Value;
+            // Also read when a terminal starts (TerminalRunner.OffersCliUpdates).
+            if (settingsDto.AutoUpdateHarness.HasValue)
+                settings.AutoUpdateHarness = settingsDto.AutoUpdateHarness.Value;
             ApplyContextNudge(settings, settingsDto.CreateVibeStoryTracking, settingsDto.CreateVibeStoryTrackingCustomEnvs);
             // MCP registration is always on. Keep the field true for old clients/settings files.
             settings.McpEnabled = true;
@@ -379,7 +382,8 @@ public static class AppSettingsRoutes
             BuiltInConsoleHost: settings.BuiltInConsoleHost,
             BundledConsoleHostAvailable: consoleHostAvailable,
             BundledConsoleHostUnavailableReason: consoleHostUnavailable,
-            HasAntigravityApiKey: !string.IsNullOrEmpty(settings.AntigravityApiKey)
+            HasAntigravityApiKey: !string.IsNullOrEmpty(settings.AntigravityApiKey),
+            AutoUpdateHarness: settings.AutoUpdateHarness
         );
     }
 

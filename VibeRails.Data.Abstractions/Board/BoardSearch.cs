@@ -14,6 +14,9 @@ public sealed record BoardSearchHit(string Id, string Key, string DisplayId, str
 public sealed record BoardSearchFilters(string? Assignee = null, string? Type = null,
     string? Priority = null, string? Origin = null, bool? Ghost = null);
 
+/// <summary>A live card and its current location, for painting a ranked hit on the dashboard.</summary>
+public sealed record BoardSearchTileRecord(BoardCardRecord Card, string BoardName, string ColumnName, bool Shared);
+
 /// <summary>A bounded passage of current content; its hash pins the cached model vector.</summary>
 public sealed record BoardSearchPassage(string Id, string Text, string Version, float[]? Embedding);
 
@@ -53,6 +56,10 @@ public sealed record BoardSearchDocument(string Id, string Key, string DisplayId
 
 public partial interface IBoardStore
 {
+    /// <summary>Reads live cards and their ownership for a bounded set of ranked card IDs, without descriptions.</summary>
+    Task<IReadOnlyList<BoardSearchTileRecord>> GetLocalSearchTilesAsync(IReadOnlyList<string> cardIds,
+        CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Pages 100 live cards; an immutable ID cursor avoids offset shifts during concurrent writes.
     /// <paramref name="fileCandidates"/> false leaves <see cref="BoardSearchDocument.FileCandidates"/> empty

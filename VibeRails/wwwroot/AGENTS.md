@@ -606,9 +606,12 @@ every local board, including other projects; clearing it restores lanes and thei
 `board-search.js` owns debouncing, cancellation, escaped snippets and ownership labels.
 Type, assignee, priority, origin and ghost filters stay enabled during global search and apply before
 the result limit. Search includes full descriptions, visible comments/notes and saved handoffs;
-assignee choices also include agents on search results. Search cards separate IDs, titles and
-locations, highlight literal matches and show two-line previews. Header counts reflect search
-matches while the results list is active. The linked-card picker uses the same local scope,
+assignee choices also include agents on search results. Search renders the same lane card summary
+in a responsive grid, with an accent-colored board name above the title, literal highlights and
+a two-line match preview. Cards from another project use the local editor below and have no
+project-scoped launch or assignment actions. Current-board results join the normal activity poll.
+Each tile rises into view once during the search. Keyboard focus and reduced motion skip the
+entrance. Header counts reflect the active search. The linked-card picker uses the same local scope,
 while Move or merge and `!`/`#` card reference pickers request `currentProjectOnly=true` before
 the server's search limit; already-linked local cards stay eligible. `@` is file-only.
 Search and links visibly label the
@@ -1523,6 +1526,31 @@ the [Terminal guide](../Services/Terminal/AGENTS.md#windows-console-host-vibe-35
 
 Tests: `terminal-device-queries.test.mjs`, `settings-console-host.test.mjs`,
 `terminal-multitab-adoption.test.mjs` and `UITests/tests/xterm-device-queries.spec.js`.
+
+## CLI update popup
+
+`cli-update-offer.js` shows one popup when a CLI announces its own update in a terminal, the same
+for every CLI. The server finds the notice and sends a Setup tool and method
+(`cli_update_available`, or `cliUpdate` on a live tab's status and in the tab list); see
+[CLI update notices](../Services/Terminal/AGENTS.md#cli-update-notices).
+`SettingsController.offerCliUpdate` passes it on, and the popup's button opens the shared Setup
+install window, which sends those two IDs.
+
+- A notice is offered once per page for its tool, method and version. Codex's notice has
+  versions; Claude Code's has none.
+- After an update finishes with exit code 0, notices from sessions that started before it are
+  ignored, across reloads (`localStorage` key `viberails.cliUpdates.updatedAt`): the old session
+  keeps running the old version and keeps announcing it.
+- A click the installer refuses, because another install is running, shows the offer again.
+- Do not add a per-CLI branch, and never write the notice into a terminal.
+- The whole feature is off by default: App settings > **CLI update offers**
+  (`#setting-auto-update-harness`, `autoUpdateHarness`; owner decision, 2026-12-04). The server
+  reads it when a terminal starts and does not watch a terminal while it is off, so no notice
+  reaches this module; the popup itself does not check the setting. An omitted value keeps the
+  saved choice.
+
+Tests: `cli-update-offer.test.mjs`, `settings-cli-update-offers.test.mjs` and
+`UITests/tests/terminal-cli-update.spec.js`.
 
 ## Terminal tab card link (VIBE-36)
 

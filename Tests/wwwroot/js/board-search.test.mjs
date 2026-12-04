@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BoardApi } from '../../../VibeRails/wwwroot/js/modules/board-api.js';
-import { BoardSearch, searchResultsHtml, cardLocationHtml, highlightSearchText } from '../../../VibeRails/wwwroot/js/modules/board-search.js';
+import { BoardSearch, cardLocationHtml, highlightSearchText } from '../../../VibeRails/wwwroot/js/modules/board-search.js';
 import { BoardController } from '../../../VibeRails/wwwroot/js/modules/board-controller.js';
 import { localCardEditorHtml, readLocalCardForm, localCardChanges, openLocalCardEditor } from '../../../VibeRails/wwwroot/js/modules/board-local-card.js';
 
@@ -12,7 +12,7 @@ const deferred = () => {
 };
 
 function searchHarness() {
-    const status = { textContent: '' }, results = { innerHTML: '' };
+    const status = { textContent: '', classList: { remove() {}, toggle() {} } }, results = { innerHTML: '' };
     const controls = [{ disabled: false, removeAttribute() { this.title = ''; } }];
     const host = { hidden: true, querySelector: selector => selector.includes('status') ? status : results, addEventListener() {} };
     const classes = new Set();
@@ -22,8 +22,10 @@ function searchHarness() {
     };
     const calls = [];
     const filters = { assignee: '', type: '', priority: '', origin: '', ghost: '' };
+    const controller = new BoardController({});
     const search = new BoardSearch(root, { currentBoardId: () => 'board-current', openCard() {},
         filters: () => filters,
+        renderCard: (card, query) => controller.renderCard(card, { query }),
         search(query, { signal, filters }) { const request = deferred(); calls.push({ query, signal, filters, ...request }); return request.promise; } });
     return { search, calls, status, results, host, controls, classes, filters };
 }
@@ -80,8 +82,17 @@ test('changing filters reruns the same full-text query and ignores unfiltered re
 test('search client sends combined card filters through the protected search route', async () => {
     const calls = [];
     const signal = new AbortController().signal;
-    BoardApi.attach({ async apiCall(...args) { calls.push(args); return { cards: [] }; } });
-    await BoardApi.searchBoardCardsAsync('inside & outside', { signal,
+    BoardApi.attach({ async apiCall(...args) {
+        calls.push(args);
+        return {
+            cards: [{ id: 'foreign', snippet: 'match from a comment', boardName: 'Old board name' }, { id: 'local' }],
+            tiles: [{ card: { id: 'local' }, isCurrentProject: true }, {
+                card: { id: 'foreign', agentMade: true, agentMadeBy: 'Codex', pinned: true },
+                boardName: 'Release board', columnName: 'Ready', isCurrentProject: false, shared: false
+            }]
+        };
+    } });
+    const results = await BoardApi.searchBoardCardsAsync('inside & outside', { signal,
         filters: { assignee: 'base:codex', type: 'bug', priority: 'high', origin: 'agent', q: 'ignored', projectPath: 'ignored' } });
     const [path, method, body, options] = calls[0];
     assert.equal(path, '/api/v1/board/cards/search?q=inside%20%26%20outside&assignee=base%3Acodex&type=bug&priority=high&origin=agent');
@@ -89,6 +100,9 @@ test('search client sends combined card filters through the protected search rou
     assert.equal(body, null);
     assert.equal(options.signal, signal);
     assert.equal(Object.hasOwn(options, 'filters'), false);
+    assert.deepEqual(results.map(result => result.id), ['foreign', 'local']);
+    assert.deepEqual(results[0], { id: 'foreign', snippet: 'match from a comment', boardName: 'Release board',
+        columnName: 'Ready', isCurrentProject: false, shared: false, agentMade: true, agentMadeBy: 'Codex', pinned: true });
 });
 
 test('unloading search aborts pending work and ignores its result', async () => {
@@ -101,28 +115,39 @@ test('unloading search aborts pending work and ignores its result', async () => 
     assert.equal(h.results.innerHTML, '');
 });
 
-test('search and linked-card context keep server order and escape foreign names, paths and snippets', () => {
+test('search and linked-card context keep server order and escape foreign names, paths and snippets', async () => {
     const current = { id: 'a', title: 'Current', key: 'A-1', isCurrentProject: true, boardId: 'own', boardName: 'Own', columnName: 'Todo' };
     const foreign = { id: 'b', title: '<img src=x>', key: 'B-1', isCurrentProject: false,
         boardId: 'other', boardName: '<script>', columnName: 'Doing', projectPath: 'C:/<remote>', snippet: '<svg onload=alert(1)> comment' };
-    const html = searchResultsHtml([current, foreign], 'own');
+    const h = searchHarness();
+    const pending = h.search.setQuery('details', { immediate: true });
+    h.calls[0].resolve([current, foreign]);
+    await pending;
+    const html = h.results.innerHTML;
     assert.ok(html.indexOf('Current') < html.indexOf('B-1'));
     assert.match(html, /Another project/);
     assert.match(html, /C:\/&lt;remote&gt;/);
     assert.match(html, /&lt;svg onload=alert\(1\)&gt; comment/);
     assert.doesNotMatch(html, /<img|<script|<svg/i);
     assert.match(cardLocationHtml({ ...current, boardId: 'second' }, 'own'), /Another board in this project/);
+    h.search.dispose();
 });
 
 test('search highlights literal matches and keeps both query and card markup inert', () => {
     assert.equal(highlightSearchText('GitHub fixes from github', 'github'), '<mark>GitHub</mark> fixes from <mark>github</mark>');
     assert.equal(highlightSearchText('C++ [regex] .* end', 'C++ [regex] .*'), '<mark>C++</mark> <mark>[regex]</mark> <mark>.*</mark> end');
-    const html = searchResultsHtml([{ id: 'one', key: 'V-1', title: 'GitHub <img src=x>',
-        snippet: '<script>github</script>', type: 'bug' }], 'current', 'github <script>');
-    assert.match(html, /board-search-result-key">V-1/);
-    assert.match(html, /board-search-result-title"><mark>GitHub<\/mark>/);
+    assert.match(highlightSearchText('Some context from a long comment before mentioning GitHub', 'github', 20),
+        /^….{0,20}<mark>GitHub<\/mark>$/);
+    const controller = new BoardController({});
+    const html = controller.renderCard({ id: 'one', key: 'V-1', title: 'GitHub <img src=x>',
+        snippet: '<script>github</script>', type: 'bug' }, { query: 'github <script>' });
+    assert.match(html, /class="board-card" data-card-id="one" data-board-search-card="one"/);
+    assert.match(html, /class="board-key">V-1/);
+    assert.match(html, /aria-haspopup="dialog"><mark>GitHub<\/mark>/);
     assert.match(html, /<mark>&lt;script&gt;<\/mark><mark>github<\/mark>&lt;\/script&gt;/);
     assert.doesNotMatch(html, /<img|<script/i);
+    assert.match(html, /data-board-action="toggle-pin" disabled/);
+    assert.doesNotMatch(html, /data-board-start-card-work/);
 });
 
 test('toolbar counts reflect full-content search matches instead of the current boards title filter', () => {

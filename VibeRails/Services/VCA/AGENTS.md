@@ -263,7 +263,8 @@ Blocked guidance says what to do next for whoever reads it: the rule's file and 
 accepts a reason in the message, that a person can sign an exception, and that an agent asks with
 `request_stop_bypass`. `Log all file changes` and `Log file changes > N lines` lead with the exact
 `## Files` lines to add, relative to the declaring vc.rules.md. Hook scripts and Git Guard messages
-never suggest `--no-verify`, which skips every hook (`HookScriptGuidanceTests`).
+never suggest `--no-verify` (`HookScriptGuidanceTests`); a commit made with it is refused, see
+[Commits made with the checks skipped](#commits-made-with-the-checks-skipped-vb-q61eo-462).
 
 ## Signed commits: `Human verified` and `Signed Approval` (2026-10-20)
 
@@ -378,7 +379,9 @@ changes, because only the snapshot carries that committed text.
 
 **Threat model.** It stops an agent from producing an approval: the key password is never stored,
 the dashboard's Sign message route refuses the commit-approval prefix, no MCP tool signs, and the
-popup is a separate window. It does not stop `git commit --no-verify` (which skips every hook), a
+popup is a separate window. `git commit --no-verify` is refused by the prepare-commit-msg hook
+([below](#commits-made-with-the-checks-skipped-vb-q61eo-462)). It does not stop a commit made with
+every hook switched off (`git -c core.hooksPath=…`, edited hook files, plumbing commands), a
 process running as the user that knows the password (it can decrypt the key file itself), or UI
 automation of the popup window. A signature proves the key holder approved the tree, not who was at
 the keyboard. Use STOP: at COMMIT an acknowledgment token replaces the signature.
@@ -467,6 +470,7 @@ author junk. Reads no longer filter, so hand-edited junk is shown rather than hi
 | `Hooks/ReviewSignaturePopup.cs`, `Hooks/SigningKeyPrompt.cs` | The review approval popup (`--vca-hook sign-review --review <rvw_…>`, VB-50 slice D: fetches the request, proves the tree in the local clone, then signs) and the key-and-password prompt both popups share. Contract: [Services/ReviewRequests/README.md](../ReviewRequests/README.md). |
 | `Hooks/HumanSignatureBoardCards.cs` | The Board card lines in the popup summary (read-only, bounded). |
 | `StopBypassService.cs`, `Hooks/StopBypassPopup.cs`, `Hooks/StopBypassHookPrompt.cs` | Signed STOP exceptions: requests and verification, the approval popup, and the offer Git Guard makes at a blocked commit (VIBE-331). |
+| `Hooks/PreCommitPass.cs`, `Hooks/SkippedChecksGate.cs` | The note a passing pre-commit check leaves, and the prepare-commit-msg check that refuses a commit made with the checks skipped (VB-Q61EO-462). |
 | `../GitPreflight/` | Step pipeline (VCA → MintLint → automated workflows) and its event stream. |
 
 ## Testing
@@ -520,6 +524,73 @@ anything reads it (VIBE-327), one VibeRails start less on every commit. Either w
 leaves the message unchanged with a warning and never blocks the commit. One validation strips
 each distinct message text with `git stripspace` once; it used to spawn it four times.
 
+The line that reports a removal ends with `CommitMessageCoAuthorCleaner.PolicyNote`: Git Guard
+removes these on purpose, leave them off and do not amend them back. An agent that read the bare
+"Removed 1 trailer" line took the removal for a side effect and amended the trailer back in with
+the checks skipped (VB-Q61EO-462).
+
+## Commits made with the checks skipped (VB-Q61EO-462)
+
+`git commit --no-verify` (also `-n`, and a Git client's "skip hooks" box) skips pre-commit and
+commit-msg together, and those are where Git Guard checks a commit and removes trailers. Git
+still runs prepare-commit-msg for such a commit, and a failure there stops it. Git Guard installs
+that hook to refuse a commit whose checks were skipped.
+
+- **The note.** A pre-commit check that passes writes one line to
+  `.git/viberails-pre-commit-pass` (`PreCommitPassFile`, called from
+  `VcaHookRunner.RecordPreCommitOutcome`). A check that does not pass removes it. Only the
+  installed hook writes it (the run that passes `--enqueue-automations`), never the Rules page.
+  The note is used once.
+- **The hook.** `prepare-commit-msg-hook.sh` accepts a note for staged changes and empties it,
+  with shell builtins only: an ordinary commit starts no program here
+  (`PrepareCommitMsgHookScriptTests`). Anything else goes to `vb --vca-hook prepare-commit-msg`
+  (`SkippedChecksGate`, no service graph). It accepts a note that is under 30 minutes old and
+  names the current HEAD, and otherwise refuses with exit code 3. The script stops the commit on
+  that code and no other, so a vb that crashes, is missing, or is an older version never blocks
+  a commit here.
+- **A note for nothing staged** (a message-only amend, an empty commit) is judged by vb, which
+  also compares the staged tree. Git runs pre-commit and then stops for a commit with nothing
+  to commit; that note must not cover changes staged afterwards.
+- **Left alone:** a rebase, cherry-pick, revert, merge or squash. Git runs prepare-commit-msg
+  without pre-commit for those. The script and the gate recognize them by the message source
+  (`merge`, `squash`) or by what Git leaves in the git directory while it works (`MERGE_MSG`,
+  `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `rebase-merge/`, `rebase-apply/`,
+  `sequencer/`). The script tests for them first, so a rebase does not start vb for every pick.
+  Trailer cleanup does not run for these either, as before.
+- **Only Git's own commit message file.** Git hands the hook `COMMIT_EDITMSG` when it commits. A
+  run on another file is a tool preparing a message outside a commit and is left alone: Git GUI
+  runs the hook on `PREPARE_COMMIT_MSG` when it opens, with no pre-commit check before it, and
+  quits if the hook fails. The script tests the name before it reads the note, so that run starts
+  nothing and does not use up the note of a commit that is under way
+  (`SkippedChecksGate.IsCommitMessageFile`).
+- **Never a false block.** A missing note proves the checks were skipped only when pre-commit
+  would have left one. The gate refuses only while the pre-commit hook has a live VibeRails
+  section that starts the same program as the prepare-commit-msg hook
+  (`HookInstallationService.PreCommitStartsTheSameVibeRailsAsync`); otherwise it says the hook
+  needs repair and lets the commit through. An error, or a repository git cannot read, also
+  lets it through.
+- **The tree is not compared for staged changes.** A chained pre-commit hook may restage the
+  files it reformats, and commit-msg checks the final tree anyway.
+
+What it does not stop: a commit made with every hook switched off
+(`git -c core.hooksPath=… commit`), edited or deleted hook files, a hand-written note, or a
+commit built from plumbing commands. A rule that must hold needs a required check on the pull
+request.
+
+One gap is left inside the design. A note for staged changes is taken by the script as it is,
+without its age or HEAD being checked. So a commit that passed pre-commit and then never reached
+this hook leaves a note that lets the next plain commit through once. `pre-commit-hook.sh`
+empties the note when a chained (sidecar) pre-commit hook fails; a third-party hook body composed
+into the same file, or Git stopping for a reason of its own, is not covered.
+
+The scripts' `${GIT_DIR:-.git}` is a guess used only to accept or empty a note early. Git exports
+`GIT_DIR` to a hook whenever the git directory is not `./.git` (a linked worktree, a submodule).
+vb asks git for the directory.
+
+Tests: `SkippedChecksGateTests` (the gate, the real host and installer, and what Git shows the
+hook during a rebase, cherry-pick, revert and merge), `PrepareCommitMsgHookScriptTests` (the
+real script, including a real `git commit --amend --no-verify` that is refused).
+
 ## The Git Guard window opens only when needed (VIBE-374)
 
 A commit's pre-commit and commit-msg checks (the runs that pass `--enqueue-automations`) first run
@@ -563,6 +634,9 @@ Each git launch costs 35-45 ms on Windows and a `vb` start 70-90 ms, so the hook
   returned (`GitStagedSnapshot.GitDirectory`, runtime only, never saved in the share), instead of
   its own `git rev-parse --absolute-git-dir`: one launch fewer in each of pre-commit and commit-msg
   (VIBE-375). Captures without it (MCP `request_stop_bypass`, the status tool) still ask git.
+- The prepare-commit-msg script starts nothing for an ordinary commit: it reads the note
+  pre-commit left and empties it with shell builtins (VB-Q61EO-462). A message-only amend or an
+  empty commit starts vb once there, with up to three git launches.
 - The post-commit script reads HEAD, then starts `vb --job-trigger post-commit` in the background
   with no terminal streams, so Git returns without waiting for Automation queueing or card commit
   links (VIBE-338). Redirect the background subshell, not just the function call: POSIX `dash`
@@ -570,8 +644,9 @@ Each git launch costs 35-45 ms on Windows and a `vb` start 70-90 ms, so the hook
 
 ## Hook removal
 
-Removing Git Guard strips only the VibeRails-managed sections from `pre-commit`, `commit-msg`, and
-`post-commit`; third-party hook content and preserved sidecars are restored. A repository-local
+Removing Git Guard strips only the VibeRails-managed sections from `pre-commit`,
+`prepare-commit-msg`, `commit-msg` and `post-commit`; third-party hook content and preserved
+sidecars are restored. A repository-local
 `.git/.viberails-git-guard-disabled` marker prevents startup auto-install from putting the hooks
 back. An explicit Install or Repair action removes that marker and re-enables startup installation.
 

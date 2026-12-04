@@ -136,11 +136,9 @@ public sealed class ConversationTitleService(IConversationTitleStore store, IUse
         IEnumerable<UserInputRecord> ordered = inputs.OrderBy(input => input.Sequence).ThenBy(input => input.Id);
         var messages = ordered
             .Select(input => input.InputText.Trim()).Where(text => text.Length > 0).ToList();
-        var topical = messages.Where(text => !IsBareCommand(text)).ToList();
+        var topical = messages.Where(text => !ConversationTitleInput.IsBareCommand(text)).ToList();
         return topical.Count > 0 ? topical : messages;
     }
-
-    private static bool IsBareCommand(string text) => text[0] == '/' && !text.Any(char.IsWhiteSpace);
 
     /// <summary>The conversation's primary card, if any. A Board read failure never blocks the title.</summary>
     private async Task<ConversationTitleStory?> ReadStoryAsync(string sessionId, CancellationToken ct)

@@ -144,6 +144,16 @@ manager and navigation behavior. The older `playwright.agents-editor.config.js` 
 exercise the retired Environment/Job editor and are not the current acceptance harness.
 No application database or CLI is used.
 
+### Focused terminal input and CLI update tests (No Backend Required)
+
+From `UITests`, run `npx playwright test --config playwright.terminal-input.config.js`.
+Serves the real frontend from a static server with intercepted APIs and WebSockets.
+`terminal-input-focus.spec.js` covers physical keys, the editor and tab rename.
+`terminal-cli-update.spec.js` covers the popup for a CLI's own update notice: a live Codex
+event (versions shown), a Claude Code notice restored from tab status (no versions), the
+installer request, nothing typed into the CLI's terminal, and no second offer after a reload
+once the update finished. No CLI is launched and nothing is installed.
+
 ### Focused Automation terminal menu tests (No Backend Required)
 
 ```powershell

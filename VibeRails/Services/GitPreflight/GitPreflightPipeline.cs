@@ -243,7 +243,11 @@ public sealed class GitPreflightPipeline : IGitPreflightPipeline
             results,
             runStatus,
             commitAllowed,
-            runTimer.ElapsedMilliseconds);
+            runTimer.ElapsedMilliseconds)
+        {
+            GitDirectory = snapshot.GitDirectory,
+            StagedIdentity = snapshot.StagedIdentity
+        };
 
         await EmitAsync(
             GitPreflightEventType.RunFinished,

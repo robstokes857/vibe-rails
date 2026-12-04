@@ -57,6 +57,13 @@ public class Settings : IJsonOnDeserialized, IJsonOnSerializing
     /// uses the built-in host and logs why.
     /// </summary>
     public bool BuiltInConsoleHost { get; set; } = false;
+    /// <summary>
+    /// Offer a CLI's own update in a popup: a new terminal tab watches the CLI's first two minutes
+    /// for its "update available" notice (Codex, Claude Code; <c>Services/Terminal/Updates</c>).
+    /// Off for new and older settings files (owner decision, 2026-12-04). Read when a terminal
+    /// starts, so it applies to terminals opened after the change.
+    /// </summary>
+    public bool AutoUpdateHarness { get; set; } = false;
     /// <summary>Suggest optional Vibe Board tracking for default/base LLM launches.</summary>
     public bool CreateVibeStoryTracking { get; set; } = true;
     /// <summary>Suggest optional Vibe Board tracking for saved/custom environment launches.</summary>

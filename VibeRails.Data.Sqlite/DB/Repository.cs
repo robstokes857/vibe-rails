@@ -2219,7 +2219,9 @@ namespace VibeRails.DB
                 userInputId = (long)(await command.ExecuteScalarAsync())!;
                 command.CommandText = ConversationTitleStore.EnqueueSql;
                 command.Parameters.AddWithValue("$inputId", userInputId);
-                command.Parameters.AddWithValue("$characters", inputText.Trim().Length);
+                var countsTowardTitle = ConversationTitleInput.CountsTowardTitle(inputText);
+                command.Parameters.AddWithValue("$message", countsTowardTitle ? 1 : 0);
+                command.Parameters.AddWithValue("$characters", countsTowardTitle ? inputText.Trim().Length : 0);
                 command.Parameters.AddWithValue("$now", DateTime.UtcNow.ToString("O"));
                 await command.ExecuteNonQueryAsync();
                 await transaction.CommitAsync();

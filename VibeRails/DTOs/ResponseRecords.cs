@@ -418,7 +418,8 @@ namespace VibeRails.DTOs
     public record BoardCardLinkCandidatesResponse(List<BoardLinkedCardDto> Cards);
     /// <summary>Repo-relative paths (forward slashes) for the composer's `@path` typeahead; <c>Truncated</c> when more matched than the cap.</summary>
     public record BoardFileSearchResponse(List<string> Files, bool Truncated);
-    public record BoardSearchResponse(IReadOnlyList<BoardSearchHit> Cards);
+    public record BoardSearchTileResponse(BoardCardSummaryResponse Card, string BoardName, string ColumnName, bool IsCurrentProject, bool Shared);
+    public record BoardSearchResponse(IReadOnlyList<BoardSearchHit> Cards, IReadOnlyList<BoardSearchTileResponse> Tiles);
     // RemoteProvider is the owning board's dedicated tracker, as on BoardSummaryResponse.
     public record LocalBoardCardResponse(BoardCardResponse Card, string ProjectPath, string BoardName,
         List<BoardColumnResponse> Columns, bool IsCurrentProject, bool IsJiraBoard = false, string? RemoteProvider = null,
@@ -994,7 +995,9 @@ namespace VibeRails.DTOs
         bool AutoInstallEnabled,
         HookFileStatusResponse? PreCommit,
         HookFileStatusResponse? CommitMessage,
-        HookFileStatusResponse? PostCommit
+        HookFileStatusResponse? PostCommit,
+        // The hook Git still runs when it is told to skip hooks. Null from a response without a repository.
+        HookFileStatusResponse? PrepareCommitMessage = null
     );
 
     /// <param name="RequiresConfirmation">
@@ -1274,7 +1277,8 @@ namespace VibeRails.DTOs
         // "bundled" while the session's PTY runs under the bundled Windows console host
         // (VIBE-354); absent otherwise. Such a session's server answers device-attribute and
         // device-status queries, so its viewer must not, and its host does not repaint on resize.
-        string? ConsoleHost = null
+        string? ConsoleHost = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CliUpdateNotice? CliUpdate = null
     );
 
     public record TerminalTabStatusResponse(
@@ -1294,7 +1298,8 @@ namespace VibeRails.DTOs
         // agent pane). Owned tabs never appear in the Terminals page's strip.
         string? Owner = null,
         // See TerminalStatusResponse. Only meaningful while StatusAvailable is true.
-        string? ConsoleHost = null
+        string? ConsoleHost = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CliUpdateNotice? CliUpdate = null
     );
 
     /// <summary>The Board card a tab's session is linked to (VIBE-36); only the tab list fills it.</summary>
@@ -1545,7 +1550,10 @@ namespace VibeRails.DTOs
         // Write-only Antigravity (agy) Gemini API key. Responses return presence only, never key bytes.
         string? AntigravityApiKey = null,
         bool? ClearAntigravityApiKey = null,
-        bool HasAntigravityApiKey = false
+        bool HasAntigravityApiKey = false,
+        // Offer a CLI's own update in a popup (Settings.AutoUpdateHarness), default off. Omitted
+        // requests preserve the saved choice; responses always contain an explicit value.
+        bool? AutoUpdateHarness = null
     );
     // Append new fields at the END of this record, with a default. Inserting one in the middle
     // shifts every positional argument after it: call sites only fail to compile when the types
@@ -1964,6 +1972,18 @@ namespace VibeRails.DTOs
     public record SessionCompletedPayload(string SessionId, string Cli, int? ExitCode);
 
     /// <summary>
+    /// An update a CLI announced on its own screen, and the fixed Setup operation that applies it:
+    /// <c>Tool</c> and <c>Method</c> are Setup catalog IDs, and <c>Command</c> is the catalog's
+    /// text for them, never text read from the terminal. Versions are present only when the notice
+    /// shows them (Codex does, Claude Code does not). A session that started before the last
+    /// update still announces the old version, which is what <c>SessionStartedUtc</c> is for.
+    /// </summary>
+    public record CliUpdateNotice(string SessionId, string Tool, string ToolName,
+        string Method, string MethodLabel, string Command, DateTimeOffset SessionStartedUtc,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CurrentVersion = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LatestVersion = null);
+
+    /// <summary>
     /// A pre-launch Environment Step failed and took the launch with it. The step's own window is
     /// on screen with the error, but nothing on that screen explains why the tab never started —
     /// this is what the browser raises a toast from.
@@ -1985,6 +2005,7 @@ namespace VibeRails.DTOs
     [JsonSerializable(typeof(SessionInputPayload))]
     [JsonSerializable(typeof(SessionWaitingForUserPayload))]
     [JsonSerializable(typeof(SessionCompletedPayload))]
+    [JsonSerializable(typeof(CliUpdateNotice))]
     [JsonSerializable(typeof(EnvironmentStepFailedPayload))]
     [JsonSerializable(typeof(HealthResponse))]
     [JsonSerializable(typeof(FileResponse))]

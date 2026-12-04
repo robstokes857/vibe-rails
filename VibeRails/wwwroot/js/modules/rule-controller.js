@@ -112,6 +112,10 @@ export function normalizeHookStatus(status = {}, { isError = false } = {}) {
         fallbackInstalled: reportedInstalled,
         inGitRepo
     });
+    const prepareCommitMessage = normalizeHookDetail(payload.prepareCommitMessage, {
+        fallbackInstalled: reportedInstalled,
+        inGitRepo
+    });
     const commitMessage = normalizeHookDetail(payload.commitMessage, {
         fallbackInstalled: reportedInstalled,
         inGitRepo
@@ -120,9 +124,10 @@ export function normalizeHookStatus(status = {}, { isError = false } = {}) {
         fallbackInstalled: reportedInstalled,
         inGitRepo
     });
-    const needsRepair = inGitRepo && (explicitRepair || preCommit.needsRepair || commitMessage.needsRepair || postCommit.needsRepair);
-    const isInstalled = inGitRepo && (reportedInstalled || (preCommit.current === true && commitMessage.current === true && postCommit.current === true));
-    const anyHookInstalled = preCommit.installed || commitMessage.installed || postCommit.installed;
+    const hooks = [preCommit, prepareCommitMessage, commitMessage, postCommit];
+    const needsRepair = inGitRepo && (explicitRepair || hooks.some(hook => hook.needsRepair));
+    const isInstalled = inGitRepo && (reportedInstalled || hooks.every(hook => hook.current === true));
+    const anyHookInstalled = hooks.some(hook => hook.installed);
 
     if (isError) {
         return {
@@ -141,6 +146,7 @@ export function normalizeHookStatus(status = {}, { isError = false } = {}) {
             hooksPath: '',
             autoInstall: null,
             preCommit,
+            prepareCommitMessage,
             commitMessage,
             postCommit
         };
@@ -149,7 +155,7 @@ export function normalizeHookStatus(status = {}, { isError = false } = {}) {
     let tone = 'neutral';
     let badge = 'Not installed';
     let title = 'Git Guard is off';
-    let fallbackMessage = 'Install all three hooks to run VCA checks and post-commit Automations whenever git commit runs.';
+    let fallbackMessage = 'Install all four hooks to run VCA checks and post-commit Automations whenever git commit runs.';
 
     if (!inGitRepo) {
         tone = 'warning';
@@ -188,6 +194,7 @@ export function normalizeHookStatus(status = {}, { isError = false } = {}) {
             ? (payload.autoInstallEnabled ? 'Auto-install enabled' : 'Manual installation')
             : null,
         preCommit,
+        prepareCommitMessage,
         commitMessage,
         postCommit
     };
@@ -904,7 +911,7 @@ export class RuleController {
             ? 'Remove the broken Git Guard hooks?'
             : 'Are you sure you want to remove this protection?';
         const explanation = needsRepair
-            ? 'VibeRails will remove its managed sections from pre-commit, commit-msg, and post-commit instead of trying to repair them.'
+            ? 'VibeRails will remove its managed sections from pre-commit, prepare-commit-msg, commit-msg and post-commit instead of trying to repair them.'
             : 'Git Guard runs VCA and commit-message checks before Git creates a commit. Turning it off removes those automatic safeguards.';
 
         this.app.showModal(needsRepair ? 'Remove Git Guard?' : 'Keep Git Guard enabled?', `
@@ -961,6 +968,7 @@ export class RuleController {
         this.setText('[data-hook-status-title]', viewModel.title);
         this.setText('[data-hook-status-message]', viewModel.message);
         this.renderHookDetail('pre-commit', viewModel.preCommit);
+        this.renderHookDetail('prepare-commit-message', viewModel.prepareCommitMessage);
         this.renderHookDetail('commit-message', viewModel.commitMessage);
         this.renderHookDetail('post-commit', viewModel.postCommit);
         this.renderOptionalValue('[data-hook-repository-row]', '[data-hook-repository-path]', viewModel.repositoryPath);
@@ -1027,6 +1035,7 @@ export class RuleController {
         this.setText('[data-hook-status-title]', 'Checking Git Guard');
         this.setText('[data-hook-status-message]', 'Inspecting the repository hook files…');
         this.renderHookDetail('pre-commit', { tone: 'neutral', label: 'Checking', message: 'Inspecting hook…' });
+        this.renderHookDetail('prepare-commit-message', { tone: 'neutral', label: 'Checking', message: 'Inspecting hook…' });
         this.renderHookDetail('commit-message', { tone: 'neutral', label: 'Checking', message: 'Inspecting hook…' });
         this.renderHookDetail('post-commit', { tone: 'neutral', label: 'Checking', message: 'Inspecting hook…' });
         const uninstallButton = this.query('[data-action="uninstall-hooks"][data-repair-only]');

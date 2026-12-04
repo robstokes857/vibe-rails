@@ -107,6 +107,12 @@ public class TerminalSessionService : ITerminalSessionService
         }
     }
 
+    public CliUpdateNotice? GetCliUpdate(string? sessionId)
+    {
+        lock (s_lock)
+            return s_sessionId == sessionId && s_terminal is { HasExited: false } terminal ? terminal.CliUpdate : null;
+    }
+
     /// <summary>The wire value of a terminal's console host; only the bundled host has one.</summary>
     internal static string? ConsoleHostWireName(Terminal? terminal) =>
         terminal?.ConsoleHost == Pty.Net.PtyConsoleHost.Bundled ? BundledConsoleHostWireName : null;

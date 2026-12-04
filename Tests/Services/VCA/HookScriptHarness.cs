@@ -41,11 +41,31 @@ internal sealed class HookScriptHarness : IDisposable
     }
 
     /// <summary>
+    /// Writes <paramref name="script"/> as Git would find it installed: its placeholders filled in, the
+    /// recorded executable being a stub vb made from <paramref name="vbStub"/>. Returns the hook's path.
+    /// </summary>
+    public async Task<string> MaterializeAsync(string script, string vbStub, string chainedHook = "")
+    {
+        var vb = await WriteScriptAsync(Path.Combine(_directory, "vb-stub"), vbStub);
+        var template = await File.ReadAllTextAsync(Path.Combine(RepositoryRoot(), "VibeRails", "scripts", script),
+            TestContext.Current.CancellationToken);
+        return await WriteScriptAsync(Path.Combine(_directory, Path.GetFileNameWithoutExtension(script)),
+            template.Replace("\r\n", "\n")
+                .Replace("__VIBERAILS_HOOK_VERSION__", "1.0.0")
+                .Replace("__VIBERAILS_EXECUTABLE__", ToShellPath(vb))
+                .Replace("__VIBERAILS_EXECUTABLE_ARGUMENT__", "")
+                .Replace("__VIBERAILS_CHAINED_HOOK__", chainedHook.Length == 0 ? "" : ToShellPath(chainedHook)));
+    }
+
+    /// <summary>
     /// Runs <paramref name="script"/> with the given hook arguments and returns its exit code once the
     /// hook script itself has exited. A background launch may still be running; read the log later.
+    /// An exit code other than <paramref name="expectedExitCode"/> fails the test with the hook's output.
+    /// <paramref name="gitDirectory"/> is exported as GIT_DIR, as Git does for a linked worktree.
     /// </summary>
     public async Task<int> RunAsync(
-        string script, IReadOnlyList<string> arguments, string vbStub, string chainedHook = "", bool underCi = true)
+        string script, IReadOnlyList<string> arguments, string vbStub, string chainedHook = "", bool underCi = true,
+        int expectedExitCode = 0, string? gitDirectory = null)
     {
         var shell = Shell();
         var stubs = Path.Combine(_directory, "bin");
@@ -55,15 +75,7 @@ internal sealed class HookScriptHarness : IDisposable
             $"#!/bin/sh\necho \"git $*\" >> '{log}'\n"
             + $"if [ \"$1\" = rev-parse ] && [ \"$2\" = HEAD ]; then echo {HeadCommit}; exit 0; fi\nexit 1\n");
         await WriteScriptAsync(Path.Combine(stubs, "uname"), $"#!/bin/sh\necho \"uname $*\" >> '{log}'\necho Stub\n");
-        var vb = await WriteScriptAsync(Path.Combine(_directory, "vb-stub"), vbStub);
-        var template = await File.ReadAllTextAsync(Path.Combine(RepositoryRoot(), "VibeRails", "scripts", script),
-            TestContext.Current.CancellationToken);
-        var hook = await WriteScriptAsync(Path.Combine(_directory, Path.GetFileNameWithoutExtension(script)),
-            template.Replace("\r\n", "\n")
-                .Replace("__VIBERAILS_HOOK_VERSION__", "1.0.0")
-                .Replace("__VIBERAILS_EXECUTABLE__", ToShellPath(vb))
-                .Replace("__VIBERAILS_EXECUTABLE_ARGUMENT__", "")
-                .Replace("__VIBERAILS_CHAINED_HOOK__", chainedHook.Length == 0 ? "" : ToShellPath(chainedHook)));
+        var hook = await MaterializeAsync(script, vbStub, chainedHook);
 
         var start = new ProcessStartInfo(shell)
         {
@@ -84,6 +96,9 @@ internal sealed class HookScriptHarness : IDisposable
         // for the console, but only of the stub vb, so no window opens here either way.
         foreach (var variable in CiVariables) start.Environment.Remove(variable);
         if (underCi) start.Environment["CI"] = "1";
+        // Git exports GIT_DIR to a hook only when the git directory is not ./.git.
+        start.Environment.Remove("GIT_DIR");
+        if (gitDirectory is not null) start.Environment["GIT_DIR"] = ToShellPath(gitDirectory);
         using var process = Process.Start(start)!;
         process.StandardInput.Close();
         // WaitForExitAsync also waits for both streams to close, as a Git GUI reading the hook's output
@@ -95,9 +110,9 @@ internal sealed class HookScriptHarness : IDisposable
         process.BeginErrorReadLine();
         await process.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(
             TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
-        if (process.ExitCode != 0)
+        if (process.ExitCode != expectedExitCode)
         {
-            lock (output) Assert.Fail($"{script} exited {process.ExitCode}\n{output}");
+            lock (output) Assert.Fail($"{script} exited {process.ExitCode}, expected {expectedExitCode}\n{output}");
         }
         return process.ExitCode;
     }

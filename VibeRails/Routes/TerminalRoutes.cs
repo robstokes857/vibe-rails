@@ -69,12 +69,14 @@ public static class TerminalRoutes
     /// </summary>
     internal static TerminalStatusResponse BuildStatus(ITerminalSessionService terminal, bool hasActiveSession)
     {
+        var sessionId = terminal.ActiveSessionId;
         return new TerminalStatusResponse(
             hasActiveSession,
-            terminal.ActiveSessionId,
+            sessionId,
             terminal.ActiveCli,
             terminal.ActiveWorkingDirectory,
-            ConsoleHost: terminal.ActiveConsoleHost);
+            ConsoleHost: terminal.ActiveConsoleHost,
+            CliUpdate: hasActiveSession ? terminal.GetCliUpdate(sessionId) : null);
     }
 
     public static void Map(WebApplication app, string launchDirectory)

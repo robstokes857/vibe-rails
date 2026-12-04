@@ -16,6 +16,8 @@ public interface ITerminalSessionService
     /// null. The viewer uses it to leave device queries to the server (VIBE-354).
     /// </summary>
     string? ActiveConsoleHost => null;
+    /// <summary>The update the CLI of the specified live session announced on its own screen, once seen.</summary>
+    CliUpdateNotice? GetCliUpdate(string? sessionId) => null;
     string? ActiveWorkingDirectory { get; }
     bool IsExternallyOwned { get; }
     /// <param name="resolveInitialPrompt">

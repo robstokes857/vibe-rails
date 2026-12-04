@@ -1442,7 +1442,7 @@ public sealed partial class BoardStore : IBoardStore
     // A title list never reads the descriptions (VIBE-322); '' keeps the column order ReadCard expects.
     private static string CardSelectWithoutDescriptionSql => CardSelect("''");
 
-    private static string CardSelect(string description) => $"""
+    private static string CardSelect(string description, string extraColumns = "") => $"""
         SELECT c.Id, c.ProjectPath, c.Number, c.ColumnId, c.Position, c.Title, {description}, c.Assignee, c.Priority,
                c.Points, c.Tags, c.Blocked, c.CreatedUTC, c.UpdatedUTC,
                (SELECT COUNT(*) FROM BoardComments m WHERE m.CardId = c.Id AND m.Kind IN ('comment', 'note') AND m.DiscussionHidden = 0 AND NOT EXISTS (SELECT 1 FROM BoardDeletedComments d WHERE d.CommentId = m.Id)) AS CommentCount,
@@ -1455,7 +1455,7 @@ public sealed partial class BoardStore : IBoardStore
                (SELECT a.WorkItemId FROM BoardAdoLinks a WHERE a.CardId = c.Id ORDER BY a.LastPulledUTC DESC, a.rowid DESC LIMIT 1),
                (SELECT j.SiteId FROM BoardJiraLinks j WHERE j.CardId = c.Id ORDER BY j.LastPulledUTC DESC, j.rowid DESC LIMIT 1),
                (SELECT a.ConnectionId FROM BoardAdoLinks a WHERE a.CardId = c.Id ORDER BY a.LastPulledUTC DESC, a.rowid DESC LIMIT 1),
-               c.GhostReason, COALESCE(c.Pinned, 0), COALESCE(c.RemoteCreated, 0)
+               c.GhostReason, COALESCE(c.Pinned, 0), COALESCE(c.RemoteCreated, 0){extraColumns}
         FROM BoardCards c
         {CardPrefixJoinSql}
         """;

@@ -64,7 +64,8 @@ public static class HookRoutes
                 AutoInstallEnabled: autoInstallEnabled,
                 PreCommit: ToResponse(status.PreCommit),
                 CommitMessage: ToResponse(status.CommitMessage),
-                PostCommit: ToResponse(status.PostCommit)));
+                PostCommit: ToResponse(status.PostCommit),
+                PrepareCommitMessage: ToResponse(status.PrepareCommitMessage)));
         }).WithName("GetHookStatus");
 
         // POST /api/v1/hooks/install - Install the VCA git hooks. When core.hooksPath points

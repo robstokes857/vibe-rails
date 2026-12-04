@@ -9,13 +9,17 @@ public static partial class BoardRoutes
 {
     private static void MapLocalSearch(WebApplication app)
     {
-        app.MapGet("/api/v1/board/cards/search", ([FromServices] BoardSearchService search,
+        app.MapGet("/api/v1/board/cards/search", ([FromServices] BoardSearchService search, [FromServices] IBoardService board,
             HttpContext context, string? q, int? count, string? assignee, string? type,
             string? priority, string? origin, bool? ghost, CancellationToken ct) => RunAsync(async () =>
         {
             context.Response.Headers.CacheControl = "no-store";
-            return Results.Ok(new BoardSearchResponse(await search.SearchAsync(Project(), q ?? "", count ?? 50,
-                ct: ct, filters: new(assignee, type, priority, origin, ghost))));
+            var project = Project();
+            var hits = await search.SearchAsync(project, q ?? "", count ?? 50,
+                ct: ct, filters: new(assignee, type, priority, origin, ghost));
+            var tiles = await board.GetSearchCardTilesAsync(project, hits.Select(hit => hit.Id).ToArray(), ct);
+            var liveIds = tiles.Select(tile => tile.Card.Id).ToHashSet(StringComparer.Ordinal);
+            return Results.Ok(new BoardSearchResponse(hits.Where(hit => liveIds.Contains(hit.Id)).ToArray(), tiles));
         })).WithName("SearchLocalBoardCards");
 
         // Explicit local-user navigation, separate from the existing repository-scoped routes.
