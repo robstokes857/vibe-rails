@@ -1,6 +1,9 @@
 namespace VibeRails.Data.Abstractions;
 
-/// <summary>Applies local age limits to ended sessions acknowledged by the backup server.</summary>
+/// <summary>
+/// Applies local age limits to settled sessions: ones the server acknowledged, and Automation runs
+/// stamped as not uploaded (<c>ExportSkippedUTC</c>, VIBE-388), which exist only locally.
+/// </summary>
 public interface IDataRetentionStore
 {
     /// <summary>Prunes state, vector and proxy data in one pass.</summary>
@@ -8,7 +11,7 @@ public interface IDataRetentionStore
 
     /// <param name="includeProxy">
     /// false skips the proxy-exchange pass. The caller owns that schedule: a completed pass that
-    /// found nothing can be deferred, because nothing becomes eligible until an acknowledged
+    /// found nothing can be deferred, because nothing becomes eligible until a settled session's
     /// exchange ages past the retention window.
     /// </param>
     Task<DataRetentionResult> PruneAsync(DateTime nowUtc, bool includeProxy, CancellationToken cancellationToken);

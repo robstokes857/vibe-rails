@@ -7,8 +7,9 @@ using VibeRails.Utils;
 namespace VibeRails.Jobs;
 
 /// <summary>
-/// Deletes local copies of sessions that have already been uploaded, after their retention
-/// window. Always on. Open sessions and anything without an upload acknowledgement are kept.
+/// Deletes local copies of settled sessions after their retention window: uploaded ones, and
+/// Automation runs the upload policy kept off viberails.ai (VIBE-388), which have no remote copy.
+/// Always on. Open sessions, sessions still waiting to upload and pending shares are kept.
 /// </summary>
 public sealed class DataRetentionJob(
     ILogger<DataRetentionJob> logger,
@@ -41,7 +42,8 @@ public sealed class DataRetentionJob(
         if (result.SessionsDeleted == 0 && result.StateRowsDeleted == 0
             && result.ProxyExchangesDeleted == 0 && result.EmbeddingRowsDeleted == 0)
             return;
-        var message = $"Local retention removed {result.SessionsDeleted} backed-up sessions, {result.StateRowsDeleted} session records, "
+        // Not "backed-up": a skipped Automation session is deleted without ever having been uploaded.
+        var message = $"Local retention removed {result.SessionsDeleted} sessions, {result.StateRowsDeleted} session records, "
             + $"{result.ProxyExchangesDeleted} proxy exchanges, and {result.EmbeddingRowsDeleted} embedding rows.";
         logger.LogInformation("{Message}", message);
         featureLog.Write("data-retention", "pruned", message, subject: "Local data", status: "succeeded");
