@@ -65,6 +65,21 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
 
     public int MaxTabs => 100;
 
+    /// <summary>
+    /// The client for every request to a tab's process. Those requests go to 127.0.0.1 and carry
+    /// the child's session and tab tokens and the root's tool contact, so they never use a proxy:
+    /// with <c>HTTP_PROXY</c> set and no loopback <c>NO_PROXY</c>, .NET would send them to it
+    /// (VIBE-316). No redirects and no cookies, as for every credential client.
+    /// </summary>
+    internal const string ChildHttpClientName = "terminal-tab-child";
+
+    internal static HttpMessageHandler CreateChildHttpMessageHandler() => new SocketsHttpHandler
+    {
+        UseProxy = false,
+        AllowAutoRedirect = false,
+        UseCookies = false,
+    };
+
     public TerminalTabHostService(
         IHttpClientFactory httpClientFactory,
         ILocalClientTracker localClientTracker,
@@ -644,6 +659,8 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
             tabId, pid, child.Port, cols, rows);
 
         using var upstream = new ClientWebSocket();
+        // Loopback: the tokens below must never be sent to a configured proxy (VIBE-316).
+        upstream.Options.Proxy = null;
         upstream.Options.AddSubProtocol(child.SessionToken);
         upstream.Options.AddSubProtocol(child.TabToken);
 
@@ -689,6 +706,7 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
             try
             {
                 using var ws = new ClientWebSocket();
+                ws.Options.Proxy = null;
                 ws.Options.AddSubProtocol(child.SessionToken);
                 ws.Options.AddSubProtocol(child.TabToken);
 
@@ -1196,7 +1214,7 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
 
     private async Task WaitForHealthyChildAsync(int port, CancellationToken cancellationToken)
     {
-        var http = _httpClientFactory.CreateClient();
+        var http = _httpClientFactory.CreateClient(ChildHttpClientName);
         http.Timeout = TimeSpan.FromSeconds(2);
 
         // The bare /health probe is the only unauthenticated endpoint: this poll runs BEFORE the
@@ -1227,7 +1245,8 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
 
     private static async Task<(string SessionToken, string TabToken)> BootstrapChildAndGetTokenAsync(string bootstrapUrl, CancellationToken cancellationToken)
     {
-        using var handler = new HttpClientHandler { AllowAutoRedirect = false };
+        // Loopback, carrying the bootstrap code: never through a proxy (VIBE-316).
+        using var handler = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false };
         using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
         using var response = await http.GetAsync(bootstrapUrl, cancellationToken);
 
@@ -1296,7 +1315,7 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
         }
 
         using var request = CreateChildRequest(child, method, path, payload);
-        var http = _httpClientFactory.CreateClient();
+        var http = _httpClientFactory.CreateClient(ChildHttpClientName);
         if (timeout.HasValue)
         {
             // Safe on a factory client: CreateClient hands back a fresh HttpClient over a pooled
@@ -1347,7 +1366,7 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
         }
 
         using var request = CreateChildRequest(child, method, path, payload);
-        var http = _httpClientFactory.CreateClient();
+        var http = _httpClientFactory.CreateClient(ChildHttpClientName);
         using var response = await http.SendAsync(request, cancellationToken);
 
         if (!response.IsSuccessStatusCode)
@@ -1379,7 +1398,7 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
         }
 
         using var request = NewChildRequest(child, method, path);
-        var http = _httpClientFactory.CreateClient();
+        var http = _httpClientFactory.CreateClient(ChildHttpClientName);
         using var response = await http.SendAsync(request, cancellationToken);
 
         if (response.StatusCode == HttpStatusCode.NotFound)
@@ -1412,7 +1431,7 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
         }
 
         using var request = NewChildRequest(child, HttpMethod.Get, "/api/v1/terminal/status");
-        var http = _httpClientFactory.CreateClient();
+        var http = _httpClientFactory.CreateClient(ChildHttpClientName);
         // One stalled child must not freeze the whole menu at its last Running snapshot.
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(2));

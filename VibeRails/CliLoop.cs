@@ -209,7 +209,7 @@ public static class CliLoop
             environmentName,
             parsedArgs.ExtraArgs,
             sessionService,
-            makeRemote: false,
+            keepLocal: false,
             cancellationToken,
             initialPrompt: initialPrompt,
             jobRunId: jobRunId,

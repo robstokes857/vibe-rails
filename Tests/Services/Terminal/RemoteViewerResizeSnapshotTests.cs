@@ -316,7 +316,7 @@ public sealed class RemoteViewerResizeSnapshotTests
                 Mock.Of<ILocalToolApiContext>(), Mock.Of<ILlmProxySessionState>(), Mock.Of<IAutomationConsumer>(),
                 Mock.Of<IRepository>(), Mock.Of<IEnvironmentStepRunner>(), Mock.Of<IAppEventBus>());
             runner.AttachRemoteViewer(Terminal, Relay.Object, _sessionId, "Fixture", _ => Task.CompletedTask,
-                () => true, value => Hasher.Verify(value, salt, hash), _ => { });
+                () => true, value => Hasher.Verify(value, salt, hash), new RemotePinLockout());
         }
 
         internal string LastControl

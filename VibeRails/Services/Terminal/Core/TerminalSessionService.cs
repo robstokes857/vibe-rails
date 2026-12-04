@@ -125,8 +125,8 @@ public class TerminalSessionService : ITerminalSessionService
         _localClientTracker = localClientTracker;
     }
 
-    public async Task<bool> StartSessionAsync(LLM llm, string workingDirectory, string? environmentName = null, string[]? extraArgs = null, string? title = null, bool makeRemote = false, Func<Task<ResolvedPrompt>>? resolveInitialPrompt = null, string summary = "", bool authorizeBoardTools = false, string? contextBoardId = null, bool contextIncluded = false, VibeRails.DB.SessionStart? start = null, bool closeWhenIdle = false)
-        => await StartCoreAsync(llm, workingDirectory, environmentName, extraArgs, title, makeRemote, resolveInitialPrompt,
+    public async Task<bool> StartSessionAsync(LLM llm, string workingDirectory, string? environmentName = null, string[]? extraArgs = null, string? title = null, bool keepLocal = false, Func<Task<ResolvedPrompt>>? resolveInitialPrompt = null, string summary = "", bool authorizeBoardTools = false, string? contextBoardId = null, bool contextIncluded = false, VibeRails.DB.SessionStart? start = null, bool closeWhenIdle = false)
+        => await StartCoreAsync(llm, workingDirectory, environmentName, extraArgs, title, keepLocal, resolveInitialPrompt,
             summary, authorizeBoardTools, contextBoardId, contextIncluded, start: start, closeWhenIdle: closeWhenIdle);
 
     public Task<bool> StartLaunchSessionAsync(VibeRails.Services.Launches.LaunchExecution launch, Func<Task<ResolvedPrompt>> resolvePrompt)
@@ -143,7 +143,7 @@ public class TerminalSessionService : ITerminalSessionService
     }
 
     private async Task<bool> StartCoreAsync(LLM llm, string workingDirectory, string? environmentName, string[]? extraArgs,
-        string? title, bool makeRemote, Func<Task<ResolvedPrompt>>? resolveInitialPrompt, string summary,
+        string? title, bool keepLocal, Func<Task<ResolvedPrompt>>? resolveInitialPrompt, string summary,
         bool authorizeBoardTools, string? contextBoardId, bool contextIncluded,
         VibeRails.Services.Launches.LaunchExecution? launch = null, string? contextProjectPath = null,
         VibeRails.DB.SessionStart? start = null, bool closeWhenIdle = false)
@@ -175,7 +175,7 @@ public class TerminalSessionService : ITerminalSessionService
                 extraArgs,
                 CancellationToken.None,
                 title,
-                makeRemote,
+                keepLocal,
                 initialPrompt,
                 summary: summary,
                 authorizeBoardTools: authorizeBoardTools,

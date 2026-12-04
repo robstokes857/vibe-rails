@@ -2,6 +2,10 @@ namespace VibeRails.Services.Terminal;
 
 public interface ITerminalStateService
 {
+    /// <param name="makeRemote">
+    /// The runner shares this session through the relay. Only then is it registered there, and
+    /// only while remote access is fully configured (VIBE-316).
+    /// </param>
     /// <param name="consoleHost">
     /// The console host the terminal is about to be started on, as the relay registration names
     /// it: "bundled" or null. Known before the PTY exists, so the first registration carries it.

@@ -1366,10 +1366,29 @@ viewers before releasing desktop password creation. Older desktop builds still r
 credentials; users who save a password must use an updated desktop for remote login.
 A session is offered to the relay only while a credential exists; if it is cleared afterwards,
 live sessions lock (frames dropped, lock prompt, no snapshot) instead of opening, and frames sent
-while none exists do not count toward lockout. Failed attempts survive browser and relay reconnects;
-the third failure disconnects the viewer and shuts down the terminal host, including the existing
-forced process-tree termination fallback. The relay's independent attempt limits remain in force.
-See `RemoteViewerLock`.
+while none exists do not count toward lockout. See `RemoteViewerLock`.
+
+VIBE-316. Every relay-attached terminal lives in its own tab process, so these rules read the saved
+settings file, never one process's copy:
+- `RemoteConfig.IsEnabled` (Remote Access on, an API key, a credential) is asked on every remote
+  frame. Turned off, the key removed or the credential cleared, in any VibeRails process, the
+  viewer locks at once, and `SavedAccountFollower` (every process, every two seconds) closes the
+  relay sockets, which never reconnect. The terminals keep running locally.
+- Failed attempts are counted once for the machine (`RemotePinLockout`, a file beside state.db),
+  not per session or process. Each guess is charged before it is checked. Three wrong guesses in
+  a row lock remote unlocking for 15 minutes, doubling with each lockout to 24 hours; meanwhile no
+  guess is checked and the viewer is disconnected. The terminal host is never stopped for this.
+  A right guess, or setting or clearing the credential at the desktop, starts over; seven days
+  without a wrong guess forget the record. The relay's independent attempt limits remain in force.
+- When a relay socket drops, a browser disconnects or the socket reconnects, the viewer locks
+  synchronously, before any further output is queued, and frames that viewer sent are dropped.
+- A session the runner keeps local is never registered with the relay: native console sessions,
+  Job runs and Automation tabs (`StartTerminalRequest.MakeRemote` false).
+- The relay WebSockets (`/ws/v1/terminal` with `X-Api-Key`, and the HTTP relay's credential
+  subprotocol) handshake through `CredentialWebSocketTransport`, which never follows a redirect.
+  `ClientWebSocket`'s own transport follows a 3xx and sends the credential on to its target.
+- Root-to-tab hops (HTTP, WebSockets and the bootstrap request) never use a proxy: they carry the
+  child's session and tab tokens to 127.0.0.1.
 
 Remote Start work is outbound polling by an open root backend, only for its own project's
 published, non-imported boards. Requests carry opaque board/card IDs and a required sync sequence,

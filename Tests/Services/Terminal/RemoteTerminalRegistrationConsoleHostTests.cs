@@ -93,7 +93,7 @@ public sealed class RemoteTerminalRegistrationConsoleHostTests : IAsyncDisposabl
         using var state = new TerminalStateService(Mock.Of<IRepository>(), Mock.Of<IGitService>(), relay.Object,
             Mock.Of<ITerminalIoObserverService>(), entitlements: new FakeAccountEntitlements(), isRemoteEnabled: () => true);
 
-        var sessionId = await state.CreateSessionAsync("codex", "/project", "env", ct: Ct, consoleHost: consoleHost);
+        var sessionId = await state.CreateSessionAsync("codex", "/project", "env", makeRemote: true, ct: Ct, consoleHost: consoleHost);
         try
         {
             // Sent while the session is created, before any PTY exists, and not awaited by it.
@@ -127,6 +127,59 @@ public sealed class RemoteTerminalRegistrationConsoleHostTests : IAsyncDisposabl
         finally
         {
             await state.CompleteSessionAsync(sessionId, 0);
+        }
+    }
+
+    // ---- Kept local by the runner, and deregistered whatever the settings say (VIBE-316) ------
+
+    // An Automation tab (and a native console) opens no relay socket. Registering it anyway listed
+    // a terminal the relay could never reach.
+    [Fact]
+    public async Task ASessionTheRunnerKeepsLocalIsNeitherRegisteredNorDeregistered()
+    {
+        var originalRemote = ParserConfigs.GetRemoteAccess();
+        ParserConfigs.SetApiKey(Key);
+        ParserConfigs.SetRemoteAccess(true);
+        var relay = new Mock<IRemoteStateService>(MockBehavior.Strict);
+        using var state = new TerminalStateService(Mock.Of<IRepository>(), Mock.Of<IGitService>(), relay.Object,
+            Mock.Of<ITerminalIoObserverService>(), entitlements: new FakeAccountEntitlements(), isRemoteEnabled: () => true);
+        try
+        {
+            var sessionId = await state.CreateSessionAsync("shell", "/project", null, makeRemote: false, ct: Ct);
+            Assert.False(await state.ReregisterRemoteSessionAsync(sessionId, Ct));
+            // A strict mock throws on the deregistration the old rule sent for every session.
+            await state.CompleteSessionAsync(sessionId, 0);
+        }
+        finally
+        {
+            ParserConfigs.SetRemoteAccess(originalRemote);
+        }
+    }
+
+    [Fact]
+    public async Task ARegisteredSessionIsDeregisteredAfterRemoteAccessWasTurnedOff()
+    {
+        var originalRemote = ParserConfigs.GetRemoteAccess();
+        ParserConfigs.SetApiKey(Key);
+        var deregistered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var relay = new Mock<IRemoteStateService>();
+        relay.Setup(r => r.RegisterTerminalAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(),
+            It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        relay.Setup(r => r.DeregisterTerminalAsync(It.IsAny<string>())).Callback(() => deregistered.TrySetResult()).Returns(Task.CompletedTask);
+        using var state = new TerminalStateService(Mock.Of<IRepository>(), Mock.Of<IGitService>(), relay.Object,
+            Mock.Of<ITerminalIoObserverService>(), entitlements: new FakeAccountEntitlements(), isRemoteEnabled: () => true);
+        try
+        {
+            var sessionId = await state.CreateSessionAsync("codex", "/project", "env", makeRemote: true, ct: Ct);
+            // Turned off in Settings, in this process or followed from another one.
+            ParserConfigs.SetRemoteAccess(false);
+            await state.CompleteSessionAsync(sessionId, 0);
+            await deregistered.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            relay.Verify(r => r.DeregisterTerminalAsync(sessionId), Times.Once);
+        }
+        finally
+        {
+            ParserConfigs.SetRemoteAccess(originalRemote);
         }
     }
 

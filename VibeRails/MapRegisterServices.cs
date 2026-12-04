@@ -247,8 +247,9 @@ namespace VibeRails
             serviceCollection.AddScoped<Services.AzureDevOps.IAdoSessionSharing, Services.AzureDevOps.AdoSessionSharing>();
             serviceCollection.AddScoped<Services.AzureDevOps.AdoDeliveryService>();
             // Board sync with viberails.ai (VB-51). Outbound only, HTTPS, X-Api-Key, redirects off;
-            // the API key is re-read from settings on every call. Ticked every 60 s by the leased
-            // root job scheduler beside the Jira pull, and one OS lock across root backends.
+            // every call uses the process's current key, which SavedAccountFollower keeps on the saved
+            // account. Ticked every 60 s by the leased root job scheduler beside the Jira pull, and one
+            // OS lock across root backends.
             serviceCollection.AddHttpClient(Services.Board.Sync.BoardSyncHttpClient.HttpClientName, client =>
             {
                 client.Timeout = TimeSpan.FromSeconds(30);
@@ -451,6 +452,9 @@ namespace VibeRails
             serviceCollection.AddScoped<ITerminalSessionService, TerminalSessionService>();
             serviceCollection.AddSingleton<AgentSessionEndScheduler>();
             serviceCollection.AddSingleton<ITerminalTabHostService, TerminalTabHostService>();
+            // Requests to a tab's process: loopback with its credentials, so no proxy (VIBE-316).
+            serviceCollection.AddHttpClient(TerminalTabHostService.ChildHttpClientName)
+                .ConfigurePrimaryHttpMessageHandler(TerminalTabHostService.CreateChildHttpMessageHandler);
             serviceCollection.AddSingleton<ILocalClientTracker, LocalClientTracker>();
             serviceCollection.AddHostedService<LocalClientLifecycleWatchdogService>();
 

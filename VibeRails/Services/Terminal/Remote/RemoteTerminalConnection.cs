@@ -46,6 +46,7 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
     private readonly Func<CancellationToken, Task<bool>>? _reregister;
     private readonly RemoteRelayBackoff _hostBackoff;
     private readonly IAccountEntitlements? _entitlements;
+    private readonly Func<bool>? _isRemoteEnabled;
 
     private readonly Channel<OutboundFrame> _outbound = Channel.CreateBounded<OutboundFrame>(
         new BoundedChannelOptions(MaxBufferedFrames)
@@ -70,6 +71,8 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
     private int _overflowTriggered;
     private int _resyncRequested;
     private int _disposed;
+    // VIBE-316: remote access ended for good; no reconnect.
+    private int _ended;
 
     /// <summary>A connection that never re-registers its session; it uses the machine-wide relay backoff.</summary>
     public RemoteTerminalConnection() : this(null) { }
@@ -80,19 +83,26 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
     /// </param>
     /// <param name="hostBackoff">Host-wide reconnect pacing; defaults to <see cref="RemoteRelayBackoff.Shared"/>.</param>
     /// <param name="entitlements">Told when the relay answers that remote terminals need Pro.</param>
+    /// <param name="isRemoteEnabled">
+    /// Asked before every reconnect (<c>RemoteConfig.IsEnabled</c> in the app): a socket that dropped
+    /// after Remote Access was turned off, the key removed or the PIN cleared stays closed
+    /// (VIBE-316). Null asks nothing.
+    /// </param>
     public RemoteTerminalConnection(Func<CancellationToken, Task<bool>>? reregister, RemoteRelayBackoff? hostBackoff = null, string? safetyStateDirectory = null,
-        IAccountEntitlements? entitlements = null)
+        IAccountEntitlements? entitlements = null, Func<bool>? isRemoteEnabled = null)
     {
         _reregister = reregister;
         _safetyStateDirectory = safetyStateDirectory;
         _hostBackoff = hostBackoff ?? RemoteRelayBackoff.Shared;
         _entitlements = entitlements;
+        _isRemoteEnabled = isRemoteEnabled;
     }
 
     public event Action<byte[]>? OnInputReceived;
     public event Action? OnReplayRequested;
     public event Action? OnBrowserDisconnected;
     public event Action? OnReconnected;
+    public event Action? OnDisconnected;
     public event Action<int, int>? OnResizeRequested;
     public event Action<string, string?>? OnCommandReceived;
     public bool IsConnected => _socket?.State == WebSocketState.Open;
@@ -107,6 +117,22 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
         try { socket.Abort(); }
         catch (Exception ex) when (ex is ObjectDisposedException or WebSocketException) { }
         Log.Information("[Remote] The viberails.ai account changed; dropped the relay connection for session {SessionId}",
+            _sessionId is { Length: >= 8 } id ? id[..8] : _sessionId);
+    }
+
+    /// <inheritdoc />
+    public void EndRemoteAccess()
+    {
+        if (Volatile.Read(ref _disposed) == 1 || Interlocked.Exchange(ref _ended, 1) == 1)
+            return;
+        // Ending the lifetime stops the supervisor from reconnecting; aborting ends both loops now.
+        try { _lifetimeCts?.Cancel(); }
+        catch (ObjectDisposedException) { }
+        var socket = _socket;
+        if (socket is null) return;
+        try { socket.Abort(); }
+        catch (Exception ex) when (ex is ObjectDisposedException or WebSocketException) { }
+        Log.Information("[Remote] Remote access is off; closed the relay connection for session {SessionId}. The terminal keeps running locally",
             _sessionId is { Length: >= 8 } id ? id[..8] : _sessionId);
     }
 
@@ -129,6 +155,15 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
         ReportToHostBackoff(result, claimedTurn: false);
         if (result.Outcome != HandshakeOutcome.Connected)
             return;
+
+        // Remote access ended while the first handshake was in flight: not connected, so the
+        // caller disposes this connection.
+        if (Volatile.Read(ref _ended) == 1)
+        {
+            try { _socket?.Abort(); }
+            catch (Exception ex) when (ex is ObjectDisposedException or WebSocketException) { }
+            return;
+        }
 
         _supervisor = Task.Run(() => SuperviseAsync(_lifetimeCts.Token));
     }
@@ -239,7 +274,9 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
             _safetyGeneration = generation;
             socket.Options.SetRequestHeader("X-VibeRails-Safety-Protocol", "1");
             socket.Options.SetRequestHeader("X-VibeRails-Safety-Generation", generation);
-            await socket.ConnectAsync(new Uri(wsUri), connectCts.Token);
+            // Never ClientWebSocket's own transport: it follows a redirected handshake and sends
+            // the API key on to the new location (VIBE-316).
+            await socket.ConnectAsync(new Uri(wsUri), CredentialWebSocketTransport.Invoker, connectCts.Token);
 
             _socket = socket;
             _connectedKey = apiKey;
@@ -340,6 +377,12 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
                 try { await Task.WhenAll(send, receive); } catch { }
             }
 
+            // The viewer behind this socket is gone. Told synchronously, before the stale frames
+            // are discarded below and before any new socket opens, so a handler that locks the
+            // viewer here lets no further output out (VIBE-316).
+            try { OnDisconnected?.Invoke(); }
+            catch (Exception ex) { Log.Error(ex, "[Remote] OnDisconnected handler failed"); }
+
             var policyClosed = socket.CloseStatus == WebSocketCloseStatus.PolicyViolation;
             // A live relay whose owner lost Pro is closed with 1008 and this exact reason. Any
             // policy close already ends the loop below; this one also tells the entitlement snapshot.
@@ -364,6 +407,9 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
             if (!await ReconnectAsync(lifetime))
                 break;
 
+            // Nothing queued between the new socket opening and the viewer being told it is new
+            // belongs to the new viewer; it has not entered the password yet (VIBE-316).
+            while (_outbound.Reader.TryRead(out _)) { }
             try { OnReconnected?.Invoke(); }
             catch (Exception ex) { Log.Error(ex, "[Remote] OnReconnected handler failed"); }
         }
@@ -393,6 +439,14 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
             }
             catch (OperationCanceledException) { return false; }
 
+            // Turned off since the socket dropped (VIBE-316). RemoteAccessEnded closes live sockets,
+            // but only once the settings follower has noticed; this catches a drop in between.
+            if (_isRemoteEnabled is { } isRemoteEnabled && !SafeIsRemoteEnabled(isRemoteEnabled))
+            {
+                Log.Information("[Remote] Remote access is off; session {SessionId} stays local", _sessionId![..8]);
+                return false;
+            }
+
             var result = await ConnectOnceAsync(lifetime);
             ReportToHostBackoff(result, claimedTurn: true);
             switch (result.Outcome)
@@ -415,6 +469,17 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
         }
 
         return false;
+    }
+
+    // Unreadable settings are "off": this decides whether to reconnect a credential-bearing socket.
+    private static bool SafeIsRemoteEnabled(Func<bool> isRemoteEnabled)
+    {
+        try { return isRemoteEnabled(); }
+        catch (Exception ex)
+        {
+            Log.Warning("[Remote] Could not read the Remote Access settings before reconnecting ({ExceptionType})", ex.GetType().Name);
+            return false;
+        }
     }
 
     private static TimeSpan BackoffDelay(int attempt)

@@ -21,6 +21,13 @@ public interface IRemoteTerminalConnection : IAsyncDisposable
     /// since browser state was lost during the gap.
     /// </summary>
     event Action? OnReconnected;
+
+    /// <summary>
+    /// Raised synchronously as soon as the relay socket is found to have ended, before anything is
+    /// reconnected or sent again. The viewer behind that socket is gone: handlers lock it here, so
+    /// no output reaches whoever the next socket serves before they enter the password (VIBE-316).
+    /// </summary>
+    event Action? OnDisconnected;
     event Action<int, int>? OnResizeRequested;
     event Action<string, string?>? OnCommandReceived;
     bool IsConnected { get; }
@@ -30,4 +37,10 @@ public interface IRemoteTerminalConnection : IAsyncDisposable
     /// with the previous key, so the connection reconnects with the current one or stays off.
     /// </summary>
     void DropForAccountChange() { }
+
+    /// <summary>
+    /// VIBE-316: the saved settings no longer allow remote terminals (Remote Access off, no key or no
+    /// PIN). Closes the socket and never reconnects; the local terminal keeps running.
+    /// </summary>
+    void EndRemoteAccess() { }
 }

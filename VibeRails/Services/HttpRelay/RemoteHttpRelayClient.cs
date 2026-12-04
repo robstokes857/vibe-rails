@@ -168,7 +168,9 @@ public sealed class RemoteHttpRelayClient : IRemoteHttpRelayClient, IAsyncDispos
             {
                 using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 connectCts.CancelAfter(ConnectTimeout);
-                await socket.ConnectAsync(endpoint, connectCts.Token);
+                // Never ClientWebSocket's own transport: it follows a redirected handshake and sends
+                // the credential subprotocol on to the new location (VIBE-316).
+                await socket.ConnectAsync(endpoint, CredentialWebSocketTransport.Invoker, connectCts.Token);
 
                 if (!string.Equals(
                         socket.SubProtocol,

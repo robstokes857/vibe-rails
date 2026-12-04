@@ -190,7 +190,7 @@ public static class TerminalRoutes
                     app.Services.GetRequiredService<VibeRails.Services.AgentTools.ILocalToolApiContext>().AcceptParentContact(toolSession, toolTab);
 
                 var tabChild = app.Services.GetService<ProcessRole>() is { IsActiveRootBackend: false, IsTerminalTabChild: true };
-                var success = await terminalService.StartSessionAsync(llm, workDir, request.EnvironmentName, extraArgs, request.Title, request.MakeRemote, resolveInitialPrompt, summary,
+                var success = await terminalService.StartSessionAsync(llm, workDir, request.EnvironmentName, extraArgs, request.Title, request.MakeRemote == false, resolveInitialPrompt, summary,
                     authorizeBoardTools: tabChild && context.Request.Headers["X-VibeRails-Board-Authorization"] == "true",
                     contextBoardId: request.ContextBoardId,
                     contextIncluded: request.ContextIncluded,

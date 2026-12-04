@@ -385,6 +385,32 @@ Authorization:
   (`RemoteSafetyStatus.AccountId`). Without a key, or for another account, it stays local. The
   previous account's viewer therefore cannot keep watching or typing after an unlink or a switch,
   and a running terminal never moves to another account (VIBE-88).
+- Every tab is its own process, and Remote Access is changed in one root, so nothing here may
+  trust a process's copy of the settings (VIBE-316):
+  - `IsRemoteViewerAuthorized()` asks `RemoteConfig.IsEnabled` on every frame. It reads the saved
+    settings file (a stat per call, a parse only after a change), so Remote Access turned off, the
+    key removed or the PIN cleared in any process locks the viewer on its next frame.
+  - `SavedAccountFollower` (every process, every two seconds) applies the saved switch and, when
+    the saved settings no longer allow remote terminals, raises `RemoteConfig.RemoteAccessEnded`.
+    `TerminalStateService.EndRemoteConnections` then calls `EndRemoteAccess` on every tracked
+    socket: closed, never reconnected, the terminal keeps running. A socket that drops by itself
+    asks `RemoteConfig.IsEnabled` before it reconnects.
+  - The password budget is `RemotePinLockout.Shared`, one file beside state.db for the whole
+    machine: three wrong guesses lock remote unlocking for 15 minutes, doubling to 24 hours. A
+    guess is charged before it is checked. A spent budget disconnects the viewer and never stops
+    the tab host (the old per-session counter did, and each new session refilled it).
+- A dropped socket (`OnDisconnected`, raised synchronously by the supervisor before it discards
+  queued frames or reconnects), a browser disconnect and a reconnect each call `ForgetViewer()`
+  before their handler waits for the gate: the viewer locks at once and `viewerEpoch` moves on.
+  Every input frame carries the epoch it arrived in, so a frame the previous viewer sent, password
+  frames included, is dropped instead of acting for the next one. Output produced while a handler
+  held the gate used to reach the next socket.
+- Locked frames are not logged one by one: replay and resize are logged once authorized, and a
+  dropped resize or command once per lock prompt.
+- The relay sockets handshake through `CredentialWebSocketTransport`: `ClientWebSocket`'s own
+  transport follows a 3xx and sends `X-Api-Key` (or the HTTP relay's credential subprotocol) to
+  the new location. Root-to-tab hops (`TerminalTabHostService.ChildHttpClientName`, the
+  proxied WebSockets, the bootstrap request) never use a proxy.
 
 ## Component Responsibilities
 
@@ -583,7 +609,10 @@ gate state); the Claude/Codex proxy URL/auth env vars are built inside `CommandS
 1b. **Runs the environment's pre-launch Environment Steps** (see below).
 2. Spawns PTY via `Terminal.CreateAsync`.
 3. Subscribes `DbLoggingConsumer`.
-4. If remote access is enabled and API key exists:
+4. If remote access is enabled, an API key exists and the caller did not keep the session local
+   (`keepLocal`: an Automation tab sends `StartTerminalRequest.MakeRemote` false; null shares as
+   before). Only then is the session registered with the relay as well (VIBE-316); an Automation
+   tab and a native console used to be registered without a socket. Then it:
    - opens relay socket via `RemoteTerminalConnection.ConnectAsync`
    - subscribes `RemoteOutputConsumer`
    - wires remote input -> `TerminalIoRouter.RouteInputAsync(..., RemoteWebUi)`
@@ -868,9 +897,12 @@ Behavior:
   - `OnInputReceived`
   - `OnReplayRequested`
   - `OnBrowserDisconnected`
+  - `OnDisconnected` (synchronously, as soon as a socket ends; VIBE-316)
   - `OnReconnected`
   - `OnResizeRequested`
   - `OnCommandReceived`
+- `EndRemoteAccess()` (VIBE-316): Remote Access is off, the key gone or the PIN cleared. Closes
+  the socket and ends the supervisor; nothing reconnects.
 
 ### `RemoteStateService.cs` (moved to `Services/Integrations/VibeCodeRemote/`)
 HTTP registration with relay server:

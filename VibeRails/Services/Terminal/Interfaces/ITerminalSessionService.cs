@@ -24,7 +24,7 @@ public interface ITerminalSessionService
     /// runs a shell command — and two concurrent start requests must not both run them when only
     /// one of them can go on to own a terminal. Null when there is no Initial Message.
     /// </param>
-    Task<bool> StartSessionAsync(LLM llm, string workingDirectory, string? environmentName = null, string[]? extraArgs = null, string? title = null, bool makeRemote = false, Func<Task<ResolvedPrompt>>? resolveInitialPrompt = null, string summary = "", bool authorizeBoardTools = false, string? contextBoardId = null, bool contextIncluded = false, VibeRails.DB.SessionStart? start = null, bool closeWhenIdle = false);
+    Task<bool> StartSessionAsync(LLM llm, string workingDirectory, string? environmentName = null, string[]? extraArgs = null, string? title = null, bool keepLocal = false, Func<Task<ResolvedPrompt>>? resolveInitialPrompt = null, string summary = "", bool authorizeBoardTools = false, string? contextBoardId = null, bool contextIncluded = false, VibeRails.DB.SessionStart? start = null, bool closeWhenIdle = false);
     Task<bool> StartLaunchSessionAsync(VibeRails.Services.Launches.LaunchExecution launch,
         Func<Task<ResolvedPrompt>> resolvePrompt) => throw new NotSupportedException();
     Task HandleWebSocketAsync(WebSocket webSocket, CancellationToken cancellationToken, int? cols = null, int? rows = null);

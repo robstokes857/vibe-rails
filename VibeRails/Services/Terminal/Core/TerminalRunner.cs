@@ -16,8 +16,6 @@ namespace VibeRails.Services.Terminal;
 
 public class TerminalRunner
 {
-    private static int s_emergencyShutdownRequested;
-
     /// <summary>
     /// What a finished session needs in order to run its post-exit steps. Static because the
     /// instance that ends a session is frequently not the instance that created it — TerminalRunner
@@ -62,7 +60,6 @@ public class TerminalRunner
     private readonly IRepository _repository;
     private readonly IEnvironmentStepRunner _stepRunner;
     private readonly IAppEventBus _appEventBus;
-    private readonly IHostApplicationLifetime? _appLifetime;
     private readonly IManagedWorktreeService? _worktrees;
     private readonly VibeRails.Auth.AgentCredentialService? _agentCredentials;
     private readonly VibeRails.Services.Board.IBoardStore? _boardStore;
@@ -80,7 +77,6 @@ public class TerminalRunner
         IRepository repository,
         IEnvironmentStepRunner stepRunner,
         IAppEventBus appEventBus,
-        IHostApplicationLifetime? appLifetime = null,
         IManagedWorktreeService? worktrees = null,
         VibeRails.Auth.AgentCredentialService? agentCredentials = null,
         VibeRails.Services.Board.IBoardStore? boardStore = null,
@@ -96,7 +92,6 @@ public class TerminalRunner
         _repository = repository;
         _stepRunner = stepRunner;
         _appEventBus = appEventBus;
-        _appLifetime = appLifetime;
         _worktrees = worktrees;
         _agentCredentials = agentCredentials;
         _boardStore = boardStore;
@@ -114,7 +109,7 @@ public class TerminalRunner
         string[]? extraArgs,
         CancellationToken ct,
         string? title = null,
-        bool makeRemote = false,
+        bool keepLocal = false,
         string? initialPrompt = null,
         string summary = "",
         Func<string, Task>? onRemoteTakeoverAuthorized = null,
@@ -136,7 +131,7 @@ public class TerminalRunner
         // Plain shell sessions are shared remotely like any other session when remote is
         // enabled. A remote viewer of an agent session can already Ctrl+C out of the prompt
         // into the underlying shell, so a dedicated shell tab is no more sensitive to share.
-        var shouldEnableRemote = ShouldEnableRemote(makeRemote, isNativeCli);
+        var shouldEnableRemote = ShouldEnableRemote(keepLocal, isNativeCli);
         // Both flows pass the env's (already placeholder-resolved) CustomPrompt as
         // initialPrompt — the web flow via TerminalRoutes, the spawned-vb flow via
         // CliLoop → RunCliWithWebAsync — so the recorded seq-1 text and the prompt
@@ -311,8 +306,8 @@ public class TerminalRunner
                 terminal.PublishOutput(System.Text.Encoding.UTF8.GetBytes($"\u001b]0;{sessionTitle}\u0007"));
             }
 
-            // For now, any configured instance defaults to remote-enabled sessions.
-            // Keep makeRemote in the signature so explicit per-session controls can be reintroduced later.
+            // Every session is shared remotely while Remote Access is fully set up, except one the
+            // caller keeps local (keepLocal: an Automation tab) and native console sessions.
             // Remote terminals are a Pro feature of the hosted relay. When the account's plan is
             // known not to include them, no relay socket is opened and the session carries on as
             // it would with remote access off. Asked here, after the PTY exists, so the local
@@ -322,14 +317,14 @@ public class TerminalRunner
             {
                 var remoteConn = new RemoteTerminalConnection(
                     reregisterCt => _stateService.ReregisterRemoteSessionAsync(sessionId, reregisterCt),
-                    entitlements: _entitlements);
+                    entitlements: _entitlements, isRemoteEnabled: static () => RemoteConfig.IsEnabled);
                 await remoteConn.ConnectAsync(sessionId, ct);
 
                 if (remoteConn.IsConnected)
                 {
                     AttachRemoteViewer(terminal, remoteConn, sessionId, sessionTitle,
-                        onRemoteTakeoverAuthorized, () => RemoteConfig.IsPinConfigured,
-                        RemoteConfig.VerifyPin, RequestEmergencyShutdown);
+                        onRemoteTakeoverAuthorized, static () => RemoteConfig.IsEnabled,
+                        RemoteConfig.VerifyPin, RemotePinLockout.Shared);
                     activeRemoteConn = remoteConn;
                 }
                 else
@@ -418,28 +413,35 @@ public class TerminalRunner
         }
     }
 
-    // One attachment per terminal session, not per socket. Keeping the handlers together
-    // retains the failed-attempt budget when either the browser or relay reconnects.
+    /// <summary>One attachment per terminal session, not per socket.</summary>
+    /// <param name="isRemoteAccessEnabled">
+    /// Remote Access on, a key and a PIN, in the saved settings (<c>RemoteConfig.IsEnabled</c>).
+    /// Asked on every remote frame: turned off in any VibeRails process, it locks this viewer at
+    /// once (VIBE-316).
+    /// </param>
+    /// <param name="pinLockout">
+    /// The machine-wide password budget (<see cref="RemotePinLockout.Shared"/>). It outlives this
+    /// session, its reconnects and this process, so neither a new session nor a forced reconnect
+    /// refills it. A spent budget turns the viewer away; it never stops the terminal.
+    /// </param>
     internal void AttachRemoteViewer(
         Terminal terminal,
         IRemoteTerminalConnection remoteConn,
         string sessionId,
         string sessionTitle,
         Func<string, Task>? onRemoteTakeoverAuthorized,
-        Func<bool> isPinConfigured,
+        Func<bool> isRemoteAccessEnabled,
         Func<string, bool> verifyPin,
-        Action<string> requestEmergencyShutdown)
+        RemotePinLockout pinLockout)
     {
         var takeoverGate = new SemaphoreSlim(1, 1);
         var remoteViewerAuthorized = RemoteViewerLock.Initial;
+        // VIBE-316: which viewer a frame came from. A socket drop, a browser disconnect and a
+        // reconnect each end the viewer: ForgetViewer bumps this at once, before any handler
+        // waits for the gate, so a frame the previous viewer sent is never acted on for the next.
+        var viewerEpoch = 0;
         var remoteTakeoverNotified = false;
         var lockPromptSent = false;
-        // Deliberately persists for the whole session and is reset ONLY on a
-        // successful PIN. The disconnect / reconnect handlers re-lock the viewer but
-        // must NOT reset this, or an attacker could refill the guess budget by forcing
-        // a reconnect (network blip, idle timeout, output-overflow resync) or by
-        // disconnect/reconnect cycling — defeating the 3-strikes lockout.
-        var failedPinAttempts = 0;
         var remoteOutputConsumer = new RemoteOutputConsumer(
             remoteConn,
             canForward: () => System.Threading.Volatile.Read(ref remoteViewerAuthorized) == 1);
@@ -500,42 +502,62 @@ public class TerminalRunner
             await remoteConn.SendControlAsync(TerminalControlProtocol.Locked);
         }
 
-        async Task HandleLockoutAsync()
+        // The machine-wide password budget is spent (RemotePinLockout): no guess is checked until
+        // the lockout ends. The viewer is sent away; the terminal and its relay socket stay, so the
+        // owner can come back once it is over (VIBE-316).
+        async Task TurnAwayLockedOutViewerAsync(TimeSpan remaining)
         {
-            await remoteConn.SendControlAsync(
-                TerminalControlProtocol.BuildDisconnectBrowserCommand("Too many failed password attempts"));
+            var wait = remaining.TotalMinutes <= 90
+                ? $"{Math.Max(1, (int)Math.Ceiling(remaining.TotalMinutes))} minutes"
+                : $"{(int)Math.Ceiling(remaining.TotalHours)} hours";
+            Log.Warning("[PIN] Remote unlocking is locked out on this computer for {Wait}; turned the viewer of session {SessionId} away",
+                wait, sessionId);
+            await remoteConn.SendControlAsync(TerminalControlProtocol.BuildDisconnectBrowserCommand(
+                $"Too many failed password attempts. Try again in {wait}"));
+        }
 
-            requestEmergencyShutdown("Three failed remote-access credentials. Stopping terminal host.");
+        // The viewer behind the socket is gone. Synchronous and outside the gate: from here no
+        // output is forwarded, and a frame it sent that is still waiting for the gate is dropped.
+        // The handlers that follow reset the rest of the viewer state under the gate (VIBE-316).
+        void ForgetViewer()
+        {
+            Interlocked.Increment(ref viewerEpoch);
+            System.Threading.Volatile.Write(ref remoteViewerAuthorized, RemoteViewerLock.Locked);
         }
 
         // Single authorization gate for every remote-triggered handler.
-        // Call only while holding takeoverGate. Re-reads RemoteConfig each
-        // time (a PIN can be configured or cleared mid-session). No PIN means
-        // locked, never open: clearing the PIN re-locks a live session instead
-        // of unlocking it (RemoteViewerLock). Anything a remote frame
-        // can cause — input, replay, resize, __cmd__ — must pass this
-        // first: a locked viewer's frames are dropped, never acted on.
-        bool IsRemoteViewerAuthorized(out bool pinConfigured)
+        // Call only while holding takeoverGate. Re-reads the saved Remote Access settings
+        // each time (VIBE-316): turned off, the key removed or the PIN cleared, in this
+        // process or another, the viewer is locked. No PIN means locked, never open:
+        // clearing the PIN re-locks a live session instead of unlocking it
+        // (RemoteViewerLock). Anything a remote frame can cause — input, replay,
+        // resize, __cmd__ — must pass this first: a locked viewer's frames are
+        // dropped, never acted on.
+        bool IsRemoteViewerAuthorized(out bool remoteAccessEnabled)
         {
-            pinConfigured = isPinConfigured();
+            remoteAccessEnabled = isRemoteAccessEnabled();
             var state = RemoteViewerLock.Current(
-                System.Threading.Volatile.Read(ref remoteViewerAuthorized), pinConfigured);
+                System.Threading.Volatile.Read(ref remoteViewerAuthorized), remoteAccessEnabled);
             System.Threading.Volatile.Write(ref remoteViewerAuthorized, state);
             return state == RemoteViewerLock.Unlocked;
         }
 
-        async Task HandleRemoteInputAsync(byte[] bytes)
+        async Task HandleRemoteInputAsync(byte[] bytes, int epoch)
         {
             try
             {
                 await takeoverGate.WaitAsync(CancellationToken.None);
                 try
                 {
-                    if (!IsRemoteViewerAuthorized(out var pinConfigured))
+                    // Sent by a viewer that has gone since: never typed, never checked as a password.
+                    if (epoch != System.Threading.Volatile.Read(ref viewerEpoch))
+                        return;
+
+                    if (!IsRemoteViewerAuthorized(out var remoteAccessEnabled))
                     {
-                        // With no PIN there is nothing to verify: stay locked, and do
-                        // not count the frame as a failed attempt toward the lockout.
-                        if (!pinConfigured)
+                        // Remote access off, or no PIN: there is nothing to verify. Stay
+                        // locked, and do not charge the frame to the password budget.
+                        if (!remoteAccessEnabled)
                         {
                             await SendLockedAsync();
                             return;
@@ -543,12 +565,27 @@ public class TerminalRunner
 
                         if (TerminalControlProtocol.IsPinResponseFrame(bytes))
                         {
+                            // Charged before it is checked, for every process on this computer.
+                            var guess = pinLockout.TryBeginGuess();
+                            if (!guess.Allowed)
+                            {
+                                await TurnAwayLockedOutViewerAsync(guess.LockedFor);
+                                return;
+                            }
+
                             var verified = VerifyRemoteCredential(bytes, verifyPin);
 
                             if (verified)
                             {
+                                pinLockout.Succeeded();
                                 System.Threading.Volatile.Write(ref remoteViewerAuthorized, 1);
-                                failedPinAttempts = 0;
+                                // The viewer went while the password was checked: the next one
+                                // has not entered it.
+                                if (epoch != System.Threading.Volatile.Read(ref viewerEpoch))
+                                {
+                                    System.Threading.Volatile.Write(ref remoteViewerAuthorized, RemoteViewerLock.Locked);
+                                    return;
+                                }
                                 lockPromptSent = false;
                                 Log.Information("[PIN] Remote PIN verified successfully");
 
@@ -564,18 +601,14 @@ public class TerminalRunner
                                 return;
                             }
 
-                            failedPinAttempts++;
-                            Log.Warning(
-                                "[PIN] Remote PIN rejected, attempt {Attempt}/{Max}",
-                                failedPinAttempts,
-                                3);
-
-                            if (failedPinAttempts >= 3)
+                            if (guess.LockedFor > TimeSpan.Zero)
                             {
-                                await HandleLockoutAsync();
+                                // That was the last guess before a lockout.
+                                await TurnAwayLockedOutViewerAsync(guess.LockedFor);
                                 return;
                             }
 
+                            Log.Warning("[PIN] Remote PIN rejected for session {SessionId}", sessionId);
                             await SendLockedAsync(force: true);
                             return;
                         }
@@ -618,11 +651,6 @@ public class TerminalRunner
         {
             try
             {
-                // A replay request is the "a remote viewer attached / woke up" marker —
-                // logged unconditionally for the same reason as the resize request above.
-                Log.Information(
-                    "[Remote] Replay requested by remote viewer for session {SessionId}",
-                    sessionId);
                 await takeoverGate.WaitAsync(CancellationToken.None);
                 try
                 {
@@ -635,6 +663,12 @@ public class TerminalRunner
                         return;
                     }
 
+                    // A replay request is the "a remote viewer attached / woke up" marker. Logged
+                    // once authorized: a locked viewer's requests cause nothing, and logging each
+                    // one would let it fill the log (VIBE-316).
+                    Log.Information(
+                        "[Remote] Replay requested by remote viewer for session {SessionId}",
+                        sessionId);
                     await NotifyRemoteTakeoverAsync("replay");
                     // Atomic snapshot delivery: PushSnapshotTo captures emulator state
                     // and hands it to the already-subscribed remote consumer under the
@@ -659,15 +693,6 @@ public class TerminalRunner
         {
             try
             {
-                // Log every remote resize request unconditionally — before the auth
-                // check, the same-size early-return, and the local-viewer authority
-                // gate, all of which can swallow it silently. Session b92fb476
-                // was resized over this path with zero
-                // log evidence; "did anything remote touch this session" must be
-                // answerable from the log alone.
-                Log.Information(
-                    "[Remote] Resize request from remote viewer: {Cols}x{Rows} for session {SessionId}",
-                    cols, rows, sessionId);
                 await takeoverGate.WaitAsync(CancellationToken.None);
                 try
                 {
@@ -676,14 +701,25 @@ public class TerminalRunner
                     // the same authorization gate.
                     if (!IsRemoteViewerAuthorized(out _))
                     {
-                        Log.Warning(
-                            "[Remote] Dropped resize from unauthorized viewer ({Cols}x{Rows})",
-                            cols,
-                            rows);
+                        // Once per locked viewer, not once per frame (VIBE-316).
+                        if (!lockPromptSent)
+                        {
+                            Log.Warning(
+                                "[Remote] Dropped resize from unauthorized viewer ({Cols}x{Rows}) for session {SessionId}",
+                                cols, rows, sessionId);
+                        }
                         await SendLockedAsync();
                         return;
                     }
 
+                    // Logged once authorized, but before the same-size early-return and the
+                    // local-viewer authority gate, both of which can swallow it silently.
+                    // Session b92fb476 was resized over this path with zero log evidence;
+                    // "did anything remote touch this session" must be answerable from the
+                    // log alone. A locked viewer's resize touches nothing (VIBE-316).
+                    Log.Information(
+                        "[Remote] Resize request from remote viewer: {Cols}x{Rows} for session {SessionId}",
+                        cols, rows, sessionId);
                     TerminalResizeCoordinator.ApplyResize(
                         terminal,
                         _stateService,
@@ -716,7 +752,9 @@ public class TerminalRunner
                     // logged here: they're attacker-controlled while locked.
                     if (!IsRemoteViewerAuthorized(out _))
                     {
-                        Log.Warning("[Remote] Dropped command from unauthorized viewer");
+                        // Once per locked viewer, not once per frame (VIBE-316).
+                        if (!lockPromptSent)
+                            Log.Warning("[Remote] Dropped command from unauthorized viewer");
                         await SendLockedAsync();
                         return;
                     }
@@ -771,8 +809,8 @@ public class TerminalRunner
                     remoteTakeoverNotified = false;
                     lockPromptSent = false;
                     resizeSnapshotsRequested = false;
-                    // failedPinAttempts is intentionally NOT reset here — the lockout
-                    // must survive a disconnect/reconnect so it can't be brute-forced.
+                    // The password budget is machine-wide (RemotePinLockout): a disconnect
+                    // cannot refill it.
                 }
                 finally
                 {
@@ -809,9 +847,8 @@ public class TerminalRunner
                     remoteTakeoverNotified = false;
                     lockPromptSent = false;
                     resizeSnapshotsRequested = false;
-                    // failedPinAttempts is intentionally NOT reset here — the lockout
-                    // must survive a reconnect so it can't be brute-forced by forcing
-                    // the relay socket to drop and re-establish.
+                    // The password budget is machine-wide (RemotePinLockout): forcing the
+                    // relay socket to drop and re-establish cannot refill it.
                 }
                 finally
                 {
@@ -867,7 +904,12 @@ public class TerminalRunner
         }
 
         remoteConn.OnInputReceived += bytes =>
-            _ = HandleRemoteInputAsync(bytes);
+        {
+            // Which viewer sent it, read now: by the time its handler holds the gate that
+            // viewer may be gone (VIBE-316).
+            var epoch = System.Threading.Volatile.Read(ref viewerEpoch);
+            _ = HandleRemoteInputAsync(bytes, epoch);
+        };
         remoteConn.OnResizeRequested += (cols, rows) =>
             _ = HandleRemoteResizeAsync(cols, rows);
         remoteConn.OnCommandReceived += (command, payload) =>
@@ -876,12 +918,18 @@ public class TerminalRunner
         {
             _ = HandleRemoteReplayRequestAsync();
         };
+        // Each of these ends the viewer. ForgetViewer runs on the relay's own thread before
+        // anything else (VIBE-316): the viewer used to stay unlocked until its handler got the
+        // gate, and output produced meanwhile was forwarded, also to the next socket.
         remoteConn.OnBrowserDisconnected += () =>
         {
+            ForgetViewer();
             _ = HandleRemoteBrowserDisconnectedAsync();
         };
+        remoteConn.OnDisconnected += ForgetViewer;
         remoteConn.OnReconnected += () =>
         {
+            ForgetViewer();
             _ = HandleRemoteReconnectedAsync();
         };
     }
@@ -1071,63 +1119,22 @@ public class TerminalRunner
     // Web terminal sessions are unaffected — they pass isNativeCli: false.
     private const bool _nativeRemoteEnabled = false;
 
-    private static bool ShouldEnableRemote(bool makeRemoteRequested, bool isNativeCli)
+    private static bool ShouldEnableRemote(bool keepLocal, bool isNativeCli)
     {
         if (isNativeCli && !_nativeRemoteEnabled)
             return false;
 
-        _ = makeRemoteRequested;
+        // An Automation tab asks for this (JobTerminalTabLauncher, StartTerminalRequest.MakeRemote
+        // false): nobody watches it, so nobody may attach to it remotely (VIBE-316).
+        if (keepLocal)
+            return false;
+
         // RemoteConfig.IsEnabled is the single source of truth: remote access on, an API key
         // set, AND a PIN configured. Gate session enablement on the PIN here too — not just at
         // settings-save time. Otherwise clearing the PIN (DELETE /settings/pin leaves
         // RemoteAccess on) would keep serving remote sessions with remoteViewerAuthorized == 1,
         // i.e. no lock screen at all.
         return RemoteConfig.IsEnabled;
-    }
-
-    private void RequestEmergencyShutdown(string message)
-    {
-        if (Interlocked.Exchange(ref s_emergencyShutdownRequested, 1) == 1)
-            return;
-
-        ShutdownDiagnostics.RecordStopRequest(
-            "TerminalRunner.EmergencyShutdown",
-            $"message={message}; processId={Environment.ProcessId}");
-        Log.Error("[PIN] {Message}", message);
-
-        if (_appLifetime != null)
-        {
-            Log.Error("[PIN] Requesting host shutdown for emergency stop. processId={ProcessId}", Environment.ProcessId);
-            _appLifetime.StopApplication();
-        }
-        else
-        {
-            Log.Error("[PIN] IHostApplicationLifetime unavailable; app shutdown could not be requested.");
-        }
-
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                // Give graceful shutdown a brief chance, then force-kill process tree.
-                await Task.Delay(TimeSpan.FromSeconds(1.5));
-                using var currentProcess = System.Diagnostics.Process.GetCurrentProcess();
-                Log.Error("[PIN] Force-killing process tree after emergency shutdown grace period. processId={ProcessId}", currentProcess.Id);
-                try
-                {
-                    currentProcess.Kill(entireProcessTree: true);
-                }
-                catch (PlatformNotSupportedException)
-                {
-                    currentProcess.Kill();
-                }
-            }
-            catch (Exception ex)
-            {
-                Log.Fatal(ex, "[PIN] Failed to force-kill process tree after lockout");
-                Environment.FailFast("Emergency shutdown failed after repeated PIN lockout.", ex);
-            }
-        });
     }
 
     /// <summary>
@@ -1180,7 +1187,7 @@ public class TerminalRunner
     /// </summary>
     public async Task<int> RunCliWithWebAsync(
         LLM llm, string workDir, string? envName, string[]? extraArgs,
-        ITerminalSessionService sessionService, bool makeRemote = false, CancellationToken ct = default,
+        ITerminalSessionService sessionService, bool keepLocal = false, CancellationToken ct = default,
         string? initialUserInput = null, string? initialPrompt = null, string? jobRunId = null,
         Action<string>? onSessionCreated = null, bool authorizeBoardTools = false,
         string? contextBoardId = null, string? contextProjectPath = null, bool contextIncluded = false,
@@ -1192,7 +1199,7 @@ public class TerminalRunner
             envName,
             extraArgs,
             ct,
-            makeRemote: makeRemote,
+            keepLocal: keepLocal,
             isNativeCli: true,
             initialPrompt: initialPrompt,
             initialUserInput: initialUserInput,

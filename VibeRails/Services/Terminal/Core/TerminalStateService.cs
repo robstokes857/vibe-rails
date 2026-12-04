@@ -29,8 +29,34 @@ public class TerminalStateService : ITerminalStateService, IDisposable
     private static readonly TimeSpan s_idleThreshold = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan s_idleCheckInterval = TimeSpan.FromSeconds(2);
 
-    // VIBE-88: one subscription per process, made before any remote connection can be tracked.
-    static TerminalStateService() => ParserConfigs.ApiKeyChanged += () => DropRemoteConnectionsForAccountChange();
+    // VIBE-88 and VIBE-316: one subscription each per process, made before any remote connection
+    // can be tracked.
+    static TerminalStateService()
+    {
+        ParserConfigs.ApiKeyChanged += () => DropRemoteConnectionsForAccountChange();
+        RemoteConfig.RemoteAccessEnded += () => EndRemoteConnections();
+    }
+
+    /// <summary>
+    /// VIBE-316: Remote Access was turned off, the key removed or the PIN cleared, in this process or
+    /// another one. Every relay socket of this process closes and stays closed; the terminals keep
+    /// running locally. Returns how many connections were told.
+    /// </summary>
+    internal static int EndRemoteConnections()
+    {
+        IRemoteTerminalConnection[] open;
+        lock (s_stateLock)
+            open = [.. s_remoteConnections.Values];
+        foreach (var connection in open)
+        {
+            try { connection.EndRemoteAccess(); }
+            catch (Exception ex)
+            {
+                Log.Warning("[Remote] Could not close a relay connection after remote access ended ({ExceptionType})", ex.GetType().Name);
+            }
+        }
+        return open.Length;
+    }
 
     /// <summary>
     /// VIBE-88: each remote terminal socket authenticated with the key in use at its handshake. Removing
@@ -120,8 +146,8 @@ public class TerminalStateService : ITerminalStateService, IDisposable
         }
         StartIdleMonitor(sessionId);
 
-        // For now, any configured instance defaults to remote-enabled sessions.
-        // Keep makeRemote in the signature so explicit per-session controls can be reintroduced later.
+        // makeRemote is the runner's decision (TerminalRunner.ShouldEnableRemote), so the relay
+        // never lists a session that opens no relay socket: an Automation tab, a native console.
         // Automated Job sessions (jobRunId set) are NEVER exposed to the viberails.ai relay,
         // regardless of RemoteConfig — an unattended job must not be remotely attachable.
         if (ShouldRegisterRemoteSession(makeRemote, jobRunId))
@@ -374,11 +400,12 @@ public class TerminalStateService : ITerminalStateService, IDisposable
 
         // Disconnect remote WebSocket if active
         IRemoteTerminalConnection? remoteConn;
+        bool wasRegistered;
         lock (s_stateLock)
         {
             s_remoteConnections.TryGetValue(sessionId, out remoteConn);
             s_remoteConnections.Remove(sessionId);
-            s_remoteRegistrations.Remove(sessionId);
+            wasRegistered = s_remoteRegistrations.Remove(sessionId);
         }
 
         // Disposal waits for the reconnect loop, including an in-flight re-registration, so the
@@ -388,8 +415,9 @@ public class TerminalStateService : ITerminalStateService, IDisposable
             await remoteConn.DisposeAsync();
         }
 
-        // Deregister terminal remotely if configured
-        if (ParserConfigs.GetRemoteAccess() && !string.IsNullOrWhiteSpace(ParserConfigs.GetApiKey()))
+        // Deregister a session that was registered, whatever the settings say now: Remote Access
+        // turned off or the PIN cleared mid-session still leaves its row on the relay (VIBE-316).
+        if (wasRegistered && !string.IsNullOrWhiteSpace(ParserConfigs.GetApiKey()))
         {
             _ = _remoteStateService.DeregisterTerminalAsync(sessionId);
         }
@@ -408,15 +436,19 @@ public class TerminalStateService : ITerminalStateService, IDisposable
 
     private sealed record RemoteRegistration(string Cli, string WorkDir, string? EnvName, string? ConsoleHost);
 
-    private bool ShouldRegisterRemoteSession(bool makeRemoteRequested, string? jobRunId = null)
+    private bool ShouldRegisterRemoteSession(bool makeRemote, string? jobRunId = null)
     {
-        _ = makeRemoteRequested;
+        // The runner decided this session stays local (an Automation tab, a native console):
+        // registering it would list a terminal the relay can never reach (VIBE-316).
+        if (!makeRemote)
+            return false;
         // Automated Job sessions are never remotely attachable, even when remote is fully configured.
         if (jobRunId is not null)
             return false;
         // Must match TerminalRunner.ShouldEnableRemote: only register a session remotely when
-        // remote access is fully configured INCLUDING a PIN. (Deregistration below stays on the
-        // broad check so cleanup still runs if the PIN was cleared mid-session.)
+        // remote access is fully configured INCLUDING a PIN. (Deregistration in
+        // CompleteSessionAsync follows the registration, so cleanup still runs if the PIN was
+        // cleared mid-session.)
         return _isRemoteEnabled();
     }
 

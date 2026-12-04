@@ -15,6 +15,7 @@ public sealed class SavedAccountFollowerTests : IDisposable
 {
     private readonly string originalApiKey = ParserConfigs.GetApiKey();
     private readonly bool originalRoute = ParserConfigs.GetRouteThroughVibeRailsAi();
+    private readonly bool originalRemoteAccess = ParserConfigs.GetRemoteAccess();
     private readonly string directory = Path.Combine(Path.GetTempPath(), "viberails-account-follower-tests", Guid.NewGuid().ToString("N"));
     private readonly string path;
     private readonly SettingsFile store;
@@ -160,11 +161,71 @@ public sealed class SavedAccountFollowerTests : IDisposable
         Assert.False(follower.Check());
     }
 
+    // VIBE-316: each terminal tab is its own process. Remote Access turned off, the PIN cleared or
+    // the key removed in another window used to leave the tab's relay sockets up until it restarted.
+    [Fact]
+    public void RemoteAccessEndedInAnotherWindowReachesThisProcess()
+    {
+        using var follower = Started("account-key");
+        SaveFromAnotherProcess(s => { s.RemoteAccess = true; s.PinHash = "hash"; s.PinSalt = "salt"; });
+        var ended = 0;
+        Action count = () => Interlocked.Increment(ref ended);
+        RemoteConfig.RemoteAccessEnded += count;
+        try
+        {
+            Assert.False(follower.Check()); // Not an account change.
+            Assert.True(ParserConfigs.GetRemoteAccess());
+            Assert.Equal(0, ended);
+
+            SaveFromAnotherProcess(s => s.RemoteAccess = false);
+            follower.Check();
+            Assert.False(ParserConfigs.GetRemoteAccess());
+            Assert.Equal(1, ended);
+
+            SaveFromAnotherProcess(s => { s.RemoteAccess = true; s.PinHash = ""; s.PinSalt = ""; });
+            follower.Check();
+            Assert.True(ParserConfigs.GetRemoteAccess());
+            Assert.Equal(2, ended); // The PIN was cleared.
+
+            SaveFromAnotherProcess(s => { s.PinHash = "hash"; s.PinSalt = "salt"; s.ApiKey = ""; });
+            Assert.True(follower.Check()); // The key was removed: an account change too.
+            Assert.Equal(3, ended);
+
+            // Nothing changed since: nothing is read, nothing is told.
+            Assert.False(follower.Check());
+            Assert.Equal(3, ended);
+        }
+        finally
+        {
+            RemoteConfig.RemoteAccessEnded -= count;
+        }
+    }
+
+    [Fact]
+    public void TheSavedRemoteSettingsAreReadAgainOnlyAfterTheyChange()
+    {
+        store.Save(new Settings { RemoteAccess = true, ApiKey = "key", PinHash = "hash", PinSalt = "salt" });
+        Assert.True(RemoteConfig.Saved(store).Enabled);
+
+        SaveFromAnotherProcess(s => s.RemoteAccess = false);
+        Assert.False(RemoteConfig.Saved(store).Enabled);
+
+        SaveFromAnotherProcess(s => { s.RemoteAccess = true; s.PinHash = ""; });
+        var state = RemoteConfig.Saved(store);
+        Assert.False(state.Enabled);
+        Assert.False(state.HasCredential);
+
+        Assert.True(RemoteConfig.IsEnabledFor(new Settings { RemoteAccess = true, ApiKey = "key", PinHash = "hash", PinSalt = "salt" }));
+        Assert.False(RemoteConfig.IsEnabledFor(new Settings { RemoteAccess = true, ApiKey = " ", PinHash = "hash", PinSalt = "salt" }));
+        Assert.False(RemoteConfig.IsEnabledFor(new Settings { RemoteAccess = false, ApiKey = "key", PinHash = "hash", PinSalt = "salt" }));
+    }
+
     public void Dispose()
     {
         subscription.Dispose();
         ParserConfigs.SetApiKey(originalApiKey);
         ParserConfigs.SetRouteThroughVibeRailsAi(originalRoute);
+        ParserConfigs.SetRemoteAccess(originalRemoteAccess);
         store.Dispose();
         Directory.Delete(directory, recursive: true);
     }

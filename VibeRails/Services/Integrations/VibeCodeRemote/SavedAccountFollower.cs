@@ -17,6 +17,10 @@ namespace VibeRails.Services.Integrations.VibeCodeRemote;
 /// re-reads it only when it changed, under the same lock every writer in this process holds
 /// from its save through its own activation.
 /// </para>
+/// <para>
+/// It follows the Remote Access switch the same way, and on every change tells this process's
+/// relay sockets when the saved settings no longer allow remote terminals (VIBE-316).
+/// </para>
 /// </summary>
 public sealed class SavedAccountFollower : BackgroundService
 {
@@ -68,6 +72,7 @@ public sealed class SavedAccountFollower : BackgroundService
     internal bool Check()
     {
         bool changed;
+        Settings saved;
         try
         {
             _seen ??= _applied();
@@ -76,7 +81,7 @@ public sealed class SavedAccountFollower : BackgroundService
 
             using (_settings.AcquireWriteLock())
             {
-                var saved = _settings.LoadFresh();
+                saved = _settings.LoadFresh();
                 changed = !string.Equals(saved.ApiKey, ParserConfigs.GetApiKey(), StringComparison.Ordinal);
                 if (changed) global::VibeRails.Init.ApplySavedAccount(saved);
                 // Read inside the lock, after the load (which rewrites a missing file): a save
@@ -90,6 +95,11 @@ public sealed class SavedAccountFollower : BackgroundService
             // Busy, mid-replacement or unreadable: keep the current key and look again next tick.
             return false;
         }
+
+        // Every settings change, the account's or not: Remote Access turned off or the PIN cleared
+        // in another process must reach this one's relay sockets (VIBE-316). Outside the settings
+        // lock, because it closes sockets.
+        RemoteConfig.ApplySaved(saved);
 
         if (!changed)
             return false;

@@ -1310,7 +1310,9 @@ namespace VibeRails.DTOs
         string? Cli = null,
         string? EnvironmentName = null,
         string? Title = null,
-        bool MakeRemote = false,
+        // False keeps the session off the viberails.ai relay (an Automation tab, VIBE-316). Null or
+        // true shares it when Remote Access is fully set up; nothing makes a session remote otherwise.
+        bool? MakeRemote = null,
         string? InitialPrompt = null,
         string? ResumeSessionId = null,
         string? ResumeSummary = null,

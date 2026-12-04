@@ -70,6 +70,8 @@ public sealed class JobTerminalTabLauncher(
         var tab = await tabs.CreateAutomationTabAsync(run.Id, run.JobName, cancellationToken);
         try
         {
+            // Unattended: never shared through the viberails.ai relay (VIBE-316). The Job run inside it
+            // carries its jobRunId and stays local anyway; this keeps the outer shell local too.
             var session = await tabs.StartSessionAsync(tab.TabId,
                 new StartTerminalRequest(WorkingDirectory: directory, Cli: "shell", Title: $"Automation: {run.JobName}", MakeRemote: false),
                 cancellationToken);

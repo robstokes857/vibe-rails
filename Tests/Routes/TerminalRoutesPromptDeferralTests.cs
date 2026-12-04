@@ -157,6 +157,46 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
         finally { await StopAsync(app); }
     }
 
+    // VIBE-316: an Automation tab's parent sends makeRemote false, and that session stays off the
+    // relay. A request that says nothing is shared as before while Remote Access is set up.
+    [Theory]
+    [InlineData("{\"cli\":\"Claude\",\"makeRemote\":false}", true)]
+    [InlineData("{\"cli\":\"Claude\",\"makeRemote\":true}", false)]
+    [InlineData("{\"cli\":\"Claude\"}", false)]
+    public async Task OnlyAnExplicitMakeRemoteFalseKeepsTheSessionLocal(string body, bool expected)
+    {
+        var (app, terminal, _) = await StartAppAsync();
+        try
+        {
+            bool? keepLocal = null;
+            terminal.Setup(item => item.StartSessionAsync(
+                    LLM.Claude, It.IsAny<string>(), null, It.IsAny<string[]>(), It.IsAny<string>(), It.IsAny<bool>(),
+                    It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<bool>(),
+                    It.IsAny<SessionStart?>(), It.IsAny<bool>()))
+                .Callback((LLM _, string _, string? _, string[]? _, string? _, bool local, Func<Task<ResolvedPrompt>>? _, string _, bool _,
+                    string? _, bool _, SessionStart? _, bool _) => keepLocal = local)
+                .ReturnsAsync(true);
+            using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(app.Urls.First()), "/api/v1/terminal/start"));
+            message.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
+            using var response = await SharedClient.SendAsync(message, TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(expected, keepLocal);
+        }
+        finally { await StopAsync(app); }
+    }
+
+    // The root sends an Automation tab's request to the tab's process as JSON: the false must survive.
+    [Fact]
+    public void AnAutomationTabsMakeRemoteFalseReachesTheTabProcess()
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(
+            new StartTerminalRequest(Cli: "shell", MakeRemote: false), AppJsonSerializerContext.Default.StartTerminalRequest);
+        var read = System.Text.Json.JsonSerializer.Deserialize(json, AppJsonSerializerContext.Default.StartTerminalRequest);
+        Assert.False(read!.MakeRemote);
+        var unsaid = System.Text.Json.JsonSerializer.Deserialize("{\"cli\":\"shell\"}", AppJsonSerializerContext.Default.StartTerminalRequest);
+        Assert.Null(unsaid!.MakeRemote);
+    }
+
     [Fact]
     public async Task BaseOptionsBecomeDiscreteArguments_AndACodexModeIsDroppedNotTyped()
     {

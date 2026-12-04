@@ -322,6 +322,114 @@ public sealed class RemoteTerminalConnectionTests : IAsyncDisposable
         }
     }
 
+    // ---- VIBE-316: remote access ended, sockets dropped, redirected handshakes ---------------------
+
+    // ClientWebSocket's own transport follows a 3xx and sends the handshake's headers, the API key
+    // included, to the new location (checked on .NET 11 before this fix).
+    [Fact]
+    public async Task ARedirectedHandshakeIsNotFollowed_AndTheKeyNeverReachesItsTarget()
+    {
+        await StartRelayAsync(registered: true);
+        _relay.RedirectHandshake = true;
+        await using var connection = new RemoteTerminalConnection(_ => Task.FromResult(true), new RemoteRelayBackoff(), _safetyDirectory);
+
+        await connection.ConnectAsync(SessionId, Ct);
+
+        Assert.False(connection.IsConnected);
+        Assert.Equal(1, _relay.Handshakes);
+        Assert.Equal(0, _relay.RedirectTargetHits);
+    }
+
+    [Fact]
+    public async Task EndingRemoteAccessClosesTheSocket_AndItNeverReconnects()
+    {
+        await StartRelayAsync(registered: true);
+        var disconnected = 0;
+        var reconnected = 0;
+        await using var connection = new RemoteTerminalConnection(_ => Task.FromResult(true), new RemoteRelayBackoff(), _safetyDirectory);
+        connection.OnDisconnected += () => Interlocked.Increment(ref disconnected);
+        connection.OnReconnected += () => Interlocked.Increment(ref reconnected);
+        await connection.ConnectAsync(SessionId, Ct);
+        Assert.True(connection.IsConnected);
+
+        connection.EndRemoteAccess();
+
+        await WaitUntilAsync(() => !connection.IsConnected && Volatile.Read(ref disconnected) == 1);
+        // Past the first reconnect delay (at most 1.25 s): nothing is attempted.
+        await Task.Delay(TimeSpan.FromSeconds(2.5), Ct);
+        Assert.False(connection.IsConnected);
+        Assert.Equal(0, reconnected);
+        Assert.Equal(1, _relay.Handshakes);
+    }
+
+    // The socket dropped on its own after Remote Access was turned off elsewhere, before this
+    // process's settings follower noticed.
+    [Fact]
+    public async Task ADroppedSocketDoesNotReconnectOnceRemoteAccessIsOff()
+    {
+        await StartRelayAsync(registered: true);
+        var enabled = true;
+        var reconnected = 0;
+        await using var connection = new RemoteTerminalConnection(_ => Task.FromResult(true), new RemoteRelayBackoff(), _safetyDirectory,
+            isRemoteEnabled: () => Volatile.Read(ref enabled));
+        connection.OnReconnected += () => Interlocked.Increment(ref reconnected);
+        await connection.ConnectAsync(SessionId, Ct);
+
+        Volatile.Write(ref enabled, false);
+        await _relay.DropCurrentSocketAsync();
+
+        await WaitUntilAsync(() => !connection.IsConnected);
+        await Task.Delay(TimeSpan.FromSeconds(2.5), Ct);
+        Assert.Equal(0, reconnected);
+        Assert.Equal(1, _relay.Handshakes);
+    }
+
+    // The viewer behind a dropped socket is told gone before anything is sent on the next one.
+    [Fact]
+    public async Task ADropIsReportedBeforeTheReconnect()
+    {
+        await StartRelayAsync(registered: true);
+        var events = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var reconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var connection = new RemoteTerminalConnection(_ => Task.FromResult(true), new RemoteRelayBackoff(), _safetyDirectory,
+            isRemoteEnabled: () => true);
+        connection.OnDisconnected += () => events.Enqueue("disconnected");
+        connection.OnReconnected += () => { events.Enqueue("reconnected"); reconnected.TrySetResult(); };
+        await connection.ConnectAsync(SessionId, Ct);
+
+        await _relay.DropCurrentSocketAsync();
+
+        await reconnected.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        Assert.Equal(["disconnected", "reconnected"], events.ToArray());
+        Assert.True(connection.IsConnected);
+    }
+
+    [Fact]
+    public async Task RemoteAccessEndingTellsEveryTrackedConnection()
+    {
+        var originalRemote = ParserConfigs.GetRemoteAccess();
+        var tracked = new Moq.Mock<IRemoteTerminalConnection>();
+        using var state = new TerminalStateService(Moq.Mock.Of<VibeRails.DB.IRepository>(), Moq.Mock.Of<VibeRails.Services.IGitService>(),
+            Moq.Mock.Of<IRemoteStateService>(), Moq.Mock.Of<ITerminalIoObserverService>());
+        var session = Guid.NewGuid().ToString("D");
+        state.TrackRemoteConnection(session, tracked.Object);
+        try
+        {
+            // What the settings follower does in every process once the saved settings change.
+            VibeRails.Services.RemoteConfig.ApplySaved(new Settings { RemoteAccess = true, ApiKey = "key", PinHash = "hash", PinSalt = "salt" });
+            tracked.Verify(c => c.EndRemoteAccess(), Moq.Times.Never);
+            VibeRails.Services.RemoteConfig.ApplySaved(new Settings { RemoteAccess = false, ApiKey = "key", PinHash = "hash", PinSalt = "salt" });
+            tracked.Verify(c => c.EndRemoteAccess(), Moq.Times.Once);
+            VibeRails.Services.RemoteConfig.ApplySaved(new Settings { RemoteAccess = true, ApiKey = "key" });
+            tracked.Verify(c => c.EndRemoteAccess(), Moq.Times.Exactly(2));
+        }
+        finally
+        {
+            ParserConfigs.SetRemoteAccess(originalRemote);
+            await state.CompleteSessionAsync(session, 0);
+        }
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         var deadline = DateTime.UtcNow.AddSeconds(10);
@@ -364,6 +472,10 @@ public sealed class RemoteTerminalConnectionTests : IAsyncDisposable
         public int? Status;
         /// <summary>Adds the plan's denial header to a refused handshake.</summary>
         public bool ProRequired;
+        /// <summary>Answers the handshake with a 302 to another path, which counts the requests that carry a key.</summary>
+        public volatile bool RedirectHandshake;
+        private int _redirectTargetHits;
+        public int RedirectTargetHits => Volatile.Read(ref _redirectTargetHits);
         public WebSocketCloseStatus CloseStatus = WebSocketCloseStatus.EndpointUnavailable;
         public string CloseReason = "restart";
         public int Handshakes => Volatile.Read(ref _handshakes);
@@ -382,9 +494,22 @@ public sealed class RemoteTerminalConnectionTests : IAsyncDisposable
                         {"accountId":{{account}},"generation":"0","remoteWork":{"state":"enabled","unlockUtc":null},"uploadsBlocked":false}
                         """, "application/json")
                     : Results.Json(new { error = "Access denied.", code = "api_key_revoked" }, statusCode: StatusCodes.Status401Unauthorized));
+            _app.Map("/elsewhere", context =>
+            {
+                if (!string.IsNullOrEmpty(context.Request.Headers["X-Api-Key"].ToString()))
+                    Interlocked.Increment(ref _redirectTargetHits);
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return Task.CompletedTask;
+            });
             _app.Map("/ws/v1/terminal", async context =>
             {
                 Interlocked.Increment(ref _handshakes);
+                if (RedirectHandshake)
+                {
+                    // Absolute, http: the scheme the default transport would follow to.
+                    context.Response.Redirect($"http://{context.Request.Host}/elsewhere");
+                    return;
+                }
                 if (!Accounts.ContainsKey(context.Request.Headers["X-Api-Key"].ToString()))
                 {
                     context.Response.StatusCode = StatusCodes.Status401Unauthorized;
