@@ -72,7 +72,7 @@ public sealed class RemotePasswordAuthenticationTests
 
         Assert.StartsWith(TerminalControlProtocol.DisconnectBrowserCommand + ":", fixture.Controls.Last());
         Assert.Contains("Try again in 15 minutes", fixture.Controls.Last(), StringComparison.Ordinal);
-        Assert.InRange(fixture.Lockout.RemainingLockout, RemotePinLockout.FirstLockout - TimeSpan.FromMinutes(1), RemotePinLockout.FirstLockout);
+        Assert.InRange(fixture.Lockout.RemainingLockout, RemotePinLockout.State.FirstLockout - TimeSpan.FromMinutes(1), RemotePinLockout.State.FirstLockout);
         Assert.Empty(fixture.Output);
         Assert.Equal(0, fixture.PtyInput.Length);
 

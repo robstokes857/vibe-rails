@@ -88,11 +88,11 @@ public sealed class RemotePinLockoutTests : IDisposable
     {
         var lockout = Process();
         Wrong(lockout, 3);
-        _now += RemotePinLockout.FirstLockout;
+        _now += RemotePinLockout.State.FirstLockout;
         Wrong(lockout, 2);
         Assert.Equal(TimeSpan.FromMinutes(30), lockout.TryBeginGuess().LockedFor);
 
-        _now += RemotePinLockout.ForgetAfter + TimeSpan.FromMinutes(1);
+        _now += RemotePinLockout.State.ForgetAfter + TimeSpan.FromMinutes(1);
         Wrong(lockout, 2);
         Assert.Equal(TimeSpan.FromMinutes(15), lockout.TryBeginGuess().LockedFor);
     }
@@ -105,10 +105,10 @@ public sealed class RemotePinLockoutTests : IDisposable
         _now -= TimeSpan.FromDays(30);
         var guess = lockout.TryBeginGuess();
         Assert.False(guess.Allowed);
-        Assert.Equal(RemotePinLockout.MaxLockout, guess.LockedFor);
+        Assert.Equal(RemotePinLockout.State.MaxLockout, guess.LockedFor);
 
         // The shortened end is kept: a day later it is over, not another day away.
-        _now += RemotePinLockout.MaxLockout;
+        _now += RemotePinLockout.State.MaxLockout;
         Assert.True(Process().TryBeginGuess().Allowed);
     }
 

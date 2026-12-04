@@ -402,11 +402,12 @@ Authorization:
 - A dropped socket (`OnDisconnected`, raised synchronously by the supervisor before it discards
   queued frames or reconnects), a browser disconnect and a reconnect each call `ForgetViewer()`
   before their handler waits for the gate: the viewer locks at once and `viewerEpoch` moves on.
-  Every input frame carries the epoch it arrived in, so a frame the previous viewer sent, password
-  frames included, is dropped instead of acting for the next one. Output produced while a handler
-  held the gate used to reach the next socket.
+  A frame the previous viewer sent therefore finds the viewer locked. A password frame carries the
+  epoch it arrived in: from a gone viewer it is neither charged nor checked, and one that verified
+  while its viewer left locks again. Output produced while a handler held the gate used to reach
+  the next socket.
 - Locked frames are not logged one by one: replay and resize are logged once authorized, and a
-  dropped resize or command once per lock prompt.
+  locked viewer once, when its lock prompt is sent.
 - The relay sockets handshake through `CredentialWebSocketTransport`: `ClientWebSocket`'s own
   transport follows a 3xx and sends `X-Api-Key` (or the HTTP relay's credential subprotocol) to
   the new location. Root-to-tab hops (`TerminalTabHostService.ChildHttpClientName`, the

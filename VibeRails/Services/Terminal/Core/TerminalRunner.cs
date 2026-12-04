@@ -317,7 +317,10 @@ public class TerminalRunner
             {
                 var remoteConn = new RemoteTerminalConnection(
                     reregisterCt => _stateService.ReregisterRemoteSessionAsync(sessionId, reregisterCt),
-                    entitlements: _entitlements, isRemoteEnabled: static () => RemoteConfig.IsEnabled);
+                    entitlements: _entitlements)
+                {
+                    IsRemoteEnabled = static () => RemoteConfig.IsEnabled,
+                };
                 await remoteConn.ConnectAsync(sessionId, ct);
 
                 if (remoteConn.IsConnected)
@@ -437,8 +440,9 @@ public class TerminalRunner
         var takeoverGate = new SemaphoreSlim(1, 1);
         var remoteViewerAuthorized = RemoteViewerLock.Initial;
         // VIBE-316: which viewer a frame came from. A socket drop, a browser disconnect and a
-        // reconnect each end the viewer: ForgetViewer bumps this at once, before any handler
-        // waits for the gate, so a frame the previous viewer sent is never acted on for the next.
+        // reconnect each end the viewer: ForgetViewer bumps this and locks at once, before any
+        // handler waits for the gate. A password the previous viewer sent is then neither
+        // charged nor checked, and one checked while its viewer left does not unlock the next.
         var viewerEpoch = 0;
         var remoteTakeoverNotified = false;
         var lockPromptSent = false;
@@ -480,17 +484,7 @@ public class TerminalRunner
             terminal.PublishOutput(
                 System.Text.Encoding.UTF8.GetBytes("\u001b]0;\u26a0 REMOTE USER CONNECTED TO THIS SESSION\u0007"));
 
-            if (onRemoteTakeoverAuthorized == null)
-                return;
-
-            try
-            {
-                await onRemoteTakeoverAuthorized(trigger);
-            }
-            catch (Exception ex)
-            {
-                Log.Error(ex, "[Terminal] Remote takeover callback failed");
-            }
+            await InvokeTakeoverCallbackAsync(onRemoteTakeoverAuthorized, trigger);
         }
 
         async Task SendLockedAsync(bool force = false)
@@ -499,21 +493,11 @@ public class TerminalRunner
                 return;
 
             lockPromptSent = true;
+            // Once per lock prompt, not once per dropped frame: a locked viewer cannot fill the log
+            // (VIBE-316). Replay and resize are logged only once authorized.
+            Log.Information("[Remote] The viewer of session {SessionId} is locked until the password is entered; its frames are dropped",
+                sessionId);
             await remoteConn.SendControlAsync(TerminalControlProtocol.Locked);
-        }
-
-        // The machine-wide password budget is spent (RemotePinLockout): no guess is checked until
-        // the lockout ends. The viewer is sent away; the terminal and its relay socket stay, so the
-        // owner can come back once it is over (VIBE-316).
-        async Task TurnAwayLockedOutViewerAsync(TimeSpan remaining)
-        {
-            var wait = remaining.TotalMinutes <= 90
-                ? $"{Math.Max(1, (int)Math.Ceiling(remaining.TotalMinutes))} minutes"
-                : $"{(int)Math.Ceiling(remaining.TotalHours)} hours";
-            Log.Warning("[PIN] Remote unlocking is locked out on this computer for {Wait}; turned the viewer of session {SessionId} away",
-                wait, sessionId);
-            await remoteConn.SendControlAsync(TerminalControlProtocol.BuildDisconnectBrowserCommand(
-                $"Too many failed password attempts. Try again in {wait}"));
         }
 
         // The viewer behind the socket is gone. Synchronous and outside the gate: from here no
@@ -544,106 +528,89 @@ public class TerminalRunner
 
         async Task HandleRemoteInputAsync(byte[] bytes, int epoch)
         {
+            // Failures are logged by LogIfFailedAsync, where this handler is subscribed.
+            await takeoverGate.WaitAsync(CancellationToken.None);
             try
             {
-                await takeoverGate.WaitAsync(CancellationToken.None);
-                try
+                // A frame from a viewer that has gone since finds the viewer locked by
+                // ForgetViewer, so it is never typed; a password from it is never checked.
+                if (!IsRemoteViewerAuthorized(out var remoteAccessEnabled))
                 {
-                    // Sent by a viewer that has gone since: never typed, never checked as a password.
-                    if (epoch != System.Threading.Volatile.Read(ref viewerEpoch))
-                        return;
-
-                    if (!IsRemoteViewerAuthorized(out var remoteAccessEnabled))
+                    // Remote access off, or no PIN: there is nothing to verify. Stay
+                    // locked, and do not charge the frame to the password budget.
+                    if (!remoteAccessEnabled)
                     {
-                        // Remote access off, or no PIN: there is nothing to verify. Stay
-                        // locked, and do not charge the frame to the password budget.
-                        if (!remoteAccessEnabled)
-                        {
-                            await SendLockedAsync();
-                            return;
-                        }
-
-                        if (TerminalControlProtocol.IsPinResponseFrame(bytes))
-                        {
-                            // Charged before it is checked, for every process on this computer.
-                            var guess = pinLockout.TryBeginGuess();
-                            if (!guess.Allowed)
-                            {
-                                await TurnAwayLockedOutViewerAsync(guess.LockedFor);
-                                return;
-                            }
-
-                            var verified = VerifyRemoteCredential(bytes, verifyPin);
-
-                            if (verified)
-                            {
-                                pinLockout.Succeeded();
-                                System.Threading.Volatile.Write(ref remoteViewerAuthorized, 1);
-                                // The viewer went while the password was checked: the next one
-                                // has not entered it.
-                                if (epoch != System.Threading.Volatile.Read(ref viewerEpoch))
-                                {
-                                    System.Threading.Volatile.Write(ref remoteViewerAuthorized, RemoteViewerLock.Locked);
-                                    return;
-                                }
-                                lockPromptSent = false;
-                                Log.Information("[PIN] Remote PIN verified successfully");
-
-                                await remoteConn.SendControlAsync(TerminalControlProtocol.Unlocked);
-                                await NotifyRemoteTakeoverAsync("pin");
-                                // Atomic snapshot delivery: the remote consumer is already
-                                // subscribed, so PushSnapshotTo hands it a fresh state dump
-                                // under the subscriber lock — no live bytes interleave, no
-                                // TUI poking required. Only the newest history that fits
-                                // under the relay's message limit is sent (VIBE-177).
-                                resizeSnapshotsRequested = false;
-                                remoteGrid = terminal.PushSnapshotTo(remoteOutputConsumer, TerminalControlProtocol.MaxMessageBytes);
-                                return;
-                            }
-
-                            if (guess.LockedFor > TimeSpan.Zero)
-                            {
-                                // That was the last guess before a lockout.
-                                await TurnAwayLockedOutViewerAsync(guess.LockedFor);
-                                return;
-                            }
-
-                            Log.Warning("[PIN] Remote PIN rejected for session {SessionId}", sessionId);
-                            await SendLockedAsync(force: true);
-                            return;
-                        }
-
                         await SendLockedAsync();
                         return;
                     }
 
-                    // The receive loop forwards __PIN__: frames so the verifier
-                    // above can consume them while locked. Once authorized, a
-                    // stray one must be dropped here — routing it would type the
-                    // user's PIN into the TUI as keystrokes.
                     if (TerminalControlProtocol.IsPinResponseFrame(bytes))
                     {
-                        Log.Warning("[PIN] Dropped stray PIN frame after authorization");
+                        var (check, lockedFor) = CheckRemotePassword(bytes, verifyPin, pinLockout,
+                            fromGoneViewer: epoch != System.Threading.Volatile.Read(ref viewerEpoch));
+                        var verified = check == RemotePasswordCheck.Verified;
+
+                        if (verified)
+                        {
+                            System.Threading.Volatile.Write(ref remoteViewerAuthorized, 1);
+                            // The viewer went while the password was checked: the next one
+                            // has not entered it.
+                            if (epoch != System.Threading.Volatile.Read(ref viewerEpoch))
+                            {
+                                System.Threading.Volatile.Write(ref remoteViewerAuthorized, RemoteViewerLock.Locked);
+                                return;
+                            }
+                            lockPromptSent = false;
+                            Log.Information("[PIN] Remote PIN verified successfully");
+
+                            await remoteConn.SendControlAsync(TerminalControlProtocol.Unlocked);
+                            await NotifyRemoteTakeoverAsync("pin");
+                            // Atomic snapshot delivery: the remote consumer is already
+                            // subscribed, so PushSnapshotTo hands it a fresh state dump
+                            // under the subscriber lock — no live bytes interleave, no
+                            // TUI poking required. Only the newest history that fits
+                            // under the relay's message limit is sent (VIBE-177).
+                            resizeSnapshotsRequested = false;
+                            remoteGrid = terminal.PushSnapshotTo(remoteOutputConsumer, TerminalControlProtocol.MaxMessageBytes);
+                            return;
+                        }
+
+                        if (check == RemotePasswordCheck.LockedOut)
+                        {
+                            await TurnAwayLockedOutViewerAsync(remoteConn, sessionId, lockedFor);
+                            return;
+                        }
+
+                        await SendLockedAsync(force: true);
                         return;
                     }
 
-                    await NotifyRemoteTakeoverAsync("input");
-                    await TerminalIoRouter.RouteInputAsync(
-                        _stateService,
-                        terminal,
-                        sessionId,
-                        bytes,
-                        TerminalIoSource.RemoteWebUi,
-                        CancellationToken.None);
+                    await SendLockedAsync();
+                    return;
                 }
-                finally
+
+                // The receive loop forwards __PIN__: frames so the verifier
+                // above can consume them while locked. Once authorized, a
+                // stray one must be dropped here — routing it would type the
+                // user's PIN into the TUI as keystrokes.
+                if (TerminalControlProtocol.IsPinResponseFrame(bytes))
                 {
-                    takeoverGate.Release();
+                    Log.Warning("[PIN] Dropped stray PIN frame after authorization");
+                    return;
                 }
+
+                await NotifyRemoteTakeoverAsync("input");
+                await TerminalIoRouter.RouteInputAsync(
+                    _stateService,
+                    terminal,
+                    sessionId,
+                    bytes,
+                    TerminalIoSource.RemoteWebUi,
+                    CancellationToken.None);
             }
-            catch (Exception ex)
+            finally
             {
-                Log.Error(ex, "[Remote] Failed to handle remote input");
+                takeoverGate.Release();
             }
         }
 
@@ -701,13 +668,6 @@ public class TerminalRunner
                     // the same authorization gate.
                     if (!IsRemoteViewerAuthorized(out _))
                     {
-                        // Once per locked viewer, not once per frame (VIBE-316).
-                        if (!lockPromptSent)
-                        {
-                            Log.Warning(
-                                "[Remote] Dropped resize from unauthorized viewer ({Cols}x{Rows}) for session {SessionId}",
-                                cols, rows, sessionId);
-                        }
                         await SendLockedAsync();
                         return;
                     }
@@ -752,9 +712,6 @@ public class TerminalRunner
                     // logged here: they're attacker-controlled while locked.
                     if (!IsRemoteViewerAuthorized(out _))
                     {
-                        // Once per locked viewer, not once per frame (VIBE-316).
-                        if (!lockPromptSent)
-                            Log.Warning("[Remote] Dropped command from unauthorized viewer");
                         await SendLockedAsync();
                         return;
                     }
@@ -798,35 +755,29 @@ public class TerminalRunner
 
         async Task HandleRemoteBrowserDisconnectedAsync()
         {
+            // Failures are logged by LogIfFailedAsync, where this handler is subscribed.
+            await takeoverGate.WaitAsync(CancellationToken.None);
             try
             {
-                await takeoverGate.WaitAsync(CancellationToken.None);
-                try
-                {
-                    System.Threading.Volatile.Write(
-                        ref remoteViewerAuthorized,
-                        RemoteViewerLock.Initial);
-                    remoteTakeoverNotified = false;
-                    lockPromptSent = false;
-                    resizeSnapshotsRequested = false;
-                    // The password budget is machine-wide (RemotePinLockout): a disconnect
-                    // cannot refill it.
-                }
-                finally
-                {
-                    takeoverGate.Release();
-                }
-
-                Log.Information("[VibeRails] Remote viewer disconnected");
-
-                // Restore the native terminal title bar now that the remote viewer is gone.
-                terminal.PublishOutput(
-                    System.Text.Encoding.UTF8.GetBytes($"\u001b]0;{sessionTitle}\u0007"));
+                System.Threading.Volatile.Write(
+                    ref remoteViewerAuthorized,
+                    RemoteViewerLock.Initial);
+                remoteTakeoverNotified = false;
+                lockPromptSent = false;
+                resizeSnapshotsRequested = false;
+                // The password budget is machine-wide (RemotePinLockout): a disconnect
+                // cannot refill it.
             }
-            catch (Exception ex)
+            finally
             {
-                Log.Error(ex, "[Remote] Failed to process remote browser disconnect");
+                takeoverGate.Release();
             }
+
+            Log.Information("[VibeRails] Remote viewer disconnected");
+
+            // Restore the native terminal title bar now that the remote viewer is gone.
+            terminal.PublishOutput(
+                System.Text.Encoding.UTF8.GetBytes($"\u001b]0;{sessionTitle}\u0007"));
         }
 
         async Task HandleRemoteReconnectedAsync()
@@ -908,7 +859,7 @@ public class TerminalRunner
             // Which viewer sent it, read now: by the time its handler holds the gate that
             // viewer may be gone (VIBE-316).
             var epoch = System.Threading.Volatile.Read(ref viewerEpoch);
-            _ = HandleRemoteInputAsync(bytes, epoch);
+            _ = LogIfFailedAsync(HandleRemoteInputAsync(bytes, epoch), "[Remote] Failed to handle remote input");
         };
         remoteConn.OnResizeRequested += (cols, rows) =>
             _ = HandleRemoteResizeAsync(cols, rows);
@@ -924,7 +875,7 @@ public class TerminalRunner
         remoteConn.OnBrowserDisconnected += () =>
         {
             ForgetViewer();
-            _ = HandleRemoteBrowserDisconnectedAsync();
+            _ = LogIfFailedAsync(HandleRemoteBrowserDisconnectedAsync(), "[Remote] Failed to process remote browser disconnect");
         };
         remoteConn.OnDisconnected += ForgetViewer;
         remoteConn.OnReconnected += () =>
@@ -932,6 +883,79 @@ public class TerminalRunner
             ForgetViewer();
             _ = HandleRemoteReconnectedAsync();
         };
+    }
+
+    private enum RemotePasswordCheck { Verified, Wrong, LockedOut }
+
+    /// <summary>
+    /// Charges the machine-wide budget, then checks the password (VIBE-316). LockedOut: the budget
+    /// was already spent and nothing was checked, or this was the last guess and it was wrong;
+    /// <c>LockedFor</c> says how long remote unlocking stays locked. A password sent by a viewer
+    /// that has gone since (<paramref name="fromGoneViewer"/>) is neither charged nor checked.
+    /// </summary>
+    private static (RemotePasswordCheck Check, TimeSpan LockedFor) CheckRemotePassword(
+        byte[] frame, Func<string, bool> verifyPin, RemotePinLockout pinLockout, bool fromGoneViewer)
+    {
+        if (fromGoneViewer)
+        {
+            Log.Information("[PIN] Dropped a password sent by a remote viewer that has since gone");
+            return (RemotePasswordCheck.Wrong, TimeSpan.Zero);
+        }
+        var guess = pinLockout.TryBeginGuess();
+        if (!guess.Allowed)
+            return (RemotePasswordCheck.LockedOut, guess.LockedFor);
+        if (VerifyRemoteCredential(frame, verifyPin))
+        {
+            pinLockout.Succeeded();
+            return (RemotePasswordCheck.Verified, TimeSpan.Zero);
+        }
+        if (guess.LockedFor > TimeSpan.Zero)
+            return (RemotePasswordCheck.LockedOut, guess.LockedFor);
+        Log.Warning("[PIN] Remote PIN rejected");
+        return (RemotePasswordCheck.Wrong, TimeSpan.Zero);
+    }
+
+    /// <summary>
+    /// The machine-wide password budget is spent: no guess is checked until the lockout ends. The
+    /// viewer is sent away; the terminal and its relay socket stay, so the owner can come back once
+    /// it is over (VIBE-316).
+    /// </summary>
+    private static async Task TurnAwayLockedOutViewerAsync(IRemoteTerminalConnection remoteConn, string sessionId, TimeSpan remaining)
+    {
+        var wait = remaining.TotalMinutes <= 90
+            ? $"{Math.Max(1, (int)Math.Ceiling(remaining.TotalMinutes))} minutes"
+            : $"{(int)Math.Ceiling(remaining.TotalHours)} hours";
+        Log.Warning("[PIN] Remote unlocking is locked out on this computer for {Wait}; turned the viewer of session {SessionId} away",
+            wait, sessionId);
+        await remoteConn.SendControlAsync(TerminalControlProtocol.BuildDisconnectBrowserCommand(
+            $"Too many failed password attempts. Try again in {wait}"));
+    }
+
+    private static async Task LogIfFailedAsync(Task handler, string failure)
+    {
+        try
+        {
+            await handler;
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, failure);
+        }
+    }
+
+    private static async Task InvokeTakeoverCallbackAsync(Func<string, Task>? onRemoteTakeoverAuthorized, string trigger)
+    {
+        if (onRemoteTakeoverAuthorized == null)
+            return;
+
+        try
+        {
+            await onRemoteTakeoverAuthorized(trigger);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "[Terminal] Remote takeover callback failed");
+        }
     }
 
     private static bool VerifyRemoteCredential(byte[] frame, Func<string, bool> verifyPin)

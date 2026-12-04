@@ -370,8 +370,10 @@ public sealed class RemoteTerminalConnectionTests : IAsyncDisposable
         await StartRelayAsync(registered: true);
         var enabled = true;
         var reconnected = 0;
-        await using var connection = new RemoteTerminalConnection(_ => Task.FromResult(true), new RemoteRelayBackoff(), _safetyDirectory,
-            isRemoteEnabled: () => Volatile.Read(ref enabled));
+        await using var connection = new RemoteTerminalConnection(_ => Task.FromResult(true), new RemoteRelayBackoff(), _safetyDirectory)
+        {
+            IsRemoteEnabled = () => Volatile.Read(ref enabled),
+        };
         connection.OnReconnected += () => Interlocked.Increment(ref reconnected);
         await connection.ConnectAsync(SessionId, Ct);
 
@@ -391,8 +393,10 @@ public sealed class RemoteTerminalConnectionTests : IAsyncDisposable
         await StartRelayAsync(registered: true);
         var events = new System.Collections.Concurrent.ConcurrentQueue<string>();
         var reconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var connection = new RemoteTerminalConnection(_ => Task.FromResult(true), new RemoteRelayBackoff(), _safetyDirectory,
-            isRemoteEnabled: () => true);
+        await using var connection = new RemoteTerminalConnection(_ => Task.FromResult(true), new RemoteRelayBackoff(), _safetyDirectory)
+        {
+            IsRemoteEnabled = () => true,
+        };
         connection.OnDisconnected += () => events.Enqueue("disconnected");
         connection.OnReconnected += () => { events.Enqueue("reconnected"); reconnected.TrySetResult(); };
         await connection.ConnectAsync(SessionId, Ct);
