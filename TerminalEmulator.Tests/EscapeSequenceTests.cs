@@ -1392,4 +1392,140 @@ public class EscapeSequenceTests
         Write(t, "\u001BPsome dcs data\u001B\\B");
         Assert.Equal('B', Char(t, 0, 0));
     }
+
+    // ------------------------------------------------------------------
+    // Output no well-behaved program sends: a binary file printed to the terminal, or a file
+    // written to harm whatever displays it. The emulator runs on the PTY read loop, so it has
+    // to return, and its grid has to stay what xterm.js shows.
+    // ------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(new byte[] { 0xF4, 0x90, 0x80, 0x80 })] // U+110000, one past the last Unicode character
+    [InlineData(new byte[] { 0xF7, 0xBF, 0xBF, 0xBF })] // U+1FFFFF, the largest value four bytes decode to
+    [InlineData(new byte[] { 0xED, 0xA0, 0x80 })]       // U+D800, half of a surrogate pair
+    public void Utf8_ValueThatIsNoUnicodeCharacter_IsDroppedAndTheRestIsRead(byte[] invalid)
+    {
+        // xterm.js drops these. The first two used to throw, which lost the rest of the chunk.
+        var t = Make();
+        byte[] output = [(byte)'A', .. invalid, (byte)'B'];
+        t.Write(output.AsSpan());
+        Assert.Equal('A', Char(t, 0, 0));
+        Assert.Equal('B', Char(t, 0, 1));
+        Assert.Equal(2, t.CursorCol);
+    }
+
+    [Theory]
+    [InlineData("\u001B[8;501;80t")]
+    [InlineData("\u001B[8;24;1001t")]
+    [InlineData("\u001B[8;20000;20000t")] // 16 GB of cells
+    [InlineData("\u001B[8;99999999999;99999999999t")]
+    public void CSI_t_XTWINOPS_Resize_LargerThanAnyTerminal_IsIgnored(string sequence)
+    {
+        var t = Make(cols: 80, rows: 24);
+        Write(t, sequence + "A");
+        Assert.Equal(80, t.Cols);
+        Assert.Equal(24, t.Rows);
+        Assert.Equal('A', Char(t, 0, 0));
+    }
+
+    [Fact]
+    public void CSI_t_XTWINOPS_Resize_ToTheLargestTerminal_IsApplied()
+    {
+        var t = Make(cols: 80, rows: 24);
+        Write(t, "\u001B[8;500;1000t");
+        Assert.Equal(1000, t.Cols);
+        Assert.Equal(500, t.Rows);
+    }
+
+    [Theory]
+    [InlineData('L')] // insert lines
+    [InlineData('M')] // delete lines
+    [InlineData('S')] // scroll up
+    [InlineData('T')] // scroll down
+    [InlineData('I')] // tab forward
+    [InlineData('Z')] // tab backward
+    [InlineData('b')] // repeat the last character
+    [InlineData('P')] // delete characters
+    [InlineData('@')] // insert characters
+    [InlineData('X')] // erase characters
+    [InlineData('A')]
+    [InlineData('B')]
+    [InlineData('C')]
+    [InlineData('D')]
+    public async Task CSI_CountOfTwoBillion_ReturnsAndTheNextTextIsRead(char final)
+    {
+        // Unbounded, the line and scroll counts ran for hours and three of the others failed.
+        var t = Make(cols: 20, rows: 6);
+        Write(t, "one\r\ntwo\r\nthree");
+
+        await Task.Run(() => Write(t, $"\u001B[2147483647{final}"), TestContext.Current.CancellationToken)
+            .WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        Write(t, "\u001B[1;1HZ");
+        Assert.Equal('Z', Char(t, 0, 0));
+    }
+
+    [Fact]
+    public void CSI_B_CUD_CountOfTwoBillion_StopsAtTheLastRow()
+    {
+        var t = Make(cols: 20, rows: 6);
+        Write(t, "\u001B[3;1H\u001B[2147483647B");
+        Assert.Equal(5, t.CursorRow); // the sum used to overflow and put the cursor on row 0
+    }
+
+    [Fact]
+    public void CSI_S_SU_CountPastTheScreen_StillAddsABlankRowToHistoryForEachStep()
+    {
+        // The bound on a scroll count must not change what a count below it does: three rows of
+        // text scroll out, and every further step adds one blank row to history.
+        var t = new Terminal(cols: 10, rows: 3, scrollbackSize: 5);
+        Write(t, "a\r\nb\r\nc\u001B[4S");
+        Assert.Equal(["a", "b", "c", ""], HistoryText(t));
+
+        Write(t, "\u001B[2147483647S");
+        Assert.Equal(["", "", "", "", ""], HistoryText(t));
+        Assert.Equal(["", "", ""], t.GetScreenText());
+    }
+
+    [Theory]
+    [InlineData(8)]   // more than the six cells from the cursor to the edge
+    [InlineData(999)] // more than the row holds
+    public void CSI_P_DCH_CountPastTheEndOfTheRow_ClearsFromTheCursorOnly(int count)
+    {
+        // xterm.js deletes to the end of the row. The first count used to clear cells left of the
+        // cursor as well, and the second failed.
+        var t = Make(cols: 10, rows: 3);
+        Write(t, $"abcdefghij\u001B[1;5H\u001B[{count}P");
+        Assert.Equal("abcd", t.GetRowText(0));
+        Assert.Equal(4, t.CursorCol);
+    }
+
+    [Fact]
+    public void CSI_P_DCH_AfterTheLastColumnWasWritten_StillDeletesTheLastCell()
+    {
+        var t = Make(cols: 10, rows: 3);
+        Write(t, "abcdefghij\u001B[P");
+        Assert.Equal("abcdefghi", t.GetRowText(0));
+    }
+
+    [Theory]
+    [InlineData(false)] // the viewer shrank the tab
+    [InlineData(true)]  // the program shrank it in band: its own output is enough
+    public void DECRC_AfterTheScreenShrankBelowTheSavedCursor_RestoresOntoTheScreen(bool inBand)
+    {
+        // A cursor saved on row 20, column 15 is off a 12 by 10 screen. Restored as saved, the
+        // next character failed and the rest of the PTY chunk was never read.
+        var t = Make(cols: 20, rows: 24);
+        Write(t, "\u001B[21;16H\u001B7");
+        if (inBand) Write(t, "\u001B[8;12;10t");
+        else t.Resize(10, 12);
+
+        Write(t, "\u001B8X");
+
+        Assert.Equal(11, t.CursorRow);
+        Assert.Equal('X', Char(t, 11, 9));
+    }
+
+    private static string[] HistoryText(Terminal t) =>
+        [.. t.GetScrollback().Select(row => string.Concat(row.Select(cell => cell.Char)).TrimEnd())];
 }

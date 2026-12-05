@@ -365,10 +365,18 @@ public sealed class TerminalBuffer
     public void ScrollUp(int count)
     {
         var screen = ActiveScreen;
-        for (int i = 0; i < count; i++)
+        bool keepsHistory = !_usingAlternate && _scrollTop == 0;
+
+        // Once every row of the region has scrolled out, a further step moves only blank rows:
+        // all it changes is one more blank row in history, when this scroll keeps history. Those
+        // steps add their rows without moving the region again, and stop when history holds
+        // nothing else. A count is whatever a program printed (CSI 65535 S), and this runs on the
+        // PTY read loop.
+        int steps = Math.Min(count, _scrollBottom - _scrollTop + 1);
+        for (int i = 0; i < steps; i++)
         {
             // Push top row into scrollback only when region starts at top of screen
-            if (!_usingAlternate && _scrollTop == 0)
+            if (keepsHistory)
                 PushScrollback(screen, _scrollTop);
 
             // Shift rows up within the scroll region
@@ -380,6 +388,13 @@ public sealed class TerminalBuffer
             }
             // Clear bottom row of region
             EraseRow(_scrollBottom, 0, Cols);
+        }
+
+        if (keepsHistory)
+        {
+            // The region is blank now, so its top row is the blank row each of these steps adds.
+            for (int blank = Math.Min(count - steps, ScrollbackSize); blank > 0; blank--)
+                PushScrollback(screen, _scrollTop);
         }
     }
 
@@ -509,6 +524,9 @@ public sealed class TerminalBuffer
         _normalCursor.Col    = Math.Min(_normalCursor.Col,    newCols - 1);
         _alternateCursor.Row = Math.Min(_alternateCursor.Row, newRows - 1);
         _alternateCursor.Col = Math.Min(_alternateCursor.Col, newCols - 1);
+        // DECRC puts this one back as it is, and the next character writes at it.
+        _savedCursor.Row     = Math.Min(_savedCursor.Row,     newRows - 1);
+        _savedCursor.Col     = Math.Min(_savedCursor.Col,     newCols - 1);
 
         // Update scroll region
         if (wasFullHeight)
@@ -561,6 +579,24 @@ public sealed class TerminalBuffer
         var screen = ActiveScreen;
         Array.Copy(screen, snap, screen.Length);
         return snap;
+    }
+
+    /// <summary>
+    /// Appends one row of the current screen as plain text, read from the live grid without
+    /// copying it: a space for an empty or control cell and for the second column of a wide
+    /// character. Trailing blanks are kept.
+    /// </summary>
+    public void AppendRowText(int row, System.Text.StringBuilder builder)
+    {
+        var screen = ActiveScreen;
+        for (int c = 0; c < Cols; c++)
+        {
+            var cell = screen[row, c];
+            if (cell.IsWideContinuation)
+                builder.Append(' ');
+            else
+                cell.AppendText(builder, replaceControlWithSpace: true);
+        }
     }
 
     /// <summary>Returns indices of rows modified since last call to ClearDirty.</summary>

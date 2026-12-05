@@ -90,18 +90,8 @@ public sealed class Terminal
     /// </summary>
     public string GetRowText(int row)
     {
-        var snap = _buffer.GetSnapshot();
         var sb = new System.Text.StringBuilder(Cols);
-        for (int c = 0; c < Cols; c++)
-        {
-            if (snap[row, c].IsWideContinuation)
-            {
-                sb.Append(' ');
-                continue;
-            }
-
-            snap[row, c].AppendText(sb, replaceControlWithSpace: true);
-        }
+        _buffer.AppendRowText(row, sb);
         return sb.ToString().TrimEnd();
     }
 

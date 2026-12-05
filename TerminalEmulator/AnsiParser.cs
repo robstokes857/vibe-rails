@@ -9,6 +9,17 @@ namespace TerminalEmulator;
 /// </summary>
 public sealed class AnsiParser
 {
+    // The largest value a CSI parameter takes. A parameter can be a repeat count, which is a
+    // loop, and it comes from whatever a program prints: unbounded, one "CSI 2147483647 L" kept
+    // the caller (the PTY read loop) busy for hours. Nothing handled here needs more, and the
+    // bound keeps the arithmetic on a parameter from overflowing.
+    private const int MaxParam = 65_535;
+
+    // The largest screen an in-band resize (CSI 8 ; rows ; cols t) may ask for: the bounds of
+    // every other resize the terminal accepts. Each cell of both screens is allocated at once.
+    private const int MaxResizeCols = 1000;
+    private const int MaxResizeRows = 500;
+
     private readonly TerminalBuffer _buffer;
 
     // --- Parser state ---
@@ -212,7 +223,7 @@ public sealed class AnsiParser
         {
             if (_paramCount < _params.Length)
             {
-                _params[_paramCount] = _params[_paramCount] * 10 + (b - 0x30);
+                _params[_paramCount] = Math.Min(_params[_paramCount] * 10 + (b - 0x30), MaxParam);
                 _paramHadDigit = true;
             }
             _state = ParserState.CsiParam;
@@ -341,19 +352,25 @@ public sealed class AnsiParser
             case 'f':
                 _buffer.MoveCursorTo(Math.Max(1, p0) - 1, Math.Max(1, p1) - 1);
                 break;
+            // A count below is cut where repeating further changes nothing, so a large one costs
+            // no more than the screen it acts on: a line or scroll-down count at the number of
+            // rows, a tab count at the columns. TerminalBuffer.ScrollUp bounds its own.
             case 'I': // CHT - cursor forward tab
-                for (int i = 0; i < Math.Max(1, p0); i++) _buffer.Tab();
+                for (int i = 0; i < Math.Min(Math.Max(1, p0), _buffer.Cols); i++) _buffer.Tab();
                 break;
             case 'J': _buffer.EraseInDisplay(p0); break;                         // ED
             case 'K': _buffer.EraseInLine(p0); break;                            // EL
-            case 'L': _buffer.InsertLines(Math.Max(1, p0)); break;               // IL
-            case 'M': _buffer.DeleteLines(Math.Max(1, p0)); break;               // DL
-            case 'P': _buffer.DeleteChars(Math.Max(1, p0)); break;               // DCH
+            case 'L': _buffer.InsertLines(Math.Min(Math.Max(1, p0), _buffer.Rows)); break; // IL
+            case 'M': _buffer.DeleteLines(Math.Min(Math.Max(1, p0), _buffer.Rows)); break; // DL
+            case 'P': // DCH. No more cells than the cursor has to its right: a larger count
+                      // used to clear cells left of the cursor, or fail past the row's width.
+                _buffer.DeleteChars(Math.Min(Math.Max(1, p0), _buffer.Cols - Math.Min(_buffer.CursorCol, _buffer.Cols - 1)));
+                break;
             case 'S': _buffer.ScrollUp(Math.Max(1, p0)); break;                  // SU
-            case 'T': _buffer.ScrollDown(Math.Max(1, p0)); break;                // SD
+            case 'T': _buffer.ScrollDown(Math.Min(Math.Max(1, p0), _buffer.Rows)); break; // SD
             case 'X': _buffer.EraseChars(Math.Max(1, p0)); break;                // ECH
             case 'Z': // CBT - cursor backward tab (jump to previous tab stop)
-                for (int i = 0; i < Math.Max(1, p0); i++) _buffer.BackTab();
+                for (int i = 0; i < Math.Min(Math.Max(1, p0), _buffer.Cols); i++) _buffer.BackTab();
                 break;
             case '@': _buffer.InsertChars(Math.Max(1, p0)); break;               // ICH
             case 'a': _buffer.MoveCursorRelative(0, Math.Max(1, p0)); break;     // HPR
@@ -539,7 +556,7 @@ public sealed class AnsiParser
         {
             int rows = _params[1];
             int cols = _params[2];
-            if (rows > 0 && cols > 0)
+            if (rows > 0 && cols > 0 && rows <= MaxResizeRows && cols <= MaxResizeCols)
                 _buffer.Resize(cols, rows);
         }
         // Everything else (iconify, maximize, etc.) — ignore
@@ -631,6 +648,12 @@ public sealed class AnsiParser
     {
         if (cp < 0x20) return; // C0 controls already handled
         if (cp == 0x7F) return; // DEL
+
+        // Bytes that are not UTF-8 (a binary file printed to the terminal) can decode to a value
+        // that is no Unicode character: above U+10FFFF, or half of a surrogate pair. xterm.js
+        // drops these and shows nothing, so nothing is written here either. A value above
+        // U+10FFFF used to throw in the buffer, and the rest of the PTY chunk was never read.
+        if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return;
 
         bool wide = IsWideChar(cp);
         _buffer.WriteCodepoint((int)cp, wide);
