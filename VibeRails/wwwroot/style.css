@@ -4559,6 +4559,106 @@ body.vb-terminal-focus-active #vb-terminal-panel #terminal-container {
     padding: 0;
 }
 
+/* Find bar (terminal-find.js, VB-767KV-466): an overlay in the tab panel, a sibling of
+   .vb-terminal-element like the toast layer, so FitAddon never measures it and opening it
+   never resizes the PTY. Above the toast layer (z-index 12) and xterm's own layers. */
+.vb-terminal-find {
+    position: absolute;
+    top: 8px;
+    right: 20px;
+    z-index: 13;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    max-width: calc(100% - 28px);
+    padding: 4px;
+    background: var(--color-bg-surface, #14141d);
+    border: 1px solid var(--control-border, #64748b);
+    border-radius: var(--radius-control, 4px);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+    color: var(--color-text, #f8fafc);
+    font-size: 13px;
+}
+
+.vb-terminal-find[hidden] {
+    display: none;
+}
+
+.vb-terminal-find-icon {
+    padding: 0 4px 0 6px;
+    color: var(--color-text-muted, #94a3b8);
+}
+
+.vb-terminal-find-input {
+    flex: 1 1 auto;
+    width: 220px;
+    min-width: 0;
+    height: 32px;
+    padding: 0 8px;
+    background: var(--color-bg-base, #0a0a0f);
+    color: var(--color-text, #f8fafc);
+    border: 1px solid var(--control-border, #64748b);
+    border-radius: var(--radius-control, 4px);
+    font: inherit;
+}
+
+.vb-terminal-find-count {
+    min-width: 76px;
+    color: var(--color-text-muted, #94a3b8);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    white-space: nowrap;
+}
+
+.vb-terminal-find-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    background: transparent;
+    color: var(--color-text-muted, #94a3b8);
+    border: 1px solid transparent;
+    border-radius: var(--radius-control, 4px);
+    cursor: pointer;
+    transition: background-color var(--transition-speed, 0.15s) ease, color var(--transition-speed, 0.15s) ease;
+}
+
+.vb-terminal-find-btn:hover {
+    background: var(--color-bg-surface-hover, #1e1e2a);
+    color: var(--color-text, #f8fafc);
+}
+
+.vb-terminal-find-input:focus-visible,
+.vb-terminal-find-btn:focus-visible {
+    outline: 2px solid var(--focus-ring, #14b8a6);
+    outline-offset: 2px;
+}
+
+@media (max-width: 576px) {
+    .vb-terminal-find {
+        left: 8px;
+        right: 8px;
+    }
+
+    .vb-terminal-find-count {
+        min-width: 0;
+    }
+}
+
+@media (hover: none) and (pointer: coarse) {
+    .vb-terminal-find-input,
+    .vb-terminal-find-btn {
+        height: 44px;
+    }
+
+    .vb-terminal-find-btn {
+        width: 44px;
+    }
+}
+
 .vb-terminal-element .xterm-helper-textarea {
     font-size: 16px !important;
     /* xterm.js v6 positions the textarea on-screen at the cursor location for IME

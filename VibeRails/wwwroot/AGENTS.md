@@ -269,6 +269,28 @@ showed a false "taken over" warning. Keep the guard when re-vendoring;
 in its own `try`, logging `[TerminalTeardown]`, so one xterm failure never keeps another tab
 connected. `terminal-board-card.spec.js` covers both.
 
+**Terminal find and links (VB-767KV-466).** Find is an in-pane bar (`terminal-find.js`).
+
+- **Placement.** The bar is a sibling of `.vb-terminal-element` in the tab panel, like the toast
+  layer, so the fit addon never measures it and opening it never resizes the PTY. A VibeTerminal
+  has a bar only when it is given a `findHost`. TerminalTab passes its panel; the script agent
+  pane has none.
+- **Opening it.** It replaced a `window.prompt`, which a VS Code webview ignores, as it does
+  `confirm()`. `terminal-find.test.mjs` sweeps for `window.prompt`. It opens from the toolbar's
+  Find button, Cmd+F on a Mac or Ctrl+Shift+F elsewhere; Cmd+G and Cmd+Shift+G step on a Mac.
+- **Keys the program keeps.** Ctrl+G and plain Ctrl+F always reach the program: Claude Code and
+  Codex open the prompt in an external editor on Ctrl+G, and readline moves forward a character on
+  Ctrl+F.
+- **Matches.** Highlights use the search addon's `decorations`, which accept `#RRGGBB` only, so the
+  colours are the theme's yellow mixed into its background. With decorations on, the addon searches
+  again after every burst of output until `clearDecorations()`, so closing the bar clears them.
+- **Links.** OSC 8 hyperlinks go through a `linkHandler` (`terminal-links.js`). Without one,
+  xterm.js 6.0.0 opens a link only after a native `confirm()`: a browser dialog, and in VS Code a
+  dead click. The handler opens http(s) links the way web-links does and puts the target in the
+  terminal's tooltip on hover, because the text of an OSC 8 link need not be its URL.
+- **Tests.** `terminal-find-links.spec.js` (static, `playwright.terminal-input.config.js`) covers
+  all of it in the real xterm.js.
+
 Dashboard inline scripts use `{{VIBERAILS_CSP_NONCE}}`, replaced per response by the backend
 and by the VS Code HTML builder. Keep `window.__viberails_NONCE__` available to script loaders
 and Atlas. The opaque MCP remote frame also receives a per-response nonce: an external script

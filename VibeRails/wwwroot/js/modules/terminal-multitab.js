@@ -23,6 +23,7 @@ import {
 import { TerminalMultiRun } from './terminal-multirun.js';
 import { TerminalEditorModal } from './terminal-editor-modal.js';
 import { TerminalToast } from './terminal-toast.js';
+import { findShortcutKeys, findShortcutLabel, isMacPlatform } from './terminal-find.js';
 import { TerminalNotifications } from './terminal-notifications.js';
 import { findEnvironmentForPrompt, resolvePromptTemplateForLaunch } from './prompt-template-modal.js';
 import { cardDisplayId, cardLabel } from './board-card-label.js';
@@ -278,6 +279,7 @@ export class TerminalManager {
         this.keyboardBtn = this.container.querySelector('#terminal-keyboard-btn');
         this.editorBtn = this.container.querySelector('#terminal-editor-btn');
 
+        this.findBtn       = this.container.querySelector('#terminal-find-btn');
         this.zoomInBtn     = this.container.querySelector('#terminal-zoom-in-btn');
         this.zoomOutBtn    = this.container.querySelector('#terminal-zoom-out-btn');
         this.fontSizeLabel = this.container.querySelector('#vb-terminal-font-size-label');
@@ -482,6 +484,7 @@ export class TerminalManager {
         this.focusBtn?.addEventListener('click', () => this.openFocusView());
         this.keyboardBtn?.addEventListener('click', () => this.focusActiveTerminalInput());
 
+        this.findBtn?.addEventListener('click',    () => this.searchActiveTab());
         this.zoomInBtn?.addEventListener('click',  () => this.adjustFontSize(1));
         this.zoomOutBtn?.addEventListener('click', () => this.adjustFontSize(-1));
     }
@@ -2799,8 +2802,8 @@ export class TerminalManager {
         }
 
         tab.instance.ensureTerminal();
+        // The find bar takes focus itself; focusing the terminal here would take it back.
         tab.instance.openSearch();
-        tab.instance.focusInput();
     }
 
     getWebSocketUrl(tabId, cols, rows) {
@@ -3917,6 +3920,9 @@ export class TerminalController {
                             </div>
                             <button type="button" class="vb-terminal-control-btn icon-btn d-none" id="terminal-editor-btn" title="Open in text editor" aria-label="Open in text editor">
                                 <i class="fa-solid fa-file-pen"></i>
+                            </button>
+                            <button type="button" class="vb-terminal-control-btn icon-btn" id="terminal-find-btn" title="Find in terminal (${findShortcutLabel(isMacPlatform())})" aria-label="Find in terminal" aria-keyshortcuts="${findShortcutKeys(isMacPlatform())}">
+                                <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
                             </button>
                             <button type="button" class="vb-terminal-control-btn icon-btn vb-terminal-zoom-btn" id="terminal-zoom-out-btn" title="Decrease font size" aria-label="Decrease font size">&#x2212;</button>
                             <span class="vb-terminal-font-size-label" id="vb-terminal-font-size-label">14</span>

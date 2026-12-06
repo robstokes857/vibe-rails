@@ -149,6 +149,9 @@ No application database or CLI is used.
 From `UITests`, run `npx playwright test --config playwright.terminal-input.config.js`.
 Serves the real frontend from a static server with intercepted APIs and WebSockets.
 `terminal-input-focus.spec.js` covers physical keys, the editor and tab rename.
+`terminal-find-links.spec.js` covers the find bar (shortcuts, toolbar button, highlights, count,
+Escape, no PTY resize), Ctrl+G and Ctrl+F reaching the program, and OSC 8 and plain links opening
+without a dialog.
 `terminal-cli-update.spec.js` covers the popup for a CLI's own update notice: a live Codex
 event (versions shown), a Claude Code notice restored from tab status (no versions), the
 installer request, nothing typed into the CLI's terminal, and no second offer after a reload

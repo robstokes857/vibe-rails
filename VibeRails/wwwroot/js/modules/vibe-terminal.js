@@ -1,4 +1,12 @@
 import { installServerAnsweredQueries, windowsPtyOptionFor } from './terminal-device-queries.js';
+import {
+    SEARCH_HIGHLIGHT_LIMIT,
+    TerminalFindBar,
+    findShortcutFor,
+    isMacPlatform,
+    searchDecorationsFor
+} from './terminal-find.js';
+import { createTerminalLinkHandler, openTerminalLink } from './terminal-links.js';
 
 const DEFAULT_THEME = {
     background: '#1e1e1e',
@@ -71,7 +79,10 @@ export class VibeTerminal {
         // Only terminals that may be screenshotted (opt-in push tabs) need a readable WebGL
         // drawing buffer; enabling preserveDrawingBuffer globally costs every renderer. Default
         // off — TerminalTab passes this from the tab's notify opt-in.
-        enableImageCapture = false
+        enableImageCapture = false,
+        // A positioned element beside outputEl that holds the find bar (TerminalTab passes its tab
+        // panel). Without one there is no find bar and the find shortcuts reach the program.
+        findHost = null
     } = {}) {
         if (!outputEl) {
             throw new Error('VibeTerminal requires { outputEl }.');
@@ -88,6 +99,12 @@ export class VibeTerminal {
         this._scrollOnWrite = scrollOnWrite;
         this._fontFamily = fontFamily;
         this._enableImageCapture = enableImageCapture === true;
+        this._findHost = findHost;
+        this._findBar = null;
+        this._mac = isMacPlatform();
+        this._searchDecorations = null;
+        this._searchDecorationsTheme = null;
+        this._searchResultsDispose = null;
 
         this._onFitChange = null;
         this._onProgress = null;
@@ -122,7 +139,6 @@ export class VibeTerminal {
             lineHeight: metrics.lineHeight,
             fontLigatures: false,
             allowProposedApi: true,
-            unicodeVersion: '11',
             disableStdin,
             convertEol: false,
             scrollback,
@@ -132,7 +148,9 @@ export class VibeTerminal {
             // defaults + the CLI's own escape sequences own the cursor — the
             // user-facing cursor settings were removed 2026-06-12.
             cursorBlink: false,
-            theme: this._getAppliedTheme()
+            theme: this._getAppliedTheme(),
+            // OSC 8 hyperlinks: without a handler xterm.js asks with a native confirm().
+            linkHandler: createTerminalLinkHandler(() => this._terminal?.element)
         });
 
         this._searchAddon = null;
@@ -148,22 +166,14 @@ export class VibeTerminal {
         }
 
         if (window.SearchAddon?.SearchAddon) {
-            this._searchAddon = new window.SearchAddon.SearchAddon();
+            this._searchAddon = new window.SearchAddon.SearchAddon({ highlightLimit: SEARCH_HIGHLIGHT_LIMIT });
             this._terminal.loadAddon(this._searchAddon);
+            this._searchResultsDispose = this._searchAddon.onDidChangeResults?.(
+                (results) => this._findBar?.showResults(results)) || null;
         }
 
         if (window.WebLinksAddon?.WebLinksAddon) {
-            this._webLinksAddon = new window.WebLinksAddon.WebLinksAddon((_event, uri) => {
-                if (!uri) {
-                    return;
-                }
-
-                try {
-                    window.open(uri, '_blank', 'noopener,noreferrer');
-                } catch {
-                    // no-op
-                }
-            });
+            this._webLinksAddon = new window.WebLinksAddon.WebLinksAddon((_event, uri) => openTerminalLink(uri));
             this._terminal.loadAddon(this._webLinksAddon);
         }
 
@@ -356,29 +366,25 @@ export class VibeTerminal {
                 return false;
             }
 
-            if (key === 'f') {
-                if (!this._searchAddon) {
-                    return true;
-                }
-                this.openSearchPrompt();
-                return false;
-            }
-
-            if (key === 'g') {
-                if (!this._searchAddon) {
-                    return true;
-                }
-                if (event.shiftKey) {
-                    this.findPrevious();
-                } else {
-                    this.findNext();
-                }
-
-                return false;
-            }
-
-            return true;
+            return this._handleFindShortcut(event);
         });
+    }
+
+    // Ctrl+G and plain Ctrl+F always reach the program; see terminal-find.js for the keys.
+    _handleFindShortcut(event) {
+        const action = this._searchAddon && this._findHost ? findShortcutFor(event, this._mac) : null;
+        if (!action) {
+            return true;
+        }
+
+        // xterm does not cancel a key its handler declines: stop the browser's own find.
+        event.preventDefault?.();
+        if (action === 'open') {
+            this.openSearch(this._selectedSearchSeed());
+        } else {
+            this._stepSearch(action === 'previous');
+        }
+        return false;
     }
 
     get terminal() {
@@ -567,62 +573,97 @@ export class VibeTerminal {
         });
     }
 
-    openSearchPrompt(initialQuery = '') {
-        if (!this._searchAddon) {
+    /** Opens the find bar (terminal-find.js) over this terminal; false when it has none. */
+    openSearch(initialQuery = '') {
+        const bar = this._ensureFindBar();
+        if (!bar) {
             return false;
         }
 
-        const seed = typeof initialQuery === 'string' && initialQuery.trim().length > 0
-            ? initialQuery.trim()
-            : this._searchTerm;
+        bar.open(typeof initialQuery === 'string' && initialQuery ? initialQuery : this._searchTerm);
+        return true;
+    }
 
-        const promptText = 'Find in terminal (Ctrl/Cmd+G next, Shift+Ctrl/Cmd+G previous):';
-        const nextSearchTerm = window.prompt(promptText, seed || '');
-        if (nextSearchTerm === null) {
+    closeSearch() {
+        this._findBar?.close();
+    }
+
+    get isSearchOpen() {
+        return this._findBar?.isOpen === true;
+    }
+
+    _ensureFindBar() {
+        if (!this._searchAddon || !this._findHost) {
+            return null;
+        }
+
+        this._findBar ??= new TerminalFindBar({
+            host: this._findHost,
+            mac: this._mac,
+            onFind: (term, options) => this._findFromBar(term, options),
+            onClose: () => this._onFindBarClosed()
+        });
+        return this._findBar;
+    }
+
+    _findFromBar(term, { previous = false, incremental = false } = {}) {
+        if (!term.trim()) {
+            this._searchTerm = '';
+            this._searchAddon?.clearDecorations();
             return false;
         }
 
-        const normalized = nextSearchTerm.trim();
-        if (!normalized) {
-            return false;
+        return previous ? this.findPrevious(term) : this.findNext(term, { incremental });
+    }
+
+    // Clearing the decorations also forgets the term, which stops the addon searching again
+    // after every burst of output while nobody is looking.
+    _onFindBarClosed() {
+        this._searchAddon?.clearDecorations();
+        this.focus();
+    }
+
+    _stepSearch(previous) {
+        if (!this._findBar?.isOpen || !this._searchTerm) {
+            this.openSearch();
+            return;
         }
 
-        this._searchTerm = normalized;
-        return this.findNext(normalized, { incremental: false });
+        if (previous) {
+            this.findPrevious();
+        } else {
+            this.findNext();
+        }
+    }
+
+    _selectedSearchSeed() {
+        const selection = this._terminal?.getSelection?.() || '';
+        return selection.length <= 200 && !/[\r\n]/.test(selection) ? selection : '';
+    }
+
+    _searchDecorationsForTheme() {
+        if (this._searchDecorationsTheme !== this._theme) {
+            this._searchDecorations = searchDecorationsFor(this._theme);
+            this._searchDecorationsTheme = this._theme;
+        }
+        return this._searchDecorations;
     }
 
     findNext(term = '', options = {}) {
-        if (!this._searchAddon) {
-            return false;
-        }
-
-        if (typeof term === 'string' && term.trim().length > 0) {
-            this._searchTerm = term.trim();
-        }
-
-        if (!this._searchTerm) {
-            return false;
-        }
-
-        try {
-            return this._searchAddon.findNext(this._searchTerm, {
-                caseSensitive: false,
-                regex: false,
-                wholeWord: false,
-                ...options
-            });
-        } catch {
-            return false;
-        }
+        return this._runSearch('findNext', term, options);
     }
 
     findPrevious(term = '', options = {}) {
+        return this._runSearch('findPrevious', term, options);
+    }
+
+    _runSearch(method, term, options) {
         if (!this._searchAddon) {
             return false;
         }
 
         if (typeof term === 'string' && term.trim().length > 0) {
-            this._searchTerm = term.trim();
+            this._searchTerm = term;
         }
 
         if (!this._searchTerm) {
@@ -630,10 +671,11 @@ export class VibeTerminal {
         }
 
         try {
-            return this._searchAddon.findPrevious(this._searchTerm, {
+            return this._searchAddon[method](this._searchTerm, {
                 caseSensitive: false,
                 regex: false,
                 wholeWord: false,
+                decorations: this._searchDecorationsForTheme(),
                 ...options
             });
         } catch {
@@ -1076,6 +1118,15 @@ export class VibeTerminal {
 
         this._restoreDeviceQueryReplies = null;
         this._bundledConsoleHost = false;
+
+        this._findBar?.dispose();
+        this._findBar = null;
+        try {
+            this._searchResultsDispose?.dispose?.();
+        } catch {
+            // no-op
+        }
+        this._searchResultsDispose = null;
 
         if (this._terminal) {
             this._terminal.dispose();

@@ -147,7 +147,9 @@ foreach ($platform in $platforms) {
 
         # xterm addons index.html never loads. addon-clipboard is deliberately left
         # out (index.html: "PTY-controlled OSC 52 must not access the browser
-        # clipboard"), the rest were never wired up.
+        # clipboard"), attach was loaded but never used (our socket has its own
+        # protocol), the rest were never wired up.
+        "assets/xterm/addon-attach.*"
         "assets/xterm/addon-clipboard.*"
         "assets/xterm/addon-image.*"
         "assets/xterm/addon-ligatures.*"

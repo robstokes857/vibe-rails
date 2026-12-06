@@ -353,7 +353,10 @@ export class TerminalTab {
             // Only arm a readable (screenshot-capable) renderer when this tab opted into push
             // notifications; toggling notify on later falls back to text-only pushes until the
             // tab is recreated (e.g. page reload), which avoids a global renderer perf hit.
-            enableImageCapture: this.state.notifyEnabled === true
+            enableImageCapture: this.state.notifyEnabled === true,
+            // The tab panel is positioned and holds the xterm host, so the find bar overlays it
+            // without being measured by the fit addon. Script agent panes have no panel.
+            findHost: this.state.ui.panel || null
         });
         this.vibeTerminal.onFitChange = () => this.scheduleResizeToPty();
         this.vibeTerminal.onProgress = (progress) => this.manager.updateTabProgress(this.state.id, progress);
@@ -458,7 +461,7 @@ export class TerminalTab {
             return false;
         }
 
-        return this.vibeTerminal.openSearchPrompt();
+        return this.vibeTerminal.openSearch();
     }
 
     getHelperTextarea() {
