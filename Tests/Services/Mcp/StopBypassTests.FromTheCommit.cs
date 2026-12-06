@@ -26,8 +26,10 @@ public sealed partial class StopBypassTests
             canPrompt: () => true, approve: (_, _, requestId, _) => approve(requestId));
     }
 
-    /// <summary>The real approval popup, answered by the key holder: APPROVE, then the key password.</summary>
-    private async Task<int?> OwnerApproves(string requestId)
+    /// <summary>The real approval popup, answered by the key holder: y, then the key password.</summary>
+    private Task<int?> OwnerApproves(string requestId) => OwnerApproves(requestId, "y");
+
+    private async Task<int?> OwnerApproves(string requestId, string answer)
     {
         var request = (await store.ReadAsync(root, Ct))!;
         Assert.Equal(requestId, request.Id);
@@ -37,7 +39,7 @@ public sealed partial class StopBypassTests
         signer.Setup(x => x.SignAsync(keyId, "private password", request.Scope.StagedTree, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Sign(request.Scope));
         var console = new Mock<IHumanSignatureConsole>();
-        console.Setup(x => x.ReadLineAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync("APPROVE");
+        console.Setup(x => x.ReadLineAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(answer);
         console.Setup(x => x.ReadSecretAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync("private password");
         using var popup = new StringWriter();
         return await new StopBypassPopup(popup, console.Object, _ => signer.Object, verifier, provider).RunAsync(root, requestId, Ct);

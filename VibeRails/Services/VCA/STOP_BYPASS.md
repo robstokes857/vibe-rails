@@ -8,6 +8,9 @@ An agent calls `request_stop_bypass` with a required reason and the intended com
 captures the violating STOP rules, and opens a separate Windows signing popup. The popup shows
 the repository, staged tree, changed paths, exact rules and full reason before asking the person
 to approve, choose a synced Account settings > Keys key and enter its password with echo disabled.
+The approval question is `[y/N]`: `y` or `yes`, in either case, goes on to the key; Enter alone or
+any other text cancels. A prompt nobody answers (ten minutes without a keypress, or Esc) is
+cancelled as well, and its status says so instead of reporting a refusal.
 MCP receives only status. `get_stop_bypass_status` verifies approval against the current snapshot.
 Cancellation, an unavailable popup, an invalid signature and offline verification never approve.
 Named approvers in `Signed Approval` rules remain required. Ordinary STOP rules accept a key

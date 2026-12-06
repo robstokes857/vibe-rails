@@ -116,10 +116,11 @@ public sealed partial class StopBypassTests : IAsyncLifetime
         signer.Setup(x => x.SignAsync(keyId, "private password", request.Scope.StagedTree, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Sign(request.Scope));
         var console = new Mock<IHumanSignatureConsole>();
-        console.Setup(x => x.ReadLineAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync("APPROVE");
+        console.Setup(x => x.ReadLineAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync("y");
         console.Setup(x => x.ReadSecretAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync("private password");
         using var output = new StringWriter();
         Assert.Equal(0, await new StopBypassPopup(output, console.Object, _ => signer.Object, verifier, provider).RunAsync(root, request.Id, Ct));
+        console.Verify(x => x.ReadLineAsync("Sign this STOP bypass? [y/N] ", It.IsAny<CancellationToken>()), Times.Once);
         Assert.DoesNotContain("private password", output.ToString());
         Assert.Contains(Reason, output.ToString());
         Assert.Contains(Rule, output.ToString());
@@ -207,19 +208,65 @@ public sealed partial class StopBypassTests : IAsyncLifetime
         Assert.Equal(1, (await Hook("commit-msg")).Code);
     }
 
+    /// <summary>
+    /// The popup asks [y/N], and no is the default: only y or yes goes on to the key. The word
+    /// used to be APPROVE, exactly, and its owner's "approved" cancelled a request he meant to sign.
+    /// </summary>
+    [Theory]
+    [InlineData("y")]
+    [InlineData("Y")]
+    [InlineData("yes")]
+    [InlineData(" Yes ")]
+    public async Task PopupSignsWhenThePersonAnswersYes(string answer)
+    {
+        await tool.RequestStopBypass(Reason, cancellationToken: Ct);
+        var request = (await store.ReadAsync(root, Ct))!;
+        Assert.Equal(0, await OwnerApproves(request.Id, answer));
+        Assert.Equal("approved", (await store.ReadAsync(root, Ct))!.Status);
+        Assert.Equal(0, (await Hook()).Code);
+    }
+
+    [Theory]
+    [InlineData("n")]
+    [InlineData("no")]
+    [InlineData("")]            // Enter alone: the default
+    [InlineData("yikes")]       // the whole answer is compared, not its first letter
+    [InlineData("y n")]
+    [InlineData("APPROVE")]     // the old word is not a second way in
+    public async Task DeclinedPromptNeverReadsAPasswordOrSigns(string answer)
+    {
+        var declined = await AnswerThePopup(answer);
+        Assert.Equal("cancelled", declined.Status);
+        Assert.Equal("The person declined the STOP bypass.", declined.Error);
+        Assert.Equal(1, (await Hook()).Code);
+    }
+
+    /// <summary>
+    /// A prompt that timed out, or was left with Esc, is cancelled too, but it is not recorded as a
+    /// refusal: an agent reading the status is told nobody answered.
+    /// </summary>
     [Fact]
-    public async Task DeclinedPromptNeverReadsAPasswordOrSigns()
+    public async Task UnansweredPromptIsCancelledAndNotCalledARefusal()
+    {
+        var unanswered = await AnswerThePopup(null);
+        Assert.Equal("cancelled", unanswered.Status);
+        Assert.Equal("The STOP bypass prompt closed without an answer.", unanswered.Error);
+        Assert.Contains("closed without an answer", await tool.GetStopBypassStatus(Ct));
+        Assert.Equal(1, (await Hook()).Code);
+    }
+
+    /// <summary>The real popup with a strict signer: any answer but yes must end before a key or password is asked for.</summary>
+    private async Task<StopBypassRequest> AnswerThePopup(string? answer)
     {
         await tool.RequestStopBypass(Reason, cancellationToken: Ct);
         var request = (await store.ReadAsync(root, Ct))!;
         var console = new Mock<IHumanSignatureConsole>();
-        console.Setup(x => x.ReadLineAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync("no");
+        console.Setup(x => x.ReadLineAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(answer);
         var signer = new Mock<ICommitTreeSigner>(MockBehavior.Strict);
         using var output = new StringWriter();
         Assert.Equal(1, await new StopBypassPopup(output, console.Object, _ => signer.Object, verifier, provider).RunAsync(root, request.Id, Ct));
-        Assert.Equal("cancelled", (await store.ReadAsync(root, Ct))!.Status);
         console.Verify(x => x.ReadSecretAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-        Assert.Equal(1, (await Hook()).Code);
+        return (await store.ReadAsync(root, Ct))!;
     }
 
     [Fact]

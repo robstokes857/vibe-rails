@@ -41,9 +41,9 @@ public sealed class StopBypassPopup(TextWriter output, IHumanSignatureConsole co
             await output.WriteLineAsync("  " + HumanSignaturePopup.Clean(rule.SourcePath) + ": " + HumanSignaturePopup.Clean(rule.RuleText));
         await output.WriteLineAsync("Reason to record in the commit: " + HumanSignaturePopup.Clean(request.Scope.Reason));
         await output.WriteLineAsync("Your signature covers this snapshot, these rules and this exact reason. It cannot approve other changes.");
-        var answer = await console.ReadLineAsync("Type APPROVE to sign this STOP bypass (anything else cancels): ", ct);
-        if (!string.Equals(answer?.Trim(), "APPROVE", StringComparison.Ordinal))
-            return await FinishAsync("cancelled", "The person declined the STOP bypass.");
+        var answer = await console.ReadLineAsync("Sign this STOP bypass? [y/N] ", ct);
+        if (!IsYes(answer))
+            return await FinishAsync("cancelled", WhyNotSigned(answer));
 
         var prompt = new SigningKeyPrompt(output, console, signer(request.Scope), VcaConsoleStyle.Plain,
             "the approval request stays open here");
@@ -74,6 +74,22 @@ public sealed class StopBypassPopup(TextWriter output, IHumanSignatureConsole co
             return 1;
         }
     }
+
+    /// <summary>
+    /// The answer to the popup's [y/N] question: <c>y</c> or <c>yes</c>, in either case, goes on to
+    /// the key. Enter alone and any other text are no. The word used to be APPROVE, exactly, and
+    /// "approved" cancelled a request its owner meant to sign. The whole answer is compared, so
+    /// text typed for another window that happens to start with y is still no. No answer at all
+    /// (the prompt timed out, or Esc) is null, and is recorded as that and not as a refusal.
+    /// </summary>
+    private static bool IsYes(string? answer) =>
+        answer?.Trim() is { } text
+        && (text.Equals("y", StringComparison.OrdinalIgnoreCase) || text.Equals("yes", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>What the status says after any answer but yes: nobody answered, or the person said no.</summary>
+    private static string WhyNotSigned(string? answer) => answer is null
+        ? "The STOP bypass prompt closed without an answer."
+        : "The person declined the STOP bypass.";
 
     internal static async Task<int> RunInConsoleAsync(VcaHookInvocation invocation, TextWriter output, CancellationToken ct)
     {

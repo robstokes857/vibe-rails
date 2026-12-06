@@ -38,7 +38,7 @@ public interface IStopBypassPrompt
 /// agent's.</item>
 /// <item>Anywhere else nothing is asked, and the transcript's guidance stands.</item>
 /// </list>
-/// The reason is not the gate. The approval is: a person types APPROVE after reading the exact files,
+/// The reason is not the gate. The approval is: a person answers y after reading the exact files,
 /// rules and reason, then unlocks an Account settings > Keys key, and viberails.ai verifies the signature. An
 /// agent that can type in the window can no more approve an exception here than it can through
 /// <c>request_stop_bypass</c>, which opens the same approval.
