@@ -136,6 +136,15 @@ public sealed class TerminalBuffer
             : char.ConvertFromUtf32(codepoint)[0];
 
         var screen = ActiveScreen;
+
+        // A two-column character is one character in two cells. Writing over either cell leaves
+        // the other without its partner, and the viewer blanks it (xterm.js, InputHandler.print).
+        // Programs rely on that: Codex redraws over the first cell of ✨ and never writes the
+        // second. A second cell left behind made the reconnect snapshot one column short, and
+        // a first cell left behind made it one column long.
+        if (cursor.Col > 0 && IsSecondCell(screen[cursor.Row, cursor.Col]))
+            screen[cursor.Row, cursor.Col - 1] = BlankCell();
+
         screen[cursor.Row, cursor.Col] = new TerminalCell
         {
             Char = displayChar,
@@ -163,6 +172,35 @@ public sealed class TerminalBuffer
         {
             cursor.Col++;
         }
+
+        // The cell after what was written is the second cell of a character just written over.
+        if (cursor.Col < Cols && IsSecondCell(screen[cursor.Row, cursor.Col]))
+            screen[cursor.Row, cursor.Col] = BlankCell();
+    }
+
+    // The second cell of a two-column character: the placeholder after a wide one, or the emoji
+    // selector the parser stores in a cell of its own after a narrow one (the viewer draws that
+    // pair two columns wide).
+    private static bool IsSecondCell(in TerminalCell cell) =>
+        cell.IsWideContinuation || cell.Codepoint == 0xFE0F;
+
+    // What the viewer leaves in the other cell when one cell of a two-column character is
+    // written over: a blank in the current colours.
+    private TerminalCell BlankCell() => new()
+    {
+        Char = ' ',
+        Codepoint = ' ',
+        Fg = CurrentFg,
+        Bg = CurrentBg,
+        Attributes = CurrentAttributes,
+    };
+
+    /// <summary>True when the cell just left of the cursor is the second column of a wide character.</summary>
+    internal bool CursorFollowsWideChar()
+    {
+        ref var cursor = ref ActiveCursor;
+        int left = cursor.Col - 1;
+        return left >= 1 && left < Cols && ActiveScreen[cursor.Row, left].IsWideContinuation;
     }
 
     public void MoveCursorTo(int row, int col)
@@ -342,11 +380,24 @@ public sealed class TerminalBuffer
         ref var cursor = ref ActiveCursor;
         var screen = ActiveScreen;
         int row = cursor.Row;
+
+        // Either end can cut a two-column character in half, and the half that is left becomes
+        // a blank (xterm.js, BufferLine.insertCells): at the cursor when it is on a second cell,
+        // and at the right edge when a second cell is pushed off the row.
+        if (cursor.Col > 0 && cursor.Col < Cols && IsSecondCell(screen[row, cursor.Col]))
+        {
+            screen[row, cursor.Col - 1] = TerminalCell.Empty;
+            screen[row, cursor.Col] = TerminalCell.Empty;
+        }
+        bool cutsAtEdge = count > 0 && count < Cols - cursor.Col && IsSecondCell(screen[row, Cols - count]);
+
         // Shift cells right
         for (int c = Cols - 1; c >= cursor.Col + count; c--)
             screen[row, c] = screen[row, c - count];
         for (int c = cursor.Col; c < Math.Min(cursor.Col + count, Cols); c++)
             screen[row, c] = TerminalCell.Empty;
+        if (cutsAtEdge)
+            screen[row, Cols - 1] = TerminalCell.Empty;
         MarkDirty(row);
     }
 
@@ -355,10 +406,22 @@ public sealed class TerminalBuffer
         ref var cursor = ref ActiveCursor;
         var screen = ActiveScreen;
         int row = cursor.Row;
+
+        // As for an insert (xterm.js, BufferLine.deleteCells): a first cell left of the cursor
+        // loses its second, and the cell that moves under the cursor can be a second cell whose
+        // first was deleted. Past the last column the delete acts on the last cell.
+        int at = Math.Min(cursor.Col, Cols - 1);
+        bool onSecondCell = at > 0 && IsSecondCell(screen[row, at]);
+
         for (int c = cursor.Col; c < Cols - count; c++)
             screen[row, c] = screen[row, c + count];
         for (int c = Cols - count; c < Cols; c++)
             screen[row, c] = TerminalCell.Empty;
+
+        if (onSecondCell)
+            screen[row, at - 1] = TerminalCell.Empty;
+        if (IsSecondCell(screen[row, at]))
+            screen[row, at] = TerminalCell.Empty;
         MarkDirty(row);
     }
 
@@ -626,7 +689,16 @@ public sealed class TerminalBuffer
     private void EraseRow(int row, int fromCol, int toColExclusive)
     {
         var screen = ActiveScreen;
-        for (int c = fromCol; c < toColExclusive && c < Cols; c++)
+        int end = Math.Min(toColExclusive, Cols);
+
+        // An erase that starts on the second cell of a two-column character, or ends on its
+        // first, takes the other cell with it (xterm.js, BufferLine.replaceCells).
+        if (fromCol > 0 && fromCol < end && IsSecondCell(screen[row, fromCol]))
+            screen[row, fromCol - 1] = TerminalCell.Empty;
+        if (end > fromCol && end < Cols && IsSecondCell(screen[row, end]))
+            screen[row, end] = TerminalCell.Empty;
+
+        for (int c = fromCol; c < end; c++)
             screen[row, c] = TerminalCell.Empty;
         MarkDirty(row);
     }

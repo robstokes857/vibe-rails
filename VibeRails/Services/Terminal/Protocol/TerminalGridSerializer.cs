@@ -287,17 +287,27 @@ internal static class TerminalGridSerializer
         CellColor prevFg, CellColor prevBg, CellAttributes prevAttrs,
         bool reset)
     {
+        // An attribute the cell before had and this one does not has to be switched off, or it
+        // runs on to the end of the row: the text inside Codex's dim box border was drawn dim,
+        // and plain text after a bold word bold. No SGR code ends exactly one attribute (22 ends
+        // bold and dim together), so such a cell starts from a reset, like the first of a row.
+        if ((prevAttrs & ~attrs) != 0) reset = true;
+
         var parts = new List<string>(8);
 
         if (reset) parts.Add("0");
 
         if (reset || attrs != prevAttrs)
         {
+            // Blink is left out: the emulator records SGR 5 and 6 as one flag and xterm.js acts
+            // on 5 only, so writing it could make a cell blink that never did.
             if (attrs.HasFlag(CellAttributes.Bold))      parts.Add("1");
             if (attrs.HasFlag(CellAttributes.Dim))       parts.Add("2");
             if (attrs.HasFlag(CellAttributes.Italic))    parts.Add("3");
             if (attrs.HasFlag(CellAttributes.Underline)) parts.Add("4");
             if (attrs.HasFlag(CellAttributes.Inverse))   parts.Add("7");
+            if (attrs.HasFlag(CellAttributes.Invisible)) parts.Add("8");
+            if (attrs.HasFlag(CellAttributes.Strike))    parts.Add("9");
         }
 
         if (reset || fg != prevFg)

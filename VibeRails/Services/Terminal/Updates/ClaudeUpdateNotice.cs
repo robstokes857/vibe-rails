@@ -33,8 +33,9 @@ internal sealed class ClaudeUpdateNotice : CliUpdateRecognizer
             var line = screen.GetRowText(row).AsSpan();
             int start = line.LastIndexOf(Lead, StringComparison.Ordinal);
             if (start < 0) continue;
-            // The notice ends its row near the right edge and is not the tail of another word.
-            if (screen.Cols - line.Length > MaxRightMargin || (start > 0 && line[start - 1] != ' ')) continue;
+            // The notice ends its row near the right edge. Nothing left of the words is read: a
+            // cell Claude Code did not repaint can hold anything (VIBE-391).
+            if (screen.Cols - line.Length > MaxRightMargin) continue;
 
             var command = line[(start + Lead.Length)..];
             if (command.EndsWith(FailedSuffix, StringComparison.Ordinal))

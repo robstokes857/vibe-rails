@@ -655,33 +655,18 @@ public sealed class AnsiParser
         // U+10FFFF used to throw in the buffer, and the rest of the PTY chunk was never read.
         if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return;
 
-        bool wide = IsWideChar(cp);
+        // The emoji variation selector joins the character before it. After a wide character
+        // the pair is still two columns, so the selector takes none. (After a narrow one, such
+        // as ⚠, the viewer draws the pair two columns wide, which the selector's own cell matches.)
+        if (cp == EmojiVariationSelector && _buffer.CursorFollowsWideChar()) return;
+
+        bool wide = CharWidth.IsWide(cp);
         _buffer.WriteCodepoint((int)cp, wide);
         _lastPrintedCodepoint = (int)cp;
         _lastPrintedWide = wide;
     }
 
-    /// <summary>
-    /// Returns true for East Asian Wide characters (2-column width).
-    /// Covers CJK Unified Ideographs, fullwidth forms, and common emoji ranges.
-    /// </summary>
-    private static bool IsWideChar(uint cp) =>
-        (cp >= 0x1100 && cp <= 0x115F)  ||  // Hangul Jamo
-        (cp >= 0x2E80 && cp <= 0x303E)  ||  // CJK Radicals
-        (cp >= 0x3041 && cp <= 0x33FF)  ||  // Hiragana / Katakana / etc
-        (cp >= 0x3400 && cp <= 0x4DBF)  ||  // CJK Extension A
-        (cp >= 0x4E00 && cp <= 0x9FFF)  ||  // CJK Unified
-        (cp >= 0xA000 && cp <= 0xA4CF)  ||  // Yi
-        (cp >= 0xAC00 && cp <= 0xD7AF)  ||  // Hangul Syllables
-        (cp >= 0xF900 && cp <= 0xFAFF)  ||  // CJK Compatibility
-        (cp >= 0xFE10 && cp <= 0xFE1F)  ||  // Vertical forms
-        (cp >= 0xFE30 && cp <= 0xFE6F)  ||  // CJK Compatibility Forms
-        (cp >= 0xFF01 && cp <= 0xFF60)  ||  // Fullwidth Forms
-        (cp >= 0xFFE0 && cp <= 0xFFE6)  ||  // Fullwidth Signs
-        (cp >= 0x1F300 && cp <= 0x1F64F) || // Misc Symbols, Emoticons
-        (cp >= 0x1F900 && cp <= 0x1F9FF) || // Supplemental Symbols
-        (cp >= 0x20000 && cp <= 0x2FFFD) || // CJK Extension B-F
-        (cp >= 0x30000 && cp <= 0x3FFFD);   // CJK Extension G+
+    private const uint EmojiVariationSelector = 0xFE0F;
 
     private enum ParserState : byte
     {

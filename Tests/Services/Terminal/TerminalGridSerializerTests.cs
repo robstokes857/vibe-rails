@@ -394,6 +394,85 @@ public sealed class TerminalGridSerializerTests
         Assert.Equal([line], HistoryAfterReplay(server));
     }
 
+    [Theory]
+    [InlineData("\x1b[1;5H✅\x1b[1;3HRan\x1b[1;7Hgit", "  Ran git")]     // over the first cell: the row was sent a column short
+    [InlineData("\x1b[1;3H✅\x1b[1;4Hn\x1b[1;7Hgit", "   n  git")]      // over the second cell: the row was sent a column long
+    public void SnapshotReplay_KeepsTheColumnsOfARowRedrawnOverHalfAWideCharacter(string drawn, string expected)
+    {
+        // VIBE-391. A program draws over one cell of a two-column character and leaves the other
+        // to the terminal, which blanks it. A snapshot writes a wide character once and skips
+        // its second cell, so a half left behind moved the rest of the row.
+        var server = new TerminalEmulator.Terminal(cols: 12, rows: 2, scrollbackSize: 10);
+        server.Write(drawn);
+
+        var client = new TerminalEmulator.Terminal(cols: 12, rows: 2, scrollbackSize: 10);
+        client.Write(Serialize(server).AsSpan());
+
+        Assert.Equal(expected, client.GetScreenText()[0]);
+        Assert.Equal("", client.GetScreenText()[1]);
+    }
+
+    [Theory]
+    [InlineData("\x1b[7mSEL\x1b[0m plain")]                              // inverse ran to the end of the row
+    [InlineData("\x1b[7mSEL\x1b[27m plain")]
+    [InlineData("\x1b[2m│\x1b[0m Run npm install -g \x1b[2m│\x1b[0m")]    // Codex's update box: the text inside was drawn dim
+    [InlineData("\x1b[1mbold\x1b[0m plain \x1b[4mlink\x1b[0m end")]
+    [InlineData("\x1b[1;7mAB\x1b[27mcd\x1b[0mef")]                       // one of two attributes ends, the other stays
+    [InlineData("\x1b[1;2mAB\x1b[22mcd")]                                // bold and dim end together
+    [InlineData("\x1b[3;31;44mred italic\x1b[23m red\x1b[0m plain")]     // the colours outlive the attribute
+    [InlineData("\x1b[9mstruck\x1b[0m kept \x1b[8mhidden\x1b[0m shown")]
+    public void SnapshotReplay_DrawsEveryCellAsTheProgramDrewIt(string drawn)
+    {
+        // The snapshot switched attributes on and never off, so one that ended in the middle of a
+        // row ran on to the row's last cell. On recorded Codex and Claude Code sessions a fifth of
+        // the screen rows came back bold or dim where the program had drawn plain text.
+        var server = new TerminalEmulator.Terminal(cols: 40, rows: 3, scrollbackSize: 10);
+        server.Write(drawn + "\r\n" + drawn + "\r\n\r\n"); // once in the history, once on the screen
+
+        var client = new TerminalEmulator.Terminal(cols: 40, rows: 3, scrollbackSize: 10);
+        client.Write(Serialize(server).AsSpan());
+
+        Assert.Single(server.GetScrollback());
+        AssertDrawnAlike(server.GetScrollback()[0], client.GetScrollback()[0], "history");
+        var expected = server.GetSnapshot();
+        var actual = client.GetSnapshot();
+        for (int r = 0; r < server.Rows; r++)
+        {
+            var expectedRow = Enumerable.Range(0, server.Cols).Select(c => expected[r, c]).ToArray();
+            var actualRow = Enumerable.Range(0, server.Cols).Select(c => actual[r, c]).ToArray();
+            AssertDrawnAlike(expectedRow, actualRow, $"screen row {r}");
+        }
+    }
+
+    [Fact]
+    public void Snapshot_EndsAnAttributeWithAResetAndTheCellsOwnColours()
+    {
+        // No SGR code ends exactly one attribute (22 ends bold and dim together), so the cell
+        // after it starts from a reset. A viewer needs nothing new to read it.
+        var server = new TerminalEmulator.Terminal(cols: 12, rows: 1, scrollbackSize: 10);
+        server.Write("\x1b[7;32mSEL\x1b[27m plain");
+
+        var text = Encoding.UTF8.GetString(Serialize(server));
+
+        Assert.Contains("\x1b[1;1H\x1b[0;7;32;49mSEL\x1b[0;32;49m plain\x1b[39m   \x1b[0m", text);
+    }
+
+    private static void AssertDrawnAlike(TerminalCell[] expected, TerminalCell[] actual, string row)
+    {
+        Assert.Equal(expected.Length, actual.Length);
+        for (int c = 0; c < expected.Length; c++)
+        {
+            Assert.True(
+                expected[c].Codepoint == actual[c].Codepoint
+                && expected[c].Attributes == actual[c].Attributes
+                && expected[c].Fg == actual[c].Fg
+                && expected[c].Bg == actual[c].Bg,
+                $"{row}, column {c}: sent '{(char)expected[c].Codepoint}' {expected[c].Attributes}, "
+                + $"replayed '{(char)actual[c].Codepoint}' {actual[c].Attributes}"
+                + (expected[c].Fg == actual[c].Fg && expected[c].Bg == actual[c].Bg ? "" : ", colours differ"));
+        }
+    }
+
     private static string[] HistoryAfterReplay(TerminalEmulator.Terminal server)
     {
         var client = new TerminalEmulator.Terminal(server.Cols, server.Rows, scrollbackSize: 100);

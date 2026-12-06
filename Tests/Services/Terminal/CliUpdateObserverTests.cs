@@ -19,6 +19,9 @@ public sealed class CliUpdateObserverTests
     private const string Notes = "https://github.com/openai/codex/releases/latest";
     private const string ClaudeBrew = "brew upgrade claude-code";
     private const string ClaudeWinget = "winget upgrade Anthropic.ClaudeCode";
+    // Codex 0.172 writes ✨, a hair space, then the words; the selector is the emoji variation selector.
+    private const string HairSpace = "\u200A";
+    private const string EmojiSelector = "\uFE0F";
 
     private static List<CliUpdateNotice> Watch(Screen screen, CliUpdateRecognizer recognizer, SetupPlatform platform,
         TimeProvider? clock = null)
@@ -88,6 +91,43 @@ public sealed class CliUpdateObserverTests
 
         screen.Write("\x1b[2J\x1b[H" + CodexBanner(command, target: "0.174.0"));
         Assert.Single(notices);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(EmojiSelector)]
+    public void RecognizesCodexRedrawingItsWideSparkleOverPreviousOutput(string emojiSelector)
+    {
+        var screen = new Screen();
+        var notices = Watch(screen, CodexUpdateBanner.Instance, SetupPlatform.Windows);
+
+        // Column 4 still holds earlier output. Codex draws the two-column ✨ at column 3, then
+        // moves the cursor straight to column 5 for the hair space, as ratatui does after a wide
+        // cell, so nothing is written to column 4.
+        screen.Write("\x1b[2;4H_");
+        var banner = CodexBanner(Npm, target: "0.174.0")
+            .Replace("✨", $"✨{emojiSelector}\x1b[2;5H", StringComparison.Ordinal);
+        screen.Write("\x1b[H" + banner);
+
+        var notice = Assert.Single(notices);
+        Assert.Equal(("0.172.0", "0.174.0", Npm), (notice.CurrentVersion, notice.LatestVersion, notice.Command));
+        Assert.StartsWith($"│ ✨ {HairSpace}Update available!", screen.GetRowText(1), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("✨" + HairSpace)]
+    [InlineData("✨" + EmojiSelector + HairSpace)]
+    [InlineData("🎉 ")]
+    [InlineData("_ ")]
+    [InlineData("")]
+    public void ReadsTheCodexVersionsFromTheWordsOnWhateverPrecedesThem(string lead)
+    {
+        var screen = new Screen();
+        var notices = Watch(screen, CodexUpdateBanner.Instance, SetupPlatform.Windows);
+
+        screen.Write(CodexBanner(Npm).Replace("✨" + HairSpace, lead, StringComparison.Ordinal));
+
+        Assert.Equal("0.173.0", Assert.Single(notices).LatestVersion);
     }
 
     [Theory]
@@ -216,6 +256,22 @@ public sealed class CliUpdateObserverTests
     }
 
     [Fact]
+    public void RecognizesTheClaudeNoticeBesideACellItDidNotRepaint()
+    {
+        var screen = new Screen(cols: 120, rows: 30);
+        var notices = Watch(screen, ClaudeUpdateNotice.Instance, SetupPlatform.MacOS);
+
+        // Claude Code repaints only the cells its own model says changed. Where this screen
+        // differed from that model, the cell before the words still holds earlier output.
+        const string words = "Update available · run " + ClaudeBrew;
+        int column = screen.Cols - 2 - words.Length + 1;
+        screen.Write($"\x1b[20;{column - 1}H_");
+        screen.Write($"\x1b[20;{column}H\x1b[33m{words}\x1b[0m");
+
+        Assert.Equal("brew-upgrade", Assert.Single(notices).Method);
+    }
+
+    [Fact]
     public void LeavesAClaudeNoticeThatFirstAppearsMidSessionForTheNextLaunch()
     {
         var screen = new Screen(cols: 120, rows: 30);
@@ -263,7 +319,6 @@ public sealed class CliUpdateObserverTests
             ClaudeNotice(screen, ClaudeBrew + " && echo example"),
             ClaudeNotice(screen, "mise upgrade claude"),
             ClaudeNotice(screen, "your package manager update command"),
-            ClaudeNotice(screen, ClaudeBrew, lead: "NoUpdate available · run "),
             ClaudeNotice(screen, ClaudeBrew, suffix: " (auto-update failed) again"),
             // Codex's command is not Claude Code's.
             ClaudeNotice(screen, CodexBrew)
@@ -414,23 +469,24 @@ public sealed class CliUpdateObserverTests
     {
         return string.Join("\r\n",
             "╭" + new string('─', 60) + "╮",
-            Line($"✨ Update available! 0.172.0 -> {target}"),
+            Line($"✨{HairSpace}Update available! 0.172.0 -> {target}"),
             Line($"Run {command} to update."),
             Line(""),
             Line("See full release notes:"),
             Line(releaseNotes),
             "╰" + new string('─', 60) + "╯");
 
-        static string Line(string text) => "│ " + text.PadRight(59) + "│";
+        // ✨ is one UTF-16 unit and two columns.
+        static string Line(string text) => "│ " + text.PadRight(59 - text.Count(c => c == '✨')) + "│";
     }
 
     /// <summary>
     /// Claude Code's notice as it draws it: warning-coloured, the command bold, right-aligned
     /// two columns from the edge on row 20, with optional other text at the start of the row.
     /// </summary>
-    private static string ClaudeNotice(Screen screen, string command, string suffix = "", string left = "",
-        string lead = "Update available · run ")
+    private static string ClaudeNotice(Screen screen, string command, string suffix = "", string left = "")
     {
+        const string lead = "Update available · run ";
         int column = screen.Cols - 2 - (lead.Length + command.Length + suffix.Length) + 1;
         return $"\x1b[20;1H\x1b[2K{left}\x1b[20;{column}H\x1b[33m{lead}\x1b[1m{command}\x1b[22m\x1b[2m{suffix}\x1b[0m";
     }

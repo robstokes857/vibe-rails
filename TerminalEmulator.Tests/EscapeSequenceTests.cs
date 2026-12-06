@@ -1235,6 +1235,124 @@ public class EscapeSequenceTests
         Assert.Equal(2, t.CursorCol);
     }
 
+    // Widths follow the viewer (xterm.js, Unicode 15): CharWidth.cs.
+    [Theory]
+    [InlineData(0x2728)]   // ✨ in Codex's update banner
+    [InlineData(0x2705)]   // ✅
+    [InlineData(0x26A1)]   // ⚡
+    [InlineData(0x1F680)]  // 🚀
+    [InlineData(0x1FA84)]  // 🪄
+    public void Wide_Emoji_OccupiesTwoColumns(int codepoint)
+    {
+        var t = Make();
+        t.Write(char.ConvertFromUtf32(codepoint) + "x");
+        Assert.Equal(codepoint, Cell(t, 0, 0).Codepoint);
+        Assert.True(Cell(t, 0, 1).IsWideContinuation);
+        Assert.Equal('x', Char(t, 0, 2));
+    }
+
+    [Theory]
+    [InlineData(0x26A0)]   // ⚠ is drawn as text unless a variation selector follows
+    [InlineData(0x1F321)]  // 🌡 likewise
+    [InlineData(0x200A)]   // hair space
+    public void Narrow_Symbol_OccupiesOneColumn(int codepoint)
+    {
+        var t = Make();
+        t.Write(char.ConvertFromUtf32(codepoint) + "x");
+        Assert.Equal('x', Char(t, 0, 1));
+    }
+
+    [Fact]
+    public void VariationSelector_AfterWideEmoji_TakesNoColumn()
+    {
+        // The viewer draws ✨ with U+FE0F two columns wide, the same as ✨ alone.
+        var t = Make();
+        t.Write("✨\uFE0Fx");
+        Assert.Equal('x', Char(t, 0, 2));
+        Assert.Equal(3, t.CursorCol);
+    }
+
+    [Fact]
+    public void VariationSelector_AfterNarrowSymbol_KeepsItsColumn()
+    {
+        // The viewer draws ⚠ with U+FE0F two columns wide: the symbol's column and the selector's.
+        var t = Make();
+        t.Write("⚠\uFE0Fx");
+        Assert.Equal('\uFE0F', Char(t, 0, 1));
+        Assert.Equal('x', Char(t, 0, 2));
+    }
+
+    // A two-column character is one character in two cells: writing over one of them, or erasing,
+    // inserting at or deleting one, blanks the other. Each expected row is what xterm.js 6.0.0
+    // holds after the same bytes with the viewer's Unicode provider (VIBE-391).
+    // '·' is a blank and '◌' the second cell of a two-column character.
+    [Theory]
+    [InlineData(12, "\u001B[1;4H✨\u001B[1;4Hn", "···n········")]                 // narrow over the first cell
+    [InlineData(12, "\u001B[1;4H✨\u001B[1;5Hn", "····n·······")]                 // narrow over the second cell
+    [InlineData(12, "\u001B[1;2H✨✅\u001B[1;3H🚀", "··🚀◌········")]                // wide over the second cell of one and the first of the next
+    [InlineData(12, "\u001B[1;5H✅\u001B[1;3HRan\u001B[1;7Hgit", "··Ran·git···")] // the redraw Codex does
+    [InlineData(12, "ab✨cd\u001B[1;4H\u001B[K", "ab··········")]                 // erase to the end from the second cell
+    [InlineData(12, "ab✨cd\u001B[1;3H\u001B[1K", "····cd······")]                // erase to the start up to the first cell
+    [InlineData(12, "ab✨cd\u001B[1;4H\u001B[1X", "ab··cd······")]                // erase one character on the second cell
+    [InlineData(12, "ab✨cd\u001B[1;3H\u001B[1X", "ab··cd······")]                // erase one character on the first cell
+    [InlineData(12, "ab✨cd\u001B[1;4H\u001B[1@", "ab···cd·····")]                // insert on the second cell
+    [InlineData(6, "abcd✨\u001B[1;1H\u001B[1@", "·abcd·")]                       // insert that pushes a second cell off the row
+    [InlineData(12, "ab✨cd\u001B[1;3H\u001B[1P", "ab·cd·······")]                // delete the first cell
+    [InlineData(12, "ab✨cd\u001B[1;4H\u001B[1P", "ab·cd·······")]                // delete the second cell
+    [InlineData(6, "abcd✨\u001B[1P", "abcd··")]                                  // delete past the last column
+    [InlineData(12, "⚠\uFE0Fx\u001B[1;1Hn", "n·x·········")]                     // narrow over a symbol that has a selector
+    [InlineData(12, "⚠\uFE0Fx\u001B[1;2Hn", "·nx·········")]                     // narrow over the selector
+    [InlineData(12, "a⚠\uFE0Fx\u001B[1;2H\u001B[1X", "a··x········")]            // erase the symbol of such a pair
+    [InlineData(12, "⚠\uFE0Fx\u001B[1;1H⚠\uFE0F", "⚠◌x·········")]               // the same pair written again in place
+    [InlineData(12, "a✨x\u001B[1;2H✨", "a✨◌x········")]                          // the same wide character written again in place
+    public void HalfOfATwoColumnCharacter_TakesTheOtherHalfWithIt(int cols, string input, string expected)
+    {
+        var t = Make(cols, rows: 2);
+        t.Write(input);
+        Assert.Equal(expected, Cells(t, row: 0));
+    }
+
+    [Fact]
+    public void RedrawOverAWideCharacter_ReadsAsTheProgramDrewIt()
+    {
+        // Codex draws ✅ at columns 5 and 6, then draws "Ran git" over the row and skips column 6,
+        // which it counts as already blank. The second cell used to stay behind, and the
+        // reconnect snapshot, which leaves second cells out, sent "Rangit".
+        var t = Make(cols: 12, rows: 2);
+        t.Write("\u001B[1;5H✅\u001B[1;3HRan\u001B[1;7Hgit");
+
+        Assert.Equal("  Ran git", t.GetRowText(0));
+        Assert.False(Cell(t, 0, 5).IsWideContinuation);
+        Assert.Equal(9, t.CursorCol);
+    }
+
+    [Fact]
+    public void TheBlankLeftBehind_HasTheCurrentColours()
+    {
+        // xterm.js blanks the other cell in the colours in force, so a coloured bar has no hole.
+        var t = Make(cols: 12, rows: 2);
+        t.Write("\u001B[1;4H✨\u001B[44m\u001B[1;4Hn");
+
+        Assert.Equal(' ', Char(t, 0, 4));
+        Assert.Equal(CellColor.FromPalette(4), Cell(t, 0, 4).Bg);
+    }
+
+    // One row as its cells hold it: '·' for a blank, '◌' for the second cell of a two-column
+    // character (the placeholder after a wide one, or the selector after a narrow one).
+    private static string Cells(Terminal t, int row)
+    {
+        var snap = t.GetSnapshot();
+        var text = new System.Text.StringBuilder();
+        for (int c = 0; c < t.Cols; c++)
+        {
+            var cell = snap[row, c];
+            if (cell.IsWideContinuation || cell.Codepoint == 0xFE0F) text.Append('◌');
+            else if (cell.Codepoint == ' ') text.Append('·');
+            else text.Append(char.ConvertFromUtf32(cell.Codepoint));
+        }
+        return text.ToString();
+    }
+
     // ------------------------------------------------------------------
     // Save/restore cursor — CSI s / CSI u
     // ------------------------------------------------------------------

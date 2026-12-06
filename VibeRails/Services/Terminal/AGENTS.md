@@ -57,10 +57,13 @@ The code is in `Services/Terminal/Updates/`:
 - A `CliUpdateRecognizer` says what one CLI's notice looks like. `CliUpdateRecognizer.For(llm)`
   lists them; a CLI without one is not watched.
   - `CodexUpdateBanner`: the seven-row box Codex draws when its TUI starts. Checked against
-    Codex 0.172.0.
+    Codex 0.172.0. Its version row is read from the words `Update available!` on: what comes
+    before them (✨ and a hair space) is not compared, so an emoji measured differently or a
+    stale cell beside it cannot hide the box (VIBE-391).
   - `ClaudeUpdateNotice`: the line `Update available · run <command>` that Claude Code
     right-aligns beside its prompt for a Homebrew or winget install, with an optional
-    ` (auto-update failed)`. It names no versions. Claude Code also checks every 30 minutes
+    ` (auto-update failed)`. It names no versions. As for Codex, nothing left of the words is
+    read (a cell Claude Code did not repaint can hold anything). Claude Code also checks every 30 minutes
     while it runs; that is not a reason to watch longer. Checked against Claude Code 2.1.336.
 - A session is not watched at all when no copy of its CLI can announce an update VibeRails
   offers (`CliUpdateRecognizer.ForNewSession`, `SetupToolCatalog.MayAnnounceUpdate`). Claude Code
@@ -219,6 +222,13 @@ Snapshot serialization must move every retained history row out of the viewport 
 absolute cursor positions to paint the final screen. Verify the rendered history and screen
 row by row; finding the text in the raw ANSI bytes does not prove xterm retained it. The same
 serializer serves live reconnects, so preserve its mode restoration and cursor behavior.
+Check how each cell is drawn too, not only where it sits. A row is written cell by cell, and an
+attribute that ends is written as a reset followed by that cell's own colours, because no SGR
+code ends exactly one attribute (`BuildSgr`). Before that an attribute was switched on and never
+off, so it ran to the end of its row: text inside Codex's dim box border came back dim, and
+plain text after a bold word bold. Not carried: blink (the emulator records SGR 5 and 6 as one
+flag and xterm.js acts on 5 only) and OSC 8 hyperlinks, which the emulator does not keep, so a
+link loses its underline and its target.
 `UITests/tests/terminal-snapshot-fixtures.cjs` generates synthetic snapshots through production
 capture code for the headless xterm and browser tests; it requires the .NET SDK.
 
@@ -480,6 +490,20 @@ Authorization:
 ### `Terminal.cs`
 - Spawns PTY (`pwsh.exe` on Windows, `/bin/zsh` on macOS, `bash` on Linux — resolved via `ShellDefaults`).
 - Feeds all output into a headless `TerminalEmulator` (20k-line scrollback) via an internal `TerminalEmulatorConsumer`.
+  The emulator counts a character as two columns exactly where the viewer's xterm.js does
+  (`TerminalEmulator/CharWidth.cs`, generated from the Unicode 15 grapheme addon;
+  `terminal-emulator-char-width.test.mjs` fails and prints the new table when they differ).
+  Grapheme clusters are not joined: an emoji variation selector after a wide character takes no
+  column, but ZWJ sequences, skin-tone modifiers, flags and combining marks still take one each.
+  A two-column character is one character in two cells. Writing over, erasing, inserting at or
+  deleting one of them blanks the other, as xterm.js does (`TerminalBuffer.IsSecondCell`): Codex
+  redraws over the first cell and never writes the second, and the snapshot leaves second cells
+  out, so a half left behind moved the rest of that row by a column on reconnect. One difference
+  remains: a wide character that does not fit at the right edge stays in the last column here and
+  wraps in the viewer. The hosted viewers (VibeRails-Front) load the same provider. A hosted site
+  from before that measures with xterm.js's built-in table, where every emoji is one column, and
+  draws a snapshot row holding one a column short; a desktop from before VIBE-391 seen on a newer
+  site gets such a row a column long, which wraps. Release the desktop first, then the site.
 - Dispatches every PTY read chunk to current consumer snapshot.
 - Exposes `GetGridReplay()` (ANSI byte stream from emulator grid) and `Resize(cols, rows, source)`.
   Every resize raises `Resized` with the surface that asked for it (`TerminalResizeCoordinator` passes it).

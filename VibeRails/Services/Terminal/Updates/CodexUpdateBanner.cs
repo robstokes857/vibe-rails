@@ -15,11 +15,13 @@ namespace VibeRails.Services.Terminal;
 /// │ https://github.com/openai/codex/releases/latest │
 /// ╰────────────────────────────────────────────────╯
 /// </code>
+/// The gap after ✨ is a hair space (U+200A), not a space.
 /// </summary>
 internal sealed partial class CodexUpdateBanner : CliUpdateRecognizer
 {
     internal static readonly CodexUpdateBanner Instance = new();
 
+    private const string Announcement = "Update available!";
     private const string ReleaseNotesUrl = "https://github.com/openai/codex/releases/latest";
     private const string CommandPrefix = "Run ";
     private const string CommandSuffix = " to update.";
@@ -68,7 +70,12 @@ internal sealed partial class CodexUpdateBanner : CliUpdateRecognizer
         var command = instruction.AsSpan(CommandPrefix.Length, instruction.Length - CommandPrefix.Length - CommandSuffix.Length);
         if (SetupToolCatalog.MatchUpdateCommand(platform, ToolId, command) is not { } route) return null;
 
-        var versions = VersionLine().Match(BoxText(screen.GetRowText(row + 1), indent) ?? "");
+        // The row is matched from the words on: Codex puts ✨ and a hair space before them, and a
+        // terminal that measures the emoji differently can leave any character in its second column.
+        if (BoxText(screen.GetRowText(row + 1), indent) is not { } announcement) return null;
+        int at = announcement.IndexOf(Announcement, StringComparison.Ordinal);
+        if (at < 0) return null;
+        var versions = Versions().Match(announcement[(at + Announcement.Length)..]);
         if (!versions.Success || !Version.TryParse(versions.Groups[1].ValueSpan, out var current) ||
             !Version.TryParse(versions.Groups[2].ValueSpan, out var latest) || latest <= current)
             return null;
@@ -85,6 +92,6 @@ internal sealed partial class CodexUpdateBanner : CliUpdateRecognizer
             ? line.AsSpan(indent + 1, line.Length - indent - 2).Trim().ToString()
             : null;
 
-    [GeneratedRegex(@"^✨️?\s*Update available!\s+([0-9]+\.[0-9]+\.[0-9]+)\s*(?:->|→)\s*([0-9]+\.[0-9]+\.[0-9]+)$", RegexOptions.CultureInvariant)]
-    private static partial Regex VersionLine();
+    [GeneratedRegex(@"^\s+([0-9]+\.[0-9]+\.[0-9]+)\s*(?:->|→)\s*([0-9]+\.[0-9]+\.[0-9]+)$", RegexOptions.CultureInvariant)]
+    private static partial Regex Versions();
 }
