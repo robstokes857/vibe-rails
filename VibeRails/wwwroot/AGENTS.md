@@ -1447,8 +1447,10 @@ asks; it keeps no copy of that rule.
   `vb --web` there, which opens its own browser tab and signs it in. The response carries no URL
   and this page never navigates to one: do not add one, the sign-in link must not pass through
   another dashboard's page. A refusal (folder not found, a link, a personal or system folder, a
-  terminal still running here, no browser tab could be opened) shows the server's sentence in
-  the dialog's status line and leaves this dashboard working.
+  terminal running or starting here, no browser tab could be opened) shows the server's sentence
+  in the dialog's status line and leaves this dashboard working. While a replacement is being
+  started the backend creates no terminal tab and starts no session (`TabHostReplacementTests`);
+  those requests fail with "This dashboard is closing because another one replaced it."
 - **Hand-off**: a browser holds one Vibe Rails sign-in cookie for all of `localhost`, so the new
   dashboard's tab takes this page's sign-in, possibly before the answer to the open request
   arrives. A browser page therefore sends `replaceThisWindow: true` and the backend stops itself
@@ -1463,8 +1465,9 @@ asks; it keeps no copy of that rule.
 
 `project-picker.test.mjs` covers the notice, the startup rule, the dialog flows and the absence
 of a client-side folder rule, and that nothing is sent after a hand-off;
-`OpenProjectRoutesTests`, `ProjectRoutesOpenDirectoryTests`, `RecentProjectsTests`,
-`RecentProjectUsesTests`, `ProjectWindowTests` and `LaunchBrowserTests` cover the backend.
+`OpenProjectRoutesTests`, `TabHostReplacementTests`, `ProjectRoutesOpenDirectoryTests`,
+`RecentProjectsTests`, `RecentProjectUsesTests`, `ProjectWindowTests` and `LaunchBrowserTests`
+cover the backend.
 
 ## Token Saver Integration
 

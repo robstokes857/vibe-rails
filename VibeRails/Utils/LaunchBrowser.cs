@@ -32,25 +32,56 @@ public static class LaunchBrowser
             return false;
         }
 
-        return TryStart(startInfo, finalUrl);
+        return TryStart(startInfo, finalUrl, OpenerExitWait);
     }
 
-    /// <summary>Starts the opener; false, with the manual instructions printed, when that fails.</summary>
-    internal static bool TryStart(ProcessStartInfo startInfo, string finalUrl)
+    /// <summary>
+    /// How long a started opener is given to say that it opened nothing. <c>xdg-open</c> and
+    /// <c>open</c> answer well within it; an opener that stays with the browser it started is
+    /// still running afterwards, which counts as opened.
+    /// </summary>
+    internal static readonly TimeSpan OpenerExitWait = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Starts the opener. False, with the manual instructions printed, when it cannot be started
+    /// or when it runs and reports failure.
+    /// </summary>
+    internal static bool TryStart(ProcessStartInfo startInfo, string finalUrl, TimeSpan exitWait)
     {
+        string failure;
         try
         {
             // Null is fine: the shell handed the URL to a browser that was already running.
-            Process.Start(startInfo)?.Dispose();
-            Console.WriteLine($"Opening browser at {finalUrl}...");
-            return true;
+            using var opener = Process.Start(startInfo);
+            if (OpenerExitCode(opener, startInfo, exitWait) is not { } exitCode)
+            {
+                Console.WriteLine($"Opening browser at {finalUrl}...");
+                return true;
+            }
+
+            failure = $"the opener exited with code {exitCode}";
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Could not automatically open browser: {ex.Message}");
-            Console.WriteLine($"Please open your browser manually and navigate to: {finalUrl}");
-            return false;
+            failure = ex.Message;
         }
+
+        Console.WriteLine($"Could not automatically open browser: {failure}");
+        Console.WriteLine($"Please open your browser manually and navigate to: {finalUrl}");
+        return false;
+    }
+
+    /// <summary>
+    /// The exit code with which an opener said it opened nothing, or null. Only a program run for
+    /// the purpose says so this way: <c>xdg-open</c> and <c>open</c> start fine and then exit
+    /// nonzero when there is no browser, no handler or no display. The Windows shell reports a
+    /// missing handler by throwing, and the process it returns is the browser itself.
+    /// </summary>
+    private static int? OpenerExitCode(Process? opener, ProcessStartInfo startInfo, TimeSpan exitWait)
+    {
+        if (opener is null || startInfo.UseShellExecute || !opener.WaitForExit(exitWait))
+            return null;
+        return opener.ExitCode == 0 ? null : opener.ExitCode;
     }
 
     /// <summary>An absolute http or https URL (https assumed when the scheme is missing), or null.</summary>

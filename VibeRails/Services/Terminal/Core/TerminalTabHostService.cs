@@ -62,6 +62,8 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
     private readonly string _launchDirectory;
     private readonly string _tabsOwnerId;
     private bool _tabsOwnerAcquired;
+    /// <summary>Under <see cref="_lock"/>: another dashboard is replacing this one (TryBeginReplacementAsync).</summary>
+    private bool _replacementAdmitted;
 
     public int MaxTabs => 100;
 
@@ -249,6 +251,7 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
         TerminalChildProcess? child = null;
         try
         {
+            ThrowIfBeingReplaced();
             // One host per owner: a view that asks again (a second window, a Start that raced its
             // own discovery) gets the host it already has, running agent included.
             if (owner is not null && FindLiveOwnedChild(owner) is { } existing)
@@ -498,6 +501,69 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
         finally { child.SessionGate.Release(); }
     }
 
+    /// <inheritdoc />
+    public async Task<bool> TryBeginReplacementAsync(CancellationToken cancellationToken = default)
+    {
+        // A tab being created holds this gate until it is registered, so none is half made here.
+        await _createGate.WaitAsync(cancellationToken);
+        var claimed = false;
+        var admitted = false;
+        try
+        {
+            TerminalChildProcess[] children;
+            lock (_lock)
+            {
+                // One at a time. The request that was refused here must leave the other's claim alone.
+                if (_replacementAdmitted) return false;
+                // Set before looking. A start that takes a tab's gate after this refuses itself;
+                // one that already holds the gate makes the look below fail. Either way a session
+                // and the stop never both go ahead.
+                _replacementAdmitted = claimed = true;
+                children = _tabs.Values.ToArray();
+            }
+
+            var idle = await Task.WhenAll(children.Select(child => IsIdleForReplacementAsync(child, cancellationToken)));
+            admitted = idle.All(isIdle => isIdle);
+            return admitted;
+        }
+        finally
+        {
+            if (claimed && !admitted) CancelReplacement();
+            _createGate.Release();
+        }
+    }
+
+    /// <inheritdoc />
+    public void CancelReplacement()
+    {
+        lock (_lock) _replacementAdmitted = false;
+    }
+
+    private void ThrowIfBeingReplaced()
+    {
+        lock (_lock)
+        {
+            if (_replacementAdmitted)
+                throw new InvalidOperationException(
+                    "This dashboard is closing because another one replaced it. Start the terminal in the dashboard that is open.");
+        }
+    }
+
+    /// <summary>True when stopping this host now ends nothing: no session, and no start on its way.</summary>
+    private async Task<bool> IsIdleForReplacementAsync(TerminalChildProcess child, CancellationToken cancellationToken)
+    {
+        // A session start holds this gate from before it asks the child until the child answered.
+        if (!await child.SessionGate.WaitAsync(0, cancellationToken)) return false;
+        try
+        {
+            // A start whose outcome is unknown may still be running in the child, and an
+            // Automation host that has not started is a launch between its two steps.
+            if (child.HasUnconfirmedStart || (child.Automation is not null && !child.StartRequested)) return false;
+            return await BuildTabStatusAsync(child, cancellationToken) is { StatusAvailable: true, HasActiveSession: false };
+        }
+        finally { child.SessionGate.Release(); }
+    }
+
     public async Task<bool> DeleteTabAsync(string tabId, CancellationToken cancellationToken = default)
     {
         TerminalChildProcess? child;
@@ -561,6 +627,7 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
         {
             if (!ReferenceEquals(GetChildOrNull(tabId), child))
                 throw new InvalidOperationException("Terminal tab has closed.");
+            ThrowIfBeingReplaced();
             child.StartRequested = true; // Monotonic: even a stopped or failed launch is not a blank placeholder.
             child.LastStartedSessionId = null; // An uncertain start must never inherit an old close.
             child.Automation?.BeginSessionStart();

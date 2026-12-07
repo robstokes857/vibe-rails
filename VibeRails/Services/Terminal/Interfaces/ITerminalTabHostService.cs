@@ -43,4 +43,14 @@ public interface ITerminalTabHostService
     Task<TerminalSnapshotResponse?> CaptureSnapshotAsync(string tabId, CancellationToken cancellationToken = default);
     Task HandleWebSocketProxyAsync(string tabId, WebSocket browserSocket, int? cols = null, int? rows = null, CancellationToken cancellationToken = default);
     Task StopAllAsync(CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Admits the replacement of this dashboard by another one, after which this process stops
+    /// and every tab with it (VB-0JWK0-467). True when no tab runs a session and none is
+    /// starting. From then on no tab is created and no session starts here, so nothing can begin
+    /// that the stop would end. False changes nothing. A replacement that does not happen must
+    /// call <see cref="CancelReplacement"/>.
+    /// </summary>
+    Task<bool> TryBeginReplacementAsync(CancellationToken cancellationToken = default) => Task.FromResult(false);
+    /// <summary>Lets tabs and sessions start again after an admitted replacement fell through.</summary>
+    void CancelReplacement() { }
 }

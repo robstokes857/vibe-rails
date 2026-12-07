@@ -15,29 +15,40 @@ using Xunit;
 namespace Tests.Routes;
 
 /// <summary>
-/// VB-0JWK0-467, code review of d3ef570e, finding 1. A browser keeps one Vibe Rails sign-in for
-/// all of localhost, and the tab of the dashboard this route starts takes it. The page that
+/// VB-0JWK0-467, code reviews of d3ef570e and 399d6c57. A browser keeps one Vibe Rails sign-in
+/// for all of localhost, and the tab of the dashboard this route starts takes it. The page that
 /// asked can sign nothing afterwards, so it asks up front to be replaced and the backend stops
-/// itself once it has answered. The start itself is replaced here: no test starts a dashboard.
+/// itself once it has answered. Before anything starts, the terminal tab host must admit the
+/// replacement, and it keeps terminals from starting until the outcome is known
+/// (<c>TabHostReplacementTests</c>). The start itself is replaced here: no test starts a dashboard.
 /// </summary>
 public sealed class OpenProjectRoutesTests : IDisposable
 {
     private const string Route = "/api/v1/git/open-directory";
     private static readonly HttpClient SharedClient = new();
-    private static readonly TerminalTabStatusResponse Busy = new("busy", DateTime.UtcNow, HasActiveSession: true);
 
     private readonly string _project = Path.Combine(Path.GetTempPath(), $"viberails-open-project-{Guid.NewGuid():N}");
-    private readonly List<string> _started = [];
+    private readonly List<string> _events = [];
+    private readonly Mock<ITerminalTabHostService> _tabs = new();
+    private string? _startFailure;
 
-    public OpenProjectRoutesTests() => Directory.CreateDirectory(_project);
+    public OpenProjectRoutesTests()
+    {
+        Directory.CreateDirectory(_project);
+        Admit(true);
+        _tabs.Setup(x => x.CancelReplacement()).Callback(() => _events.Add("cancel"));
+    }
 
     public void Dispose()
     {
         try { Directory.Delete(_project, recursive: true); } catch (IOException) { /* best effort */ }
     }
 
+    private void Admit(bool admitted) => _tabs.Setup(x => x.TryBeginReplacementAsync(It.IsAny<CancellationToken>()))
+        .Callback(() => _events.Add("admit")).ReturnsAsync(admitted);
+
     [Fact]
-    public async Task ABrowserTabThatAsksToBeReplacedIsAnsweredAndThenTheBackendStopsItself()
+    public async Task ABrowserTabIsAdmittedThenAnsweredAndThenTheBackendStopsItself()
     {
         await using var app = await StartAsync();
         var stopping = Stopping(app);
@@ -46,49 +57,83 @@ public sealed class OpenProjectRoutesTests : IDisposable
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal(new GitOpenDirectoryResponse(_project, CloseThisWindow: true), opened);
-        Assert.Equal(new[] { _project }, _started.ToArray());
+        // Terminals are held back before the new dashboard starts, and stay held back: this
+        // process is stopping, so nothing may begin in it.
+        Assert.Equal(new[] { "admit", "start" }, _events.ToArray());
         // It stops with no second request: the page could not sign one any more.
         await stopping.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
     }
 
     [Fact]
-    public async Task ThePanelThatDoesNotAskIsLeftRunningEvenWithATerminalOpen()
+    public async Task ThePanelThatDoesNotAskIsLeftRunningAndTerminalsAreNotHeldBack()
     {
-        await using var app = await StartAsync(startFailure: null, Busy);
+        Admit(false);
+        await using var app = await StartAsync();
 
         var (status, opened, _) = await PostAsync(app, new GitOpenDirectoryRequest(_project));
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal(new GitOpenDirectoryResponse(_project, CloseThisWindow: false), opened);
+        Assert.Equal(new[] { "start" }, _events.ToArray());
         await AssertStillRunningAsync(app);
     }
 
     [Fact]
-    public async Task AReplacementIsRefusedWhileATerminalRunsAndNothingStarts()
+    public async Task AReplacementTheTabHostDoesNotAdmitIsRefusedAndNothingStarts()
     {
-        await using var app = await StartAsync(startFailure: null, Busy);
+        Admit(false);
+        await using var app = await StartAsync();
 
         var (status, _, error) = await PostAsync(app, new GitOpenDirectoryRequest(_project, ReplaceThisWindow: true));
 
         Assert.Equal(HttpStatusCode.Conflict, status);
         Assert.Equal(OpenProjectRoutes.TerminalRunningMessage, error);
-        Assert.Empty(_started);
+        // No dashboard was started, so no browser tab took this one's sign-in.
+        Assert.Equal(new[] { "admit" }, _events.ToArray());
         await AssertStillRunningAsync(app);
     }
 
-    // Finding 2: a dashboard that started but opened no browser tab is a failed start. The one
-    // that asked keeps running, so the user can try again from a window that still works.
+    // A dashboard that started but opened no browser tab is a failed start. The one that asked
+    // keeps running, and its terminals may start again.
     [Fact]
-    public async Task AStartThatFailedLeavesThisDashboardRunning()
+    public async Task AStartThatFailedLeavesThisDashboardRunningAndLetsTerminalsStartAgain()
     {
-        const string failure = "Vibe Rails started in that folder but could not open a browser tab.";
-        await using var app = await StartAsync(failure);
+        _startFailure = "Vibe Rails started in that folder but could not open a browser tab.";
+        await using var app = await StartAsync();
 
         var (status, _, error) = await PostAsync(app, new GitOpenDirectoryRequest(_project, ReplaceThisWindow: true));
 
         Assert.Equal(HttpStatusCode.BadRequest, status);
-        Assert.Equal(failure, error);
+        Assert.Equal(_startFailure, error);
+        Assert.Equal(new[] { "admit", "start", "cancel" }, _events.ToArray());
         await AssertStillRunningAsync(app);
+    }
+
+    [Fact]
+    public async Task AStartThatThrowsAlsoLetsTerminalsStartAgain()
+    {
+        await using var app = await StartAsync(_ => throw new InvalidOperationException("unexpected"));
+
+        using var response = await SharedClient.PostAsJsonAsync(
+            new Uri(new Uri(app.Urls.First()), Route),
+            new GitOpenDirectoryRequest(_project, ReplaceThisWindow: true),
+            AppJsonSerializerContext.Default.GitOpenDirectoryRequest,
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Equal(new[] { "admit", "start", "cancel" }, _events.ToArray());
+        await AssertStillRunningAsync(app);
+    }
+
+    [Fact]
+    public async Task AnAdmissionCheckThatFailsAdmitsNothing()
+    {
+        _tabs.Setup(x => x.TryBeginReplacementAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("tab host"));
+
+        Assert.False(await OpenProjectRoutes.AdmitReplacementAsync(_tabs.Object, TestContext.Current.CancellationToken));
+        // A backend with no terminal tabs at all has nothing to lose.
+        Assert.True(await OpenProjectRoutes.AdmitReplacementAsync(null, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -102,6 +147,7 @@ public sealed class OpenProjectRoutesTests : IDisposable
             TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(new[] { "start" }, _events.ToArray());
         await AssertStillRunningAsync(app);
     }
 
@@ -139,14 +185,13 @@ public sealed class OpenProjectRoutesTests : IDisposable
         return (response.StatusCode, null, error?.Error);
     }
 
-    private async Task<WebApplication> StartAsync(string? startFailure = null, params TerminalTabStatusResponse[] tabs)
+    /// <param name="start">Replaces the stand-in start, which records the call and returns <see cref="_startFailure"/>.</param>
+    private async Task<WebApplication> StartAsync(Func<string, string?>? start = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
-        var host = new Mock<ITerminalTabHostService>();
-        host.Setup(x => x.ListTabsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(tabs);
-        builder.Services.AddSingleton(host.Object);
+        builder.Services.AddSingleton(_tabs.Object);
         builder.Services.AddSingleton(Mock.Of<IRepository>());
         builder.Services.ConfigureHttpJsonOptions(options =>
             options.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJsonSerializerContext.Default));
@@ -154,8 +199,9 @@ public sealed class OpenProjectRoutesTests : IDisposable
         var app = builder.Build();
         OpenProjectRoutes.Map(app, Path.GetTempPath(), (directory, _) =>
         {
-            _started.Add(directory);
-            return Task.FromResult(startFailure);
+            Assert.Equal(_project, directory);
+            _events.Add("start");
+            return Task.FromResult(start is null ? _startFailure : start(directory));
         });
         await app.StartAsync(TestContext.Current.CancellationToken);
         return app;

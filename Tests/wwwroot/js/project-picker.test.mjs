@@ -225,7 +225,7 @@ test('a backend that does not stop leaves this dashboard signed in and running',
 test('a refused folder or a failed start shows the reason and leaves the dashboard usable', async t => {
     for (const reason of [
         'Desktop holds personal or system files, so it cannot be opened as a project. Choose the folder inside it that holds your code.',
-        'A terminal is still running in this dashboard, and opening another project would close it. Close the terminal first, then open the project.',
+        'A terminal is running or starting in this dashboard, and opening another project would close it. Close the terminal first, then open the project.',
         'Vibe Rails started in that folder but could not open a browser tab. Check that this computer has a default browser, then try again.'
     ]) {
         const h = harness(t, { open: async () => { throw new Error(reason); } });

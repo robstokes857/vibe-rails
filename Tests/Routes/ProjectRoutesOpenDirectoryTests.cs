@@ -12,7 +12,6 @@ using VibeRails.DTOs;
 using VibeRails.Interfaces;
 using VibeRails.Routes;
 using VibeRails.Services;
-using VibeRails.Services.Terminal;
 using Xunit;
 
 namespace Tests.Routes;
@@ -94,39 +93,6 @@ public sealed class ProjectRoutesOpenDirectoryTests
         {
             await app.StopAsync(CancellationToken.None);
         }
-    }
-
-    [Fact]
-    public async Task ADashboardWithARunningTerminalIsNeverToldToClose()
-    {
-        var idle = new TerminalTabStatusResponse("idle", DateTime.UtcNow, HasActiveSession: false);
-        var busy = new TerminalTabStatusResponse("busy", DateTime.UtcNow, HasActiveSession: true);
-        var silent = new TerminalTabStatusResponse("silent", DateTime.UtcNow, HasActiveSession: false, StatusAvailable: false);
-
-        Assert.False(await HasSessionAsync());
-        Assert.False(await HasSessionAsync(idle));
-        Assert.True(await HasSessionAsync(idle, busy));
-        // A tab that cannot say what it is doing may be working, and so may a list that cannot be read.
-        Assert.True(await HasSessionAsync(silent));
-        var broken = new Mock<ITerminalTabHostService>();
-        broken.Setup(x => x.ListTabsAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new HttpRequestException("tab host"));
-        Assert.True(await HasSessionAsync(broken.Object));
-        // A backend with no terminal tabs at all has nothing to lose.
-        await using var none = new ServiceCollection().BuildServiceProvider();
-        Assert.False(await OpenProjectRoutes.HasTerminalSessionAsync(none, TestContext.Current.CancellationToken));
-    }
-
-    private static Task<bool> HasSessionAsync(params TerminalTabStatusResponse[] tabs)
-    {
-        var host = new Mock<ITerminalTabHostService>();
-        host.Setup(x => x.ListTabsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(tabs);
-        return HasSessionAsync(host.Object);
-    }
-
-    private static async Task<bool> HasSessionAsync(ITerminalTabHostService host)
-    {
-        await using var services = new ServiceCollection().AddSingleton(host).BuildServiceProvider();
-        return await OpenProjectRoutes.HasTerminalSessionAsync(services, TestContext.Current.CancellationToken);
     }
 
     [Fact]

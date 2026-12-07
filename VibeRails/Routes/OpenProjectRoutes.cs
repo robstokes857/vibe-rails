@@ -22,7 +22,7 @@ public static class OpenProjectRoutes
     public delegate Task<string?> DashboardStarter(string directory, CancellationToken cancellationToken);
 
     internal const string TerminalRunningMessage =
-        "A terminal is still running in this dashboard, and opening another project would close it. "
+        "A terminal is running or starting in this dashboard, and opening another project would close it. "
         + "Close the terminal first, then open the project.";
 
     /// <param name="startDashboard">Replaces the real start in tests; no test starts a dashboard.</param>
@@ -52,20 +52,43 @@ public static class OpenProjectRoutes
     {
         if (RefuseProjectDirectory(request.Directory, out var directory) is { } refusal)
             return refusal;
+        if (request.ReplaceThisWindow)
+            return await ReplaceThisDashboardAsync(directory, start, http, cancellationToken);
 
-        // A browser keeps one Vibe Rails sign-in for all of localhost, and the new dashboard's tab
-        // takes it. A browser page is therefore finished once the project opens, and it can no
-        // longer ask this backend for anything: not even to stop. So it asks up front, and this
-        // backend stops itself. Refuse before anything starts when that would end a terminal.
-        if (request.ReplaceThisWindow && await HasTerminalSessionAsync(http.RequestServices, cancellationToken))
+        return await start(directory, cancellationToken) is { } failure
+            ? Results.BadRequest(new ErrorResponse(failure))
+            : Results.Ok(new GitOpenDirectoryResponse(directory, CloseThisWindow: false));
+    }
+
+    /// <summary>
+    /// A browser keeps one Vibe Rails sign-in for all of localhost, and the new dashboard's tab
+    /// takes it. A browser page is therefore finished once the project opens and can no longer ask
+    /// this backend for anything, not even to stop. So it asks up front and this backend stops
+    /// itself. The terminal tab host has to admit that first: from its yes until this process
+    /// stops, or until the start fails, no session can begin here that the stop would end.
+    /// </summary>
+    private static async Task<IResult> ReplaceThisDashboardAsync(
+        string directory, DashboardStarter start, HttpContext http, CancellationToken cancellationToken)
+    {
+        var tabs = http.RequestServices.GetService<ITerminalTabHostService>();
+        // Before anything starts: once the new tab holds the browser's sign-in there is no way back.
+        if (!await AdmitReplacementAsync(tabs, cancellationToken))
             return Results.Conflict(new ErrorResponse(TerminalRunningMessage));
 
-        if (await start(directory, cancellationToken) is { } failure)
-            return Results.BadRequest(new ErrorResponse(failure));
-
-        if (request.ReplaceThisWindow)
+        var replaced = false;
+        try
+        {
+            if (await start(directory, cancellationToken) is { } failure)
+                return Results.BadRequest(new ErrorResponse(failure));
+            replaced = true;
             StopAfterResponse(http);
-        return Results.Ok(new GitOpenDirectoryResponse(directory, request.ReplaceThisWindow));
+            return Results.Ok(new GitOpenDirectoryResponse(directory, CloseThisWindow: true));
+        }
+        finally
+        {
+            // Nothing took over, so terminals may start here again.
+            if (!replaced) tabs?.CancelReplacement();
+        }
     }
 
     /// <summary>
@@ -152,19 +175,23 @@ public static class OpenProjectRoutes
             + "Choose the folder inside it that holds your code.";
     }
 
-    /// <summary>True while a tab runs a session, and whenever that cannot be ruled out.</summary>
-    internal static async Task<bool> HasTerminalSessionAsync(IServiceProvider services, CancellationToken cancellationToken)
+    /// <summary>
+    /// True when no terminal session runs or is starting here and none can start from now on.
+    /// A backend without terminal tabs has nothing to lose. A check that fails admits nothing.
+    /// </summary>
+    internal static async Task<bool> AdmitReplacementAsync(ITerminalTabHostService? tabs, CancellationToken cancellationToken)
     {
-        if (services.GetService<ITerminalTabHostService>() is not { } tabs)
-            return false;
+        if (tabs is null)
+            return true;
         try
         {
-            return (await tabs.ListTabsAsync(cancellationToken)).Any(tab => tab.HasActiveSession || !tab.StatusAvailable);
+            return await tabs.TryBeginReplacementAsync(cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Log.Warning("[OpenProject] Terminal tabs could not be read ({ExceptionType})", ex.GetType().Name);
-            return true;
+            // The tab host gives up its own claim when its check fails; another request's is not ours to cancel.
+            Log.Warning("[OpenProject] Terminal tabs could not be checked ({ExceptionType})", ex.GetType().Name);
+            return false;
         }
     }
 }

@@ -77,6 +77,40 @@ public sealed class LaunchBrowserTests
         };
         missing.ArgumentList.Add(Bootstrap);
 
-        Assert.False(LaunchBrowser.TryStart(missing, Bootstrap));
+        Assert.False(LaunchBrowser.TryStart(missing, Bootstrap, LaunchBrowser.OpenerExitWait));
+    }
+
+    // Second code review, finding 2: xdg-open and open start normally and then exit nonzero when
+    // there is no browser, no handler or no display. Starting is not opening.
+    [Theory]
+    [InlineData(42, false)]
+    [InlineData(0, true)]
+    public void AnOpenerThatRunsReportsByItsExitCodeWhetherAnythingOpened(int exitCode, bool opened) =>
+        Assert.Equal(opened, LaunchBrowser.TryStart(Opener($"exit {exitCode}"), Bootstrap, TimeSpan.FromSeconds(20)));
+
+    [Fact]
+    public void AnOpenerThatStaysWithTheBrowserItStartedCountsAsOpened()
+    {
+        // Some openers run the browser in the foreground and return only when it closes.
+        var staying = OperatingSystem.IsWindows()
+            ? Opener(@"%SystemRoot%\System32\ping.exe -n 4 127.0.0.1 >nul & exit 1")
+            : Opener("sleep 3; exit 1");
+
+        Assert.True(LaunchBrowser.TryStart(staying, Bootstrap, TimeSpan.FromMilliseconds(300)));
+    }
+
+    /// <summary>A program run for the purpose, as on Linux and macOS: a shell stands in for it.</summary>
+    private static ProcessStartInfo Opener(string script)
+    {
+        var windows = OperatingSystem.IsWindows();
+        var opener = new ProcessStartInfo
+        {
+            FileName = windows ? Path.Combine(Environment.SystemDirectory, "cmd.exe") : "/bin/sh",
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        foreach (var argument in windows ? new[] { "/d", "/c", script } : new[] { "-c", script })
+            opener.ArgumentList.Add(argument);
+        return opener;
     }
 }

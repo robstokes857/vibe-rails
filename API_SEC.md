@@ -921,15 +921,19 @@ can print anything, so it selects and never supplies:
   backend is stopping, never a URL: no bootstrap code crosses from one backend to a page of
   another. `ProjectWindow` reads the child's output only to match two fixed lines (ready, and
   "could not open a browser tab", which names no URL and fails the start) and neither keeps nor
-  logs it, because that output carries the bootstrap link (VB-0JWK0-467).
+  logs it, because that output carries the bootstrap link (VB-0JWK0-467). The child prints the
+  second line when it could not start the OS opener, or when an opener it ran (`xdg-open`,
+  `open`) exited nonzero within two seconds.
 - One browser holds one `viberails_session` cookie for all of `localhost`, whatever the port, so
   the tab of a second dashboard takes the sign-in of the first. A browser page that opens
   another project therefore sends `replaceThisWindow` with the request, and the backend stops
   itself once that response is written: the page makes no later authenticated request, which
   could fail with 401. This is the stop `POST /api/v1/shutdown` already gives an authenticated
-  page, not a new capability. It is refused with 409 before anything starts while a terminal
-  tab has a session. The VS Code panel sends its credentials in headers, is not affected, and
-  does not ask.
+  page, not a new capability. Before anything starts the terminal tab host must admit it
+  (`ITerminalTabHostService.TryBeginReplacementAsync`): no session running or starting. From
+  that yes until the process stops, or the start fails, the host creates no tab and starts no
+  session, so nothing can begin that the stop would end. Otherwise the route answers 409. The
+  VS Code panel sends its credentials in headers, is not affected, and does not ask.
 - Root-only `GET /api/v1/projects/recent` lists at most 12 folders from stored history (project
   cache and recent session working directories): name, path and last use, for folders that still
   exist and that `open-directory` would start in. It reads nothing from the folders themselves.
