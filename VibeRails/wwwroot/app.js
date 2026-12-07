@@ -251,15 +251,29 @@ export class VibeControlApp {
     }
 
     /**
-     * Another Vibe Rails window has taken over (VB-0JWK0-467): stop this backend the way the
-     * Exit button does. What fails on this page afterwards is expected, so nothing reports it.
+     * The Open a project dialog asked for another dashboard to replace this one (VB-0JWK0-467).
+     * A browser keeps one Vibe Rails sign-in for all of localhost, and the new dashboard's tab
+     * takes it while that request is still in flight. From here a refused request is expected:
+     * apiCall reports a stopped host instead of sending this tab to sign in again.
+     */
+    beginHandOff() {
+        this.leaving = true;
+    }
+
+    /** The other dashboard did not start; this one carries on. */
+    cancelHandOff() {
+        this.leaving = false;
+    }
+
+    /**
+     * Another dashboard replaced this one. Its backend stops itself, so this page sends nothing
+     * more: it could not sign the request anyway.
      */
     leaveForAnotherWindow(title) {
         this.leaving = true;
         clearInterval(this.lifecycleHeartbeatTimer);
         this.appEventClient?.stop?.();
         if (title) document.title = title;
-        this.apiCall('/api/v1/shutdown', 'POST', null, { showLoading: false }).catch(() => {});
         // A browser only lets a script close a tab a script opened; the dialog asks the user.
         window.close();
     }
@@ -1596,6 +1610,26 @@ export class VibeControlApp {
     // API Calls
     // ============================================ 
 
+    /**
+     * What a 401 means for this page, as the error to throw. Usually the session ended: a
+     * browser tab is sent to sign in again and the VS Code panel is told to reopen. A dashboard
+     * that another one replaced (beginHandOff) has nowhere to sign in: the other tab holds this
+     * browser's sign-in, so its 401 reads as a stopped host and nothing navigates.
+     */
+    unauthorizedError(baseUrl) {
+        if (this.leaving) {
+            const replaced = new Error(this.getHostUnreachableMessage());
+            replaced.name = 'HostUnreachableError';
+            return replaced;
+        }
+        if (window.__viberails_VSCODE__) {
+            // In VS Code webview, can't redirect - show error
+            return new Error('Session expired. Close and reopen the VibeRails panel to re-authenticate.');
+        }
+        window.location.href = (baseUrl || '') + '/auth/bootstrap';
+        return new Error('Unauthorized');
+    }
+
     async apiCall(endpoint, method = 'GET', data = null, requestOptions = {}) {
         const showLoadingOverlay = requestOptions?.showLoading !== false;
         if (showLoadingOverlay) {
@@ -1619,14 +1653,7 @@ export class VibeControlApp {
             const response = await fetch(baseUrl + endpoint, options);
             this.hostUnreachableToastShown = false;
 
-            if (response.status === 401) {
-                if (window.__viberails_VSCODE__) {
-                    // In VS Code webview, can't redirect - show error
-                    throw new Error('Session expired. Close and reopen the VibeRails panel to re-authenticate.');
-                }
-                window.location.href = (baseUrl || '') + '/auth/bootstrap';
-                throw new Error('Unauthorized');
-            }
+            if (response.status === 401) throw this.unauthorizedError(baseUrl);
 
             if (!response.ok) {
                 let message = `API call failed: ${response.statusText}`;

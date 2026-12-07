@@ -1446,18 +1446,25 @@ asks; it keeps no copy of that rule.
 - **Opening** posts the folder to `POST /api/v1/git/open-directory`. The backend starts a plain
   `vb --web` there, which opens its own browser tab and signs it in. The response carries no URL
   and this page never navigates to one: do not add one, the sign-in link must not pass through
-  another dashboard's page. A refused folder (not found, a link, a personal or system folder)
-  shows the server's sentence in the dialog's status line.
-- **Hand-off**: when the response says `closeThisWindow` (this dashboard runs outside a project
-  and no terminal tab has a session), the dialog becomes "Project opened", cannot be closed, and
-  `app.leaveForAnotherWindow` stops this backend as the Exit button does. A browser will not let
-  the page close a tab it did not open, so the text asks the user to close it. Otherwise, and
-  always in the VS Code webview (the extension owns that backend), the dialog closes with a
-  toast and both dashboards keep running.
+  another dashboard's page. A refusal (folder not found, a link, a personal or system folder, a
+  terminal still running here, no browser tab could be opened) shows the server's sentence in
+  the dialog's status line and leaves this dashboard working.
+- **Hand-off**: a browser holds one Vibe Rails sign-in cookie for all of `localhost`, so the new
+  dashboard's tab takes this page's sign-in, possibly before the answer to the open request
+  arrives. A browser page therefore sends `replaceThisWindow: true` and the backend stops itself
+  after answering; the page never calls `/api/v1/shutdown` or anything else afterwards. Around
+  the request it calls `app.beginHandOff()`, which makes `apiCall` report a 401 as a stopped
+  host instead of redirecting the tab to `/auth/bootstrap`, and `app.cancelHandOff()` when
+  nothing started. On `closeThisWindow` the dialog becomes "Project opened" and cannot be
+  closed; `app.leaveForAnotherWindow` stops the heartbeat and the event socket and sends
+  nothing. A browser will not let the page close a tab it did not open, so the text asks the
+  user to close it. The VS Code webview signs in with headers, is not affected, never asks to be
+  replaced, and gets a toast while both dashboards keep running.
 
 `project-picker.test.mjs` covers the notice, the startup rule, the dialog flows and the absence
-of a client-side folder rule; `ProjectRoutesOpenDirectoryTests`, `RecentProjectsTests`,
-`RecentProjectUsesTests` and `ProjectWindowTests` cover the backend.
+of a client-side folder rule, and that nothing is sent after a hand-off;
+`OpenProjectRoutesTests`, `ProjectRoutesOpenDirectoryTests`, `RecentProjectsTests`,
+`RecentProjectUsesTests`, `ProjectWindowTests` and `LaunchBrowserTests` cover the backend.
 
 ## Token Saver Integration
 

@@ -205,7 +205,7 @@ public static class ProjectRoutes
         // Starting another app is a dashboard action, like the filesystem browser whose path
         // check it shares; a terminal tab's backend never offers it (VIBE-319).
         if (isActiveRootBackend)
-            OpenProjectRoutes.Map(app, launchDirectory, canBeProject);
+            OpenProjectRoutes.Map(app, launchDirectory);
 
         // PUT /api/v1/projects/name - Set project display name on the most recent session for this path
         app.MapPut("/api/v1/projects/name", async (

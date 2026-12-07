@@ -43,6 +43,15 @@ function inVsCode() {
     return Boolean(globalThis.window?.__viberails_VSCODE__);
 }
 
+/**
+ * A browser keeps one Vibe Rails sign-in for all of localhost, so the tab of the dashboard this
+ * dialog starts takes over the one this page has: opening a project from a browser tab replaces
+ * this dashboard. The VS Code panel signs in differently and keeps running beside the new one.
+ */
+function replacesThisDashboard() {
+    return !inVsCode();
+}
+
 function wasDismissed() {
     try {
         return globalThis.sessionStorage?.getItem(DISMISSED_KEY) === '1';
@@ -99,7 +108,7 @@ function dialogHtml(configs) {
         ? `Vibe Rails started in <code>${escapeHtml(configs.launchDirectory || '')}</code>, which is not a project folder. `
         : '';
     return `<div data-project-picker>
-        <p class="text-muted">${intro}Choose the folder that holds your code. It opens in a new browser tab.</p>
+        <p class="text-muted">${intro}Choose the folder that holds your code. It opens in a new browser tab${replacesThisDashboard() ? ' and replaces this one' : ''}.</p>
         <div data-project-picker-list><p class="text-muted small" role="status">Loading recent projects…</p></div>
         <p class="small mb-0 mt-3" role="status" aria-live="polite" data-project-picker-status></p>
         <div class="d-flex flex-wrap gap-2 justify-content-end mt-3">
@@ -177,12 +186,18 @@ class ProjectPicker {
 
     async openFolder(path) {
         if (!path || this.busy) return;
+        const replace = replacesThisDashboard();
         this.setBusy(true, `Starting Vibe Rails in ${path}…`);
+        // The new tab can take this browser's sign-in before the answer arrives. The backend
+        // is asked now to stop itself afterwards; this page could not ask it later.
+        if (replace) this.app.beginHandOff();
         try {
-            const result = await this.app.apiCall(OPEN_API, 'POST', { directory: path },
+            const result = await this.app.apiCall(OPEN_API, 'POST', { directory: path, replaceThisWindow: replace },
                 { showLoading: false, preferErrorResponseMessage: true });
             this.finish(result?.directory || path, result?.closeThisWindow === true);
         } catch (error) {
+            // Nothing started, so nothing took the sign-in: this dashboard carries on.
+            if (replace) this.app.cancelHandOff();
             if (this.host.isConnected) {
                 this.setBusy(false, error?.message || 'Vibe Rails could not open that folder.', true);
             } else {
@@ -193,15 +208,16 @@ class ProjectPicker {
 
     finish(directory, closeThisWindow) {
         const name = getProjectNameFromPath(directory);
-        if (!closeThisWindow || inVsCode()) {
+        if (!closeThisWindow) {
+            this.app.cancelHandOff();
             this.busy = false;
             this.app.closeModal();
             this.app.showToast('Project opened', `${name} opened in a new browser tab.`, 'success');
             return;
         }
-        // The new dashboard has its own tab and its own sign-in. This one ran outside any
-        // project and has no session: it stops, and a browser will not let a page close a tab
-        // it did not open, so say so.
+        // The new dashboard has its own tab and this browser's sign-in, and this backend is
+        // stopping itself. Nothing more is sent from here. A browser will not let a page close
+        // a tab it did not open, so say so.
         this.handedOff = true;
         const dialog = this.host.closest?.('.modal-content');
         const title = dialog?.querySelector('.modal-title');

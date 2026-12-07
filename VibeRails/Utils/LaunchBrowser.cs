@@ -4,19 +4,24 @@ namespace VibeRails.Utils;
 
 public static class LaunchBrowser
 {
-    public static void Launch(string url)
+    /// <summary>
+    /// Asks the OS to open the URL in the default browser. False when nothing was asked: no usable
+    /// URL, no opener on this OS, or the opener could not be started. The console then says how to
+    /// open the page by hand.
+    /// </summary>
+    public static bool Launch(string url)
     {
         if (string.IsNullOrWhiteSpace(url))
         {
             Console.WriteLine("No URL provided.");
-            return;
+            return false;
         }
 
         var uri = ParseWebUrl(url);
         if (uri is null)
         {
             Console.WriteLine($"Invalid URL: {url}");
-            return;
+            return false;
         }
 
         var finalUrl = uri.AbsoluteUri;
@@ -24,18 +29,27 @@ public static class LaunchBrowser
         if (startInfo is null)
         {
             Console.WriteLine($"Unsupported OS. Please open: {finalUrl}");
-            return;
+            return false;
         }
 
+        return TryStart(startInfo, finalUrl);
+    }
+
+    /// <summary>Starts the opener; false, with the manual instructions printed, when that fails.</summary>
+    internal static bool TryStart(ProcessStartInfo startInfo, string finalUrl)
+    {
         try
         {
-            Process.Start(startInfo);
+            // Null is fine: the shell handed the URL to a browser that was already running.
+            Process.Start(startInfo)?.Dispose();
             Console.WriteLine($"Opening browser at {finalUrl}...");
+            return true;
         }
         catch (Exception ex)
         {
             Console.WriteLine($"Could not automatically open browser: {ex.Message}");
             Console.WriteLine($"Please open your browser manually and navigate to: {finalUrl}");
+            return false;
         }
     }
 

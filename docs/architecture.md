@@ -1446,7 +1446,7 @@ The flyout shows visible automations and currently approved scripts; unsigned or
 **Utility**:
 - `GET /api/v1/context` - Project context (IsInGit, root path, git branch/remote, sandbox flag, and `canBeProject`: false for a system folder, a user profile or one of its personal folders)
 - `GET /api/v1/projects/recent` - Folders this user last worked in, newest first, for the Open a project dialog (root backend only)
-- `POST /api/v1/git/open-directory` - Start a `vb --web` dashboard in a project folder; it opens its own browser tab (root backend only)
+- `POST /api/v1/git/open-directory` - Start a `vb --web` dashboard in a project folder; it opens its own browser tab, and this backend stops itself when the page asked to be replaced (root backend only)
 - `POST /api/v1/git/preflight/stream` - Stream staged-index Git Guard events as SSE
 
 ### Frontend Layer

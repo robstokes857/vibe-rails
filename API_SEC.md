@@ -917,10 +917,19 @@ can print anything, so it selects and never supplies:
   any existing directory, UNC shares included, in every process role (VIBE-319). It also refuses
   a folder that cannot be a project (system folders, a user profile and its personal folders:
   the `git init` guard). The backend it starts is a plain `vb --web`, which opens its own browser
-  tab and consumes its own bootstrap code. The route returns the directory and whether the
-  calling window may stop, never a URL: no bootstrap code crosses from one backend to a page of
-  another. `ProjectWindow` reads the child's output only to match the ready line and neither
-  keeps nor logs it, because that output carries the bootstrap link (VB-0JWK0-467).
+  tab and consumes its own bootstrap code. The route returns the directory and whether this
+  backend is stopping, never a URL: no bootstrap code crosses from one backend to a page of
+  another. `ProjectWindow` reads the child's output only to match two fixed lines (ready, and
+  "could not open a browser tab", which names no URL and fails the start) and neither keeps nor
+  logs it, because that output carries the bootstrap link (VB-0JWK0-467).
+- One browser holds one `viberails_session` cookie for all of `localhost`, whatever the port, so
+  the tab of a second dashboard takes the sign-in of the first. A browser page that opens
+  another project therefore sends `replaceThisWindow` with the request, and the backend stops
+  itself once that response is written: the page makes no later authenticated request, which
+  could fail with 401. This is the stop `POST /api/v1/shutdown` already gives an authenticated
+  page, not a new capability. It is refused with 409 before anything starts while a terminal
+  tab has a session. The VS Code panel sends its credentials in headers, is not affected, and
+  does not ask.
 - Root-only `GET /api/v1/projects/recent` lists at most 12 folders from stored history (project
   cache and recent session working directories): name, path and last use, for folders that still
   exist and that `open-directory` would start in. It reads nothing from the folders themselves.

@@ -541,9 +541,11 @@ else
     // browser) when the directory isn't a git repo.
     await gitDetectionTask;
 
-    if (parsedArgs.OpenBrowser)
+    if (parsedArgs.OpenBrowser && !LaunchBrowser.Launch(bootstrapUrl))
     {
-        LaunchBrowser.Launch(bootstrapUrl);
+        // No tab opened. A dashboard that started this one reads this line, which names no URL,
+        // and keeps its own window open instead of handing over to nothing (ProjectWindow).
+        Console.WriteLine(VibeRails.Services.ProjectWindow.BrowserNotOpenedLine);
     }
 }
 

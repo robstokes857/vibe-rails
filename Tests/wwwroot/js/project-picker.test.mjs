@@ -10,11 +10,12 @@ import {
 // folders those are.
 const HOME = 'C:\\Users\\tester';
 const PROJECT = 'C:\\source\\my-app';
+const OPEN = '/api/v1/git/open-directory';
 const outside = { launchDirectory: HOME, canBeProject: false, isActiveRootBackend: true };
 const plainFolder = { launchDirectory: PROJECT, canBeProject: true, isActiveRootBackend: true };
 const RECENT = [{ name: 'my-app', path: PROJECT, lastUsedUtc: '2026-12-01T10:00:00Z' }];
 
-const realm = ['document', 'window', 'sessionStorage'].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+const realm = ['document', 'window', 'sessionStorage', 'fetch'].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 function setGlobal(name, value) {
@@ -29,8 +30,9 @@ function restoreGlobals() {
 }
 
 // Just enough page for the dialog: its body, the list and status line inside it, its buttons
-// and the modal chrome around it.
-function harness(t, { configs = outside, recent = RECENT, open = async () => ({ directory: PROJECT, closeThisWindow: false }), pick } = {}) {
+// and the modal chrome around it. The backend answers as the real one does: a browser tab that
+// asks to be replaced is told this dashboard is closing.
+function harness(t, { configs = outside, recent = RECENT, open = async body => ({ directory: body.directory, closeThisWindow: body.replaceThisWindow }), pick } = {}) {
     t.after(restoreGlobals);
     const stored = new Map();
     setGlobal('sessionStorage', { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) });
@@ -59,6 +61,7 @@ function harness(t, { configs = outside, recent = RECENT, open = async () => ({ 
     const app = {
         data: { configs },
         currentView: 'terminal-focus',
+        leaving: false,
         showModal: (heading, html, options) => { modals.push({ heading, html }); modal = options; host.isConnected = true; },
         closeModal: () => {
             if (modal.beforeClose() === false) return false;
@@ -72,14 +75,17 @@ function harness(t, { configs = outside, recent = RECENT, open = async () => ({ 
             return endpoint === '/api/v1/projects/recent' ? { projects: recent } : open(body);
         },
         pickFileSystemEntry: async options => { calls.push(['pick', options]); return pick; },
-        leaveForAnotherWindow: heading => calls.push(['leave', heading])
+        beginHandOff: () => { app.leaving = true; calls.push('begin-hand-off'); },
+        cancelHandOff: () => { app.leaving = false; calls.push('cancel-hand-off'); },
+        leaveForAnotherWindow: heading => { app.leaving = true; calls.push(['leave', heading]); }
     };
     setGlobal('document', { querySelector: selector => selector === '#modal-container [data-project-picker]' && host.isConnected ? host : null });
     const click = async (selector, dataset = {}) => {
         listeners.click({ target: { closest: candidate => candidate === selector ? { dataset } : null } });
         await settle();
     };
-    return { app, calls, toasts, modals, host, list, status, buttons, title, chrome, click, stored };
+    const opens = () => calls.filter(call => call[0] === OPEN);
+    return { app, calls, toasts, modals, host, list, status, buttons, title, chrome, click, stored, opens };
 }
 
 test('a folder that cannot be a project gets an offer to open one and no Git offer', () => {
@@ -138,6 +144,7 @@ test('the dialog names the folder it started in, lists recent projects and offer
     await settle();
     assert.equal(h.modals[0].heading, 'Open a project');
     assert.match(h.modals[0].html, /Vibe Rails started in <code>C:\\Users\\tester<\/code>, which is not a project folder\./);
+    assert.match(h.modals[0].html, /It opens in a new browser tab and replaces this one\./);
     assert.match(h.modals[0].html, />Continue here</);
     assert.match(h.modals[0].html, /data-project-picker-browse>Browse for a folder</);
     assert.deepEqual(h.chrome.classes, ['project-picker-dialog']);
@@ -150,6 +157,7 @@ test('from an ordinary folder the dialog has no folder warning and its safe acti
     openProjectPicker(h.app);
     await settle();
     assert.doesNotMatch(h.modals[0].html, /not a project folder/);
+    assert.match(h.modals[0].html, /It opens in a new browser tab and replaces this one\./);
     assert.match(h.modals[0].html, />Cancel</);
     h.app.closeModal();
     assert.equal(h.stored.size, 0, 'nothing to remember: the dialog never opens by itself here');
@@ -163,14 +171,22 @@ test('dismissing the dialog outside a project is remembered for the tab', async 
     assert.equal(shouldOfferProjectPicker(h.app), false);
 });
 
-test('choosing a project starts it and hands this window over when the server says so', async t => {
-    const h = harness(t, { open: async () => ({ directory: PROJECT, closeThisWindow: true }) });
+// A browser keeps one Vibe Rails sign-in for all of localhost. The new dashboard's tab takes it,
+// possibly before the answer to the open request arrives, so this page asks the backend up front
+// to stop itself and sends nothing afterwards (code review of d3ef570e, finding 1).
+test('a browser tab asks to be replaced and sends nothing after the project opens', async t => {
+    const h = harness(t);
     openProjectPicker(h.app);
     await settle();
     await h.click('[data-project-index]', { projectIndex: '0' });
-    assert.deepEqual(h.calls[1], ['/api/v1/git/open-directory', 'POST', { directory: PROJECT },
-        { showLoading: false, preferErrorResponseMessage: true }]);
-    assert.deepEqual(h.calls.at(-1), ['leave', 'my-app opened in a new tab']);
+    assert.deepEqual(h.opens(), [[OPEN, 'POST', { directory: PROJECT, replaceThisWindow: true },
+        { showLoading: false, preferErrorResponseMessage: true }]]);
+    const begun = h.calls.indexOf('begin-hand-off');
+    const asked = h.calls.findIndex(call => call[0] === OPEN);
+    assert.ok(begun >= 0 && begun < asked, 'a refused request is expected from before the request is sent');
+    assert.deepEqual(h.calls.slice(asked + 1), [['leave', 'my-app opened in a new tab']],
+        'no shutdown request, no further read: only the page marks itself finished');
+    assert.equal(h.app.leaving, true);
     assert.equal(h.title.textContent, 'Project opened');
     assert.equal(h.chrome.closeButton, false);
     assert.match(h.host.innerHTML, /Vibe Rails opened <code>C:\\source\\my-app<\/code> in a new browser tab\./);
@@ -180,37 +196,50 @@ test('choosing a project starts it and hands this window over when the server sa
     assert.equal(h.toasts.length, 0);
 });
 
-test('the VS Code panel is never handed over: the extension owns its backend', async t => {
-    const h = harness(t, { open: async () => ({ directory: PROJECT, closeThisWindow: true }) });
+test('the VS Code panel keeps running beside the new dashboard and never asks to be replaced', async t => {
+    const h = harness(t);
     globalThis.window.__viberails_VSCODE__ = true;
     openProjectPicker(h.app);
     await settle();
+    assert.match(h.modals[0].html, /It opens in a new browser tab\.</);
     await h.click('[data-project-index]', { projectIndex: '0' });
-    assert.equal(h.calls.at(-1), 'close');
+    assert.deepEqual(h.opens()[0][2], { directory: PROJECT, replaceThisWindow: false });
+    assert.ok(!h.calls.includes('begin-hand-off'));
     assert.ok(!h.calls.some(call => call[0] === 'leave'));
-    assert.equal(h.toasts.length, 1);
+    assert.equal(h.calls.at(-1), 'close');
+    assert.deepEqual(h.toasts, [['Project opened', 'my-app opened in a new browser tab.', 'success']]);
+    assert.equal(h.app.leaving, false);
 });
 
-test('a window that keeps running closes the dialog and says where the project opened', async t => {
-    const h = harness(t, { configs: plainFolder });
+test('a backend that does not stop leaves this dashboard signed in and running', async t => {
+    const h = harness(t, { configs: plainFolder, open: async () => ({ directory: PROJECT, closeThisWindow: false }) });
     openProjectPicker(h.app);
     await settle();
     await h.click('[data-project-index]', { projectIndex: '0' });
     assert.equal(h.calls.at(-1), 'close');
+    assert.equal(h.app.leaving, false);
     assert.deepEqual(h.toasts, [['Project opened', 'my-app opened in a new browser tab.', 'success']]);
     assert.ok(!h.calls.some(call => call[0] === 'leave'));
 });
 
-test('a refused folder shows the server reason and leaves the dialog usable', async t => {
-    const reason = 'Desktop holds personal or system files, so it cannot be opened as a project. Choose the folder inside it that holds your code.';
-    const h = harness(t, { open: async () => { throw new Error(reason); } });
-    openProjectPicker(h.app);
-    await settle();
-    await h.click('[data-project-index]', { projectIndex: '0' });
-    assert.equal(h.status.textContent, reason);
-    assert.equal(h.status.isError, true);
-    assert.ok(h.buttons.every(button => !button.disabled));
-    assert.equal(h.app.closeModal(), undefined, 'the dialog closes again');
+test('a refused folder or a failed start shows the reason and leaves the dashboard usable', async t => {
+    for (const reason of [
+        'Desktop holds personal or system files, so it cannot be opened as a project. Choose the folder inside it that holds your code.',
+        'A terminal is still running in this dashboard, and opening another project would close it. Close the terminal first, then open the project.',
+        'Vibe Rails started in that folder but could not open a browser tab. Check that this computer has a default browser, then try again.'
+    ]) {
+        const h = harness(t, { open: async () => { throw new Error(reason); } });
+        openProjectPicker(h.app);
+        await settle();
+        await h.click('[data-project-index]', { projectIndex: '0' });
+        assert.equal(h.status.textContent, reason);
+        assert.equal(h.status.isError, true);
+        assert.ok(h.buttons.every(button => !button.disabled));
+        // Nothing started, so nothing took the sign-in: requests are answered normally again.
+        assert.equal(h.calls.at(-1), 'cancel-hand-off');
+        assert.equal(h.app.leaving, false);
+        assert.equal(h.app.closeModal(), undefined, 'the dialog closes again');
+    }
 });
 
 test('the dialog cannot be closed while a project is starting', async t => {
@@ -235,13 +264,13 @@ test('Browse opens the folder browser and starts the chosen folder; a cancel sta
     await settle();
     await chosen.click('[data-project-picker-browse]');
     assert.deepEqual(chosen.calls[1], ['pick', { mode: 'directory', title: 'Open a project folder' }]);
-    assert.deepEqual(chosen.calls[2].slice(0, 3), ['/api/v1/git/open-directory', 'POST', { directory: 'D:\\work\\site' }]);
+    assert.deepEqual(chosen.opens()[0][2], { directory: 'D:\\work\\site', replaceThisWindow: true });
 
     const canceled = harness(t, { pick: { canceled: true, path: null, kind: null, name: null } });
     openProjectPicker(canceled.app);
     await settle();
     await canceled.click('[data-project-picker-browse]');
-    assert.ok(!canceled.calls.some(call => call[0] === '/api/v1/git/open-directory'));
+    assert.equal(canceled.opens().length, 0);
 });
 
 test('a failed recent-projects read still leaves Browse', async t => {
@@ -252,14 +281,61 @@ test('a failed recent-projects read still leaves Browse', async t => {
     assert.match(h.list.innerHTML, /Recent projects are unavailable/);
 });
 
+const appSource = readFileSync('VibeRails/wwwroot/app.js', 'utf8');
+
 test('the dashboard asks the server which folders can be a project and has no copy of that rule', () => {
-    const app = readFileSync('VibeRails/wwwroot/app.js', 'utf8');
-    assert.doesNotMatch(app, /_isDangerousDirectory|program files|webkitdirectory/i,
+    assert.doesNotMatch(appSource, /_isDangerousDirectory|program files|webkitdirectory/i,
         'the client-side folder check and the upload folder picker are gone');
-    assert.match(app, /const notice = folderNotice\(this\.data\.configs\);/);
-    assert.match(app, /if \(shouldOfferProjectPicker\(this\)\) openProjectPicker\(this\);/);
+    assert.match(appSource, /const notice = folderNotice\(this\.data\.configs\);/);
+    assert.match(appSource, /if \(shouldOfferProjectPicker\(this\)\) openProjectPicker\(this\);/);
     // The new dashboard signs itself in: no link from the open route is ever followed here.
-    assert.doesNotMatch(app, /result\??\.url|window\.open\(result/);
+    assert.doesNotMatch(appSource, /result\??\.url|window\.open\(result/);
     const picker = readFileSync('VibeRails/wwwroot/js/modules/project-picker.js', 'utf8');
-    assert.doesNotMatch(picker, /window\.open|location\.(href|assign|replace)|\.url\b/);
+    assert.doesNotMatch(picker, /window\.open|location\.(href|assign|replace)|\.url\b|\/api\/v1\/shutdown/);
+});
+
+// The class as the page runs it, without its imports: only apiCall and what it calls is used.
+function appWithRealApiCall(t, { status }) {
+    t.after(restoreGlobals);
+    const classSource = appSource.slice(appSource.indexOf('export class VibeControlApp'), appSource.indexOf('// Initialize the app'))
+        .replace('export class VibeControlApp', 'class VibeControlApp');
+    const VibeControlApp = new Function(`${classSource}\nreturn VibeControlApp;`)();
+    const app = Object.create(VibeControlApp.prototype);
+    const toasts = [];
+    app.showToast = (...args) => toasts.push(args);
+    app.hostUnreachableToastShown = false;
+    setGlobal('window', { location: { href: 'http://localhost:5000/' } });
+    setGlobal('sessionStorage', { getItem: () => 'tab-token' });
+    setGlobal('fetch', async () => ({ status, ok: false, statusText: 'Unauthorized', headers: { get: () => null } }));
+    return { app, toasts };
+}
+
+test('once replaced, a refused request reads as a stopped host and never sends the tab to sign in', async t => {
+    const { app, toasts } = appWithRealApiCall(t, { status: 401 });
+    app.beginHandOff();
+    await assert.rejects(app.apiCall('/api/v1/terminal/tabs', 'GET', null, { showLoading: false }),
+        error => error.name === 'HostUnreachableError');
+    assert.equal(globalThis.window.location.href, 'http://localhost:5000/', 'no redirect to /auth/bootstrap');
+    assert.equal(toasts.length, 0, 'and nothing is reported: the stop is expected');
+
+    // A start that failed took no sign-in; the ordinary rule applies again.
+    app.cancelHandOff();
+    const quiet = t.mock.method(console, 'error', () => {});
+    await assert.rejects(app.apiCall('/api/v1/terminal/tabs', 'GET', null, { showLoading: false }), /Unauthorized/);
+    assert.equal(globalThis.window.location.href, '/auth/bootstrap');
+    assert.equal(quiet.mock.callCount(), 1);
+});
+
+test('leaving for another dashboard sends no request', t => {
+    const { app } = appWithRealApiCall(t, { status: 401 });
+    let requests = 0;
+    globalThis.fetch = async () => { requests++; return { status: 200, ok: true, json: async () => ({}) }; };
+    globalThis.window.close = () => {};
+    setGlobal('document', { title: 'robst' });
+    app.appEventClient = { stopped: false, stop() { this.stopped = true; } };
+    app.leaveForAnotherWindow('my-app opened in a new tab');
+    assert.equal(requests, 0, 'the backend stops itself; this tab could not sign a request anyway');
+    assert.equal(app.leaving, true);
+    assert.equal(app.appEventClient.stopped, true);
+    assert.equal(globalThis.document.title, 'my-app opened in a new tab');
 });

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using VibeRails.Utils;
 using Xunit;
 
@@ -56,5 +57,26 @@ public sealed class LaunchBrowserTests
             Assert.Equal([Bootstrap], startInfo.ArgumentList);
         }
         Assert.Null(LaunchBrowser.CreateStartInfo(uri, isWindows: false, isMacOS: false, isLinux: false));
+    }
+
+    // VB-0JWK0-467: a dashboard that starts another one hands over only when that one's browser
+    // tab was asked for, so a launch that did not happen has to say so.
+    [Theory]
+    [InlineData("")]
+    [InlineData("javascript:alert(1)")]
+    public void NothingToOpenIsReportedAsNotOpened(string url) => Assert.False(LaunchBrowser.Launch(url));
+
+    [Fact]
+    public void AnOpenerThatCannotBeStartedIsReportedAsNotOpened()
+    {
+        // A Linux machine without xdg-open resolves the opener to a path that does not exist.
+        var missing = new ProcessStartInfo
+        {
+            FileName = Path.Combine(Path.GetTempPath(), $"viberails-no-opener-{Guid.NewGuid():N}", "xdg-open"),
+            UseShellExecute = false
+        };
+        missing.ArgumentList.Add(Bootstrap);
+
+        Assert.False(LaunchBrowser.TryStart(missing, Bootstrap));
     }
 }

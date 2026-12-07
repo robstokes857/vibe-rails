@@ -50,12 +50,17 @@ namespace VibeRails.DTOs
         bool CanBeProject = true
     );
 
-    public record GitOpenDirectoryRequest(string Directory);
+    /// <summary>
+    /// <paramref name="ReplaceThisWindow"/>: the asking page is a browser tab, whose sign-in the
+    /// new dashboard's tab takes over, so this backend should stop once the project is open.
+    /// The VS Code panel signs in differently and leaves it false.
+    /// </summary>
+    public record GitOpenDirectoryRequest(string Directory, bool ReplaceThisWindow = false);
 
     /// <summary>
-    /// A dashboard was started in <paramref name="Directory"/> and opened its own browser tab.
-    /// <paramref name="CloseThisWindow"/>: this backend runs in a folder that is not a project
-    /// and has no terminal session, so the page may stop it.
+    /// A dashboard was started in <paramref name="Directory"/> and asked for its own browser tab.
+    /// <paramref name="CloseThisWindow"/>: this backend is stopping, as the request asked. The
+    /// page shows that and sends nothing more.
     /// </summary>
     public record GitOpenDirectoryResponse(string Directory, bool CloseThisWindow);
 

@@ -15,16 +15,28 @@ namespace VibeRails.Routes;
 /// </summary>
 public static class OpenProjectRoutes
 {
-    /// <param name="launchCanBeProject">Whether this dashboard's own launch folder can be a project.</param>
-    public static void Map(WebApplication app, string launchDirectory, Lazy<bool> launchCanBeProject)
+    /// <summary>
+    /// Starts a dashboard in a folder. Null once it is up and has asked for its browser tab;
+    /// otherwise the sentence to show the user.
+    /// </summary>
+    public delegate Task<string?> DashboardStarter(string directory, CancellationToken cancellationToken);
+
+    internal const string TerminalRunningMessage =
+        "A terminal is still running in this dashboard, and opening another project would close it. "
+        + "Close the terminal first, then open the project.";
+
+    /// <param name="startDashboard">Replaces the real start in tests; no test starts a dashboard.</param>
+    public static void Map(WebApplication app, string launchDirectory, DashboardStarter? startDashboard = null)
     {
+        var start = startDashboard ?? StartDashboardAsync;
+
         // GET /api/v1/projects/recent: read from stored history; lists only folders that open.
         app.MapGet("/api/v1/projects/recent", (IRepository repository, CancellationToken cancellationToken) =>
             ListRecentProjectsAsync(repository, launchDirectory, cancellationToken)).WithName("ListRecentProjects");
 
         // POST /api/v1/git/open-directory: start a dashboard in the given directory.
         app.MapPost("/api/v1/git/open-directory", (GitOpenDirectoryRequest request, HttpContext http, CancellationToken cancellationToken) =>
-            OpenProjectAsync(request.Directory, launchCanBeProject, http.RequestServices, cancellationToken)).WithName("GitOpenDirectory");
+            OpenProjectAsync(request, start, http, cancellationToken)).WithName("GitOpenDirectory");
     }
 
     private static async Task<IResult> ListRecentProjectsAsync(
@@ -36,18 +48,40 @@ public static class OpenProjectRoutes
             cancellationToken)));
 
     private static async Task<IResult> OpenProjectAsync(
-        string? requested, Lazy<bool> launchCanBeProject, IServiceProvider services, CancellationToken cancellationToken)
+        GitOpenDirectoryRequest request, DashboardStarter start, HttpContext http, CancellationToken cancellationToken)
     {
-        if (RefuseProjectDirectory(requested, out var directory) is { } refusal)
+        if (RefuseProjectDirectory(request.Directory, out var directory) is { } refusal)
             return refusal;
-        if (await StartDashboardAsync(directory, cancellationToken) is { } failure)
+
+        // A browser keeps one Vibe Rails sign-in for all of localhost, and the new dashboard's tab
+        // takes it. A browser page is therefore finished once the project opens, and it can no
+        // longer ask this backend for anything: not even to stop. So it asks up front, and this
+        // backend stops itself. Refuse before anything starts when that would end a terminal.
+        if (request.ReplaceThisWindow && await HasTerminalSessionAsync(http.RequestServices, cancellationToken))
+            return Results.Conflict(new ErrorResponse(TerminalRunningMessage));
+
+        if (await start(directory, cancellationToken) is { } failure)
             return Results.BadRequest(new ErrorResponse(failure));
 
-        // A dashboard that started outside any project has nothing left to do once the
-        // project is open, unless the user started a terminal in it anyway.
-        var closeThisWindow = !launchCanBeProject.Value
-            && !await HasTerminalSessionAsync(services, cancellationToken);
-        return Results.Ok(new GitOpenDirectoryResponse(directory, closeThisWindow));
+        if (request.ReplaceThisWindow)
+            StopAfterResponse(http);
+        return Results.Ok(new GitOpenDirectoryResponse(directory, request.ReplaceThisWindow));
+    }
+
+    /// <summary>
+    /// Stops this backend once the response is written. The page needs that response to say where
+    /// the project opened; it sends nothing after it.
+    /// </summary>
+    private static void StopAfterResponse(HttpContext http)
+    {
+        var lifetime = http.RequestServices.GetRequiredService<IHostApplicationLifetime>();
+        ShutdownDiagnostics.RecordStopRequest("OpenProjectRoutes.Replaced", $"processId={Environment.ProcessId}");
+        Log.Warning("[OpenProject] Another dashboard replaced this one. Stopping process {ProcessId}.", Environment.ProcessId);
+        http.Response.OnCompleted(() =>
+        {
+            lifetime.StopApplication();
+            return Task.CompletedTask;
+        });
     }
 
     /// <summary>Null when a dashboard may be started in the folder; otherwise the refusal.</summary>
@@ -76,9 +110,8 @@ public static class OpenProjectRoutes
     }
 
     /// <summary>
-    /// Null once the new dashboard is up; otherwise what to tell the user. It opens its own
-    /// browser tab and signs it in, exactly as a shortcut launch does: no sign-in link comes
-    /// back to this page.
+    /// The real <see cref="DashboardStarter"/>. The new dashboard opens its own browser tab and
+    /// signs it in, exactly as a shortcut launch does: no sign-in link comes back to this page.
     /// </summary>
     private static async Task<string?> StartDashboardAsync(string directory, CancellationToken cancellationToken)
     {
@@ -97,6 +130,12 @@ public static class OpenProjectRoutes
         catch (TimeoutException)
         {
             return "Vibe Rails took too long to start in that folder. Try again.";
+        }
+        catch (BrowserNotOpenedException)
+        {
+            Log.Warning("[OpenProject] The new dashboard could not open a browser tab and was stopped");
+            return "Vibe Rails started in that folder but could not open a browser tab. "
+                + "Check that this computer has a default browser, then try again.";
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
         {
