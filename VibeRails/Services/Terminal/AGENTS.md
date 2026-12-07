@@ -1170,7 +1170,10 @@ has to stay true while the new dashboard starts, which takes seconds:
   looks at every host: its `SessionGate` must be free (a start holds it until the child
   answered), it has no unconfirmed start, it is not an Automation host that has not started yet
   (a launch between creating its host and starting its session), and its child reports no
-  active session. Anything it cannot confirm is a no. A no clears the flag again.
+  active session and `canReclaim`. "No active session" alone is not enough: after a session
+  ends the child still finalizes its recording and runs post-exit steps, and says `canReclaim`
+  false until both are done. A child that has exited has nothing left. Anything else it cannot
+  confirm is a no. A no clears the flag again.
 - While the flag is set, `CreateTabCoreAsync` and `StartSessionAsync` throw
   ("This dashboard is closing because another one replaced it."). The flag is set before the
   look, so a start either already holds a gate, and the replacement is refused, or takes the

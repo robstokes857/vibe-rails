@@ -28,11 +28,14 @@ public sealed class TabHostReplacementTests : IAsyncDisposable
     private readonly List<string> _requests = [];
     private TerminalTabHostService? _host;
 
+    /// <summary>A tab with no session and nothing left to do, in its own words.</summary>
+    private const string Idle = "{\"hasActiveSession\":false,\"canReclaim\":true}";
+
     /// <summary>What each tab's process answers: its status, and a start that succeeds.</summary>
     private Func<HttpRequestMessage, CancellationToken, Task<string>> _child =
         (request, _) => Task.FromResult(request.RequestUri!.AbsolutePath.EndsWith("/start", StringComparison.Ordinal)
             ? "{\"hasActiveSession\":true,\"sessionId\":\"started\"}"
-            : "{\"hasActiveSession\":false}");
+            : Idle);
 
     public async ValueTask DisposeAsync()
     {
@@ -99,7 +102,7 @@ public sealed class TabHostReplacementTests : IAsyncDisposable
         _child = async (request, ct) =>
         {
             if (!request.RequestUri!.AbsolutePath.EndsWith("/start", StringComparison.Ordinal))
-                return "{\"hasActiveSession\":false}";
+                return Idle;
             reachedChild.TrySetResult();
             await release.Task.WaitAsync(ct);
             return "{\"hasActiveSession\":true,\"sessionId\":\"started\"}";
@@ -114,6 +117,39 @@ public sealed class TabHostReplacementTests : IAsyncDisposable
 
         release.TrySetResult();
         Assert.Equal("started", (await start).SessionId);
+    }
+
+    // Fourth code review: after a session ends, its tab's process still finalizes the recording
+    // and runs the environment's post-exit steps. It reports no active session all that while,
+    // and canReclaim false until both are done (CompletedTerminalOutputTests covers the child's
+    // side). Stopping the backend then would cut that work short.
+    [Fact]
+    public async Task ATabStillFinishingASessionThatEndedRefusesUntilItIsDone()
+    {
+        var host = Host();
+        _child = (_, _) => Task.FromResult("{\"hasActiveSession\":false,\"canReclaim\":false}");
+        AddChild("ended");
+
+        Assert.False(await host.TryBeginReplacementAsync(TestContext.Current.CancellationToken));
+        // A tab process that says nothing about it is not taken at its word either.
+        _child = (_, _) => Task.FromResult("{\"hasActiveSession\":false}");
+        Assert.False(await host.TryBeginReplacementAsync(TestContext.Current.CancellationToken));
+
+        // The recording is closed and the steps have run: now it can go.
+        _child = (_, _) => Task.FromResult(Idle);
+        Assert.True(await host.TryBeginReplacementAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task ATabWhoseProcessIsGoneHasNothingLeftToLose()
+    {
+        var host = Host();
+        _child = (_, _) => throw new HttpRequestException("nobody is listening");
+        var gone = AddChild("gone");
+        gone.Kill(entireProcessTree: true);
+        await gone.WaitForExitAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(await host.TryBeginReplacementAsync(TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -166,7 +202,7 @@ public sealed class TabHostReplacementTests : IAsyncDisposable
         .GetField("_tabs", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(host)!;
 
     /// <summary>Registers a tab whose process is a real, harmless one, as the host's own tests do.</summary>
-    private void AddChild(string id, AutomationTabState? automation = null)
+    private Process AddChild(string id, AutomationTabState? automation = null)
     {
         var start = new ProcessStartInfo
         {
@@ -186,6 +222,7 @@ public sealed class TabHostReplacementTests : IAsyncDisposable
             BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, null,
             [id, process, 10000 + _processes.Count, "", "session-token", "tab-token", DateTime.UnixEpoch.AddSeconds(_processes.Count), automation], null)!;
         Registry(_host!).Add(id, child);
+        return process;
     }
 
     private sealed class ChildHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler

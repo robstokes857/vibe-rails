@@ -549,7 +549,10 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
         }
     }
 
-    /// <summary>True when stopping this host now ends nothing: no session, and no start on its way.</summary>
+    /// <summary>
+    /// True when stopping this host now ends nothing: no session, no start on its way, and no
+    /// work left over from a session that ended.
+    /// </summary>
     private async Task<bool> IsIdleForReplacementAsync(TerminalChildProcess child, CancellationToken cancellationToken)
     {
         // A session start holds this gate from before it asks the child until the child answered.
@@ -559,9 +562,30 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
             // A start whose outcome is unknown may still be running in the child, and an
             // Automation host that has not started is a launch between its two steps.
             if (child.HasUnconfirmedStart || (child.Automation is not null && !child.StartRequested)) return false;
-            return await BuildTabStatusAsync(child, cancellationToken) is { StatusAvailable: true, HasActiveSession: false };
+            return await ChildHasNothingLeftToDoAsync(child, cancellationToken);
         }
         finally { child.SessionGate.Release(); }
+    }
+
+    /// <summary>
+    /// The child's own word that it can go, as for reclaiming a host: "no active session" is not
+    /// enough. After a session ends the child still finalizes its recording and runs the
+    /// environment's post-exit steps, and reports <c>canReclaim</c> false until both are done.
+    /// A child that does not answer may be doing either. One that has exited has nothing left.
+    /// </summary>
+    private async Task<bool> ChildHasNothingLeftToDoAsync(TerminalChildProcess child, CancellationToken cancellationToken)
+    {
+        if (child.Process.HasExited) return true;
+        try
+        {
+            return await GetTerminalStatusFromChildAsync(child, cancellationToken) is { HasActiveSession: false, CanReclaim: true };
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            Log.Debug(ex, "[TerminalTabs] Tab {TabId} could not confirm it is idle; replacement refused", child.TabId);
+            return false;
+        }
     }
 
     public async Task<bool> DeleteTabAsync(string tabId, CancellationToken cancellationToken = default)

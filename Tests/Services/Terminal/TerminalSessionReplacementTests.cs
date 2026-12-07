@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Reflection;
 using Moq;
 using Pty.Net;
@@ -54,6 +55,26 @@ public sealed class TerminalSessionReplacementTests : IDisposable
         finally { await _service.UnregisterTerminalAsync(); }
 
         // The refusal set nothing: once the session is gone a replacement is admitted.
+        Assert.True(_service.TryBeginReplacement());
+    }
+
+    // Fourth code review: a session that ended can leave the environment's post-exit steps
+    // running. No terminal is active then, and stopping the process would abort them.
+    [Fact]
+    public void PostExitWorkLeftOverFromASessionThatEndedRefusesUntilItIsDone()
+    {
+        var contexts = (IDictionary)typeof(TerminalRunner)
+            .GetField("s_postStepContexts", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+        var id = $"replacement-{Guid.NewGuid():N}";
+        contexts[id] = Activator.CreateInstance(
+            typeof(TerminalRunner).GetNestedType("PostStepContext", BindingFlags.NonPublic)!, 17, "env", "/project")!;
+        try
+        {
+            Assert.False(_service.HasActiveSession);
+            Assert.False(_service.TryBeginReplacement());
+        }
+        finally { contexts.Remove(id); }
+
         Assert.True(_service.TryBeginReplacement());
     }
 
