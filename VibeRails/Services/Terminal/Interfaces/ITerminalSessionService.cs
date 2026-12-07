@@ -9,6 +9,16 @@ public interface ITerminalSessionService
     bool HasActiveSession { get; }
     /// <summary>Whether lifecycle work and environment post-exit steps have finished.</summary>
     bool CanReclaim => false;
+    /// <summary>
+    /// This process's own session in the replacement of a dashboard by another one
+    /// (VB-0JWK0-467; the tabs answer through <see cref="ITerminalTabHostService.TryBeginReplacementAsync"/>).
+    /// True when no session runs here, none is starting or stopping, and no post-exit step is
+    /// pending. From then on a start is refused until <see cref="CancelReplacement"/>, so nothing
+    /// can begin that the stop of this process would end. False changes nothing.
+    /// </summary>
+    bool TryBeginReplacement() => false;
+    /// <summary>Lets a session start here again after an admitted replacement fell through.</summary>
+    void CancelReplacement() { }
     string? ActiveSessionId { get; }
     string? ActiveCli { get; }
     /// <summary>

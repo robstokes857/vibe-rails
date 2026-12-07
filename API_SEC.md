@@ -929,10 +929,12 @@ can print anything, so it selects and never supplies:
   another project therefore sends `replaceThisWindow` with the request, and the backend stops
   itself once that response is written: the page makes no later authenticated request, which
   could fail with 401. This is the stop `POST /api/v1/shutdown` already gives an authenticated
-  page, not a new capability. Before anything starts the terminal tab host must admit it
-  (`ITerminalTabHostService.TryBeginReplacementAsync`): no session running or starting. From
-  that yes until the process stops, or the start fails, the host creates no tab and starts no
-  session, so nothing can begin that the stop would end. Otherwise the route answers 409. The
+  page, not a new capability. Before anything starts, both owners of terminal work must admit
+  it: the tab host (`ITerminalTabHostService.TryBeginReplacementAsync`) and the backend's own
+  session (`ITerminalSessionService.TryBeginReplacement`, the session of
+  `POST /api/v1/terminal/start`). Each says yes only with no session running or starting. From
+  that yes until the process stops, or the start fails, no tab is created and no session
+  starts, so nothing can begin that the stop would end. Otherwise the route answers 409. The
   VS Code panel sends its credentials in headers, is not affected, and does not ask.
 - Root-only `GET /api/v1/projects/recent` lists at most 12 folders from stored history (project
   cache and recent session working directories): name, path and last use, for folders that still

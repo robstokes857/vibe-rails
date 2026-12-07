@@ -38,6 +38,8 @@ public class TerminalSessionService : ITerminalSessionService
     private static string? s_sessionOwnerId;
     private static bool s_externallyOwned;
     private static TerminalSnapshot? s_completedSnapshot;
+    /// <summary>Under <see cref="s_lock"/>: another dashboard is replacing this process (TryBeginReplacement).</summary>
+    private static bool s_replacementAdmitted;
 
     public bool HasActiveSession
     {
@@ -63,6 +65,32 @@ public class TerminalSessionService : ITerminalSessionService
             }
             finally { s_lifecycleGate.Release(); }
         }
+    }
+
+    /// <inheritdoc />
+    public bool TryBeginReplacement()
+    {
+        // A start holds this gate from before it takes the slot until its PTY is published, and
+        // a stop holds it until the session is gone: a busy gate is work in progress.
+        if (!s_lifecycleGate.Wait(0)) return false;
+        try
+        {
+            lock (s_lock)
+            {
+                if (s_replacementAdmitted || s_terminal is not null || TerminalRunner.HasPendingPostSteps)
+                    return false;
+                // Set under the gate a start needs: the next start sees it and refuses itself.
+                s_replacementAdmitted = true;
+                return true;
+            }
+        }
+        finally { s_lifecycleGate.Release(); }
+    }
+
+    /// <inheritdoc />
+    public void CancelReplacement()
+    {
+        lock (s_lock) s_replacementAdmitted = false;
     }
 
     public string? ActiveSessionId
@@ -160,7 +188,8 @@ public class TerminalSessionService : ITerminalSessionService
         {
             lock (s_lock)
             {
-                if (s_terminal != null)
+                // Another dashboard is replacing this process, which is about to stop (VB-0JWK0-467).
+                if (s_terminal != null || s_replacementAdmitted)
                     return false;
                 s_completedSnapshot = null;
             }

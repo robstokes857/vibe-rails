@@ -64,15 +64,17 @@ public static class OpenProjectRoutes
     /// A browser keeps one Vibe Rails sign-in for all of localhost, and the new dashboard's tab
     /// takes it. A browser page is therefore finished once the project opens and can no longer ask
     /// this backend for anything, not even to stop. So it asks up front and this backend stops
-    /// itself. The terminal tab host has to admit that first: from its yes until this process
-    /// stops, or until the start fails, no session can begin here that the stop would end.
+    /// itself. Whatever runs terminals here has to admit that first: from its yes until this
+    /// process stops, or until the start fails, no session can begin here that the stop would end.
     /// </summary>
     private static async Task<IResult> ReplaceThisDashboardAsync(
         string directory, DashboardStarter start, HttpContext http, CancellationToken cancellationToken)
     {
-        var tabs = http.RequestServices.GetService<ITerminalTabHostService>();
+        var terminals = new TerminalOwners(
+            http.RequestServices.GetService<ITerminalTabHostService>(),
+            http.RequestServices.GetService<ITerminalSessionService>());
         // Before anything starts: once the new tab holds the browser's sign-in there is no way back.
-        if (!await AdmitReplacementAsync(tabs, cancellationToken))
+        if (!await terminals.TryBeginReplacementAsync(cancellationToken))
             return Results.Conflict(new ErrorResponse(TerminalRunningMessage));
 
         var replaced = false;
@@ -87,7 +89,7 @@ public static class OpenProjectRoutes
         finally
         {
             // Nothing took over, so terminals may start here again.
-            if (!replaced) tabs?.CancelReplacement();
+            if (!replaced) terminals.CancelReplacement();
         }
     }
 
@@ -176,22 +178,44 @@ public static class OpenProjectRoutes
     }
 
     /// <summary>
-    /// True when no terminal session runs or is starting here and none can start from now on.
-    /// A backend without terminal tabs has nothing to lose. A check that fails admits nothing.
+    /// Everything in a root backend that runs terminal sessions: its tab hosts, each a process of
+    /// its own, and the one session the backend can run itself (<c>POST /api/v1/terminal/start</c>,
+    /// which nothing in the app calls on a dashboard but an API client can). Either is null in a
+    /// backend that does not have it, which then has nothing to lose there.
     /// </summary>
-    internal static async Task<bool> AdmitReplacementAsync(ITerminalTabHostService? tabs, CancellationToken cancellationToken)
+    internal sealed record TerminalOwners(ITerminalTabHostService? Tabs, ITerminalSessionService? Session)
     {
-        if (tabs is null)
-            return true;
-        try
+        /// <summary>
+        /// True when neither runs or is starting a session and neither will start one from now
+        /// on. A no from either leaves both as they were, and a check that fails admits nothing.
+        /// </summary>
+        public async Task<bool> TryBeginReplacementAsync(CancellationToken cancellationToken)
         {
-            return await tabs.TryBeginReplacementAsync(cancellationToken);
+            if (Session is not null && !Session.TryBeginReplacement())
+                return false;
+
+            var admitted = false;
+            try
+            {
+                admitted = Tabs is null || await Tabs.TryBeginReplacementAsync(cancellationToken);
+                return admitted;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // The tab host gives up its own claim when its check fails.
+                Log.Warning("[OpenProject] Terminal tabs could not be checked ({ExceptionType})", ex.GetType().Name);
+                return false;
+            }
+            finally
+            {
+                if (!admitted) Session?.CancelReplacement();
+            }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+
+        public void CancelReplacement()
         {
-            // The tab host gives up its own claim when its check fails; another request's is not ours to cancel.
-            Log.Warning("[OpenProject] Terminal tabs could not be checked ({ExceptionType})", ex.GetType().Name);
-            return false;
+            Tabs?.CancelReplacement();
+            Session?.CancelReplacement();
         }
     }
 }

@@ -1156,9 +1156,16 @@ the owner, so test fakes need no change. Tests: `TerminalTabsRoutesTests`, `scri
 
 The Open a project dialog starts a dashboard in another folder, and a browser page then asks
 this root to stop (`OpenProjectRoutes`, `POST /api/v1/git/open-directory` with
-`replaceThisWindow`). Stopping the root ends every tab, so the tab host decides whether that is
-allowed, and it has to stay true while the new dashboard starts, which takes seconds:
+`replaceThisWindow`). Stopping the root ends every tab and the session the root can run itself,
+so both owners decide whether that is allowed (`OpenProjectRoutes.TerminalOwners` asks the root
+session first, then the tab host, and releases the first when the second says no). The answer
+has to stay true while the new dashboard starts, which takes seconds:
 
+- `TerminalSessionService.TryBeginReplacement` covers the root's own session
+  (`POST /api/v1/terminal/start`, which nothing in the app calls on a dashboard). It needs
+  `s_lifecycleGate` free (a start or a stop holds it), no terminal and no pending post-exit
+  step, and sets `s_replacementAdmitted`; `StartCoreAsync` then returns false as it does for a
+  slot that is taken.
 - `TryBeginReplacementAsync` takes `_createGate`, sets `_replacementAdmitted` under `_lock`, then
   looks at every host: its `SessionGate` must be free (a start holds it until the child
   answered), it has no unconfirmed start, it is not an Automation host that has not started yet
@@ -1168,12 +1175,12 @@ allowed, and it has to stay true while the new dashboard starts, which takes sec
   ("This dashboard is closing because another one replaced it."). The flag is set before the
   look, so a start either already holds a gate, and the replacement is refused, or takes the
   gate later and refuses itself. A session and the stop never both go ahead.
-- `CancelReplacement` clears the flag when the new dashboard did not start. After a successful
-  replacement it stays set until the process exits.
+- `CancelReplacement` on both clears the flags when the new dashboard did not start. After a
+  successful replacement they stay set until the process exits.
 
 An ordinary host that a launcher created a moment ago cannot be told from an unused placeholder
 tab, so in that gap the replacement is admitted and the launcher's start is the one refused.
-Tests: `TabHostReplacementTests`, `OpenProjectRoutesTests`.
+Tests: `TabHostReplacementTests`, `TerminalSessionReplacementTests`, `OpenProjectRoutesTests`.
 
 ## Local API Surface
 Automatic placeholder cleanup uses `POST /api/v1/terminal/tabs/{tabId}/prune`.

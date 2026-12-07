@@ -18,9 +18,10 @@ namespace Tests.Routes;
 /// VB-0JWK0-467, code reviews of d3ef570e and 399d6c57. A browser keeps one Vibe Rails sign-in
 /// for all of localhost, and the tab of the dashboard this route starts takes it. The page that
 /// asked can sign nothing afterwards, so it asks up front to be replaced and the backend stops
-/// itself once it has answered. Before anything starts, the terminal tab host must admit the
-/// replacement, and it keeps terminals from starting until the outcome is known
-/// (<c>TabHostReplacementTests</c>). The start itself is replaced here: no test starts a dashboard.
+/// itself once it has answered. Before anything starts, both owners of terminal work must admit
+/// the replacement, the backend's own session and its tab host, and they keep terminals from
+/// starting until the outcome is known (<c>TerminalSessionReplacementTests</c>,
+/// <c>TabHostReplacementTests</c>). The start itself is replaced here: no test starts a dashboard.
 /// </summary>
 public sealed class OpenProjectRoutesTests : IDisposable
 {
@@ -30,13 +31,16 @@ public sealed class OpenProjectRoutesTests : IDisposable
     private readonly string _project = Path.Combine(Path.GetTempPath(), $"viberails-open-project-{Guid.NewGuid():N}");
     private readonly List<string> _events = [];
     private readonly Mock<ITerminalTabHostService> _tabs = new();
+    private readonly Mock<ITerminalSessionService> _session = new();
     private string? _startFailure;
 
     public OpenProjectRoutesTests()
     {
         Directory.CreateDirectory(_project);
         Admit(true);
+        AdmitOwnSession(true);
         _tabs.Setup(x => x.CancelReplacement()).Callback(() => _events.Add("cancel"));
+        _session.Setup(x => x.CancelReplacement()).Callback(() => _events.Add("session-cancel"));
     }
 
     public void Dispose()
@@ -46,6 +50,10 @@ public sealed class OpenProjectRoutesTests : IDisposable
 
     private void Admit(bool admitted) => _tabs.Setup(x => x.TryBeginReplacementAsync(It.IsAny<CancellationToken>()))
         .Callback(() => _events.Add("admit")).ReturnsAsync(admitted);
+
+    /// <summary>The session the backend can run itself, apart from its tabs.</summary>
+    private void AdmitOwnSession(bool admitted) => _session.Setup(x => x.TryBeginReplacement())
+        .Callback(() => _events.Add("session-admit")).Returns(admitted);
 
     [Fact]
     public async Task ABrowserTabIsAdmittedThenAnsweredAndThenTheBackendStopsItself()
@@ -59,7 +67,7 @@ public sealed class OpenProjectRoutesTests : IDisposable
         Assert.Equal(new GitOpenDirectoryResponse(_project, CloseThisWindow: true), opened);
         // Terminals are held back before the new dashboard starts, and stay held back: this
         // process is stopping, so nothing may begin in it.
-        Assert.Equal(new[] { "admit", "start" }, _events.ToArray());
+        Assert.Equal(new[] { "session-admit", "admit", "start" }, _events.ToArray());
         // It stops with no second request: the page could not sign one any more.
         await stopping.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
     }
@@ -68,6 +76,7 @@ public sealed class OpenProjectRoutesTests : IDisposable
     public async Task ThePanelThatDoesNotAskIsLeftRunningAndTerminalsAreNotHeldBack()
     {
         Admit(false);
+        AdmitOwnSession(false);
         await using var app = await StartAsync();
 
         var (status, opened, _) = await PostAsync(app, new GitOpenDirectoryRequest(_project));
@@ -88,8 +97,25 @@ public sealed class OpenProjectRoutesTests : IDisposable
 
         Assert.Equal(HttpStatusCode.Conflict, status);
         Assert.Equal(OpenProjectRoutes.TerminalRunningMessage, error);
-        // No dashboard was started, so no browser tab took this one's sign-in.
-        Assert.Equal(new[] { "admit" }, _events.ToArray());
+        // No dashboard was started, so no browser tab took this one's sign-in, and the backend's
+        // own session is released again.
+        Assert.Equal(new[] { "session-admit", "admit", "session-cancel" }, _events.ToArray());
+        await AssertStillRunningAsync(app);
+    }
+
+    // Third code review: a session started on the backend itself (POST /api/v1/terminal/start)
+    // is in no tab, and the stop would end it too.
+    [Fact]
+    public async Task ASessionTheBackendRunsItselfRefusesTheReplacementAndNothingStarts()
+    {
+        AdmitOwnSession(false);
+        await using var app = await StartAsync();
+
+        var (status, _, error) = await PostAsync(app, new GitOpenDirectoryRequest(_project, ReplaceThisWindow: true));
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Equal(OpenProjectRoutes.TerminalRunningMessage, error);
+        Assert.Equal(new[] { "session-admit" }, _events.ToArray());
         await AssertStillRunningAsync(app);
     }
 
@@ -105,7 +131,7 @@ public sealed class OpenProjectRoutesTests : IDisposable
 
         Assert.Equal(HttpStatusCode.BadRequest, status);
         Assert.Equal(_startFailure, error);
-        Assert.Equal(new[] { "admit", "start", "cancel" }, _events.ToArray());
+        Assert.Equal(new[] { "session-admit", "admit", "start", "cancel", "session-cancel" }, _events.ToArray());
         await AssertStillRunningAsync(app);
     }
 
@@ -121,7 +147,7 @@ public sealed class OpenProjectRoutesTests : IDisposable
             TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
-        Assert.Equal(new[] { "admit", "start", "cancel" }, _events.ToArray());
+        Assert.Equal(new[] { "session-admit", "admit", "start", "cancel", "session-cancel" }, _events.ToArray());
         await AssertStillRunningAsync(app);
     }
 
@@ -130,10 +156,14 @@ public sealed class OpenProjectRoutesTests : IDisposable
     {
         _tabs.Setup(x => x.TryBeginReplacementAsync(It.IsAny<CancellationToken>()))
             .ThrowsAsync(new HttpRequestException("tab host"));
+        var both = new OpenProjectRoutes.TerminalOwners(_tabs.Object, _session.Object);
 
-        Assert.False(await OpenProjectRoutes.AdmitReplacementAsync(_tabs.Object, TestContext.Current.CancellationToken));
-        // A backend with no terminal tabs at all has nothing to lose.
-        Assert.True(await OpenProjectRoutes.AdmitReplacementAsync(null, TestContext.Current.CancellationToken));
+        Assert.False(await both.TryBeginReplacementAsync(TestContext.Current.CancellationToken));
+        // The backend's own session had said yes and is released again.
+        Assert.Equal(new[] { "session-admit", "session-cancel" }, _events.ToArray());
+        // A backend with neither has nothing to lose.
+        Assert.True(await new OpenProjectRoutes.TerminalOwners(null, null)
+            .TryBeginReplacementAsync(TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -192,6 +222,7 @@ public sealed class OpenProjectRoutesTests : IDisposable
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddSingleton(_tabs.Object);
+        builder.Services.AddSingleton(_session.Object);
         builder.Services.AddSingleton(Mock.Of<IRepository>());
         builder.Services.ConfigureHttpJsonOptions(options =>
             options.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJsonSerializerContext.Default));
