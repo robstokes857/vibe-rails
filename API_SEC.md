@@ -468,7 +468,7 @@ middleware serves their paths rather than registering individual API endpoints.
 | ANY (WebSocket) | `/api/v1/events/ws` | [AppNotificationRoutes.cs](VibeRails/Routes/AppNotificationRoutes.cs); [WebSocketHandler.cs](VibeRails/Routes/WebSocketHandler.cs) |
 | GET | `/api/v1/filesystem/entries` | [FileSystemRoutes.cs](VibeRails/Routes/FileSystemRoutes.cs) |
 | POST | `/api/v1/git/init` | [ProjectRoutes.cs](VibeRails/Routes/ProjectRoutes.cs) |
-| POST | `/api/v1/git/open-directory` | [ProjectRoutes.cs](VibeRails/Routes/ProjectRoutes.cs) |
+| POST | `/api/v1/git/open-directory` | [OpenProjectRoutes.cs](VibeRails/Routes/OpenProjectRoutes.cs); root only |
 | POST | `/api/v1/git/preflight/console` | [HookRoutes.cs](VibeRails/Routes/HookRoutes.cs) |
 | POST | `/api/v1/git/preflight/stream` | [HookRoutes.cs](VibeRails/Routes/HookRoutes.cs) |
 | DELETE | `/api/v1/hooks` | [HookRoutes.cs](VibeRails/Routes/HookRoutes.cs) |
@@ -496,6 +496,7 @@ middleware serves their paths rather than registering individual API endpoints.
 | POST | `/api/v1/mcp/tools/{name}` | [McpRoutes.cs](VibeRails/Routes/McpRoutes.cs) |
 | GET | `/api/v1/projects/name` | [ProjectRoutes.cs](VibeRails/Routes/ProjectRoutes.cs) |
 | PUT | `/api/v1/projects/name` | [ProjectRoutes.cs](VibeRails/Routes/ProjectRoutes.cs) |
+| GET | `/api/v1/projects/recent` | [OpenProjectRoutes.cs](VibeRails/Routes/OpenProjectRoutes.cs); root only |
 | POST | `/api/v1/push/send` | [PushRoutes.cs](VibeRails/Routes/PushRoutes.cs) |
 | DELETE | `/api/v1/python-scripts` | [PythonScriptRoutes.cs](VibeRails/Routes/PythonScriptRoutes.cs) |
 | GET | `/api/v1/python-scripts` | [PythonScriptRoutes.cs](VibeRails/Routes/PythonScriptRoutes.cs) |
@@ -913,7 +914,16 @@ can print anything, so it selects and never supplies:
   downstream operations must revalidate selected paths independently.
 - Root-only `POST /api/v1/git/open-directory` starts another backend only in a directory that
   passes the same check (`FileSystemBrowserService.NormalizeLocalDirectory`); it used to accept
-  any existing directory, UNC shares included, in every process role (VIBE-319).
+  any existing directory, UNC shares included, in every process role (VIBE-319). It also refuses
+  a folder that cannot be a project (system folders, a user profile and its personal folders:
+  the `git init` guard). The backend it starts is a plain `vb --web`, which opens its own browser
+  tab and consumes its own bootstrap code. The route returns the directory and whether the
+  calling window may stop, never a URL: no bootstrap code crosses from one backend to a page of
+  another. `ProjectWindow` reads the child's output only to match the ready line and neither
+  keeps nor logs it, because that output carries the bootstrap link (VB-0JWK0-467).
+- Root-only `GET /api/v1/projects/recent` lists at most 12 folders from stored history (project
+  cache and recent session working directories): name, path and last use, for folders that still
+  exist and that `open-directory` would start in. It reads nothing from the folders themselves.
 - Code graph/changes/diff routes derive the repository root server-side, reject unsafe/link
   paths, and use bounded argv-only Git/file reads. Dependency/build exclusions cannot be bypassed
   by retired options or priority paths. Graph budgets include 1,000 files, 2,800 nodes, 10,000

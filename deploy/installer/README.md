@@ -5,7 +5,9 @@ its SHA-256 file alongside `vb-win-x64.zip`. Setup uses Inno Setup 6.7.3, instal
 for the current user without elevation, and adds a branded Start menu shortcut.
 The desktop shortcut and opening the dashboard at the end are optional. Both
 shortcuts run `vb.exe --web` with the user's profile as the working directory;
-the existing console window is minimized.
+the existing console window is minimized. The profile is not a project, so the
+dashboard opens its **Open a project** dialog there: choosing a project starts
+`vb --web` in that folder and stops the instance in the profile folder.
 
 ## Build
 

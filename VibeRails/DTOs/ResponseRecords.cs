@@ -43,12 +43,26 @@ namespace VibeRails.DTOs
         string? GitBranch = null,
         string? GitRemoteUrl = null,
         bool IsSandbox = false,
-        bool IsActiveRootBackend = true
+        bool IsActiveRootBackend = true,
+        // False for a folder that must never become a repository: a system folder, a user
+        // profile or one of its personal folders. The dashboard offers to open a project there
+        // and never offers to initialize Git (VB-0JWK0-467).
+        bool CanBeProject = true
     );
 
     public record GitOpenDirectoryRequest(string Directory);
 
-    public record GitOpenDirectoryResponse(string Url);
+    /// <summary>
+    /// A dashboard was started in <paramref name="Directory"/> and opened its own browser tab.
+    /// <paramref name="CloseThisWindow"/>: this backend runs in a folder that is not a project
+    /// and has no terminal session, so the page may stop it.
+    /// </summary>
+    public record GitOpenDirectoryResponse(string Directory, bool CloseThisWindow);
+
+    /// <summary>One folder the Open a project dialog lists; <paramref name="LastUsedUtc"/> is null when unknown.</summary>
+    public record RecentProjectResponse(string Name, string Path, DateTime? LastUsedUtc);
+
+    public record RecentProjectsResponse(IReadOnlyList<RecentProjectResponse> Projects);
 
     // Rule file DTOs
     public record RuleWithEnforcementResponse(
@@ -2056,6 +2070,7 @@ namespace VibeRails.DTOs
     [JsonSerializable(typeof(ContextResponse))]
     [JsonSerializable(typeof(GitOpenDirectoryRequest))]
     [JsonSerializable(typeof(GitOpenDirectoryResponse))]
+    [JsonSerializable(typeof(RecentProjectsResponse))]
     [JsonSerializable(typeof(FileSystemLocationResponse))]
     [JsonSerializable(typeof(List<FileSystemLocationResponse>))]
     [JsonSerializable(typeof(FileSystemEntryResponse))]

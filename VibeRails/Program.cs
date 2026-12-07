@@ -547,7 +547,8 @@ else
     }
 }
 
-Console.WriteLine($"Vibe Rails server running on {serverUrl}");
+// A dashboard that started this one waits for this line (ProjectWindow); keep it after the browser launch.
+Console.WriteLine($"{VibeRails.Services.ProjectWindow.ReadyLinePrefix}{serverUrl}");
 Console.WriteLine($"Launch directory: {launchDirectory}");
 Console.WriteLine();
 Console.WriteLine($"Open this URL to access the dashboard:");

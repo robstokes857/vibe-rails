@@ -358,6 +358,7 @@ Use microtasks, not short-delay `setTimeout` batching, for webview activity even
 | [js/modules/remote-account-link.js](js/modules/remote-account-link.js) | Navigation account modal: user code, external browser link, countdown, polling and cancellation over the protected local `settings/remote-link` API. |
 | [js/modules/account-nav.js](js/modules/account-nav.js) | Signed-in account chip and popover in the top bar: email, key ending, Account settings, viberails.ai account page, Switch account; the managed-organization placeholder. |
 | [js/modules/pro-upgrade.js](js/modules/pro-upgrade.js) | The one sign-in / upgrade prompt for the hosted Pro features, the entitlement read behind `app.entitlements`, `requirePro`, `showProRequired` and the Pro badge (see "Vibe Rails Pro features" below). |
+| [js/modules/project-picker.js](js/modules/project-picker.js) | What the bar above the app says about the launch folder (`folderNotice`) and the **Open a project** dialog: recent projects, Browse, and the hand-off to the dashboard it starts (see "Open a project" below). |
 | [js/modules/settings-keys.js](js/modules/settings-keys.js) | Lazy Keys panel in Account settings: create password-protected RSA-4096 keys, sync public keys to the saved API-key account, download public/encrypted private PEMs, and sign a message/file into public-verification JSON. Independent of the settings save bar. |
 | [js/modules/terminal-multitab.js](js/modules/terminal-multitab.js) | Reusable xterm.js terminal manager with per-tab lifecycle and environment picker |
 | [js/modules/llm-picker-controller.js](js/modules/llm-picker-controller.js) | Shared launch-picker catalog, Tom Select lifecycle, customization modal, and live preference refresh |
@@ -1421,6 +1422,42 @@ directories that pass the same eligibility rules as roots. Cursor paging and deb
 search keep every item in a large directory reachable. Network/device paths and navigation
 through links/reparse points are rejected; linked rows are shown for context but cannot be opened
 or selected.
+
+## Open a project (VB-0JWK0-467)
+
+The Windows Start menu and desktop shortcuts start `vb --web` in the user's profile folder, so a
+shortcut launch never lands in a project. `GET /api/v1/context` reports `canBeProject: false` for
+a folder that must never become a repository (a system folder, a user profile, one of its
+personal folders): the server's `git init` guard, `ProjectRoutes.CanBeProject`. The dashboard
+asks; it keeps no copy of that rule.
+
+- **The bar** (`app.showNotInGitHelper`, text from `folderNotice`): outside a project it reads
+  "No project open." with **Open a project** and never offers to initialize Git. In an ordinary
+  folder without Git it keeps the Git notice, **Initialize Git Here** and **Open a different
+  folder**. Both buttons open the dialog.
+- **The dialog** (`openProjectPicker`, an `app.showModal` at 600px, class `project-picker-dialog`):
+  recent projects from `GET /api/v1/projects/recent` (newest first, at most 12, only folders that
+  still open), **Browse for a folder** through `app.pickFileSystemEntry({ mode: 'directory' })`,
+  and a safe action (**Continue here** outside a project, otherwise **Cancel**). It opens by
+  itself on startup only when `shouldOfferProjectPicker` says so: the root dashboard, outside a
+  project, in a folder that is not already a Git repository, not in the VS Code webview, not the
+  Git Guard window, and not after it was dismissed in this browser tab (sessionStorage
+  `viberails.projectPicker.dismissed`).
+- **Opening** posts the folder to `POST /api/v1/git/open-directory`. The backend starts a plain
+  `vb --web` there, which opens its own browser tab and signs it in. The response carries no URL
+  and this page never navigates to one: do not add one, the sign-in link must not pass through
+  another dashboard's page. A refused folder (not found, a link, a personal or system folder)
+  shows the server's sentence in the dialog's status line.
+- **Hand-off**: when the response says `closeThisWindow` (this dashboard runs outside a project
+  and no terminal tab has a session), the dialog becomes "Project opened", cannot be closed, and
+  `app.leaveForAnotherWindow` stops this backend as the Exit button does. A browser will not let
+  the page close a tab it did not open, so the text asks the user to close it. Otherwise, and
+  always in the VS Code webview (the extension owns that backend), the dialog closes with a
+  toast and both dashboards keep running.
+
+`project-picker.test.mjs` covers the notice, the startup rule, the dialog flows and the absence
+of a client-side folder rule; `ProjectRoutesOpenDirectoryTests`, `RecentProjectsTests`,
+`RecentProjectUsesTests` and `ProjectWindowTests` cover the backend.
 
 ## Token Saver Integration
 

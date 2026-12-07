@@ -9460,6 +9460,94 @@ input.form-control:disabled {
     word-break: break-word;
 }
 
+/* ── Open a project dialog (VB-0JWK0-467) ─────────────────────────────────── */
+.project-picker-dialog {
+    max-width: 600px;
+}
+
+.project-picker-rows {
+    display: grid;
+    gap: var(--space-1);
+    max-height: min(48vh, 420px);
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
+}
+
+.project-picker-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px var(--space-3);
+    width: 100%;
+    min-height: 44px;
+    padding: var(--space-2) var(--space-3);
+    color: var(--color-text);
+    text-align: left;
+    background: var(--color-bg-base);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-control);
+}
+
+.project-picker-row:hover:not(:disabled) {
+    background: var(--menu-item-hover);
+    border-color: var(--control-border);
+}
+
+.project-picker-row:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+}
+
+.project-picker-row:disabled {
+    opacity: 0.6;
+}
+
+.project-picker-name {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.project-picker-when,
+.project-picker-path {
+    color: var(--color-text-muted);
+    font-size: 12px;
+}
+
+.project-picker-when {
+    white-space: nowrap;
+}
+
+.project-picker-path {
+    grid-column: 1 / -1;
+    font-family: var(--font-mono);
+    overflow-wrap: anywhere;
+}
+
+.project-picker-empty {
+    padding: var(--space-5) var(--space-4);
+    text-align: center;
+    border: 1px dashed var(--control-border);
+    border-radius: var(--radius-control);
+}
+
+.project-picker-empty i {
+    color: var(--color-text-muted);
+    font-size: 26px;
+}
+
+.project-picker-empty h4 {
+    margin: var(--space-2) 0 var(--space-1);
+    font-family: var(--font-display);
+    font-size: 16px;
+}
+
+.project-picker-empty p {
+    margin: 0;
+    color: var(--color-text-muted);
+    font-size: 13px;
+}
+
 /* ── PIN Entry Modal ──────────────────────────────────────────────────────── */
 .pin-modal-dialog,
 .pro-upgrade-dialog {

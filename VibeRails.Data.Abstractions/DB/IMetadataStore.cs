@@ -7,6 +7,13 @@ public interface IMetadataStore
     /// <summary>Previously seen local roots from cached project detection, sessions and sandboxes; never scans disk.</summary>
     Task<IReadOnlyList<string>> GetKnownProjectPathsAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Local roots with the last time each was used, newest first: every cached project
+    /// detection and the working directories of the most recent sessions. Paths are as stored,
+    /// so one folder can appear under several spellings; never scans disk. Read-only.
+    /// </summary>
+    Task<IReadOnlyList<(string Path, DateTime LastUsedUtc)>> GetRecentProjectUsesAsync(CancellationToken cancellationToken = default);
+
     Task<string> GetProjectDisplayNameAsync(string path, CancellationToken cancellationToken = default);
 
     Task<bool> UpdateLatestProjectDisplayNameAsync(string path, string projectDisplayName, CancellationToken cancellationToken = default);

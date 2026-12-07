@@ -1065,6 +1065,41 @@ namespace VibeRails.DB
             return paths;
         }
 
+        /// <summary>How many of the newest sessions <see cref="GetRecentProjectUsesAsync"/> reads.</summary>
+        internal const int RecentProjectSessionWindow = 2000;
+
+        public async Task<IReadOnlyList<(string Path, DateTime LastUsedUtc)>> GetRecentProjectUsesAsync(CancellationToken cancellationToken = default)
+        {
+            await using var connection = await OpenConnectionAsync(cancellationToken);
+            await using var cmd = connection.CreateCommand();
+            // Every launch refreshes its folder's ProjectCache rows, so UpdatedUTC is when a folder
+            // was last opened. Sessions add folders whose cache rows were removed. The session
+            // window is bounded and walks idx_sessions_started: this never scans the whole table.
+            cmd.CommandText = """
+                SELECT COALESCE(NULLIF(MAX(CASE WHEN Key='GitRootPath' THEN Value END),''),ProjectPath), MAX(UpdatedUTC)
+                FROM ProjectCache WHERE ProjectPath<>'' GROUP BY ProjectPath
+                UNION ALL
+                SELECT COALESCE(NULLIF(p.Value,''),s.WorkingDirectory), s.StartedUTC
+                FROM (SELECT WorkingDirectory, StartedUTC FROM Sessions
+                      WHERE WorkingDirectory<>'' ORDER BY StartedUTC DESC LIMIT $sessions) s
+                LEFT JOIN ProjectCache p ON p.ProjectPath=s.WorkingDirectory AND p.Key='GitRootPath';
+                """;
+            cmd.Parameters.AddWithValue("$sessions", RecentProjectSessionWindow);
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            Dictionary<string, DateTime> uses = new(StringComparer.Ordinal);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                // A timestamp another version wrote in a shape this one cannot read sorts last.
+                var used = !reader.IsDBNull(1) && DateTime.TryParse(reader.GetString(1), null,
+                    System.Globalization.DateTimeStyles.RoundtripKind, out var parsed)
+                    ? parsed.ToUniversalTime() : DateTime.MinValue;
+                var path = reader.GetString(0);
+                if (!uses.TryGetValue(path, out var known) || used > known) uses[path] = used;
+            }
+            return uses.OrderByDescending(use => use.Value).ThenBy(use => use.Key, StringComparer.Ordinal)
+                .Select(use => (use.Key, use.Value)).ToArray();
+        }
+
         public async Task<string> GetProjectDisplayNameAsync(string path, CancellationToken cancellationToken = default)
         {
             var normalizedPath = NormalizeWorkingDirectory(path);

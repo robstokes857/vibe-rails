@@ -25,6 +25,7 @@ import { LaunchMenu as AutomationNavLauncher } from './js/modules/launch-menu.js
 import { AppEventClient } from './js/modules/app-event-client.js';
 import { TerminalTokenCompressionMeter, getTokenSaverEnabledSources } from './js/modules/terminal-token-compression.js';
 import { openFileExplorer } from './js/modules/file-explorer.js';
+import { folderNotice, openProjectPicker, shouldOfferProjectPicker } from './js/modules/project-picker.js';
 import { setupVSCodeScriptImport } from './js/modules/vscode-script-import.js';
 import { setupVSCodeLauncherBridge } from './js/modules/vscode-launcher-bridge.js';
 import { setupVSCodeReviewBridge } from './js/modules/vscode-review-bridge.js';
@@ -165,6 +166,8 @@ export class VibeControlApp {
         setupVSCodeReviewBridge(this);
         setupVSCodeScriptImport(this);
         this.startLifecycleHeartbeat();
+        // The Start menu shortcut starts in the profile folder, which is not a project (VB-0JWK0-467).
+        if (shouldOfferProjectPicker(this)) openProjectPicker(this);
     }
 
     async applyInitialSettings() {
@@ -177,14 +180,11 @@ export class VibeControlApp {
     }
 
     showNotInGitHelper() {
-        const launchDir = this.data.configs?.launchDirectory || 'Unknown directory';
-        const isDangerousDir = this._isDangerousDirectory(launchDir);
-
-        const initButtonHtml = isDangerousDir ? '' : `
-            <button class="btn btn-sm btn-warning" id="git-init-btn">Initialize Git Here</button>`;
-
         const content = document.getElementById('app-content');
         if (!content) return;
+        // The server decides which folders can be a project; a profile or system folder gets an
+        // offer to open one and never an offer to initialize Git (VB-0JWK0-467).
+        const notice = folderNotice(this.data.configs);
 
         // Idempotent: drop any existing helper bar before re-rendering.
         document.getElementById('git-helper-bar')?.remove();
@@ -194,117 +194,74 @@ export class VibeControlApp {
         // Compact, dismissible bar that sits ABOVE #app-content (which loadView owns),
         // so it never blocks the app the way the old full-screen card did.
         bar.innerHTML = `
-            <div class="alert alert-warning d-flex flex-wrap align-items-center gap-2 mb-3" role="alert">
+            <div class="alert alert-warning d-flex flex-wrap align-items-center gap-2 mb-3" role="${notice.canInitGit ? 'alert' : 'status'}">
                 <span class="flex-grow-1 small mb-0">
-                    <strong>No git repository here.</strong>
-                    Running against <code style="word-break: break-all;">${escapeHtml(launchDir)}</code> — git-only features (sandboxes, diffs, rules) are unavailable.
+                    <strong>${notice.title}</strong>
+                    ${notice.before} <code style="word-break: break-all;">${escapeHtml(notice.folder)}</code>${notice.after}
                 </span>
-                <button class="btn btn-sm btn-outline-dark" id="git-open-dir-btn">Open a Different Directory</button>
-                <input type="file" id="git-dir-picker" webkitdirectory style="display:none">
-                ${initButtonHtml}
+                <button type="button" class="btn btn-sm ${notice.canInitGit ? 'btn-secondary' : 'btn-warning'}" id="git-open-dir-btn">${notice.openLabel}</button>
+                ${notice.canInitGit ? '<button type="button" class="btn btn-sm btn-warning" id="git-init-btn">Initialize Git Here</button>' : ''}
                 <button type="button" class="btn-close" id="git-helper-dismiss" aria-label="Dismiss"></button>
-                <div id="git-confirm-row" class="d-none w-100 mt-2">
-                    <div class="input-group input-group-sm">
-                        <input type="text" id="git-confirm-path" class="form-control" placeholder="Resolved path">
-                        <button class="btn btn-success" id="git-confirm-go">Open</button>
-                    </div>
-                    <div class="form-text mt-1">Edit the path if needed, then click Open.</div>
-                </div>
                 <div id="git-banner-error" class="alert alert-danger d-none w-100 mt-2 mb-0 py-1 small" role="alert"></div>
             </div>`;
         content.parentNode.insertBefore(bar, content);
 
-        document.getElementById('git-helper-dismiss')?.addEventListener('click', () => {
-            document.getElementById('git-helper-bar')?.remove();
-        });
-
-        const errorEl = document.getElementById('git-banner-error');
-        const showError = (msg) => {
-            errorEl.textContent = msg;
-            errorEl.classList.remove('d-none');
-        };
-
-        document.getElementById('git-open-dir-btn')?.addEventListener('click', () => {
-            document.getElementById('git-dir-picker').click();
-        });
-
-        document.getElementById('git-dir-picker')?.addEventListener('change', (e) => {
-            const files = e.target.files;
-            if (!files || files.length === 0) return;
-            const topFolder = files[0].webkitRelativePath.split('/')[0];
-            const launchDir = this.data.configs?.launchDirectory || '';
-            const fullPath = launchDir.replace(/[\\/]+$/, '') + '/../' + topFolder;
-            document.getElementById('git-confirm-path').value = fullPath;
-            document.getElementById('git-confirm-row').classList.remove('d-none');
-            errorEl.classList.add('d-none');
-        });
-
-        document.getElementById('git-confirm-go')?.addEventListener('click', () => {
-            const path = document.getElementById('git-confirm-path').value.trim();
-            if (!path) return;
-            this._openDirectory(path, showError);
-        });
-
-        document.getElementById('git-init-btn')?.addEventListener('click', async () => {
-            const btn = document.getElementById('git-init-btn');
-            if (!btn) return;
-            btn.disabled = true;
-            btn.textContent = 'Initializing...';
-            errorEl.classList.add('d-none');
-            try {
-                await this.apiCall('/api/v1/git/init', 'POST');
-                await this.fetchConfigs();
-                if (this.data.isInGit) {
-                    // Repo created — re-render the current view in git mode. Route the in-place
-                    // reload through the navigation guard so a dirty settings form isn't silently
-                    // discarded; if the user opts to keep their edits, leave the view as-is.
-                    const reloadView = () => {
-                        document.getElementById('git-helper-bar')?.remove();
-                        this.loadView(this.currentView);
-                    };
-                    if (!this.canNavigateTo(this.currentView, {}, reloadView)) {
-                        btn.disabled = false;
-                        btn.textContent = 'Initialize Git Here';
-                        return;
-                    }
-                    reloadView();
-                } else {
-                    showError('Git was initialized but the repository could not be detected. Please refresh.');
-                    btn.disabled = false;
-                    btn.textContent = 'Initialize Git Here';
-                }
-            } catch (err) {
-                const msg = err?.message || 'Failed to initialize git.';
-                showError(msg);
-                btn.disabled = false;
-                btn.textContent = 'Initialize Git Here';
-            }
-        });
+        document.getElementById('git-helper-dismiss')?.addEventListener('click', () => bar.remove());
+        document.getElementById('git-open-dir-btn')?.addEventListener('click', () => openProjectPicker(this));
+        document.getElementById('git-init-btn')?.addEventListener('click', () => this.initializeGitHere());
     }
 
-    async _openDirectory(directory, showError) {
+    async initializeGitHere() {
+        const btn = document.getElementById('git-init-btn');
+        const errorEl = document.getElementById('git-banner-error');
+        if (!btn || !errorEl) return;
+        const fail = message => {
+            errorEl.textContent = message;
+            errorEl.classList.remove('d-none');
+            btn.disabled = false;
+            btn.textContent = 'Initialize Git Here';
+        };
+        btn.disabled = true;
+        btn.textContent = 'Initializing...';
+        errorEl.classList.add('d-none');
         try {
-            const result = await this.apiCall('/api/v1/git/open-directory', 'POST', { directory });
-            if (result?.url) {
-                window.open(result.url, '_blank');
-            }
+            await this.apiCall('/api/v1/git/init', 'POST', null, { preferErrorResponseMessage: true });
+            await this.fetchConfigs();
         } catch (err) {
-            const msg = err?.message || 'Failed to open directory.';
-            if (showError) showError(msg);
+            fail(err?.message || 'Failed to initialize git.');
+            return;
+        }
+        if (!this.data.isInGit) {
+            fail('Git was initialized but the repository could not be detected. Please refresh.');
+            return;
+        }
+        // Repo created — re-render the current view in git mode. Route the in-place
+        // reload through the navigation guard so a dirty settings form isn't silently
+        // discarded; if the user opts to keep their edits, leave the view as-is.
+        const reloadView = () => {
+            document.getElementById('git-helper-bar')?.remove();
+            this.loadView(this.currentView);
+        };
+        if (this.canNavigateTo(this.currentView, {}, reloadView)) {
+            reloadView();
+        } else {
+            btn.disabled = false;
+            btn.textContent = 'Initialize Git Here';
         }
     }
 
-    _isDangerousDirectory(path) {
-        if (!path) return true;
-        const normalized = path.replace(/\\/g, '/').replace(/\/+$/, '');
-        // Unix roots
-        if (['/', '/home', '/root', '/usr', '/etc', '/bin', '/sbin', '/var', '/tmp'].includes(normalized)) return true;
-        // Windows drive roots like C:, C:/ or C:\
-        if (/^[A-Za-z]:[\\/]?$/.test(normalized)) return true;
-        // Windows system dirs
-        const lower = normalized.toLowerCase();
-        if (lower.includes('/program files') || lower.includes('/windows') || lower === 'c:/users') return true;
-        return false;
+    /**
+     * Another Vibe Rails window has taken over (VB-0JWK0-467): stop this backend the way the
+     * Exit button does. What fails on this page afterwards is expected, so nothing reports it.
+     */
+    leaveForAnotherWindow(title) {
+        this.leaving = true;
+        clearInterval(this.lifecycleHeartbeatTimer);
+        this.appEventClient?.stop?.();
+        if (title) document.title = title;
+        this.apiCall('/api/v1/shutdown', 'POST', null, { showLoading: false }).catch(() => {});
+        // A browser only lets a script close a tab a script opened; the dialog asks the user.
+        window.close();
     }
 
     setupVSCodeIntegration() {
@@ -1543,7 +1500,7 @@ export class VibeControlApp {
     }
 
     notifyHostUnreachable() {
-        if (this.hostUnreachableToastShown) return;
+        if (this.leaving || this.hostUnreachableToastShown) return;
         this.hostUnreachableToastShown = true;
         this.showToast('Host Unreachable', this.getHostUnreachableMessage(), 'error');
     }
