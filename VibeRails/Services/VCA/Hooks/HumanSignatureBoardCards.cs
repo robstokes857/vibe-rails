@@ -91,6 +91,7 @@ internal static partial class HumanSignatureBoardCards
     internal static IReadOnlyList<string> NamedReferences(string message) =>
         CardReference().Matches(message)
             .Select(match => match.Value)
+            .Where(key => key.Count(c => c == '-') < 2 || BoardKeys.TryParseStored(key, out _))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Take(MaxNamedReferences)
             .ToList();
@@ -103,6 +104,6 @@ internal static partial class HumanSignatureBoardCards
         return $"{id} · {card.Title} · {source}";
     }
 
-    [GeneratedRegex(@"\b[A-Z][A-Z0-9]{0,9}-(?:[A-Z0-9]{5}-)?[0-9]{1,7}\b", RegexOptions.CultureInvariant, 100)]
+    [GeneratedRegex(@"(?<![\w-])[A-Z][A-Z0-9]{0,9}-(?:[A-Z0-9]{5,10}-)?[0-9]{1,7}(?![\w-])", RegexOptions.CultureInvariant, 100)]
     private static partial Regex CardReference();
 }

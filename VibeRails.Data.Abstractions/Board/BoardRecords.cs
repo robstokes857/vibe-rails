@@ -323,6 +323,11 @@ public static class BoardKeys
     /// <summary>Length of the random middle part of a stored key (<c>VB-A7K2P-53</c>).</summary>
     public const int RandomPartLength = 5;
 
+    // Reader bounds stay independent of the generator's future length.
+    public const int LegacyRandomPartLength = 5;
+    public const int MaxStoredKeyLength = 32;
+    public const int MaxRandomPartLength = 10;
+
     private const string RandomLetters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     private const string RandomPartAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 
@@ -345,15 +350,34 @@ public static class BoardKeys
     /// </summary>
     public static bool TryParseStored(string? value, out string key)
     {
+        // Preserve the old reader exactly, including case/whitespace handling. Generation
+        // remains RandomPartLength (five); extension support is a separate rollout.
+        if (TryParseLegacyStored(value, out key)) return true;
+        var trimmed = value?.Trim();
+        if (string.IsNullOrEmpty(trimmed) || trimmed.Length > MaxStoredKeyLength) return false;
+        var first = trimmed.IndexOf('-');
+        var last = trimmed.LastIndexOf('-');
+        var length = last - first - 1;
+        if (first < 1 || length is < 6 or > MaxRandomPartLength) return false;
+        foreach (var c in trimmed.AsSpan(first + 1, length))
+            if (!char.IsAsciiLetterOrDigit(c)) return false;
+        var legacy = string.Concat(trimmed.AsSpan(0, first + 6), trimmed.AsSpan(last));
+        if (!TryParseLegacyStored(legacy, out _)) return false;
+        key = trimmed.ToUpperInvariant();
+        return true;
+    }
+
+    private static bool TryParseLegacyStored(string? value, out string key)
+    {
         key = "";
         var trimmed = value?.Trim();
         if (string.IsNullOrEmpty(trimmed))
             return false;
         var first = trimmed.IndexOf('-');
         var last = trimmed.LastIndexOf('-');
-        if (first < 1 || last - first - 1 != RandomPartLength)
+        if (first < 1 || last - first - 1 != LegacyRandomPartLength)
             return false;
-        foreach (var c in trimmed.AsSpan(first + 1, RandomPartLength))
+        foreach (var c in trimmed.AsSpan(first + 1, LegacyRandomPartLength))
         {
             if (!char.IsAsciiLetterOrDigit(c))
                 return false;

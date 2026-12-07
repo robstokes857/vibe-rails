@@ -70,9 +70,11 @@ public sealed partial class BoardRecallService(IBoardProjectResolver projects, I
     }
 
     internal static IReadOnlyList<string> ExtractKeys(string query) => CardKey().Matches(query)
-        .Select(match => match.Value.ToUpperInvariant()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        .Select(match => match.Value.ToUpperInvariant())
+        .Where(key => key.Count(c => c == '-') < 2 || BoardKeys.TryParseStored(key, out _))
+        .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     internal static string Clip(string text, int length) => text.Length <= length ? text : text[..length] + "... [continued in get_board_card]";
-    [GeneratedRegex(@"(?<![\p{L}\p{N}_@./-])[A-Z][A-Z0-9]{0,7}-(?:[A-Z0-9]{5}-)?[1-9][0-9]{0,8}(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![\p{L}\p{N}_@./-])[A-Z][A-Z0-9]{0,7}-(?:[A-Z0-9]{5,10}-)?[1-9][0-9]{0,8}(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CardKey();
     [GeneratedRegex(@"(?<![\w-])card\s+([1-9][0-9]{0,8})(?![\w./-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CardNumber();

@@ -16,7 +16,10 @@ export function cardLabel(card, title = card?.title) {
 
 /** The human shorthand of a stored key omits its random middle part (VB-ABC12-64 → VB-64). */
 export function shortCardKey(key) {
-    return (key || '').replace(/^([^-]+)-[A-Z0-9]{5}-(\d+)$/i, '$1-$2');
+    const value = key || '';
+    const legacy = value.replace(/^([^-]+)-[A-Z0-9]{5}-(\d+)$/i, '$1-$2');
+    if (legacy !== value || value.length > 32) return legacy;
+    return value.replace(/^([^-]+)-[A-Z0-9]{6,10}-(\d+)$/i, '$1-$2');
 }
 
 /** Every name a card answers to in a search: display ID, key, the key's short form and the title. */

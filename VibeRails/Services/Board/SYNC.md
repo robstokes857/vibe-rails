@@ -613,3 +613,13 @@ marks account-owned verified parts referenced in the same save as the activity r
 holding the existing owner backup lock. Referenced parts and all older complete archives
 are retained. Account quota still applies; removing automatic full capture does not delete
 or reclaim previous versions. No schema migration or historical data conversion is required.
+
+
+### Card key reader compatibility
+
+Readers accept 5–10 ASCII letters/digits in the random middle section. New extended keys
+remain limited to 32 characters total by storage. Existing five-character and legacy
+PREFIX-N parsing runs first and is retained. Both generators still produce exactly five
+random characters; enabling longer generation is a separate rollout after compatibility
+validation. Keys are never truncated, renamed or reissued by the reader. Optional bounded
+diagnostics report extension use without key input and cannot interrupt validation/sync.

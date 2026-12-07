@@ -1,10 +1,10 @@
 import { BoardApi } from './board-api.js';
 import { bindFileReferencePopup, findFileReferenceToken, formatFileReference } from './board-file-refs.js';
-import { cardLabel } from './board-card-label.js';
+import { cardLabel, shortCardKey } from './board-card-label.js';
 import { extractPromptTemplateVariables } from './prompt-template-modal.js';
 
 export const SESSION_ID = /^(?:[a-f\d]{32}|[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12})$/i;
-export const CARD_ID = /^[a-z][a-z\d]{0,15}-(?:[a-z\d]{5}-)?\d+$/i;
+export const CARD_ID = /^(?:[a-z][a-z\d]{0,15}-(?:[a-z\d]{5}-)?\d+|(?=.{1,32}$)[a-z][a-z\d]{0,7}-[a-z\d]{6,10}-\d+)$/i;
 const PARTIAL_CARD_ID = /^[a-z][a-z\d]*-[a-z\d-]*$/i;
 export const canonicalSessionId = id => String(id).toLowerCase().replace(/^([a-f\d]{8})([a-f\d]{4})([a-f\d]{4})([a-f\d]{4})([a-f\d]{12})$/, '$1-$2-$3-$4-$5');
 const sameId = (a, b) => String(a).replaceAll('-', '').toLowerCase() === String(b).replaceAll('-', '').toLowerCase();
@@ -82,7 +82,7 @@ export function bindBoardReferences(input, { app, host, card = {}, onLink = asyn
         if (kind === 'card') {
             const cards = (await source.getProjectCardCandidatesAsync(token.query, options))
                 .filter(candidate => candidate.isCurrentProject !== false);
-            const exact = cards.find(c => [c.key, c.displayId, c.key?.replace(/-[A-Z0-9]{5}-/i, '-')].some(id => id?.toLowerCase() === query));
+            const exact = cards.find(c => [c.key, c.displayId, shortCardKey(c.key)].some(id => id?.toLowerCase() === query));
             if (!exact) return { files: cards.map(c => cardSearchRow(c, token)) };
             if (token.kind === '#') {
                 const commits = await source.getCardCommitsAsync(exact.id, options);

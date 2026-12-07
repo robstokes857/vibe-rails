@@ -651,6 +651,7 @@ public sealed partial class BoardSyncService(
         {
             var response = await client.PullAsync(link.RemoteBoardId, link.Cursor, PullPageSize, cancellationToken, link.DestinationKey);
             ValidatePullPage(response, link.Cursor);
+            ReportCardKeyCompatibility(response);
             // Lanes are read per page: a pulled entry may have just moved or created cards.
             var columns = await store.GetColumnsAsync(link.ProjectPath, cancellationToken, link.BoardId);
             foreach (var entry in response.Entries)
