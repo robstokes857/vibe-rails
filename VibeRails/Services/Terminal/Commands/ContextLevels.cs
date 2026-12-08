@@ -23,9 +23,9 @@ public static class ContextLevels
     /// <summary>One level as stored; <see cref="Format"/> sanitizes it and leaves it out when empty.</summary>
     public sealed record Level(string Key, string Label, string Message);
 
-    /// <summary>The Nudge switch that governs App and Board context: base launches or saved environments.</summary>
+    /// <summary>The Nudge governs App and Board context and is always off for legacy environments.</summary>
     public static bool NudgeEnabled(Settings settings, bool savedEnvironment) =>
-        savedEnvironment ? settings.CreateVibeStoryTrackingCustomEnvs : settings.CreateVibeStoryTracking;
+        !savedEnvironment && settings.CreateVibeStoryTracking;
 
     /// <summary>
     /// The labelled block, or "" when every level is empty. Text is sanitized like card text because a
@@ -121,8 +121,7 @@ public static class ContextLevels
     }
 
     /// <summary>
-    /// The nudge that applies to a card launched with <paramref name="selection"/> (a Board picker
-    /// key): a saved environment uses the Custom Envs switch, anything else the base switch.
+    /// The nudge that applies to a card launched with <paramref name="selection"/> (a Board picker key).
     /// </summary>
     public static bool NudgeEnabledFor(Settings settings, string? selection) =>
         NudgeEnabled(settings, BoardSelection.TryParse(selection, out var parsed) && parsed?.IsEnvironment == true);

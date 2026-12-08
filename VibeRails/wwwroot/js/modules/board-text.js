@@ -49,7 +49,7 @@ const CHECK_LINK_RE = /\[([^\]\n]+)\]\(check:[a-f0-9]{32}\)/g;
 // ever be part of a token: an `@<img onerror>` stays literal text. Like URLs, a
 // trailing period/comma/bracket stays outside the reference. A bare reference
 // must also contain a slash or a dot (see the callback), so it looks like a path.
-const INLINE_TOKEN_RE = /`(?<code>[^`\n\u0000]+)`|[@!]\[(?<cardLabel>[^\]\n\u0000]+)\]\(card:(?<cardId>[A-Za-z0-9_-]+)\)|\[(?<checkLabel>[^\]\n\u0000]+)\]\(check:(?<checkId>[a-f0-9]{32})\)|(?<![^\s])@(?:&quot;(?<quotedPath>[^\n\u0000]+?)&quot;|(?<barePath>[^\s&`\u0000]*[^\s&`\u0000.,;:!?)\]}]))|!\[(?<alt>[^\]\n\u0000]*)\]\(attachment:(?<id>[A-Za-z0-9_-]+)\)|(?<![^\s])!(?<session>[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}|[a-fA-F0-9]{32})(?![\w-])|(?<![^\s])#(?<commit>[a-fA-F0-9]{7,40})(?![\w-])|(?<!!)(?<!\[)\[(?<label>[^\]\n\u0000]+)\]\((?<href>https?:\/\/[^\s()\u0000]+)\)|\bhttps?:\/\/[^\s<>"'`\u0000]+[^\s<>"'`.,;:!?)\]}\u0000]/g;
+const INLINE_TOKEN_RE = /`(?<code>[^`\n\u0000]+)`|[@!]\[(?<cardLabel>[^\]\n\u0000]+)\]\(card:(?<cardId>[A-Za-z0-9_-]+)\)|\[(?<checkLabel>[^\]\n\u0000]+)\]\(check:(?<checkId>[a-f0-9]{32})\)|(?<![^\s])@(?:&quot;(?<quotedPath>[^\n\u0000]+?)&quot;|(?<barePath>[^\s&`\u0000]*[^\s&`\u0000.,;:!?)\]}]))|!\[(?<alt>[^\]\n\u0000]*)\]\(attachment:(?<id>[A-Za-z0-9_-]+)\)|(?<![^\s])!(?<session>[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}|[a-fA-F0-9]{32})(?![\w-])|(?<![^\s])!(?<cardKey>[A-Za-z][A-Za-z0-9]{0,15}-(?:[A-Za-z0-9]{5,10}-)?\d+)(?![\w-])|(?<![^\s])#(?<commit>[a-fA-F0-9]{7,40})(?![\w-])|(?<!!)(?<!\[)\[(?<label>[^\]\n\u0000]+)\]\((?<href>https?:\/\/[^\s()\u0000]+)\)|\bhttps?:\/\/[^\s<>"'`\u0000]+[^\s<>"'`.,;:!?)\]}\u0000]/g;
 const BARE_FILE_REF_LOOKS_LIKE_A_PATH = /[./]/;
 const RASTER_DATA_URL_RE = /^data:image\/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=\s]+$/i;
 
@@ -97,13 +97,14 @@ export function renderCommentHtml(text, { attachments = [], sessions = [], commi
 
     // 3. Only source text is tokenized; generated attributes never enter a regex.
     work = work.replace(INLINE_TOKEN_RE, (match, ...args) => {
-        const { code, quotedPath, barePath, alt, id, session, commit, cardId, cardLabel, checkId, checkLabel, label, href } = args.at(-1);
+        const { code, quotedPath, barePath, alt, id, session, commit, cardId, cardKey, cardLabel, checkId, checkLabel, label, href } = args.at(-1);
         // A local card owned by another repository can display references without
         // sending session/commit requests through the open repository's APIs.
-        if (!interactiveReferences && (cardId || session || commit)) return park(`<code class="board-inline-code">${match}</code>`);
+        if (!interactiveReferences && (cardId || cardKey || session || commit)) return park(`<code class="board-inline-code">${match}</code>`);
         // Elsewhere the check's report is not one this card's APIs can open: keep the words only.
         if (!interactiveReferences && checkId) return park(checkLabel);
         if (cardId) return park(`<button type="button" class="board-text-reference" data-board-ref-card="${cardId}">${cardLabel}</button>`);
+        if (cardKey) return park(`<button type="button" class="board-text-reference" data-board-ref-card="${cardKey}" data-board-ref-card-key>!${cardKey}</button>`);
         if (checkId) return park(`<button type="button" class="board-text-reference board-check-report-link" data-board-ref-check="${checkId}">`
             + `<i class="fa-solid fa-file-lines" aria-hidden="true"></i> ${checkLabel}</button>`);
         if (session) {

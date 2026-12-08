@@ -9,6 +9,8 @@ namespace Tests.Services.Terminal;
 
 public partial class CommandServiceTests
 {
+    public static TheoryData<LLM> StoryTrackingProviders => new(CommandService.McpClis);
+
     public static TheoryData<LLM, string?> StoryTrackingLaunches
     {
         get
@@ -23,7 +25,7 @@ public partial class CommandServiceTests
         }
     }
 
-    public static TheoryData<LLM, string?, bool, bool> IndependentNudgeLaunches
+    public static TheoryData<LLM, string?, bool, bool> NudgeLaunches
     {
         get
         {
@@ -38,15 +40,15 @@ public partial class CommandServiceTests
     }
 
     [Theory]
-    [MemberData(nameof(IndependentNudgeLaunches))]
-    public async Task StoryTracking_BaseAndCustomEnvironmentsUseIndependentSwitches(
+    [MemberData(nameof(NudgeLaunches))]
+    public async Task StoryTracking_UsesTheBuiltInSwitchAndIgnoresTheLegacySetting(
         LLM llm, string? envName, bool baseEnabled, bool customEnabled)
     {
         var prepared = await CreateService(storyTrackingSettings: () => new Settings
             { CreateVibeStoryTracking = baseEnabled, CreateVibeStoryTrackingCustomEnvs = customEnabled })
             .PrepareSessionAsync(llm, envName, null);
 
-        var expected = string.IsNullOrEmpty(envName) ? baseEnabled : customEnabled;
+        var expected = string.IsNullOrEmpty(envName) && baseEnabled;
         Assert.Equal(expected, prepared.Argv!.Any(arg => arg.Contains(VibeStoryTrackingPrompt.Guidance)));
         Assert.Equal(expected, prepared.LaunchCommand.Contains("Creating a story is optional and at your discretion."));
         Assert.DoesNotContain(prepared.Argv!, arg => arg.Contains(".approval_mode=") || arg.StartsWith("--allowedTools")
@@ -55,15 +57,11 @@ public partial class CommandServiceTests
     }
 
     [Theory]
-    [MemberData(nameof(StoryTrackingLaunches))]
-    public async Task StoryTracking_LaunchesWithoutAnInitialMessageReceiveOptionalGuidance(LLM llm, string? envName)
+    [MemberData(nameof(StoryTrackingProviders))]
+    public async Task StoryTracking_BuiltInLaunchesWithoutAnInitialMessageReceiveOptionalGuidance(LLM llm)
     {
-        var service = CreateService(storyTrackingSettings: () => new Settings
-        {
-            CreateVibeStoryTracking = true,
-            CreateVibeStoryTrackingCustomEnvs = true
-        });
-        var prepared = await service.PrepareSessionAsync(llm, envName, null);
+        var service = CreateService(storyTrackingSettings: () => new Settings());
+        var prepared = await service.PrepareSessionAsync(llm, null, null);
 
         var prompt = Assert.Single(prepared.Argv!, arg => arg.Contains("Creating a story is optional and at your discretion."));
         Assert.Contains("create_board_card", prompt);
@@ -84,7 +82,7 @@ public partial class CommandServiceTests
     }
 
     [Theory]
-    [MemberData(nameof(IndependentNudgeLaunches))]
+    [MemberData(nameof(NudgeLaunches))]
     public async Task ProjectContextAccompaniesTasksAndSummariesWithEitherNudgeSetting(
         LLM llm, string? envName, bool baseEnabled, bool customEnabled)
     {
@@ -96,7 +94,7 @@ public partial class CommandServiceTests
             CreateVibeStoryTracking = baseEnabled,
             CreateVibeStoryTrackingCustomEnvs = customEnabled
         });
-        var enabled = string.IsNullOrEmpty(envName) ? baseEnabled : customEnabled;
+        var enabled = string.IsNullOrEmpty(envName) && baseEnabled;
         foreach (var continuation in new[] { "", summary })
         {
             var prepared = await service.PrepareSessionAsync(llm, envName, null, initialPrompt: task, summary: continuation,
@@ -129,14 +127,12 @@ public partial class CommandServiceTests
     }
 
     [Theory]
-    [MemberData(nameof(StoryTrackingLaunches))]
-    public async Task AppContext_EmptyLaunchStillReceivesReadyOnlyGuidance(LLM llm, string? envName)
+    [MemberData(nameof(StoryTrackingProviders))]
+    public async Task AppContext_EmptyBuiltInLaunchStillReceivesReadyOnlyGuidance(LLM llm)
     {
-        var prepared = await CreateService(storyTrackingSettings: () => new Settings
-        {
-            CreateVibeStoryTrackingCustomEnvs = true
-        }).PrepareSessionAsync(llm, envName, null, resolveContext: _ => Task.FromResult<IReadOnlyList<ContextLevels.Level>>([
-            new(ContextLevels.AppKey, "App context", "Shared instructions"), new(ContextLevels.BoardKey, "Board context", "  ")]));
+        var prepared = await CreateService(storyTrackingSettings: () => new Settings())
+            .PrepareSessionAsync(llm, null, null, resolveContext: _ => Task.FromResult<IReadOnlyList<ContextLevels.Level>>([
+                new(ContextLevels.AppKey, "App context", "Shared instructions"), new(ContextLevels.BoardKey, "Board context", "  ")]));
 
         // The empty Board level sends nothing, not even its label.
         Assert.EndsWith("Context supplied by the user, broadest first:\n\nApp context:\nShared instructions\n\n" + VibeStoryTrackingPrompt.Guidance, prepared.Argv![^1]);
@@ -278,8 +274,8 @@ public partial class CommandServiceTests
             var disabled = await service.PrepareSessionAsync(LLM.Codex, null, null);
             Assert.Equal(new[] { "--config", VibeRailsMcpApproval }, disabled.Argv);
             Assert.DoesNotContain("create_board_card", disabled.LaunchCommand);
-            var customEnabled = await service.PrepareSessionAsync(LLM.Codex, "saved-tracking-env", null);
-            Assert.Contains("create_board_card", customEnabled.Argv![^1]);
+            var legacyLaunch = await service.PrepareSessionAsync(LLM.Codex, "saved-tracking-env", null);
+            Assert.Equal(new[] { "--config", VibeRailsMcpApproval }, legacyLaunch.Argv);
         }
         finally
         {

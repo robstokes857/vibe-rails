@@ -413,7 +413,12 @@ a thumbnail when the image data is already in the page, including a pending uplo
 before Save. Saved files open in the existing attachment viewer. Never fetch arbitrary
 image URLs.
 Typed caret suggestions provide file, card, session and variable references; no
-Preview/Write/Edit mode switch is needed. Agent prompts and Board card descriptions
+Preview/Write/Edit mode switch is needed. Choosing a card inserts that card directly as
+`!PERMANENT-ID`, never a session GUID or an internal row ID. Use the immutable readable
+key so display-ID changes do not break the reference. Exact card-ID searches may also
+show explicitly labelled session choices after the card. Hosted text fields preserve
+these readable references unchanged; the hosted editor has no typed picker.
+Agent prompts and Board card descriptions
 list supported `{{...}}` variables as compact secondary buttons below the input.
 Use 32px desktop buttons, 4px gaps and one short hint; keep 44px touch targets.
 Put longer variable and worktree explanations in a collapsed help disclosure.

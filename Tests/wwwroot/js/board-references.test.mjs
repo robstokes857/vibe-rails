@@ -71,6 +71,16 @@ test('references are inert buttons and never parsed inside code', () => {
     assert.doesNotMatch(renderCommentHtml('```\n' + text + '\n```'), /<button/);
 });
 
+test('readable card references remain distinct from session IDs and inert in code', () => {
+    const text = '!VB-ABCDE-107 !SCRI-12 !VB-ABCDEFGH-42';
+    const html = renderCommentHtml(text);
+    assert.equal((html.match(/data-board-ref-card-key/g) || []).length, 3);
+    assert.doesNotMatch(html, /data-board-ref-session/);
+    assert.doesNotMatch(renderCommentHtml('`' + text + '`'), /<button/);
+    assert.doesNotMatch(renderCommentHtml(text, { interactiveReferences: false }), /<button/);
+    assert.doesNotMatch(renderCommentHtml('!VB-12bad !VB-12-extra !<script>'), /<button|<script>/);
+});
+
 class FakeElement {
     constructor(tagName = 'div') {
         Object.assign(this, { tagName: tagName.toUpperCase(), style: {}, dataset: {}, children: [], listeners: new Map(),
@@ -140,6 +150,30 @@ function bindPopup(t, { files = [], truncated = false, cards = [], sessions = []
 const card = (n, title) => ({ id: `card_${n}`, key: `VB-${n}`, title });
 const rowCount = html => (html.match(/data-board-file-row="\d+"/g) || []).length;
 
+test('clicking a card with sessions still inserts the card without a session lookup', async t => {
+    const popup = bindPopup(t, { cards: [{ ...card(12, 'Fix login form'), key: 'VB-ABCDE-12', displayId: 'LOGIN-2' }],
+        sessions: [{ id: '12345678-1234-1234-1234-123456789abc', displayName: 'Investigation' }] });
+    await popup.type('Once !fix login form');
+    assert.equal(await popup.pick(), '');
+    assert.equal(popup.input.value, 'Once !VB-ABCDE-12 ');
+    assert.deepEqual(popup.calls.sessions, []);
+    assert.deepEqual(popup.calls.links, []);
+});
+
+test('readable card links resolve within the project before opening the row', async t => {
+    const saved = BoardApi.getBoardCardAsync;
+    t.after(() => { BoardApi.getBoardCardAsync = saved; });
+    const lookedUp = [], opened = [];
+    BoardApi.getBoardCardAsync = async key => { lookedUp.push(key); return { id: 'card_12' }; };
+    const controller = Object.create(BoardController.prototype);
+    controller.openLocalCard = async id => opened.push(id);
+    const editor = { _boardCard: { description: '', assignee: '' }, querySelector: () => ({ value: '' }) };
+    await controller.openLinkedCard(editor, 'VB-12', { byKey: true });
+    assert.deepEqual(lookedUp, ['VB-12']);
+    assert.deepEqual(opened, ['card_12']);
+    assert.equal(editor._boardOpeningLink, false);
+});
+
 test('@ only reads files, including full card IDs and GUIDs, and keeps Browse', async t => {
     const popup = bindPopup(t, { files: ['src/board-api.js'], cards: [card(7, 'Board API')] });
     for (const query of ['board-api', 'VB-', 'VB-ABCDE-107', '12345678-1234-1234-1234-123456789abc']) {
@@ -157,7 +191,7 @@ test('@ only reads files, including full card IDs and GUIDs, and keeps Browse', 
 test('! title and keyword searches never query history, including partial GUIDs', async t => {
     const popup = bindPopup(t, { cards: [card(12, 'Fix login form')] });
     for (const query of ['', 'login', 'fix login form', '12345678-1234-1234-1234-123456789ab', '12345678123412341234123456789abcX']) {
-        assert.match(await popup.type('!' + query), /Fix login form · show sessions/);
+        assert.match(await popup.type('!' + query), /Fix login form/);
         assert.equal(popup.calls.projectCards.at(-1), query);
     }
     assert.deepEqual(popup.calls.history, []);
@@ -165,43 +199,43 @@ test('! title and keyword searches never query history, including partial GUIDs'
     assert.deepEqual(popup.calls.files, []);
 });
 
-test('a card choice opens its sessions with escaped agent/time metadata and links the chosen session', async t => {
+test('an exact card ID puts the card before explicitly labelled sessions', async t => {
     const id = '12345678-1234-1234-1234-123456789abc';
     const popup = bindPopup(t, { cards: [{ ...card(12, 'Fix login form'), displayId: 'LOGIN-2' }], sessions: [
         { id: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', displayName: 'Same name', cli: 'claude', createdAt: '2026-10-04T10:00:00Z', active: false },
         { id, displayName: 'Same name', cli: 'codex<script>', createdAt: '2026-10-05T15:30:00Z', active: true, isReview: true }
     ] });
-    await popup.type('See !fix login form');
-    const html = await popup.pick();
-    assert.equal(popup.input.value, 'See !VB-12');
+    const html = await popup.type('See !LOGIN-2');
+    assert.equal(popup.input.value, 'See !LOGIN-2');
     assert.deepEqual(popup.calls.sessions, ['card_12']);
     assert.equal(rowCount(html), 3);
     assert.match(html, /claude/);
     assert.match(html, /codex&lt;script&gt;/);
     assert.match(html, /Linked .*2026/);
     assert.match(html, /Review · Open/);
-    assert.match(html, /Reference card LOGIN-2/);
+    assert.match(html, /LOGIN-2/);
+    assert.match(html, /Session: Same name/);
     assert.doesNotMatch(html, /<script>/i);
-    await popup.pick(1);
+    await popup.pick(2);
     assert.equal(popup.input.value, `See !${id} `);
     assert.equal(popup.calls.links[0].session.id, id);
     assert.deepEqual(popup.calls.history, []);
 });
 
-test('a card with no sessions explains the empty list and can be referenced with !', async t => {
+test('a card title choice inserts its readable permanent ID directly', async t => {
     const popup = bindPopup(t, { cards: [card(12, 'No recordings')] });
     await popup.type('!recordings');
-    assert.match(await popup.pick(), /No sessions linked to this card/);
-    await popup.pick();
-    assert.equal(popup.input.value, '![VB-12](card:card_12) ');
-    assert.match(renderCommentHtml(popup.input.value), /data-board-ref-card="card_12"/);
+    assert.equal(await popup.pick(), '');
+    assert.equal(popup.input.value, '!VB-12 ');
+    assert.match(renderCommentHtml(popup.input.value), /data-board-ref-card="VB-12"/);
+    assert.deepEqual(popup.calls.sessions, []);
     assert.deepEqual(popup.calls.links, []);
 });
 
 test('typing after a selected card ID closes the popup and does not search the following prose', async t => {
     const popup = bindPopup(t, { cards: [card(12, 'Fix login form')] });
     await popup.type('See !fix login form for details.', 'See !fix login form'.length);
-    assert.match(await popup.pick(), /Reference card VB-12/);
+    assert.equal(await popup.pick(), '');
     assert.equal(popup.input.value, 'See !VB-12 for details.');
     const searches = [...popup.calls.projectCards];
 
@@ -219,19 +253,18 @@ test('choosing a session before existing text finishes the reference and stops s
     const popup = bindPopup(t, { cards: [card(12, 'Fix login form')], sessions: [
         { id, displayName: 'Login investigation', cli: 'codex' }
     ] });
-    await popup.type('See !fix login form for details.', 'See !fix login form'.length);
-    await popup.pick();
-    assert.equal(await popup.pick(), '');
+    await popup.type('See !VB-12 for details.', 'See !VB-12'.length);
+    assert.equal(await popup.pick(1), '');
     assert.equal(popup.input.value, `See !${id} for details.`);
     assert.equal(popup.input.selectionStart, `See !${id} `.length);
     assert.deepEqual(popup.calls.history, [], 'a chosen session must not trigger a new lookup');
-    assert.deepEqual(popup.calls.projectCards, ['fix login form', 'VB-12']);
+    assert.deepEqual(popup.calls.projectCards, ['VB-12']);
     assert.equal(popup.calls.links.length, 1);
 
     const caret = popup.input.selectionStart;
     const value = popup.input.value.slice(0, caret) + 'more ' + popup.input.value.slice(caret);
     assert.equal(await popup.type(value, caret + 5), '');
-    assert.deepEqual(popup.calls.projectCards, ['fix login form', 'VB-12']);
+    assert.deepEqual(popup.calls.projectCards, ['VB-12']);
     assert.deepEqual(popup.calls.history, []);
 });
 
@@ -249,7 +282,7 @@ test('only an entire session GUID reads history and rejects a different project'
 test('session and commit card searches scope before the result limit', async t => {
     const foreign = Array.from({ length: 50 }, (_, index) => ({ ...card(index + 100, 'Foreign candidate'), isCurrentProject: false }));
     const popup = bindPopup(t, { cards: [...foreign, { ...card(9, 'Local candidate'), isCurrentProject: true }] });
-    assert.match(await popup.type('!candidate'), /Local candidate · show sessions/);
+    assert.match(await popup.type('!candidate'), /Local candidate/);
     assert.match(await popup.type('#VB-'), /Local candidate · show commits/);
     assert.deepEqual(popup.calls.projectCards, ['candidate', 'VB-']);
     assert.deepEqual(popup.calls.cards, []);

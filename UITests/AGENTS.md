@@ -72,8 +72,8 @@ picker placement inside the native dialog, cleanup and 320–1440px layouts.
 
 From `UITests`, run `npx playwright test --config playwright.board-nudge.config.js`.
 This opens the App settings Context tab with simulated API responses and checks the gear entry, the
-retired `?view=context` URL, drafts kept across tabs, the single leave prompt, independent Nudge
-updates and project editing with or without a repository.
+retired `?view=context` URL, drafts kept across tabs, the single leave prompt, saving the built-in
+Nudge and project editing with or without a repository.
 The focused Board UX suite also checks board switching, partial saves and in-flight edits.
 
 ### Focused Page Header Tests (No Backend Required)

@@ -9,7 +9,7 @@ public sealed record UpdateAppContextRequest(string? Message, int? ExpectedRevis
 /// <summary>Revision-checked update of the open repository's context.</summary>
 public sealed record UpdateProjectContextRequest(string? Message, int? ExpectedRevision);
 
-/// <summary>Changes only the supplied app-wide launch nudge settings.</summary>
+/// <summary>Updates the built-in launch nudge when supplied. The legacy field is kept for API compatibility.</summary>
 public sealed record UpdateContextNudgeRequest(bool? CreateVibeStoryTracking, bool? CreateVibeStoryTrackingCustomEnvs);
 
 /// <summary>

@@ -45,7 +45,7 @@ const EMPTY_NOTES = {
 };
 export const referenceEmptyNote = token => EMPTY_NOTES[referenceSearchKind(token)];
 
-/** Uses existing authenticated APIs. Card sessions are read only after choosing/exactly naming a card. */
+/** Uses existing authenticated APIs. Choosing a card references it; exact IDs also offer its sessions. */
 export function bindBoardReferences(input, { app, host, card = {}, onLink = async () => {}, source = BoardApi }) {
     const normalizePath = value => { const path = String(value || '').replaceAll('\\', '/').replace(/\/$/, ''); return /^[a-z]:/i.test(path) ? path.toLowerCase() : path; };
     const root = normalizePath(app.data?.configs?.rootPath);
@@ -55,13 +55,14 @@ export function bindBoardReferences(input, { app, host, card = {}, onLink = asyn
         const when = date && !Number.isNaN(date.getTime()) ? date.toLocaleString() : '';
         const status = typeof session.active === 'boolean' ? (session.active ? 'Open' : 'Recorded')
             : session.endedUTC ? 'Ended' : '';
-        return { kind: 'session', session, label: session.displayName || session.sessionDisplayName || 'Session',
+        return { kind: 'session', session, label: `Session: ${session.displayName || session.sessionDisplayName || 'Untitled'}`,
             detail: [session.cli, when && `${session.startedUTC ? 'Started' : 'Linked'} ${when}`,
                 session.environmentName, session.isReview ? 'Review' : session.isAutomation ? 'Automation' : '', status].filter(Boolean).join(' · '),
             title: session.id };
     };
-    const cardSearchRow = (c, token) => ({ kind: 'card-search', card: c,
-        label: `${cardLabel(c)} · show ${token.kind === '#' ? 'commits' : 'sessions'}` });
+    const cardRow = c => ({ kind: 'card', card: c, label: cardLabel(c) });
+    const cardSearchRow = (c, token) => token.kind === '!' ? cardRow(c)
+        : { kind: 'card-search', card: c, label: `${cardLabel(c)} · show commits` };
     const search = async (token, options) => {
         const kind = referenceSearchKind(token);
         const query = token.query.toLowerCase();
@@ -89,9 +90,7 @@ export function bindBoardReferences(input, { app, host, card = {}, onLink = asyn
                 return { files: (commits || []).map(commit => ({ kind: 'commit', commit, label: `${commit.shortSha} · ${commit.message}` })) };
             }
             const sessions = await source.getCardSessionsAsync(exact.id, options);
-            return { files: [...(sessions || []).map(sessionRow),
-                { kind: 'card', card: exact, label: `Reference card ${cardLabel(exact)}`,
-                    detail: sessions?.length ? 'Use the card itself' : 'No sessions linked to this card.' }] };
+            return { files: [cardRow(exact), ...(sessions || []).map(sessionRow)] };
         }
         if (kind === 'commit') {
             const rows = (card.commits || []).filter(c => `${c.sha} ${c.message}`.toLowerCase().includes(query))
@@ -107,7 +106,7 @@ export function bindBoardReferences(input, { app, host, card = {}, onLink = asyn
             if (item.kind === 'variable') return `{{${item.name}}}`;
             if (typeof item === 'string') return formatFileReference(item);
             if (item.kind === 'card-search') return { searchText: `${token.kind}${item.card.key}` };
-            if (item.kind === 'card') return `![${item.card.displayId || item.card.key}](card:${item.card.id})`;
+            if (item.kind === 'card') return `!${item.card.key}`;
             await onLink(item);
             return item.kind === 'session' ? `!${item.session.id}` : `#${item.commit.sha}`;
         }

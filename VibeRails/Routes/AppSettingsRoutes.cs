@@ -82,15 +82,12 @@ public static class AppSettingsRoutes
     {
         using var lease = store.AcquireWriteLock();
         var settings = store.LoadFresh();
-        ApplyContextNudge(settings, request.CreateVibeStoryTracking, request.CreateVibeStoryTrackingCustomEnvs);
-        store.Save(settings);
-        return new(settings.CreateVibeStoryTracking, settings.CreateVibeStoryTrackingCustomEnvs);
-    }
-
-    private static void ApplyContextNudge(Settings settings, bool? builtIn, bool? custom)
-    {
-        if (builtIn.HasValue) settings.CreateVibeStoryTracking = builtIn.Value;
-        if (custom.HasValue) settings.CreateVibeStoryTrackingCustomEnvs = custom.Value;
+        if (request.CreateVibeStoryTracking is { } enabled)
+        {
+            settings.CreateVibeStoryTracking = enabled;
+            store.Save(settings);
+        }
+        return new(settings.CreateVibeStoryTracking, CreateVibeStoryTrackingCustomEnvs: false);
     }
 
     internal static bool RequiresPresence(AppSettingsDto request, Settings settings) =>
@@ -208,7 +205,8 @@ public static class AppSettingsRoutes
             // Also read when a terminal starts (TerminalRunner.OffersCliUpdates).
             if (settingsDto.AutoUpdateHarness.HasValue)
                 settings.AutoUpdateHarness = settingsDto.AutoUpdateHarness.Value;
-            ApplyContextNudge(settings, settingsDto.CreateVibeStoryTracking, settingsDto.CreateVibeStoryTrackingCustomEnvs);
+            if (settingsDto.CreateVibeStoryTracking is { } nudgeEnabled)
+                settings.CreateVibeStoryTracking = nudgeEnabled;
             // MCP registration is always on. Keep the field true for old clients/settings files.
             settings.McpEnabled = true;
             // Store the raw name (blank allowed). The machine-name default is resolved
@@ -362,7 +360,7 @@ public static class AppSettingsRoutes
             DataExportOptIn: true,
             RemoteAccountEmail: ApiKeyStore.GetAccountEmail(settings),
             CreateVibeStoryTracking: settings.CreateVibeStoryTracking,
-            CreateVibeStoryTrackingCustomEnvs: settings.CreateVibeStoryTrackingCustomEnvs,
+            CreateVibeStoryTrackingCustomEnvs: false,
             CodexEnterpriseNetworkProxy: settings.CodexEnterpriseNetworkProxy,
             ClaudeEnterpriseNetworkProxy: settings.ClaudeEnterpriseNetworkProxy,
             OpenCodeEnterpriseNetworkProxy: settings.OpenCodeEnterpriseNetworkProxy,

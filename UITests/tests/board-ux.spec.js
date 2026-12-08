@@ -1493,9 +1493,13 @@ test('reference search routes GUIDs directly, finds card sessions and attaches c
     await expect(popup).toContainText('Other card');
     expect(historyReads).toBe(1);
     await input.press('Enter');
-    await expect(popup).toContainText('Earlier investigation');
+    await expect(input).toHaveValue('!VB-AAAAA-7 ');
+    await expect(popup).toHaveCount(0);
+    await input.fill('!VIBE-7');
+    await expect(popup).toContainText('Session: Earlier investigation');
     await expect(popup).toContainText('codex');
     await expect(popup).toContainText(/Linked .*2026/);
+    await input.press('ArrowDown');
     await input.press('Enter');
     await expect(input).toHaveValue('!' + session.id + ' ');
     expect(historyReads).toBe(1); expect(fileReads).toBe(1); expect(sessionLinks).toBe(1);
@@ -1530,18 +1534,16 @@ for (const { width, mouse } of [{ width: 1280, mouse: false }, { width: 375, mou
         await input.fill('See  for details.');
         await input.press('Home');
         for (let i = 0; i < 4; i++) await input.press('ArrowRight');
-        await input.pressSequentially('!Other card');
-        await expect(popup.getByRole('option')).toContainText(['Other card']);
-        if (mouse) await popup.getByRole('option').click();
-        else await input.press('Enter');
-        await expect(popup.getByRole('option')).toContainText(['Earlier investigation', 'Reference card VIBE-7']);
+        await input.pressSequentially(choice === 'card' ? '!Other card' : '!VIBE-7');
+        await expect(popup.getByRole('option')).toContainText(choice === 'card'
+            ? ['Other card'] : ['Other card', 'Session: Earlier investigation']);
         const searchCount = searches.length;
-        if (mouse) await popup.getByRole('option').nth(choice === 'card' ? 1 : 0).click();
+        if (mouse) await popup.getByRole('option').nth(choice === 'card' ? 0 : 1).click();
         else {
-            if (choice === 'card') await input.press('ArrowDown');
+            if (choice === 'session') await input.press('ArrowDown');
             await input.press('Enter');
         }
-        const reference = choice === 'card' ? '![VIBE-7](card:other_card)' : `!${session.id}`;
+        const reference = choice === 'card' ? '!VB-AAAAA-7' : `!${session.id}`;
         await expect(input).toHaveValue(`See ${reference} for details.`);
         await expect(popup).toHaveCount(0);
         await expect(input).toBeFocused();
@@ -1583,10 +1585,10 @@ for (const { width, mouse } of [{ width: 1280, mouse: false }, { width: 375, mou
         if (mouse) await popup.getByRole('option').click();
         else await input.press('Enter');
         await expect(input).toHaveValue('See !VB-AAAAA-7 for details.');
-        await expect(popup).toContainText('Reference card VIBE-7');
+        await expect(popup).toHaveCount(0);
         const searchCount = searches.length;
 
-        // Continue the sentence after the selected ID, leaving the session picker behind.
+        // Continue the sentence after the completed card reference.
         await input.press('End');
         await input.pressSequentially(' More details.');
         await page.waitForTimeout(300);

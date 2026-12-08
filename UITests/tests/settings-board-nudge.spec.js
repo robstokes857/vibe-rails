@@ -43,8 +43,9 @@ async function installFixture(page, { isInGit = true, boards = [] } = {}) {
     return { writes, states };
 }
 
-test('the gear opens App settings, whose Context tab saves both nudge choices independently', async ({ page }) => {
+test('the gear opens App settings, whose Context tab saves only the built-in nudge', async ({ page }) => {
     const { writes, states } = await installFixture(page);
+    states['/api/v1/settings'].createVibeStoryTrackingCustomEnvs = true;
     await page.goto('/?view=settings', { waitUntil: 'domcontentloaded' });
     const nav = page.getByRole('navigation');
     const gear = nav.getByRole('button', { name: 'App settings', exact: true });
@@ -57,26 +58,20 @@ test('the gear opens App settings, whose Context tab saves both nudge choices in
     await expect(page.locator('[data-settings-save-bar]')).toBeHidden();
     const root = page.locator('#app-content #settings-panel-context');
     const base = root.getByRole('checkbox', { name: 'Built-in CLIs and Agent presets' });
-    const custom = root.getByRole('checkbox', { name: 'Legacy custom environments' });
     const save = root.getByRole('button', { name: 'Save context' });
     await expect(base).toBeChecked();
-    await expect(custom).not.toBeChecked();
+    await expect(root.getByRole('group', { name: 'Vibe Board Nudge' }).getByRole('checkbox')).toHaveCount(1);
+    await expect(root.getByText('Legacy custom environments', { exact: true })).toHaveCount(0);
     await expect(save).toBeDisabled();
 
     await base.uncheck();
     await expect(save).toBeEnabled();
     await base.check();
     await expect(save).toBeDisabled();
-    await custom.check();
-    await save.click();
-    await expect(save).toBeDisabled();
     await base.uncheck();
     await save.click();
     await expect(save).toBeDisabled();
-    expect(writes.map(item => item.changes)).toEqual([
-        { createVibeStoryTrackingCustomEnvs: true },
-        { createVibeStoryTracking: false }
-    ]);
+    expect(writes).toEqual([{ path: '/api/v1/settings/context-nudge', changes: { createVibeStoryTracking: false } }]);
     expect(states['/api/v1/settings'].computerName).toBe('Fixture machine');
 
     // The retired Context page URL opens the tab.
@@ -84,7 +79,6 @@ test('the gear opens App settings, whose Context tab saves both nudge choices in
     await expect(tab).toHaveAttribute('aria-selected', 'true');
     await expect(gear).toHaveAttribute('aria-current', 'page');
     await expect(base).not.toBeChecked();
-    await expect(custom).toBeChecked();
     await expect(save).toBeDisabled();
 
     // A draft survives switching tabs, and leaving the page asks once.

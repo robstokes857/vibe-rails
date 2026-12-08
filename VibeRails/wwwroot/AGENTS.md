@@ -791,7 +791,7 @@ existing editable boards without creating one or changing the active Board selec
 mounts App, Project, Board, Card and Card type disclosures in that order; only App starts open.
 Project context requires a Git repository. Board and card levels require an editable board.
 Each changed unit saves through the same **Save context** action. Card and Card type share one
-record; the App disclosure's Nudge switches send only changed fields to
+record. The App disclosure's Nudge switch for built-in CLIs and Agent presets saves through
 `PUT /api/v1/settings/context-nudge`. A partial save keeps drafts and advances successful units'
 revisions. Changing boards keeps App and Project drafts and confirms discarding board drafts.
 App settings' single navigation guard also protects unsaved context when leaving the page, and
@@ -1103,18 +1103,20 @@ read-only Preview/Source viewer; TXT previews as source.
 **Reference typeahead** is shared by descriptions/comments/new cards. `board-references.js`
 uses the disposable/debounced popup in `board-file-refs.js`. `@` searches files only, even when
 the query resembles a card ID or GUID, and always offers Browse. `!` searches current-project
-cards by title, keywords (including spaces), or card ID. Choosing a card opens its sessions,
-showing names, agent, available time and status, plus an option to reference the card itself.
+cards by title, keywords (including spaces), or card ID. Choosing a card inserts its readable
+permanent key directly (`!VB-ABCDE-12`). An exact card-ID search puts the card first and
+then explicitly labelled session choices, showing names, agent, available time and status.
 Only a complete dashed or 32-hex GUID after `!` reads an exact session from history; partial
 GUIDs and ordinary text never query session history. `#` keeps linked commit/SHA/card lookup.
 Email, fences and inline code suppress lookup. Selected sessions/commits link immediately on
-saved cards and queue on drafts. References remain plain source: `!GUID`, `#SHA`,
-`![display ID](card:row-id)` and `@path`. Previously saved `@[display ID](card:row-id)` still
-renders without rewriting stored text. Navigation uses existing replay/diff/unsaved-draft
+saved cards and queue on drafts. References remain plain source: `!PERMANENT-ID`, `!GUID`,
+`#SHA` and `@path`. Previously saved `![display ID](card:row-id)` and `@[display ID](card:row-id)`
+still render without rewriting stored text. Bare card keys resolve in the current project
+before row-ID navigation. Navigation uses existing replay/diff/unsaved-draft
 guards. Abort and generation checks prevent stale results or asynchronous selections from
 overwriting edited text. Completed picks leave the caret after the separating whitespace,
 including existing spaces or line breaks, so continued typing does not reopen the search.
-Whitespace also ends a plain card ID after the first-stage card choice; prose typed later
+Whitespace also ends a plain card ID after the card choice; prose typed later
 on that line must not turn the completed ID into another title search. Multiword title
 searches and a fresh `!` after the completed reference remain available.
 

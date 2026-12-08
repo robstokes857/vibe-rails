@@ -79,7 +79,7 @@ export function mountEnvironmentEditor(controller, host, {
                 : '<select class="form-select" id="env-cli" required></select>'}</div>
         </div>
         ${isQuickLaunch
-            ? `<p class="env-quick-launch-note text-muted small">Opens <span data-initial-message-cli>${escape(controller.cliDisplayName(initialCli))}</span> with these settings and no starting message. If the Quick Launch nudge is on in Settings, the Vibe Board prompt opens the session instead.</p>`
+            ? `<p class="env-quick-launch-note text-muted small">Opens <span data-initial-message-cli>${escape(controller.cliDisplayName(initialCli))}</span> with these settings and no starting message.</p>`
             : controller.renderInitialMessageField(initialCli, escape(cliSettings.initialMessage ?? cliSettings.prompt ?? ''))}
         <section class="env-secondary-options" aria-label="Run settings">
             <div class="env-secondary-content">

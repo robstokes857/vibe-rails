@@ -10,7 +10,7 @@ namespace Tests.Routes;
 public sealed class AppSettingsVibeStoryTrackingTests
 {
     [Fact]
-    public void NewAndOlderSettingsFiles_DefaultBaseNudgeOnAndCustomEnvsOff()
+    public void SettingsFilesWithoutNudgeValues_DefaultTheBaseNudgeOn()
     {
         Assert.True(new Settings().CreateVibeStoryTracking);
         Assert.False(new Settings().CreateVibeStoryTrackingCustomEnvs);
@@ -31,18 +31,27 @@ public sealed class AppSettingsVibeStoryTrackingTests
         Assert.Null(dto.CreateVibeStoryTrackingCustomEnvs);
     }
 
-    [Fact]
-    public void ContextWorkspaceUpdatesOnlyTheSuppliedNudgeFields()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ContextWorkspaceUpdatesOnlyTheBuiltInNudge(bool storedLegacyNudge)
     {
         var directory = Path.Combine(Path.GetTempPath(), $"viberails-context-nudge-{Guid.NewGuid():N}");
         try
         {
             using var store = new SettingsFile(Path.Combine(directory, "settings.json"));
-            store.Save(new Settings { ComputerName = "Named machine", UseVsCodeTheme = true });
+            store.Save(new Settings
+            {
+                ComputerName = "Named machine",
+                UseVsCodeTheme = true,
+                CreateVibeStoryTrackingCustomEnvs = storedLegacyNudge
+            });
 
-            Assert.Equal(new UpdateContextNudgeRequest(true, true), AppSettingsRoutes.UpdateContextNudge(new(null, true), store));
-            Assert.Equal(new UpdateContextNudgeRequest(false, true), AppSettingsRoutes.UpdateContextNudge(new(false, null), store));
+            Assert.Equal(new UpdateContextNudgeRequest(true, false), AppSettingsRoutes.UpdateContextNudge(new(null, !storedLegacyNudge), store));
+            Assert.Equal(new UpdateContextNudgeRequest(false, false), AppSettingsRoutes.UpdateContextNudge(new(false, !storedLegacyNudge), store));
             var saved = store.LoadFresh();
+            Assert.False(saved.CreateVibeStoryTracking);
+            Assert.Equal(storedLegacyNudge, saved.CreateVibeStoryTrackingCustomEnvs);
             Assert.Equal("Named machine", saved.ComputerName);
             Assert.True(saved.UseVsCodeTheme);
         }
@@ -68,11 +77,10 @@ public sealed class AppSettingsVibeStoryTrackingTests
 
     [Theory]
     [MemberData(nameof(NudgeSettingsUpdates))]
-    public void SettingsReadsAndWrites_PersistAndReportIndependentNudges(
+    public void SettingsReadsAndWrites_ReportLegacyNudgeOffAndPreserveItsSavedValue(
         bool storedBase, bool storedCustom, bool? requestedBase, bool? requestedCustom)
     {
         var expectedBase = requestedBase ?? storedBase;
-        var expectedCustom = requestedCustom ?? storedCustom;
         var directory = Path.Combine(Path.GetTempPath(), $"viberails-story-settings-{Guid.NewGuid():N}");
         var remoteAccess = ParserConfigs.GetRemoteAccess();
         var apiKey = ParserConfigs.GetApiKey();
@@ -89,7 +97,7 @@ public sealed class AppSettingsVibeStoryTrackingTests
             });
             var read = AppSettingsRoutes.UpdateComputerName(new UpdateComputerNameDto("Fixture"), store);
             Assert.Equal(storedBase, read.CreateVibeStoryTracking);
-            Assert.Equal(storedCustom, read.CreateVibeStoryTrackingCustomEnvs);
+            Assert.False(read.CreateVibeStoryTrackingCustomEnvs);
 
             var saved = AppSettingsRoutes.UpdateSettings(read with
             {
@@ -97,15 +105,16 @@ public sealed class AppSettingsVibeStoryTrackingTests
                 CreateVibeStoryTrackingCustomEnvs = requestedCustom
             }, store);
             Assert.Equal(expectedBase, saved.CreateVibeStoryTracking);
-            Assert.Equal(expectedCustom, saved.CreateVibeStoryTrackingCustomEnvs);
+            Assert.False(saved.CreateVibeStoryTrackingCustomEnvs);
             using var reopenedStore = new SettingsFile(Path.Combine(directory, "settings.json"));
-            Assert.Equal(expectedBase, reopenedStore.LoadFresh().CreateVibeStoryTracking);
-            Assert.Equal(expectedCustom, reopenedStore.LoadFresh().CreateVibeStoryTrackingCustomEnvs);
+            var reopened = reopenedStore.LoadFresh();
+            Assert.Equal(expectedBase, reopened.CreateVibeStoryTracking);
+            Assert.Equal(storedCustom, reopened.CreateVibeStoryTrackingCustomEnvs);
 
             var json = JsonSerializer.Serialize(saved, AppJsonSerializerContext.Default.AppSettingsDto);
             using var document = JsonDocument.Parse(json);
             Assert.Equal(expectedBase, document.RootElement.GetProperty("createVibeStoryTracking").GetBoolean());
-            Assert.Equal(expectedCustom, document.RootElement.GetProperty("createVibeStoryTrackingCustomEnvs").GetBoolean());
+            Assert.False(document.RootElement.GetProperty("createVibeStoryTrackingCustomEnvs").GetBoolean());
         }
         finally
         {

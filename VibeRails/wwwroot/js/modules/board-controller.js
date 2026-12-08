@@ -2131,7 +2131,7 @@ export class BoardController {
                 else this.openSessionReplay(session);
             } else if (target.dataset.boardRefCommit) void this.openCommitDiff(card, target.dataset.boardRefCommit);
             else if (target.dataset.boardRefCard) {
-                void this.openLinkedCard(editor, target.dataset.boardRefCard);
+                void this.openLinkedCard(editor, target.dataset.boardRefCard, { byKey: target.dataset.boardRefCardKey !== undefined });
             } else {
                 const attachment = card.attachments?.find(a => a.id === target.dataset.boardImage);
                 if (attachment) void openBoardAttachment(this.app, card.id, attachment);
@@ -2395,7 +2395,7 @@ export class BoardController {
         } finally { editor._boardOpeningLink = false; }
     }
 
-    async openLinkedCard(editor, cardId) {
+    async openLinkedCard(editor, cardId, { byKey = false } = {}) {
         if (editor._boardSaving || editor._boardUploading || editor._boardStarting || editor._boardOpeningLink) return;
         editor._boardOpeningLink = true;
         try {
@@ -2412,7 +2412,12 @@ export class BoardController {
                 confirmLabel: 'Discard and open',
                 danger: true
             })) return;
+            // Bare readable keys also cover legacy project-local IDs such as VB-12.
+            // Resolve those in this project before using the global row-ID navigation.
+            if (byKey) cardId = (await BoardApi.getBoardCardAsync(cardId)).id;
             if (editor.isConnected !== false) await this.openLocalCard(cardId);
+        } catch (error) {
+            this.app.showToast('Board', error?.message || 'That card could not be opened.', 'error');
         } finally {
             editor._boardOpeningLink = false;
         }

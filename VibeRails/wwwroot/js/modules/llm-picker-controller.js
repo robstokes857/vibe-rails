@@ -409,7 +409,7 @@ export class LlmPickerController {
                                         </button>
                                     </div>
                                     <div data-llm-picker-group="${ENVIRONMENT_GROUP}"></div>
-                                    <p class="llm-picker-nudge-note text-muted small mb-0">A Quick Launch sends no message. If the Quick Launch nudge is on in Settings, a new session opens with the Vibe Board prompt instead.</p>
+                                    <p class="llm-picker-nudge-note text-muted small mb-0">With Vibe Board Nudge enabled in App settings → Context, Quick Launches without a starting message open with the Vibe Board prompt.</p>
                                 </div>
                                 <div class="alert alert-danger mt-3 mb-0 d-none" role="alert"
                                      data-llm-picker-error></div>

@@ -1529,7 +1529,7 @@ namespace VibeRails.DTOs
         // Nullable requests preserve the saved choice when an older client omits the field.
         // Responses always contain an explicit value; the default/base LLM nudge defaults on.
         bool? CreateVibeStoryTracking = null,
-        // Independent saved/custom-environment nudge, default off. Omitted requests preserve it.
+        // Retired legacy-environment nudge. Requests ignore it and responses report false.
         bool? CreateVibeStoryTrackingCustomEnvs = null,
         string? PresenceProof = null,
         // Omitted values preserve saved routes; an empty value clears the enterprise override.

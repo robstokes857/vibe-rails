@@ -276,17 +276,15 @@ backend assembly). Update that file using the model-update checklist in
 `vibe-books/custom_envs/CLI_OPTIONS.md`. Speed is optional JSON in existing Board options;
 older cards need no migration. Account eligibility remains enforced by Codex.
 
-The App settings Context tab's **Vibe Board Nudge** defaults on for default/base LLM launches and Agent
-presets. The independent
-**Vibe Board Nudge - Custom Envs** defaults off for saved/custom environments. The existing
-`CreateVibeStoryTracking` saved key controls base launches, and `CreateVibeStoryTrackingCustomEnvs`
-controls custom environments; older settings files retain the base choice and default custom off.
-When a managed LLM launch has no
-nonblank initial message or continuation summary, `CommandService` reads the shared settings file
-and uses optional story-tracking guidance as its default prompt only if that launch's switch is on.
-**App context** and **Board context** follow the Nudge, including for explicit tasks, Agents,
-Automations and continuations. **Project context** follows the Git repository and is included with
-either Nudge setting. `ContextLevels` composes applicable instructions as App, Project, Board,
+The App settings Context tab's **Vibe Board Nudge** defaults on for built-in LLM launches and
+Agent presets, including Quick Launches. `CreateVibeStoryTracking` stores that choice. Legacy
+custom environment launches always have the Nudge off. The retired
+`CreateVibeStoryTrackingCustomEnvs` value is retained in settings files for older versions.
+When a managed LLM launch has no nonblank initial message or continuation summary,
+`CommandService` uses optional story-tracking guidance as its default prompt if that launch's
+Nudge is on. **App context** and **Board context** follow the Nudge, including for explicit tasks,
+Agents, Automations and continuations. **Project context** follows the Git repository regardless
+of the Nudge. `ContextLevels` composes applicable instructions as App, Project, Board,
 Card and Card type in a single block. These settings live behind `IBoardStore` in board.db.
 Browser launches carry the currently selected board; native launches without a board selection use
 the project's first existing board; App context applies with no project or board at all. A card

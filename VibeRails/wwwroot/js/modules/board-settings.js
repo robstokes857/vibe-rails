@@ -472,33 +472,27 @@ function mountProjectContext(app, element, saveGroup) {
 }
 
 function mountContextNudge(app, element, saveGroup) {
-    const keys = ['createVibeStoryTracking', 'createVibeStoryTrackingCustomEnvs'];
-    const values = settings => ({
-        createVibeStoryTracking: settings.createVibeStoryTracking !== false,
-        createVibeStoryTrackingCustomEnvs: settings.createVibeStoryTrackingCustomEnvs === true
+    const values = ({ createVibeStoryTracking }) => ({
+        createVibeStoryTracking: createVibeStoryTracking !== false
     });
-    let saved;
     return mountSettings(app, element, {
         load: async extra => {
-            saved = values(await app.apiCall('/api/v1/settings', 'GET', null, { showLoading: false, ...extra }));
-            return { ...saved, revision: 0 };
+            const settings = await app.apiCall('/api/v1/settings', 'GET', null, { showLoading: false, ...extra });
+            return { ...values(settings), revision: 0 };
         },
-        render: settings => `
+        render: ({ createVibeStoryTracking }) => `
             <fieldset class="border-top pt-3 mt-3">
                 <legend class="form-label fs-6 mb-1">Vibe Board Nudge</legend>
-                <p class="form-text mt-0">Includes App and Board context. When a launch has no starting message, it also asks the agent to consider tracking the work as a Vibe Story.</p>
-                ${['Built-in CLIs and Agent presets', 'Legacy custom environments'].map((label, index) => `
-                    <div class="form-check form-switch mb-2">
-                        <input class="form-check-input" type="checkbox" id="context-nudge-${index}" ${settings[keys[index]] ? 'checked' : ''}>
-                        <label class="form-check-label" for="context-nudge-${index}">${label}</label>
-                    </div>`).join('')}
+                <p class="form-text mt-0" id="context-nudge-help">Includes App and Board context. When a launch has no starting message, it also asks the agent to consider tracking the work as a Vibe Story.</p>
+                <div class="form-check form-switch mb-2">
+                    <input class="form-check-input" type="checkbox" id="context-nudge-built-in" aria-describedby="context-nudge-help" ${createVibeStoryTracking ? 'checked' : ''}>
+                    <label class="form-check-label" for="context-nudge-built-in">Built-in CLIs and Agent presets</label>
+                </div>
             </fieldset>`,
-        read: root => Object.fromEntries(keys.map((key, index) => [key, root.querySelector(`#context-nudge-${index}`).checked])),
-        save: async draft => {
-            const changes = Object.fromEntries(keys.filter(key => draft[key] !== saved[key]).map(key => [key, draft[key]]));
-            const result = await app.apiCall('/api/v1/settings/context-nudge', 'PUT', changes,
+        read: root => ({ createVibeStoryTracking: root.querySelector('#context-nudge-built-in').checked }),
+        save: async ({ createVibeStoryTracking }) => {
+            const result = await app.apiCall('/api/v1/settings/context-nudge', 'PUT', { createVibeStoryTracking },
                 { showLoading: false, preferErrorResponseMessage: true });
-            saved = { ...saved, ...changes };
             app.setAppSettings(values(result));
             return { revision: 0 };
         },

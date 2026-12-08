@@ -15,7 +15,7 @@ test('prompt highlights preserve source and Unicode offsets for every reference 
         { kind: 'file', text: '@"my folder/file.png"' },
         { kind: 'variable', text: '{{time}}' },
         { kind: 'variable', text: '{{name default="hello world"}}' },
-        { kind: 'session', text: '!VIBE-123' },
+        { kind: 'card', text: '!VIBE-123' },
         { kind: 'card', text: '![a card](card:card_1)' },
         { kind: 'session', text: '!12345678-1234-1234-1234-123456789abc' },
         { kind: 'commit', text: '#abcdef012345' }

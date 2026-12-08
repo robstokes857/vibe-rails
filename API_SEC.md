@@ -558,7 +558,7 @@ middleware serves their paths rather than registering individual API endpoints.
 | GET | `/api/v1/settings/security-challenge` | [AppSettingsRoutes.cs](VibeRails/Routes/AppSettingsRoutes.cs) |
 | GET | `/api/v1/settings/backups` | [DataExportRoutes.cs](VibeRails/Routes/DataExportRoutes.cs) |
 | POST | `/api/v1/settings/computer-name` | [AppSettingsRoutes.cs](VibeRails/Routes/AppSettingsRoutes.cs) |
-| PUT | `/api/v1/settings/context-nudge` | [AppSettingsRoutes.cs](VibeRails/Routes/AppSettingsRoutes.cs); updates only the supplied Nudge switches |
+| PUT | `/api/v1/settings/context-nudge` | [AppSettingsRoutes.cs](VibeRails/Routes/AppSettingsRoutes.cs), updates the Nudge for built-in CLIs and Agent presets when supplied |
 | POST | `/api/v1/settings/enterprise-network-proxy/test` | [AppSettingsRoutes.cs](VibeRails/Routes/AppSettingsRoutes.cs) |
 | GET | `/api/v1/settings/keys` | [SigningKeyRoutes.cs](VibeRails/Routes/SigningKeyRoutes.cs) |
 | POST | `/api/v1/settings/keys` | [SigningKeyRoutes.cs](VibeRails/Routes/SigningKeyRoutes.cs) |

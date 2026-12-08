@@ -177,14 +177,13 @@ public sealed class CliLoopEnvironmentScopeTests
     }
 
     /// <summary>
-    /// VIBE-229 review N1: a card-triggered Worker is a card agent, so it starts with every level in
-    /// one block, App and Board under its saved-environment nudge and Card and Card type always, and
-    /// the child is told the prompt already carries them.
+    /// A card-triggered legacy Worker starts with Project, Card and Card type context in one block.
+    /// Its App and Board context are gated off and the child reuses the composed prompt.
     /// </summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task CardAutomationStartsWithEveryContextLevel_AndTheChildAddsNone(bool customEnvsNudge)
+    public async Task LegacyCardAutomationSkipsAppAndBoardContextRegardlessOfItsSavedSetting(bool storedLegacyNudge)
     {
         var here = Path.Combine(Path.GetTempPath(), "cliloop-context");
         var boardStore = new Mock<IBoardStore>();
@@ -217,14 +216,14 @@ public sealed class CliLoopEnvironmentScopeTests
 
         await Assert.ThrowsAsync<ReachedThePromptStage>(() => CliLoop.RunTerminalWithWebAsync(Args("board-worker", here), services,
             boardCardKey: "VB-23", cancellationToken: TestContext.Current.CancellationToken,
-            launchSettings: () => new Settings { CreateVibeStoryTracking = !customEnvsNudge, CreateVibeStoryTrackingCustomEnvs = customEnvsNudge }));
+            launchSettings: () => new Settings { CreateVibeStoryTracking = true, CreateVibeStoryTrackingCustomEnvs = storedLegacyNudge }));
 
         const string heading = "Context supplied by the user, broadest first:";
         var cardLevels = "Card context:\nCARD level\n\nCard type context (Bug):\nTYPE level";
-        Assert.Contains(heading + "\n\n" + (customEnvsNudge ? "App context:\nAPP level\n\n" : "") +
-            "Project context:\nPROJECT level\n\n" + (customEnvsNudge ? "Board context:\nBOARD level\n\n" : "") + cardLevels, template);
-        Assert.Equal(customEnvsNudge, template!.Contains("APP level", StringComparison.Ordinal));
-        Assert.Equal(1, template.Split(heading).Length - 1);
+        Assert.Contains(heading + "\n\nProject context:\nPROJECT level\n\n" + cardLevels, template);
+        Assert.DoesNotContain("APP level", template);
+        Assert.DoesNotContain("BOARD level", template);
+        Assert.Equal(1, template!.Split(heading).Length - 1);
         // The block sits before the Worker's own Initial Message.
         Assert.True(template.IndexOf(heading, StringComparison.Ordinal) < template.IndexOf("Initial message with a", StringComparison.Ordinal));
         Assert.Null(childResolver);

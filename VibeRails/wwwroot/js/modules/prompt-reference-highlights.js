@@ -1,5 +1,5 @@
 // Decoration only: token text and offsets always refer to the unmodified prompt.
-const TOKENS = /(?<code>```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|(?<ticks>`+)[^\r\n]*?(?:\k<ticks>|(?=\r?\n)|$))|(?<variable>\{\{\s*[A-Za-z_][A-Za-z0-9_.-]*[^{}\r\n]*\}\})|(?<card>[@!]\[[^\]\r\n]*\]\(card:[A-Za-z0-9_-]+\))|(?<!\S)(?<file>@(?:"[^"\r\n]+"|[^\s<>"'`&]*[^\s<>"'`&.,;:!?)\]}]))|(?<!\S)(?<session>!(?:[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}|[a-f\d]{32}|[a-z][a-z\d]*(?:-[a-z\d]+)*-\d+)(?![\w-]))|(?<!\S)(?<commit>\#(?:[a-f\d]{7,40}|[a-z][a-z\d]*(?:-[a-z\d]+)*-\d+)(?![\w-]))/gi;
+const TOKENS = /(?<code>```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|(?<ticks>`+)[^\r\n]*?(?:\k<ticks>|(?=\r?\n)|$))|(?<variable>\{\{\s*[A-Za-z_][A-Za-z0-9_.-]*[^{}\r\n]*\}\})|(?<card>[@!]\[[^\]\r\n]*\]\(card:[A-Za-z0-9_-]+\)|(?<!\S)![a-z][a-z\d]{0,15}-(?:[a-z\d]{5,10}-)?\d+(?![\w-]))|(?<!\S)(?<file>@(?:"[^"\r\n]+"|[^\s<>"'`&]*[^\s<>"'`&.,;:!?)\]}]))|(?<!\S)(?<session>!(?:[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}|[a-f\d]{32})(?![\w-]))|(?<!\S)(?<commit>\#(?:[a-f\d]{7,40}|[a-z][a-z\d]*(?:-[a-z\d]+)*-\d+)(?![\w-]))/gi;
 
 /** Identify complete references without interpreting markup or changing source text. */
 export function promptReferenceRanges(value) {

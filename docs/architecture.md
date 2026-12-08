@@ -175,13 +175,13 @@ fills only unpinned slots, so edits, comments and updates to other cards preserv
 dragging and editor lane changes still move pinned cards; attention grouping remains authoritative.
 `board-card-pins/1` adds the nullable marker automatically, preserving older writers and stored data.
 
-General Settings exposes **Vibe Board nudge — built-in CLIs** (on by default) and
-**Vibe Board nudge — Quick Launches** for saved setups launched without a message of their own (off by default). The existing
-`CreateVibeStoryTracking` setting keeps the base choice; `CreateVibeStoryTrackingCustomEnvs` is
-independent and defaults off in new and older settings files. Nullable API updates preserve
-each saved choice when an older client omits its field.
+App settings > Context exposes **Vibe Board Nudge** for built-in CLIs and Agent presets,
+including Quick Launches. It defaults on and saves as `CreateVibeStoryTracking`. Legacy custom
+environments always launch with the Nudge off. The settings APIs ignore updates to the retired
+legacy field and report it as `false` for older clients.
 For managed LLM launches with no nonblank initial message or continuation summary, `CommandService`
-reads the shared settings file and uses optional Board tracking guidance as the default prompt.
+reads the shared settings file and uses optional Board tracking guidance as the default prompt
+when the Nudge is enabled for the launch.
 That prompt also explains pre-commit `validate_vca` and the signed STOP-exception workflow:
 request human approval with `request_stop_bypass`, check `get_stop_bypass_status`, then retry the
 unchanged staged snapshot only after approval. It forbids substituting `--no-verify` and asks
@@ -190,7 +190,7 @@ ready-to-help only, without starting work or calling tools.
 User context has five levels, broadest first: App, Project, Board, Card and Card type.
 `ContextLevels` combines applicable messages in one labelled block. Empty levels are omitted.
 Each message is limited to 4,000 characters. App and Board follow the launch's Nudge switch.
-Project context applies to managed launches for the repository with either Nudge setting.
+Project context applies to managed launches for the repository regardless of the Nudge.
 Card and Card type apply to card agents. In board.db, App context uses `BoardAppContextSettings`
 (GET/PUT `/api/v1/board/app-context`). Project context uses `ProjectContextSettings`
 (`project-context/1`, GET/PUT `/api/v1/board/project-context` for the open Git repository).
@@ -915,7 +915,7 @@ merge; local alert attribution stays local. See `BoardStore.Attention.cs` and th
 Lane agent buttons include the first lane and open the destination lane's Automation settings.
 The App settings Context tab uses native disclosures, opens only App context initially
 and saves changed levels from one action while retaining their separate revision checks. The board
-picker changes the editing target, and App contains the launch Nudge switches. Base-LLM option
+picker changes the editing target, and App contains the launch Nudge switch. Base-LLM option
 editors share a **Make Default For LLM** action for model, speed, effort, mode and YOLO.
 `LlmPickerPreferenceService` stores these validated presets in one existing `GlobalCache` row per
 CLI (`ui.llm-launch-defaults.v1.<cli>`, normal `state.db`); root-only GET/PUT

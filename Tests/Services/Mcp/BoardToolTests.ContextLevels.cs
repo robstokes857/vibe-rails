@@ -7,9 +7,8 @@ using Xunit;
 namespace Tests.Services.Mcp;
 
 /// <summary>
-/// VIBE-229 review N2: get_board_card shows App and Board context under the Nudge switch the
-/// caller's own launch used. A session attached through MCP has an empty link selection, so the
-/// launch's recorded environment decides, not the base switch.
+/// get_board_card uses the recorded environment to determine Nudge eligibility when a session
+/// attached through MCP has an empty link selection.
 /// </summary>
 public sealed partial class BoardToolTests
 {
@@ -37,9 +36,9 @@ public sealed partial class BoardToolTests
             await insert.ExecuteNonQueryAsync(Ct);
         }
         Assert.Equal("", (await _service.AttachSessionAsync(_project, "PROJ-1", _resolver.CurrentSessionId, null, Ct))!.Selection);
-        // Base launches nudged, saved environments not: the two switches disagree on purpose.
+        // Legacy launches skip App and Board context even when an older version enabled the setting.
         var tool = new BoardTool(_service, _resolver, _store, new BoardWorkflowService(),
-            launchSettings: () => new Settings { CreateVibeStoryTracking = true, CreateVibeStoryTrackingCustomEnvs = false });
+            launchSettings: () => new Settings { CreateVibeStoryTracking = true, CreateVibeStoryTrackingCustomEnvs = true });
 
         var read = await tool.GetBoardCard("PROJ-1", cancellationToken: Ct);
 

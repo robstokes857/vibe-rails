@@ -64,10 +64,10 @@ public class Settings : IJsonOnDeserialized, IJsonOnSerializing
     /// starts, so it applies to terminals opened after the change.
     /// </summary>
     public bool AutoUpdateHarness { get; set; } = false;
-    /// <summary>Suggest optional Vibe Board tracking for default/base LLM launches.</summary>
+    /// <summary>Suggest optional Vibe Board tracking for built-in LLM launches and Agent presets.</summary>
     public bool CreateVibeStoryTracking { get; set; } = true;
-    /// <summary>Suggest optional Vibe Board tracking for saved/custom environment launches.</summary>
-    public bool CreateVibeStoryTrackingCustomEnvs { get; set; } = false;
+    /// <summary>Retired legacy environment nudge setting, preserved in the file for older versions.</summary>
+    public bool CreateVibeStoryTrackingCustomEnvs { get; set; }
     // Retired setting, retained for older settings.json files and writers. Vibe AI navigation is
     // always shown; neither the frontend nor the settings API reads this value.
     public bool ShowVibeAiUi { get; set; } = false;
