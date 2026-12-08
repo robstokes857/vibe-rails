@@ -21,6 +21,7 @@ public static partial class BoardRoutes
 {
     public static void Map(WebApplication app)
     {
+        MapResearch(app);
         MapCardSharing(app);
         MapLocalSearch(app);
         MapRemoteBoards(app);

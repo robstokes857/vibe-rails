@@ -20,6 +20,32 @@ public sealed class LaunchBoardStorageTests : IDisposable
     }
 
     [Fact]
+    public async Task PendingResearchDefersLaneWorkWithoutConsumingItsEntry()
+    {
+        var runs = new LaunchStore($"Data Source={Path.Combine(root, "launches.db")};Pooling=False");
+        var launches = new LaunchService(runs, Mock.Of<IAutomationScriptService>(), board);
+        var preset = (await launches.SavePresetAsync(null, new("After research", "", "codex", InitialPrompt: "Work"), Ct)).Preset;
+        await board.EnsureDefaultColumnsAsync(root, Ct);
+        var lane = (await board.GetColumnsAsync(root, Ct))[0];
+        await board.SaveResearchSettingsAsync(root, lane.BoardId, true, Ct);
+        await board.SaveLaunchLaneAsync(root, lane.Id, new([new(preset.Id, "preset")], 0), Ct);
+        var card = await board.CreateCardAsync(root, new(lane.Id, "New card", "", null, "medium", null, [], false), Ct);
+        await using (var db = new SqliteConnection($"Data Source={Path.Combine(root, "board.db")};Pooling=False"))
+        {
+            await db.OpenAsync(Ct);
+            await using var due = db.CreateCommand();
+            due.CommandText = "UPDATE BoardLaunchEvents SET DueUnixMs = 1;";
+            await due.ExecuteNonQueryAsync(Ct);
+        }
+        var workflow = new BoardLaunchWorkflow(board, runs, launches, null!);
+        await workflow.TickAsync(Ct);
+        Assert.Null(Assert.Single(await board.GetLaunchEventsAsync(root, card.Id, Ct)).RunId);
+        await board.SetResearchActionAsync(root, card.Id, false, Ct);
+        await workflow.TickAsync(Ct);
+        Assert.NotNull(Assert.Single(await board.GetLaunchEventsAsync(root, card.Id, Ct)).RunId);
+    }
+
+    [Fact]
     public async Task CardTypesFilterEachStepOnCreationAndReentryAndMatchMovePreviews()
     {
         await board.EnsureDefaultColumnsAsync(root, Ct);

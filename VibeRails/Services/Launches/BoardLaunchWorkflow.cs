@@ -68,6 +68,7 @@ public sealed class BoardLaunchWorkflow(IBoardStore board, ILaunchStore runs, La
             if (entries.Any(previous => previous.Current && previous.CardId == entry.CardId && previous.Position < entry.Position && !ReleasesNext(previous))) continue;
             var card = await board.FindCardAsync(entry.ProjectPath, entry.CardId, ct);
             if (card is null || card.ColumnId != entry.ColumnId) continue;
+            if ((await board.GetResearchStatusAsync(entry.ProjectPath, card.Id, ct))?.Pending == true) continue;
             try
             {
                 LaunchPreset? preset = entry.DefinitionType == "preset" ? await runs.GetPresetAsync(entry.DefinitionId, ct) : null;

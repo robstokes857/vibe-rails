@@ -1,5 +1,10 @@
 # Web UI Frontend
 
+`board-research.js` mounts the opt-in Board setting and the saved card's Research section.
+It uses the shared request helper, preserves editor drafts and aborts its polling on disposal.
+Source Markdown uses `renderCommentHtml`; never insert provider HTML directly. The desktop
+owns status/cancel/retry; the same final Research comment syncs to the hosted Board.
+
 ## Unified AI Agents and shared editor (VIBE-294)
 
 VIBE-307: the shared editor's Projects multi-select uses `launch-project-picker.js` and

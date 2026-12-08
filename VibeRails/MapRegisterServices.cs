@@ -487,6 +487,16 @@ namespace VibeRails
                     if (!isFakeCliTestProcess) serviceCollection.AddHostedService<WorktreeCleanupJob>();
                     // A UI-test host shares the developer's board.db; it must not process real cards.
                     if (!isFakeCliTestProcess) serviceCollection.AddHostedService<BoardCardPostProcessingJob>();
+                    serviceCollection.AddHttpClient(Services.Board.Research.BoardResearchClient.ClientName,
+                            client => client.Timeout = TimeSpan.FromSeconds(65))
+                        .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+                        { AllowAutoRedirect = false, UseCookies = false, MaxResponseHeadersLength = 16 })
+                        .RemoveAllLoggers();
+                    serviceCollection.AddSingleton<Services.Board.Research.IBoardResearchClient>(sp =>
+                        new Services.Board.Research.BoardResearchClient(sp.GetRequiredService<IHttpClientFactory>()
+                            .CreateClient(Services.Board.Research.BoardResearchClient.ClientName)));
+                    serviceCollection.AddSingleton<Services.Board.Research.BoardResearchService>();
+                    if (!isFakeCliTestProcess) serviceCollection.AddHostedService<Services.Board.Research.BoardResearchJob>();
                     serviceCollection.AddHttpClient(ConversationTitleClient.HttpClientName,
                             client => client.Timeout = TimeSpan.FromSeconds(20))
                         .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler

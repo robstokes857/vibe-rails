@@ -134,6 +134,9 @@ public sealed class BoardLaunchService(
 
         await BoardAccess.RequireWritableAsync(store, projectPath, card.BoardId, cancellationToken);
 
+        if ((await store.GetResearchStatusAsync(projectPath, card.Id, cancellationToken))?.Pending == true)
+            throw new BoardConflictException("This card is being researched. Wait for research to finish, or cancel it in the card's Research section before starting an agent.");
+
         if (intent == "work" && card.WorkflowMode == "agent") intent = "manager";
         var isManager = intent == "manager";
         var isWorker = intent == "worker" || (intent == "code_review" && card.WorkflowMode == "agent");

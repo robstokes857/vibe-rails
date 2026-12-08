@@ -61,6 +61,20 @@ secondary action. A previously paused board resumes only from **Sync now**; remo
 copy must not silently recreate it. Dedicated tracker boards and retained shared copies keep
 their existing exclusions.
 
+## Automatic card research
+
+The desktop's Board settings offer an initially off **Automatically research new cards** switch.
+Explain before enabling that selected card details, related-card discussion and committed text
+files are sent through viberails.ai to OpenAI and retained by viberails.ai. Research covers future
+human-created cards, including hosted cards after desktop sync; an open desktop is required.
+State that uncommitted files are excluded. Preserve the original description.
+
+Saved cards show a separate **Research** section with plain-language queued, researching,
+completed, cancelled, outdated or failed status. Use the existing status text and secondary
+buttons for **Cancel research** and **Retry research**, with an accessible live status and
+requests disposed when the editor closes. Successful findings are also an ordinary Research
+comment so the same sources are available on the hosted Board and to coding agents.
+
 ## Design principles
 
 - Make the next action clear. Give each task one primary action and keep supporting actions quieter.

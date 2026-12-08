@@ -1,5 +1,10 @@
 # Working on Vibe Board
 
+Automatic research for new human-created cards is opt-in per Board. It runs in the open root,
+uses bounded local tools and saves a separate Research comment, never replacing the description.
+Read [the research contract](Research/README.md) before changing eligibility, provider calls,
+file access, cancellation or launch coordination. Enterprise policy injection is not implemented.
+
 The top navigation's **Context** workspace edits five levels in order: **App**, **Project**,
 **Board**, **Card** and **Card type**. The Board settings Context link opens that workspace with
 its board selected. `Services/Terminal/Commands/ContextLevels.cs` renders the same labelled

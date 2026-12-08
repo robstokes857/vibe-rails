@@ -2330,6 +2330,8 @@ namespace VibeRails.DTOs
     [JsonSerializable(typeof(SecurityChallengeResponse))]
     [JsonSerializable(typeof(PinStatusResponse))]
     // Kanban board DTOs
+    [JsonSerializable(typeof(BoardResearchSettings))]
+    [JsonSerializable(typeof(BoardResearchStatus))]
     [JsonSerializable(typeof(BoardSummaryResponse))]
     [JsonSerializable(typeof(List<BoardSummaryResponse>))]
     [JsonSerializable(typeof(BoardListResponse))]

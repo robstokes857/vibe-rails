@@ -2202,6 +2202,8 @@ public sealed partial class BoardStore : IBoardStore
             SqliteSchema.Execute(db, transaction, SessionCommitsSchemaSql));
         SqliteMigrationRunner.Apply(connection, "board-agent-skips", 1, MigrationKind.Additive, (db, transaction) =>
             SqliteSchema.Execute(db, transaction, AgentSkipsSchemaSql));
+        SqliteMigrationRunner.Apply(connection, "board-research", 1, MigrationKind.Additive, (db, transaction) =>
+            SqliteSchema.Execute(db, transaction, ResearchSchemaSql));
         ReconcileDerivedRows(connection);
     }
 

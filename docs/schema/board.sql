@@ -119,6 +119,9 @@ CREATE INDEX IX_BoardPendingAutomations_Due ON BoardPendingAutomations(DueUnixMs
 -- index IX_BoardProjectKeys_Prefix
 CREATE INDEX IX_BoardProjectKeys_Prefix ON BoardProjectKeys(Prefix);
 
+-- index IX_BoardResearchUsage_Card
+CREATE INDEX IX_BoardResearchUsage_Card ON BoardResearchUsage(CardId);
+
 -- index IX_BoardReviews_Card
 CREATE INDEX IX_BoardReviews_Card ON BoardReviews(CardId, CreatedUTC DESC);
 
@@ -307,6 +310,15 @@ CREATE TABLE BoardProjectKeys ( ProjectPath TEXT PRIMARY KEY COLLATE NOCASE, Pre
 
 -- table BoardRecallEmbeddings
 CREATE TABLE BoardRecallEmbeddings ( CardId TEXT PRIMARY KEY REFERENCES BoardCards(Id) ON DELETE CASCADE, Version TEXT NOT NULL, Embedding TEXT NOT NULL);
+
+-- table BoardResearchRuns
+CREATE TABLE BoardResearchRuns ( CardId TEXT PRIMARY KEY REFERENCES BoardCards(Id) ON DELETE CASCADE, RunId TEXT NOT NULL, State TEXT NOT NULL, Snapshot TEXT NOT NULL, StartedUTC TEXT NOT NULL, Brief TEXT NULL, Reason TEXT NULL );
+
+-- table BoardResearchSettings
+CREATE TABLE BoardResearchSettings ( BoardId TEXT PRIMARY KEY REFERENCES Boards(Id) ON DELETE CASCADE, Enabled INTEGER NOT NULL DEFAULT 0, EnabledUTC TEXT NOT NULL );
+
+-- table BoardResearchUsage
+CREATE TABLE BoardResearchUsage ( RunId TEXT PRIMARY KEY, CardId TEXT NOT NULL REFERENCES BoardCards(Id) ON DELETE CASCADE, InputTokens INTEGER NOT NULL, OutputTokens INTEGER NOT NULL );
 
 -- table BoardReviewSettings
 CREATE TABLE BoardReviewSettings ( CardId TEXT PRIMARY KEY REFERENCES BoardCards(Id) ON DELETE CASCADE, SettingsJson TEXT NOT NULL );

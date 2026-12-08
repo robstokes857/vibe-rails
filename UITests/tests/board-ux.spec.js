@@ -6,6 +6,60 @@ const IMAGE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAw
 const DESCRIPTION = 'Repro screenshot\n![Screenshot.png](attachment:att_image)\n<img src=x onerror="window.__injected=true">';
 
 for (const width of [1440, 390]) {
+    test(`card research consent, cancellation and results preserve drafts at ${width}px`, async ({ page }, testInfo) => {
+        await page.setViewportSize({ width, height: 950 });
+        await openBoard(page);
+        let enabled = false;
+        let research = { state: 'running' };
+        let reads = 0;
+        const actions = [];
+        await page.route('**/api/v1/board/boards/brd_main/research', route => {
+            if (route.request().method() === 'PUT') enabled = route.request().postDataJSON().enabled;
+            return route.fulfill({ json: { enabled } });
+        });
+        await page.route('**/api/v1/board/cards/card_test/research**', route => {
+            const action = new URL(route.request().url()).pathname.split('/').at(-1);
+            if (route.request().method() === 'POST') {
+                actions.push(action);
+                research = { state: action === 'cancel' ? 'cancelled' : 'running' };
+                return route.fulfill({ json: {} });
+            }
+            reads++;
+            return route.fulfill({ json: research });
+        });
+        await page.getByRole('button', { name: 'Board settings', exact: true }).click();
+        const toggle = page.getByLabel('Automatically research new cards');
+        await expect(toggle).not.toBeChecked();
+        await expect(page.locator('#board-research-disclosure')).toContainText('OpenAI');
+        await expect(page.locator('#board-research-disclosure')).toContainText('Uncommitted files are excluded');
+        await toggle.check();
+        await expect.poll(() => enabled).toBe(true);
+        await page.screenshot({ path: testInfo.outputPath(`research-settings-${width}.png`) });
+        await page.locator('#modal-container [data-action="close-modal"]').first().click();
+        await page.locator('.board-card').click();
+        const editor = page.locator('[data-board-card-editor]');
+        const description = editor.locator('[data-board-composer="description"] textarea');
+        await description.fill('Unsaved owner changes');
+        await expect(editor.locator('[data-research-status]')).toHaveText('Researching…');
+        await editor.getByRole('button', { name: 'Cancel research', exact: true }).click();
+        await expect(editor.locator('[data-research-status]')).toContainText('cancelled');
+        await editor.getByRole('button', { name: 'Retry research', exact: true }).click();
+        await expect(editor.locator('[data-research-status]')).toHaveText('Researching…');
+        research = { state: 'complete', brief: 'Findings from @src/example.cs:1.\n<script>window.researchXss=1</script>', inputTokens: 200, outputTokens: 40 };
+        await expect(editor.locator('[data-research-status]')).toContainText('saved in Comments');
+        await editor.getByText('View findings', { exact: true }).click();
+        await expect(description).toHaveValue('Unsaved owner changes');
+        expect(await page.evaluate(() => window.researchXss)).toBeUndefined();
+        expect(actions).toEqual(['cancel', 'retry']);
+        await page.screenshot({ path: testInfo.outputPath(`research-result-${width}.png`) });
+        await page.evaluate(() => window.app.closeModal());
+        const stopped = reads;
+        await page.waitForTimeout(2200);
+        expect(reads).toBe(stopped);
+    });
+}
+
+for (const width of [1440, 390]) {
     test(`permanent ID copies the saved key at ${width}px`, async ({ page }, testInfo) => {
         await page.setViewportSize({ width, height: 950 });
         await page.addInitScript(() => {

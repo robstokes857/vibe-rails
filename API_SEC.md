@@ -1042,6 +1042,23 @@ see [the component contract](VibeRails/Services/ReviewRequests/README.md).
 
 ## Outbound services and credentials
 
+### Automatic card research (VIBE-398)
+
+Board settings explicitly opt in to sending future human-created card details, related-card
+discussion and selected committed text files through viberails.ai to OpenAI, with hosted retention.
+The root-only Board research settings/status/retry/cancel routes require both existing credentials
+and derive project identity server-side. Settings, claims and results stay behind `IBoardStore`.
+The fixed HTTPS `/api/v1/board-research/step` endpoint receives a header-only Integrations API key;
+the client disables redirects/cookies/retries, bounds responses to 128 KiB and each exchange to
+65 seconds. Account rotation compares recorded account identity; disabling access cancels work.
+
+Only five named tools can execute. Card reads and links stay in the card's project; file reads
+use allowlisted ordinary committed Git blobs, never working-tree paths, symlinks or shell text.
+Untrusted tool results cannot grant permissions. Completion atomically checks the card snapshot,
+saves the separate brief/comment and validates links again. Research does not rewrite descriptions,
+launch commands or set attention flags. See [the component contract](VibeRails/Services/Board/Research/README.md)
+for bounds, retry semantics and tests. No listener or middleware exception is added.
+
 ### Automatic conversation titles (VIBE-149)
 
 The owner authorized automatic title requests on 2026-10-12. Only newly created,

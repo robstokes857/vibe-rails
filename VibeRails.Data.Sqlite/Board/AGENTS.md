@@ -1,5 +1,12 @@
 # Board persistence
 
+`board-research/1` (VIBE-398) adds BoardResearchSettings, BoardResearchRuns and BoardResearchUsage.
+No existing cards are backfilled. Consent starts with future human-created cards; claims and
+completion are conditional and cross-process. The usage ledger keeps confirmed counts after
+cancellation/retry. These tables have their own UI polling and are intentionally unstamped;
+successful results also write an ordinary stamped comment. See
+[the research contract](../../VibeRails/Services/Board/Research/README.md).
+
 `board-session-commits/1` and `board-agent-skips/1` (VIBE-338, additive, no backfill;
 `BoardStore.SessionCommits.cs`). `BoardSessionCommits` keys on card and sha: the post-commit hook
 records the committing session for every card it is attached to (`ReadCommitTargetCardsAsync`, the

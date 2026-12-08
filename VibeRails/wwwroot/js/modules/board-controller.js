@@ -61,6 +61,7 @@ import { cardSharingSection, bindCardSharing } from './board-card-sharing.js';
 import { requestReviewSection, bindRequestReview, commitApprovalBadge } from './board-card-request-review.js';
 import { cardReviewsSection, bindCardReviews } from './board-card-reviews.js';
 import { contextSectionMarkup, bindCardContext } from './board-card-context.js';
+import { researchSettingsMarkup, mountResearchSettings, researchSectionMarkup, mountCardResearch } from './board-research.js';
 import { cardDisplayId, cardLabel } from './board-card-label.js';
 import { agentMadeSummary, bindAgentProvenance } from './board-agent-provenance.js';
 import { bindPermanentIdCopy, cardIdentityHtml, ghostKeyHtml, ghostSettingHtml, ghostSummary, readGhostField } from './board-ghost.js';
@@ -1827,6 +1828,7 @@ export class BoardController {
                         })}
                         ${promptVariableHelp({ id: 'board-description-variable-help' })}
                     </section>
+                    ${card ? researchSectionMarkup() : '<p class="board-editor-muted">Automatic research follows Board settings and adds findings to Comments after the card is saved.</p>'}
 
 `,
                     attachments: attachmentSection(card?.attachments?.length || 0),
@@ -2169,6 +2171,7 @@ export class BoardController {
         const cardContext = bindCardContext(editor, card);
         editor._boardContext = cardContext;
         this.cardContextDispose = cardContext ? () => cardContext.dispose() : null;
+        this.composerDisposers.push(mountCardResearch(this.app, editor.querySelector('[data-card-research]'), card));
         editor.querySelector('[data-board-add-files]')?.addEventListener('click', () => editor.querySelector('[data-board-files]')?.click());
         editor.querySelector('[data-board-files]')?.addEventListener('change', event => {
             const files = Array.from(event.target.files || []);
@@ -3425,6 +3428,7 @@ export class BoardController {
                     ? 'Create a new card to work on another board. Cards can move between lanes on this board.'
                     : 'A new board starts with the default lanes. Card keys stay unique across the whole project.'}</p>
                 ${board ? boardSyncSection() : '<p class="board-editor-muted">New boards stay local until you enable viberails.ai sync in Board settings. Save the board to configure its agent context.</p>'}
+                ${board ? researchSettingsMarkup() : ''}
                 <div class="board-editor-actions mt-4">
                     ${board ? `<button type="button" class="btn btn-sm btn-outline-danger" data-board-delete-board>
                         <i class="fa-solid fa-trash" aria-hidden="true"></i> Delete board
@@ -3510,9 +3514,11 @@ export class BoardController {
                 });
             };
             reloadSync();
+            const disposeResearch = mountResearchSettings(this.app, editor.querySelector('[data-research-settings]'), board);
             this.boardSettingsDispose = () => {
                 navigation.dispose();
                 disposeSync();
+                disposeResearch();
                 trackers.forEach(({ panel }) => panel.dispose());
                 disposeManager();
                 disposeHistory();
