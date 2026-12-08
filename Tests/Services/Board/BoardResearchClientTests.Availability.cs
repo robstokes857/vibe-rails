@@ -1,0 +1,161 @@
+using System.Net;
+using System.Net.Http.Json;
+using VibeRails.Services.Board.Research;
+using VibeRails.Services.Integrations.VibeCodeRemote;
+using VibeRails.Utils;
+using Xunit;
+
+namespace Tests.Services.Board;
+
+public sealed partial class BoardResearchClientTests
+{
+    [Fact]
+    public async Task AvailabilityUsesBodylessHeaderAuthenticatedCheckAndCachesForFifteenMinutes()
+    {
+        var clock = new Clock();
+        var enabled = true;
+        using var handler = new Handler(request =>
+        {
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Equal("https://viberails.ai/private/api/v1/board-research/check", request.RequestUri!.AbsoluteUri);
+            Assert.Equal("test-only-key", Assert.Single(request.Headers.GetValues("X-Api-Key")));
+            Assert.Null(request.Content);
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { enabled }) };
+        });
+        using var http = new HttpClient(handler);
+        var client = new BoardResearchClient(http, () => new Settings { RemoteAccess = true, ApiKey = "test-only-key" }, new(directory), clock);
+        var account = client.AccountFingerprint()!;
+        Assert.Equal(0, handler.Calls);
+        Assert.True(await client.IsEnabledAsync(account, Ct));
+        enabled = false;
+        clock.Now += TimeSpan.FromMinutes(14);
+        for (var i = 0; i < 100; i++) Assert.True(await client.IsEnabledAsync(account, Ct));
+        Assert.Equal(1, handler.Calls);
+        clock.Now += TimeSpan.FromMinutes(1);
+        Assert.False(await client.IsEnabledAsync(account, Ct));
+        enabled = true;
+        for (var i = 0; i < 100; i++) Assert.False(await client.IsEnabledAsync(account, Ct));
+        Assert.Equal(2, handler.Calls);
+        clock.Now += TimeSpan.FromMinutes(15);
+        Assert.True(await client.IsEnabledAsync(account, Ct));
+        Assert.Equal(3, handler.Calls);
+    }
+
+    [Theory]
+    [InlineData("disabled")]
+    [InlineData("missing")]
+    [InlineData("malformed")]
+    [InlineData("string")]
+    [InlineData("duplicate")]
+    [InlineData("oversized")]
+    [InlineData("redirect")]
+    [InlineData("unauthorized")]
+    [InlineData("unavailable")]
+    [InlineData("network")]
+    [InlineData("timeout")]
+    public async Task CheckFailuresStopResearchAndAreCachedIncludingAfterAnEarlierSuccess(string failure)
+    {
+        var clock = new Clock();
+        var fail = false;
+        using var handler = new Handler(_ =>
+        {
+            if (!fail) return new(HttpStatusCode.OK) { Content = new StringContent("{\"enabled\":true}") };
+            if (failure == "network") throw new HttpRequestException("private diagnostic");
+            if (failure == "timeout") throw new TaskCanceledException("timeout");
+            var status = failure switch { "redirect" => HttpStatusCode.Redirect, "unauthorized" => HttpStatusCode.Unauthorized,
+                "unavailable" => HttpStatusCode.ServiceUnavailable, _ => HttpStatusCode.OK };
+            var body = failure switch { "disabled" => "{\"enabled\":false}", "missing" => "{}", "malformed" => "{",
+                "string" => "{\"enabled\":\"true\"}", "duplicate" => "{\"enabled\":true,\"enabled\":true}",
+                "oversized" => new string(' ', 4097) + "{\"enabled\":true}", _ => "{\"enabled\":true}" };
+            return new(status) { Content = new StringContent(body) };
+        });
+        using var http = new HttpClient(handler);
+        var client = new BoardResearchClient(http, () => new Settings { RemoteAccess = true, ApiKey = "test-only-key" }, new(directory), clock);
+        var account = client.AccountFingerprint()!;
+        Assert.True(await client.IsEnabledAsync(account, Ct));
+        fail = true;
+        clock.Now += TimeSpan.FromMinutes(15);
+        Assert.False(await client.IsEnabledAsync(account, Ct));
+        fail = false;
+        for (var i = 0; i < 100; i++) Assert.False(await client.IsEnabledAsync(account, Ct));
+        Assert.Equal(2, handler.Calls);
+        clock.Now += TimeSpan.FromMinutes(15);
+        Assert.True(await client.IsEnabledAsync(account, Ct));
+        Assert.Equal(3, handler.Calls);
+    }
+
+    [Fact]
+    public async Task CacheRespectsConsentAndAccountChangesButSurvivesSameAccountKeyRotation()
+    {
+        var current = new Settings { RemoteAccess = true, ApiKey = "first-test-key" };
+        var accounts = new HostedAccountKeys(directory);
+        accounts.RecordKey(current.ApiKey, new("https://viberails.ai", 7));
+        accounts.RecordKey("rotated-test-key", new("https://viberails.ai", 7));
+        accounts.RecordKey("other-test-key", new("https://viberails.ai", 8));
+        using var handler = new Handler(_ => new(HttpStatusCode.OK) { Content = JsonContent.Create(new { enabled = true }) });
+        using var http = new HttpClient(handler);
+        var client = new BoardResearchClient(http, () => current, accounts);
+        var first = client.AccountFingerprint()!;
+        Assert.True(await client.IsEnabledAsync(first, Ct));
+        current.ApiKey = "rotated-test-key";
+        Assert.True(await client.IsEnabledAsync(client.AccountFingerprint()!, Ct));
+        Assert.Equal(1, handler.Calls);
+        current.RemoteAccess = false;
+        Assert.False(await client.IsEnabledAsync(first, Ct));
+        current = new Settings { RemoteAccess = true, ApiKey = "other-test-key" };
+        Assert.False(await client.IsEnabledAsync(first, Ct));
+        Assert.True(await client.IsEnabledAsync(client.AccountFingerprint()!, Ct));
+        Assert.Equal(2, handler.Calls);
+    }
+
+    [Fact]
+    public async Task ConcurrentChecksCoalesceAndCancelledWaiterDoesNotCancelTheSharedRequest()
+    {
+        using var handler = new DelayedCheck();
+        using var http = new HttpClient(handler);
+        var client = new BoardResearchClient(http, () => new Settings { RemoteAccess = true, ApiKey = "test-only-key" }, new(directory));
+        var account = client.AccountFingerprint()!;
+        using var cancel = new CancellationTokenSource();
+        var cancelled = client.IsEnabledAsync(account, cancel.Token);
+        var others = Enumerable.Range(0, 50).Select(_ => client.IsEnabledAsync(account, Ct)).ToArray();
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
+        Assert.Equal(1, handler.Calls);
+        Assert.False(handler.RequestToken.IsCancellationRequested);
+        handler.Reply.SetResult();
+        Assert.All(await Task.WhenAll(others), value => Assert.True(value));
+    }
+
+    [Fact]
+    public async Task AccountChangeWhileCheckIsInFlightCannotEnableOldAccount()
+    {
+        using var handler = new DelayedCheck();
+        using var http = new HttpClient(handler);
+        var current = new Settings { RemoteAccess = true, ApiKey = "test-only-first" };
+        var client = new BoardResearchClient(http, () => current, new(directory));
+        var check = client.IsEnabledAsync(client.AccountFingerprint()!, Ct);
+        current.ApiKey = "test-only-other";
+        handler.Reply.SetResult();
+        Assert.False(await check);
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class DelayedCheck : HttpMessageHandler
+    {
+        public int Calls;
+        public CancellationToken RequestToken;
+        public TaskCompletionSource Reply { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Calls);
+            RequestToken = ct;
+            await Reply.Task.WaitAsync(ct);
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { enabled = true }) };
+        }
+    }
+}

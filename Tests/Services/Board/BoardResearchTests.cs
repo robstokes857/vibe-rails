@@ -1,11 +1,14 @@
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging.Abstractions;
 using VibeRails.Services.Board;
 using VibeRails.Services.Board.Research;
 using VibeRails.Services.Git;
+using VibeRails.Utils;
 using Xunit;
 
 namespace Tests.Services.Board;
 
+[Collection("ProcessEnvIsolation")]
 public sealed class BoardResearchTests : IDisposable
 {
     private readonly string root = Path.Combine(Path.GetTempPath(), "board-research-" + Guid.NewGuid().ToString("N"));
@@ -191,6 +194,80 @@ public sealed class BoardResearchTests : IDisposable
         Assert.Equal(15, status.OutputTokens);
         Assert.Contains("Sources read", status.Brief);
         Assert.Contains(related.Key, status.Brief);
+        Assert.Equal(1, client.Checks);
+    }
+
+    [Fact]
+    public async Task UnavailablePreflightStopsBeforeSendingCardOrExecutingToolsAndReleasesLaunchGate()
+    {
+        var card = await CardAsync();
+        var client = new ScriptedClient((_, _) => throw new InvalidOperationException("Must not send card")) { Enabled = false };
+        await new BoardResearchService(store, client, null!).RunOnceAsync(root, Ct);
+        var status = (await store.GetResearchStatusAsync(root, card.Id, Ct))!;
+        Assert.Equal(0, client.Count);
+        Assert.Equal(1, client.Checks);
+        Assert.Equal("failed", status.State);
+        Assert.False(status.Pending);
+        Assert.Equal(0, status.InputTokens);
+        Assert.Empty((await store.GetCardDetailAsync(root, card.Id, Ct))!.Comments);
+    }
+
+    [Fact]
+    public async Task WorkerProcessesCardsOutsideGit()
+    {
+        var originalRoot = ParserConfigs.GetRootPath();
+        var originalGit = ParserConfigs.GetIsInGit();
+        var originalBranch = ParserConfigs.GetGitBranch();
+        var originalRemote = ParserConfigs.GetGitRemoteUrl();
+        var card = await CardAsync();
+        var client = new ScriptedClient((_, _) => Task.FromResult(new ResearchResponse([], "No file sources available", 10, 2)));
+        using var job = new BoardResearchJob(new(store, client, null!), NullLogger<BoardResearchJob>.Instance);
+        try
+        {
+            ParserConfigs.SetGitState(root, false);
+            await job.StartAsync(Ct);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            while ((await store.GetResearchStatusAsync(root, card.Id, timeout.Token))!.Pending)
+                await Task.Delay(10, timeout.Token);
+            Assert.Equal("complete", (await store.GetResearchStatusAsync(root, card.Id, Ct))!.State);
+            Assert.Equal(1, client.Count);
+        }
+        finally
+        {
+            await job.StopAsync(CancellationToken.None);
+            ParserConfigs.SetGitState(originalRoot, originalGit, originalBranch, originalRemote);
+        }
+    }
+
+    [Theory]
+    [InlineData("status", false)]
+    [InlineData("candidates", false)]
+    [InlineData("claim", false)]
+    [InlineData("status", true)]
+    public async Task PendingAttemptsLosingEligibilityArePersistentlyCancelled(string entry, bool running)
+    {
+        var card = await CardAsync();
+        var claim = (await store.ClaimResearchAsync(root, card.Id, Ct))!;
+        await store.RecordResearchUsageAsync(claim, 20, 5, Ct);
+        if (!running)
+        {
+            await store.FinishResearchAsync(claim, "failed", null, [], 20, 5, "unavailable", Ct);
+            await store.SetResearchActionAsync(root, card.Id, true, Ct);
+        }
+        var other = await store.CreateBoardAsync(root, "No research", Ct);
+        var lane = (await store.GetColumnsAsync(root, Ct, other.Id))[0];
+        await store.MoveCardAsync(root, card.Id, lane.Id, null, Ct);
+        if (entry == "status") Assert.False((await store.GetResearchStatusAsync(root, card.Id, Ct))!.Pending);
+        if (entry == "candidates") Assert.Empty(await store.GetResearchCandidatesAsync(root, Ct));
+        if (entry == "claim") Assert.Null(await store.ClaimResearchAsync(root, card.Id, Ct));
+        await store.MoveCardAsync(root, card.Id, card.ColumnId, null, Ct);
+        var status = (await store.GetResearchStatusAsync(root, card.Id, Ct))!;
+        Assert.Equal("cancelled", status.State);
+        Assert.Equal("ineligible", status.Reason);
+        Assert.Equal(20, status.InputTokens);
+        Assert.Empty(await store.GetResearchCandidatesAsync(root, Ct));
+        Assert.Null(await store.ClaimResearchAsync(root, card.Id, Ct));
     }
 
     [Fact]
@@ -216,8 +293,11 @@ public sealed class BoardResearchTests : IDisposable
     private sealed class ScriptedClient(Func<ResearchRequest, CancellationToken, Task<ResearchResponse>> next) : IBoardResearchClient
     {
         public int Count { get; private set; }
+        public int Checks { get; private set; }
+        public bool Enabled { get; init; } = true;
         public string AccountFingerprint() => "account";
         public bool CanContinue(string accountFingerprint) => true;
+        public Task<bool> IsEnabledAsync(string accountFingerprint, CancellationToken ct) { Checks++; return Task.FromResult(Enabled); }
         public Task<ResearchResponse> StepAsync(string account, ResearchRequest request, CancellationToken ct) { Count++; return next(request, ct); }
     }
     public void Dispose()

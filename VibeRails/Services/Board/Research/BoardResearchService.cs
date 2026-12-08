@@ -33,6 +33,7 @@ public sealed class BoardResearchService(IBoardStore store, IBoardResearchClient
         try
         {
             if (fingerprint is null) { reason = "account_required"; return; }
+            if (!await client.IsEnabledAsync(fingerprint, deadline.Token)) { reason = "unavailable"; return; }
             var turns = new List<ResearchTurn>();
             var ids = new HashSet<string>(StringComparer.Ordinal);
             var card = new ResearchCard(claim.Card.Key, claim.Card.Title,
@@ -103,7 +104,7 @@ public sealed class BoardResearchJob(BoardResearchService service, ILogger<Board
         {
             try
             {
-                if (ParserConfigs.GetIsInGit()) await service.RunOnceAsync(ParserConfigs.GetRootPath(), stoppingToken);
+                await service.RunOnceAsync(ParserConfigs.GetRootPath(), stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception) { logger.LogWarning("Card research could not finish a pass."); }

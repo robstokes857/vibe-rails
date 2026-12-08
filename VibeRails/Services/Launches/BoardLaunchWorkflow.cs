@@ -15,6 +15,8 @@ public sealed class BoardLaunchWorkflow(IBoardStore board, ILaunchStore runs, La
     {
         var card = await board.FindCardAsync(project, cardId, ct);
         if (card is null) return null;
+        if ((await board.GetResearchStatusAsync(project, card.Id, ct))?.Pending == true)
+            throw new LaunchConflictException("This card is being researched. Wait for research to finish or cancel it before starting work.");
         var preset = request.DefinitionType == "preset" ? await runs.GetPresetAsync(request.DefinitionId, ct) : null;
         var levels = await ContextLevels.ResolveForCardAsync(board, project, card.BoardId, card.Type,
             ContextLevels.NudgeEnabled(Config.LoadFresh(), false), ct);

@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using Moq;
+using VibeRails.Launches;
 using VibeRails.Data.Sqlite;
 using VibeRails.Services.Board;
 using VibeRails.Services.Jobs;
@@ -43,6 +44,29 @@ public sealed class LaunchBoardStorageTests : IDisposable
         await board.SetResearchActionAsync(root, card.Id, false, Ct);
         await workflow.TickAsync(Ct);
         Assert.NotNull(Assert.Single(await board.GetLaunchEventsAsync(root, card.Id, Ct)).RunId);
+    }
+
+    [Fact]
+    public async Task PendingResearchBlocksManualEnqueueAndRechecksAtExecution()
+    {
+        var runs = new LaunchStore($"Data Source={Path.Combine(root, "launches.db")};Pooling=False");
+        var launches = new LaunchService(runs, Mock.Of<IAutomationScriptService>(), board);
+        var preset = (await launches.SavePresetAsync(null, new("After research", "", "codex", InitialPrompt: "Work"), Ct)).Preset;
+        await board.EnsureDefaultColumnsAsync(root, Ct);
+        var lane = (await board.GetColumnsAsync(root, Ct))[0];
+        await board.SaveResearchSettingsAsync(root, lane.BoardId, true, Ct);
+        var card = await board.CreateCardAsync(root, new(lane.Id, "New card", "", null, "medium", null, [], false), Ct);
+        var workflow = new BoardLaunchWorkflow(board, runs, launches, null!);
+        var error = await Assert.ThrowsAsync<LaunchConflictException>(() => workflow.EnqueueCardAsync(root, card.Id, new(preset.Id), Ct));
+        Assert.Contains("being researched", error.Message);
+        await board.SetResearchActionAsync(root, card.Id, false, Ct);
+        var run = (await workflow.EnqueueCardAsync(root, card.Id, new(preset.Id), Ct))!;
+        await LaunchBoardValidation.ValidateAsync(board, run, Ct);
+        await board.SetResearchActionAsync(root, card.Id, true, Ct);
+        var blocked = await Assert.ThrowsAsync<LaunchValidationException>(() => LaunchBoardValidation.ValidateAsync(board, run, Ct));
+        Assert.Contains("being researched", blocked.Message);
+        await board.SetResearchActionAsync(root, card.Id, false, Ct);
+        await LaunchBoardValidation.ValidateAsync(board, run, Ct);
     }
 
     [Fact]

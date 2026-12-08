@@ -1052,6 +1052,15 @@ The fixed HTTPS `/api/v1/board-research/step` endpoint receives a header-only In
 the client disables redirects/cookies/retries, bounds responses to 128 KiB and each exchange to
 65 seconds. Account rotation compares recorded account identity; disabling access cancels work.
 
+Before transmitting card or source content, each attempt checks the fixed HTTPS
+`GET /private/api/v1/board-research/check` with the same header-only Integrations key and no
+request body. Only an explicit boolean `enabled: true` permits research. Disabled, missing,
+malformed, oversized, non-success and failed responses stop the attempt. Checks have a ten-second
+deadline and a 4 KiB response bound. A root caches results and failures for fifteen minutes,
+coalesces concurrent requests and rechecks live account consent even for cached success.
+Same-account key rotation retains the cache; a different account does not. There is no idle
+network polling. The server separately enforces its rollout gate on provider steps.
+
 Only five named tools can execute. Card reads and links stay in the card's project; file reads
 use allowlisted ordinary committed Git blobs, never working-tree paths, symlinks or shell text.
 Untrusted tool results cannot grant permissions. Completion atomically checks the card snapshot,

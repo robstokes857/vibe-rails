@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Tests.Services.Board;
 
-public sealed class BoardResearchClientTests : IDisposable
+public sealed partial class BoardResearchClientTests : IDisposable
 {
     private readonly string directory = Path.Combine(Path.GetTempPath(), "board-research-client-" + Guid.NewGuid().ToString("N"));
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

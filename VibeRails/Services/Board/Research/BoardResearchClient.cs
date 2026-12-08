@@ -30,12 +30,15 @@ public interface IBoardResearchClient
     string? AccountFingerprint();
     /// <summary>Checks whether the same consenting account is still linked.</summary>
     bool CanContinue(string accountFingerprint);
+    /// <summary>Checks cached hosted availability before sending any card or source content.</summary>
+    Task<bool> IsEnabledAsync(string accountFingerprint, CancellationToken ct);
     /// <summary>Sends one bounded provider step without automatically retrying uncertain outcomes.</summary>
     Task<ResearchResponse> StepAsync(string accountFingerprint, ResearchRequest request, CancellationToken ct);
 }
 
 /// <summary>Fixed-origin provider relay, with live consent checks and no redirects, cookies or retries.</summary>
-public sealed class BoardResearchClient(HttpClient http, Func<Settings>? settings = null, HostedAccountKeys? accounts = null) : IBoardResearchClient
+public sealed partial class BoardResearchClient(HttpClient http, Func<Settings>? settings = null, HostedAccountKeys? accounts = null,
+    TimeProvider? timeProvider = null) : IBoardResearchClient
 {
     /// <summary>The named HTTP client registration used by research.</summary>
     public const string ClientName = "board-research";

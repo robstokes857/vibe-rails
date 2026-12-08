@@ -13,6 +13,8 @@ public static class LaunchBoardValidation
         if (card is null || card.BoardId != context.BoardId)
             throw new LaunchValidationException("The run's Board card is no longer available.");
         await BoardAccess.RequireWritableAsync(board, context.ProjectPath, card.BoardId, ct);
+        if ((await board.GetResearchStatusAsync(context.ProjectPath, card.Id, ct))?.Pending == true)
+            throw new LaunchValidationException("This card is being researched. Wait for research to finish or cancel it before starting work.");
         if (context.LaneEntryId is not null)
         {
             var entries = await board.GetLaunchEventsAsync(context.ProjectPath, card.Id, ct);

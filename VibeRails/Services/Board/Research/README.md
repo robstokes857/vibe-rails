@@ -14,6 +14,22 @@ trigger research. The marker never enables research without the local Board sett
 The root's `BoardResearchJob` checks its own project every five seconds and runs one card at a
 time. `IBoardStore` claims each card transactionally across processes. No daemon, shell tool,
 new listener, operating-system registration or alternate runtime database is involved.
+Non-Git projects are supported; their file tools have no committed sources to return.
+
+## Availability check
+
+Before sending any card or file content, each attempt makes a bodyless, authenticated
+`GET https://viberails.ai/private/api/v1/board-research/check`. Only `{ "enabled": true }`
+allows the attempt to continue. Disabled, failed or invalid checks end it without a provider
+call and release pending launches. A user may explicitly retry later.
+
+Each root caches successful, disabled and failed check results for fifteen minutes, with one
+refresh in flight per current account. There is no idle polling and no check per tool call.
+The check has a ten-second deadline and 4 KiB response limit, with redirects, cookies and
+retries disabled. Cancellation stops only that caller's wait. Live linked-account consent
+is required even for cached success; confirmed same-account key rotations reuse the cache.
+The hosted service also enforces availability for each provider step. Changes to the hosted
+flag take effect through these caches; the check is not an immediate revocation mechanism.
 
 ## Tools and limits
 
@@ -57,9 +73,14 @@ The card editor polls only while pending and disposes its requests on close. Can
 affect research only. Crashed attempts expire after five minutes and require an explicit retry;
 an uncertain provider outcome is never automatically replayed. Confirmed token counts are
 recorded idempotently per attempt, including counts returned before cancellation/retry.
+Status, candidate enumeration and claims persist cancellation of queued/running attempts that
+lose eligibility, such as a move to a Board with research disabled. Returning to the original
+Board does not silently restart that cancelled attempt.
 
 Direct card launches refuse pending research with an explanation. Lane Automations retain their
 pending entry and enqueue after research reaches a terminal state, including failure/cancellation.
+Manual card Automations also refuse pending research, and execution validates the state again
+in case research was retried after a run was queued.
 Research never moves cards or sets owner-attention flags. Its comment is available to the normal
 card-read / launch-context workflow.
 

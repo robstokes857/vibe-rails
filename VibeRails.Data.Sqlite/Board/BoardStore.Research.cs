@@ -111,6 +111,7 @@ public sealed partial class BoardStore
         await using var db = await OpenAsync(ct);
         var card = await ReadCardAsync(db, null, NormalizeProjectPath(projectPath), cardId, ct);
         if (card is null) return null;
+        await ReconcileResearchAsync(db, null, projectPath, card.Id, ct);
         await using var cmd = db.CreateCommand();
         cmd.CommandText = """
             SELECT State, Brief,
@@ -135,6 +136,7 @@ public sealed partial class BoardStore
     public async Task<IReadOnlyList<string>> GetResearchCandidatesAsync(string projectPath, CancellationToken ct = default)
     {
         await using var db = await OpenAsync(ct);
+        await ReconcileResearchAsync(db, null, projectPath, null, ct);
         await using var cmd = db.CreateCommand();
         cmd.CommandText = $"""
             SELECT c.Id FROM BoardCards c JOIN BoardColumns k ON k.Id = c.ColumnId
@@ -156,7 +158,13 @@ public sealed partial class BoardStore
         await using var db = await OpenAsync(ct);
         await using var tx = db.BeginTransaction();
         var card = await ReadCardAsync(db, tx, NormalizeProjectPath(projectPath), cardId, ct);
-        if (card is null || !await ResearchEligibleAsync(db, tx, card.Id, ct)) return null;
+        if (card is null) return null;
+        await ReconcileResearchAsync(db, tx, projectPath, card.Id, ct);
+        if (!await ResearchEligibleAsync(db, tx, card.Id, ct))
+        {
+            await tx.CommitAsync(ct);
+            return null;
+        }
         var claim = new BoardResearchClaim(NewId("research"), card, BoardResearchSnapshot.Of(card));
         var wrote = await ResearchExecuteAsync(db, tx, """
             INSERT INTO BoardResearchRuns (CardId, RunId, State, Snapshot, StartedUTC)
@@ -262,7 +270,20 @@ public sealed partial class BoardStore
         return true;
     }
 
-    private static async Task<int> ResearchExecuteAsync(SqliteConnection db, SqliteTransaction tx, string sql,
+    // Eligibility can disappear through a cross-board move, tracker connection or an older writer.
+    // Persist cancellation so later reads/moves cannot resurrect a pending attempt we already released.
+    private static Task<int> ReconcileResearchAsync(SqliteConnection db, SqliteTransaction? tx, string project,
+        string? cardId, CancellationToken ct) => ResearchExecuteAsync(db, tx, $"""
+            UPDATE BoardResearchRuns SET State = 'cancelled', Reason = 'ineligible'
+            WHERE State IN ('queued','running') AND ($id IS NULL OR CardId = $id)
+                AND CardId IN (SELECT Id FROM BoardCards WHERE ProjectPath = $project{ProjectPathCollation})
+                AND NOT EXISTS (
+                    SELECT 1 FROM BoardCards c JOIN BoardColumns k ON k.Id = c.ColumnId
+                    JOIN BoardResearchSettings s ON s.BoardId = k.BoardId
+                    WHERE c.Id = BoardResearchRuns.CardId AND {ResearchEligibleSql});
+            """, ct, ("$project", NormalizeProjectPath(project)), ("$id", cardId));
+
+    private static async Task<int> ResearchExecuteAsync(SqliteConnection db, SqliteTransaction? tx, string sql,
         CancellationToken ct, params (string Key, object? Value)[] values)
     {
         await using var cmd = db.CreateCommand();
