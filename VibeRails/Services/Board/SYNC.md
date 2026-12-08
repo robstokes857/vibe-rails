@@ -623,3 +623,12 @@ PREFIX-N parsing runs first and is retained. Both generators still produce exact
 random characters; enabling longer generation is a separate rollout after compatibility
 validation. Keys are never truncated, renamed or reissued by the reader. Optional bounded
 diagnostics report extension use without key input and cannot interrupt validation/sync.
+
+## Clone parent links
+
+A hosted clone's `created` entry can carry `clonedFrom: {"to": "card_…"}`. The create
+operation validates a live parent on the same hosted board. Desktop pull adds that parent
+to `NewBoardCard.LinkedCardIds` only when it still exists on the same local board; the normal
+creation transaction saves both the card and link. Missing or locally deleted parents are
+not resurrected. Existing entries and data are not backfilled. Desktop-created clones use
+the ordinary draft-link path and publish their links through Board activity.

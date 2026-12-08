@@ -734,9 +734,20 @@ public sealed partial class BoardSyncService(
             switch (entry.Kind)
             {
                 case BoardSyncWire.KindCreated:
+                {
+                    var draft = NewCardFrom(entry.Changes, columns, link.BoardId);
+                    if (BoardSyncWire.FieldTo(entry.Changes, "clonedFrom") is { ValueKind: JsonValueKind.String } source)
+                    {
+                        var parent = await store.FindCardAsync(link.ProjectPath, source.GetString()!, cancellationToken);
+                        // The server only permits a live parent on this same board. A locally deleted
+                        // parent stays deleted; importing its child must not resurrect it or fail.
+                        if (parent is not null && parent.BoardId == link.BoardId && parent.Id != entry.CardId)
+                            draft = draft with { LinkedCardIds = [parent.Id] };
+                    }
                     applied = await store.CreateSyncedCardAsync(link.ProjectPath, entry.CardId, entry.CardKey,
-                        NewCardFrom(entry.Changes, columns, link.BoardId), author, stamp, cancellationToken) is not null;
+                        draft, author, stamp, cancellationToken) is not null;
                     break;
+                }
 
                 case BoardSyncWire.KindChange:
                 {
@@ -1070,11 +1081,12 @@ public sealed partial class BoardSyncService(
         {
             // Like the hosted contract, retain unknown fields verbatim without applying them.
             if (field.Name is not ("displayId" or "title" or "description" or "type" or "priority" or "points"
-                or "assignee" or "tags" or "blocked" or "flagged" or "lane")) continue;
+                or "assignee" or "tags" or "blocked" or "flagged" or "lane" or "clonedFrom")) continue;
             if (field.Value.ValueKind != JsonValueKind.Object || !field.Value.TryGetProperty("to", out var to))
                 throw new BoardValidationException("A remote field change is missing its new value.");
             var valid = field.Name switch
             {
+                "clonedFrom" => to.ValueKind == JsonValueKind.String && IsOpaqueId(to.GetString()) && to.GetString() != entry.CardId,
                 "displayId" => to.ValueKind == JsonValueKind.String && IsWireCardKey(to.GetString()),
                 "title" => to.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(to.GetString()) && to.GetString()!.Length <= BoardService.MaxTitleLength,
                 "description" => to.ValueKind == JsonValueKind.String && to.GetString()!.Length <= BoardService.MaxDescriptionLength,

@@ -939,6 +939,13 @@ the private `vibe-books` repository or the active card's notes.
 
 ## Display IDs and draft links (VB-69)
 
+Display IDs remain mutable for synchronization and explicitly requested API/MCP corrections,
+but the card editor presents Display ID and Permanent ID as read-only values with copy buttons.
+**Clone card** opens a blank draft on the parent's board with only its saved assignee and a
+staged parent link. It uses the board's default lane and normal new-card defaults; no title,
+description, flags, launch overrides, attachments or activity are copied. Creation saves the
+link atomically. Shared read-only and tracker cards do not expose the clone action.
+
 `CardKey` / `Key` and the card row `Id` stay immutable. `DisplayId` is the mutable label shown
 in the UI and accepted by project-scoped lookup/search. Prefer row IDs for mutations. Board
 settings supply a display prefix (1–8 ASCII letters/digits, letter first); the default is the

@@ -83,7 +83,8 @@ test('card prose asks the browser for spell check and identifiers do not', () =>
     assert.match(open, /name="sha"[^>]*spellcheck="false"/);
     assert.match(open, /name="displayName"[^>]*spellcheck="false"/);
     const identity = readFileSync('VibeRails/wwwroot/js/modules/board-ghost.js', 'utf8');
-    assert.match(identity, /id="board-card-display-id"[^>]*spellcheck="false"/);
+    assert.doesNotMatch(identity, /<input[^>]*id="board-card-display-id"/);
+    assert.match(identity, /identityRow\('display', 'Display ID'/);
     const html = readFileSync(indexPath, 'utf8');
     assert.match(html, /data-board-search[^>]*spellcheck="false"/);
 

@@ -19,8 +19,8 @@ function controller() {
 test('saved cards keep their identity and maker but hide recheck without a ghost', () => {
     assert.equal(cardIdentityHtml(null), '');
     const html = cardIdentityHtml(card({ agentMade: true, agentMadeBy: 'Codex', key: 'VB-NW72V-297', displayId: 'VIBE-225' }));
-    assert.match(html, /id="board-card-display-id"[^>]*value="VIBE-225"/);
-    assert.match(html, /Permanent ID: <code>VB-NW72V-297<\/code>/);
+    assert.match(html, /<code id="board-card-display-id">VIBE-225<\/code>/);
+    assert.match(html, /Permanent ID: <code id="board-card-permanent-id">VB-NW72V-297<\/code>/);
     assert.match(html, /data-board-recheck-ghost hidden/);
     assert.match(html, /Made by <strong>Codex<\/strong>/);
     const human = cardIdentityHtml(card());

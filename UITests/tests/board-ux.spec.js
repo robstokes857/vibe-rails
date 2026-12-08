@@ -72,12 +72,15 @@ for (const width of [1440, 390]) {
         });
         await page.locator('.board-card').click();
         const editor = page.locator('[data-board-card-editor]');
-        if (width === 1440) await editor.locator('#board-card-display-id').fill('RENAMED-7');
+        await expect(editor.locator('#board-card-display-id')).toHaveText('VIBE-123');
+        await editor.getByRole('button', { name: 'Copy display ID', exact: true }).click();
+        await expect.poll(() => page.evaluate(() => window.copiedIds)).toEqual(['VIBE-123']);
         const copy = editor.getByRole('button', { name: 'Copy permanent ID', exact: true });
+        if (width === 390) await expect(editor.locator('[data-board-clone-card]')).toBeHidden();
         await expect(copy).toBeVisible();
         await copy.focus();
         await copy.press('Enter');
-        await expect.poll(() => page.evaluate(() => window.copiedIds)).toEqual(['VB-ABCDE-123']);
+        await expect.poll(() => page.evaluate(() => window.copiedIds)).toEqual(['VIBE-123', 'VB-ABCDE-123']);
         await expect(copy).toHaveAttribute('data-copy-state', 'success');
         await expect(editor.locator('[data-board-permanent-id-status]')).toHaveText('Permanent ID copied.');
         const bounds = await copy.boundingBox();
@@ -443,24 +446,23 @@ for (const width of [1440, 390]) {
         const identity = editor.locator('.board-card-identity');
         await expect(identity.getByText('Permanent ID: VB-NW72V-297')).toBeVisible();
         await expect(identity.getByText('Made by Claude Opus 5.5')).toBeVisible();
-        await expect(identity.locator('#board-card-display-id')).toHaveValue('VIBE-225');
+        await expect(identity.locator('#board-card-display-id')).toHaveText('VIBE-225');
         const recheck = identity.locator('[data-board-recheck-ghost]');
         await expect(recheck).toBeHidden();
         expect(checks).toBe(0);
         await editor.locator('#board-card-title').fill('Keep this unsaved title');
-        await identity.locator('#board-card-display-id').fill('CUSTOM-225');
         stored.ghostReason = 'no-code';
         await page.evaluate(() => window.app.boardController.refreshSessionActivity());
         await expect(recheck).toBeVisible();
         await expect(recheck).toHaveAccessibleName("Recheck this card's code landing");
         await identity.screenshot({ path: testInfo.outputPath(`card-identity-ghost-${width}.png`) });
         await recheck.click();
-        // The block has two status regions: this one and the permanent ID's copy status.
+        // The ghost status is independent of the two ID copy statuses.
         await expect(identity.locator('[data-board-ghost-status]')).toHaveText('No ghost: code has landed.');
         await expect(identity.locator('[data-board-ghost-status]')).toHaveAttribute('role', 'status');
         await expect(recheck).toBeHidden();
         await expect(editor.locator('#board-card-title')).toHaveValue('Keep this unsaved title');
-        await expect(identity.locator('#board-card-display-id')).toHaveValue('CUSTOM-225');
+        await expect(identity.locator('#board-card-display-id')).toHaveText('VIBE-225');
         expect(checks).toBe(1);
         expect(requests.some(request => request.method === 'PUT')).toBe(false);
         await identity.screenshot({ path: testInfo.outputPath(`card-identity-${width}.png`) });
@@ -2044,7 +2046,7 @@ test('new-card links stay in the draft and are submitted with creation', async (
     expect(requests.filter(r => r.method === 'POST' && r.path.endsWith('/links'))).toEqual([]);
 });
 
-test('display IDs are visible and editable while permanent IDs remain available', async ({ page }, testInfo) => {
+test('display IDs are read-only while permanent IDs remain available', async ({ page }, testInfo) => {
     const requests = await openBoard(page, { assignee: 'base:codex', onCard: card => {
         card.key = 'VB-ABCDE-42'; card.displayId = 'VIBE-7';
     } });
@@ -2075,13 +2077,14 @@ test('display IDs are visible and editable while permanent IDs remain available'
     expect(contextRequests).toBe(1);
     await editor.locator('[data-board-advanced]').scrollIntoViewIfNeeded();
     await page.screenshot({ path: testInfo.outputPath('advanced-section.png') });
-    await expect(editor.locator('#board-card-display-id')).toHaveValue('VIBE-7');
+    await expect(editor.locator('#board-card-display-id')).toHaveText('VIBE-7');
+    await expect(editor.locator('input#board-card-display-id')).toHaveCount(0);
     await expect(editor).toContainText('Permanent ID: VB-ABCDE-42');
-    await editor.locator('#board-card-display-id').fill('VIBE-88');
+    await editor.locator('#board-card-title').fill('Updated title');
     await editor.locator('[data-board-save-card]').click();
     await expect(editor).toHaveCount(0);
-    expect(requests.find(r => r.method === 'PUT' && r.path.endsWith('/card_test')).body).toEqual({ displayId: 'VIBE-88' });
-    await expect(page.locator('.board-key')).toContainText('VIBE-88');
+    expect(requests.find(r => r.method === 'PUT' && r.path.endsWith('/card_test')).body).toEqual({ title: 'Updated title' });
+    await expect(page.locator('.board-key')).toContainText('VIBE-7');
 });
 
 // BoardCardSummaryResponse: the lane list never carries detail-only fields such as jiraIssueUrl,
@@ -5309,4 +5312,55 @@ for (const width of [320,375,768,1024]) test(`shared Board status switches remai
     await editor.locator('[data-board-save-card]').click();
     await expect(editor).toHaveCount(0);
     expect(requests.find(request => request.method === 'PUT' && request.path.endsWith('/card_test')).body).toMatchObject({ flagged: true, blocked: true });
+});
+
+for (const width of [1440, 390]) {
+    test(`clone card starts blank with only its parent link and assignee at ${width}px`, async ({ page }, testInfo) => {
+        await page.setViewportSize({ width, height: 950 });
+        const requests = await openBoard(page, { assignee: 'base:codex', columns: [
+            { id: 'parent_lane', name: 'Done', position: 0 },
+            { id: 'draft_lane', name: 'Ready', position: 1, isDefaultForNewCards: true }
+        ], onCard(card) {
+            Object.assign(card, { columnId: 'parent_lane', key: 'VB-4P257-470', displayId: 'VIBE-398', agentMade: true, agentMadeBy: 'Codex', type: 'bug', priority: 'critical', points: 13, tags: ['parent-only'],
+                flagged: true, blocked: true, baseLlmOptions: { model: 'gpt-6-astra', effort: 'xhigh', yolo: true } });
+        } });
+        await page.locator('.board-card').click();
+        const editor = page.locator('[data-board-card-editor]');
+        await editor.locator('.board-card-identity').scrollIntoViewIfNeeded();
+        await page.screenshot({ path: testInfo.outputPath(`card-identity-${width}.png`) });
+        await editor.getByRole('button', { name: 'Clone card', exact: true }).click();
+        await expect(editor).toHaveAttribute('data-card-id', '');
+        await expect(editor.locator('#board-card-title')).toHaveValue('');
+        await expect(editor.locator('#board-card-title')).toBeFocused();
+        await expect(editor.locator('[data-board-composer="description"] textarea')).toHaveValue('');
+        await expect(editor.locator('#board-card-assignee')).toHaveValue('base:codex');
+        await expect(editor.locator('#board-card-lane')).toHaveValue('draft_lane');
+        await expect(editor.locator('#board-card-type')).toHaveValue('task');
+        await expect(editor.locator('#board-card-priority')).toHaveValue('medium');
+        await expect(editor.locator('#board-card-points')).toHaveValue('');
+        await expect(editor.locator('[data-board-flagged]')).not.toBeChecked();
+        await expect(editor.locator('[data-board-blocked]')).not.toBeChecked();
+        await expect(editor.locator('[data-board-linked-cards]')).toContainText('Description images');
+        await expect(editor.locator('[data-board-count="comments"]')).toHaveText('0');
+        expect(requests.filter(r => r.method === 'POST' && r.path === '/api/v1/board/cards')).toEqual([]);
+        await editor.locator('#board-card-title').fill('Follow-up work');
+        await editor.locator('[data-board-save-card]').click();
+        await expect(editor).toHaveCount(0);
+        const created = requests.find(r => r.method === 'POST' && r.path === '/api/v1/board/cards');
+        expect(created.body).toMatchObject({ title: 'Follow-up work', description: '', assignee: 'base:codex',
+            linkedCardIds: ['card_test'], type: 'task', priority: 'medium', points: null, tags: [], blocked: false, flagged: false });
+        expect(created.body).not.toHaveProperty('displayId');
+        expect(created.body.baseLlmOptions?.yolo).not.toBe(true);
+    });
+}
+
+test('clone card preserves unsaved edits when its discard dialog is cancelled', async ({ page }) => {
+    await openBoard(page);
+    await page.locator('.board-card').click();
+    const editor = page.locator('[data-board-card-editor]');
+    await editor.locator('#board-card-title').fill('Unsaved parent');
+    await editor.getByRole('button', { name: 'Clone card', exact: true }).click();
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(editor).toHaveAttribute('data-card-id', 'card_test');
+    await expect(editor.locator('#board-card-title')).toHaveValue('Unsaved parent');
 });

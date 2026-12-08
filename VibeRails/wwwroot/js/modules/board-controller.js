@@ -1769,7 +1769,7 @@ export class BoardController {
         }
     }
 
-    async openCardEditor(cardId, { overlay = false } = {}) {
+    async openCardEditor(cardId, { overlay = false, cloneFrom = null } = {}) {
         const generation = ++this._openCardGeneration;
         this._openCardAbort?.abort();
         const abort = new AbortController();
@@ -1803,8 +1803,9 @@ export class BoardController {
 
         if (generation !== this._openCardGeneration) return;
 
-        const columnId = card?.columnId || this.state.columns.find(column => column.isDefaultForNewCards)?.id
-            || this.state.columns[0]?.id || '';
+        const draftColumns = (cloneFrom && this.boardById(cloneFrom.boardId)?.columns) || this.state.columns;
+        const columnId = card?.columnId || draftColumns.find(column => column.isDefaultForNewCards)?.id
+            || draftColumns[0]?.id || '';
         const outsideBoard = this.app.currentView !== 'board';
         // cloneTemplate hoists the shared styles once; the Board page itself is not mounted.
         if (outsideBoard) this.app.cloneTemplate('board-template');
@@ -2064,7 +2065,16 @@ export class BoardController {
             link.addEventListener('click', () => this.openCardBoard(editor));
             container.querySelector('.modal-header .btn-close')?.before(link);
         }
-        this.bindCardEditor(editor, card);
+        const draft = cloneFrom ? {
+            id: null, boardId: cloneFrom.boardId, assignee: cloneFrom.assignee || '',
+            attachments: [], pendingAttachments: [], linkedCards: [{
+                id: cloneFrom.id, key: cloneFrom.key, displayId: cloneFrom.displayId,
+                title: cloneFrom.title, boardId: cloneFrom.boardId,
+                boardName: this.boardById(cloneFrom.boardId)?.name || '',
+                columnName: draftColumns.find(column => column.id === cloneFrom.columnId)?.name || ''
+            }]
+        } : null;
+        this.bindCardEditor(editor, card || draft);
         if (outsideBoard) this.bindSessionActivity();
     }
 
@@ -2145,7 +2155,7 @@ export class BoardController {
         });
         // Link navigation replaces this editor. Track form edits separately from link search.
         const trackEdits = event => {
-            if (event.target.closest('.board-side-fields, .board-card-status, .board-card-tags-field, [data-board-composer="description"], #board-card-title, #board-card-display-id'))
+            if (event.target.closest('.board-side-fields, .board-card-status, .board-card-tags-field, [data-board-composer="description"], #board-card-title'))
                 editor._boardHasEdits = true;
         };
         editor.addEventListener('input', trackEdits);
@@ -2219,6 +2229,11 @@ export class BoardController {
             (sessionId, seekToUtc) => this.openSessionReplay({ id: sessionId }, { seekToUtc }));
         editor.querySelector('[data-board-recheck-ghost]')?.addEventListener('click', () => void this.recheckCardGhost(editor));
         this.composerDisposers.push(bindPermanentIdCopy(editor, card));
+        const cloneButton = editor.querySelector('[data-board-clone-card]');
+        if (cloneButton) {
+            cloneButton.hidden = Boolean(card.shared || this.boardById(card.boardId)?.shared || boardTracker(this.boardById(card.boardId)) || cardTracker(card));
+            cloneButton.addEventListener('click', () => void this.cloneCard(editor));
+        }
         this.cardAutomations = bindCardAutomations(editor, card, {
             app: this.app,
             onQueued: () => void this.refreshSessionActivity(),
@@ -2341,7 +2356,7 @@ export class BoardController {
         const readActions = '[data-board-open-session], [data-board-open-diff], [data-board-view-attachment], '
             + '[data-board-comment-jump], [data-board-ref-session], [data-board-ref-commit], [data-board-ref-card], [data-board-ref-check], '
             + '[data-board-image], [data-board-open-linked-card], [data-board-comment-more], '
-            + '[data-review-view], [data-review-compare], [data-review-refresh], [data-review-more], [data-board-copy-permanent-id]';
+            + '[data-review-view], [data-review-compare], [data-review-refresh], [data-review-more], [data-board-copy-permanent-id], [data-board-copy-display-id]';
         const lock = () => {
             editor.querySelectorAll('input, textarea, select').forEach(control => {
                 if (control.matches('[data-board-comment-filter]')) return;
@@ -2363,6 +2378,21 @@ export class BoardController {
         const observer = new MutationObserver(lock);
         observer.observe(editor, { childList: true, subtree: true });
         this.composerDisposers.push(() => observer.disconnect());
+    }
+
+    async cloneCard(editor) {
+        const parent = editor._boardCard;
+        if (!parent?.id || parent.shared || this.boardById(parent.boardId)?.shared || boardTracker(this.boardById(parent.boardId)) || cardTracker(parent)
+            || editor._boardSaving || editor._boardUploading || editor._boardStarting || editor._boardOrganizing
+            || editor._boardOpeningLink) return;
+        editor._boardOpeningLink = true;
+        try {
+            if (this.cardHasDraft(editor) && !await confirmDialog({
+                title: 'Clone card', message: 'Discard unsaved changes and open a linked card draft?',
+                confirmLabel: 'Discard and clone', danger: true
+            })) return;
+            if (editor.isConnected !== false) await this.openCardEditor(null, { cloneFrom: parent });
+        } finally { editor._boardOpeningLink = false; }
     }
 
     async openLinkedCard(editor, cardId) {
@@ -2994,7 +3024,7 @@ export class BoardController {
     readCardForm(editor) {
         const value = selector => editor.querySelector(selector)?.value ?? '';
         return {
-            ...(this.cardIdFromEditor(editor) ? { displayId: value('#board-card-display-id').trim() || cardDisplayId(editor._boardCard) } : { linkedCardIds: (editor._boardCard?.linkedCards || []).map(card => card.id) }),
+            ...(this.cardIdFromEditor(editor) ? {} : { linkedCardIds: (editor._boardCard?.linkedCards || []).map(card => card.id) }),
             title: value('#board-card-title').trim(),
             description: value('[data-board-composer="description"] [data-board-composer-input]'),
             columnId: value('#board-card-lane'),

@@ -42,6 +42,19 @@ Keep the selected colors exact. Orange on `#33251F` has approximately 4.68:1 con
 - Keep the app customer-facing. Do not add administration features or expose new GUIDs in routes, labels or links.
 - Preview through the feature harness named in `VibeRails-Front/AGENTS.md`; do not start the configured application solely to check styling.
 
+## Card identity and cloning
+
+Saved cards show Display ID and Permanent ID as compact, selectable code values with
+separate copy icon buttons. Neither is an input. Place a small secondary **Clone card**
+action beside the identity rows; wrap it below only when space requires it. Keep provenance
+below with a small gap, without explanatory copy or a reserved empty status row.
+Copy success uses a check icon for 1.6 seconds and a screen-reader status.
+
+Clone card opens the normal new-card draft on the same board, in its default lane, with
+only the saved assignee and a link to the parent. Other fields and launch options use normal
+new-card defaults. Nothing is created until Create card; leaving a changed parent uses the
+existing unsaved-draft guard. Shared read-only and tracker cards do not offer this action.
+
 ## Board search
 
 Use the Board's card tiles in a responsive grid, including their badges, provider marks,
