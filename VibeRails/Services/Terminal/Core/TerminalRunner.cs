@@ -1215,7 +1215,7 @@ public class TerminalRunner
                     terminal,
                     sessionId,
                     rawInput,
-                    modifiedEnterAsLineFeed: llm == LLM.Codex,
+                    modifiedEnterAsLineFeed: llm is LLM.Codex or LLM.Antigravity,
                     ct);
             }
             catch (OperationCanceledException) { }
@@ -1320,7 +1320,7 @@ public class TerminalRunner
                     terminal,
                     sessionId,
                     rawInput,
-                    modifiedEnterAsLineFeed: llm == LLM.Codex,
+                    modifiedEnterAsLineFeed: llm is LLM.Codex or LLM.Antigravity,
                     ct);
             }
             catch (OperationCanceledException) { }

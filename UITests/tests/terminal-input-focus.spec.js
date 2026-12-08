@@ -76,6 +76,21 @@ for (const cli of ['codex', 'claude']) {
     });
 }
 
+test('Antigravity Shift+Enter emits bare LF with ?2004 off or on and keeps raw Escape', async ({ page }) => {
+    const received = await openTerminal(page, 'antigravity');
+    received.length = 0;
+    await page.keyboard.press('Shift+Enter');
+    await page.evaluate(async () => {
+        const instance = window.app.terminalController.manager.getActiveTab().instance;
+        await instance.vibeTerminal.writeAsync('\x1b[?2004h');
+    });
+    await page.keyboard.press('Shift+Enter');
+    await page.keyboard.press('Escape');
+    await page.keyboard.type('x');
+    await expect.poll(() => received.filter(message => !message.startsWith('__resize__:')))
+        .toEqual(['\n', '\n', '\x1b', 'x']);
+});
+
 test('Codex Shift+Enter then Escape then typing keeps ordered, distinct input messages', async ({ page }) => {
     const received = await openTerminal(page);
     received.length = 0;

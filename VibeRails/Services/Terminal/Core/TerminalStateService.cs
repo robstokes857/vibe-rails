@@ -136,11 +136,11 @@ public class TerminalStateService : ITerminalStateService, IDisposable
                 {
                     await _inputRecordingService.RecordAsync(sessionId, inputText, _gitService, ct);
                 },
-                // VibeRails records Codex modified-Enter as LF and plain Enter as CR.
+                // VibeRails records Codex and Antigravity modified-Enter as LF and plain Enter as CR.
                 // Keep LF buffered until CR so a multiline prompt is one history row.
                 // This is session-specific; every other TUI retains its existing
                 // input-recording semantics.
-                lineFeedInsertsNewline: LlmParser.ParseValue(cli) == LLM.Codex);
+                lineFeedInsertsNewline: LlmParser.ParseValue(cli) is LLM.Codex or LLM.Antigravity);
             s_outputWriters[sessionId] = outputWriter;
             s_sessionActivity[sessionId] = new SessionActivityState(now, cli);
         }

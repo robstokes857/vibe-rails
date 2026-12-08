@@ -449,6 +449,30 @@ test('Codex CR and CRLF remain submit boundaries', () => {
     }
 });
 
+test('Antigravity LF stays in the composer while CR and CRLF submit', () => {
+    const { controller } = makeController({ cliKey: 'antigravity', isActiveTab: () => true });
+    controller.onSocketOpen();
+
+    controller.onTerminalData('\n');
+
+    assert.equal(controller._status, TAB_STATUS.CONNECTED);
+    assert.equal(controller._userComposing, true,
+        'an Antigravity composer newline must arm the composing guard');
+    assert.equal(controller._awaitingFirstIdle, false,
+        'an Antigravity composer newline must not arm turn-completion tracking');
+
+    for (const submit of ['\r', '\r\n']) {
+        const { controller: submitController } = makeController({ cliKey: 'antigravity', isActiveTab: () => true });
+        submitController.onSocketOpen();
+        submitController.onTerminalData(submit);
+        assert.equal(
+            submitController._status,
+            TAB_STATUS.THINKING,
+            `${JSON.stringify(submit)} must submit the Antigravity composer`,
+        );
+    }
+});
+
 test('non-Codex LF keeps the established submit behavior', () => {
     const { controller } = makeController({ cliKey: 'opencode', isActiveTab: () => true });
     controller.onSocketOpen();

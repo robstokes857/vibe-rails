@@ -384,8 +384,9 @@ export class TerminalTab {
                 && !event.metaKey
                 && (event.shiftKey || event.ctrlKey);
 
-            const isCodex = (this.state.cli || '').toLowerCase() === 'codex';
-            const canInsertNewline = isCodex
+            const cli = (this.state.cli || '').toLowerCase();
+            const usesLineFeedNewline = cli === 'codex' || cli === 'antigravity';
+            const canInsertNewline = usesLineFeedNewline
                 || this.vibeTerminal?.isBracketedPasteModeEnabled();
 
             if (!isModifiedEnter || !canInsertNewline) {
@@ -403,12 +404,15 @@ export class TerminalTab {
             event.stopPropagation();
 
             if (event.type === 'keydown') {
-                if (isCodex) {
+                if (usesLineFeedNewline) {
                     // Codex treats a one-character bracketed paste as pasted whitespace,
-                    // not as its insert-newline action. Feed one logical LF through
-                    // xterm's public input/onData path. On Windows, TerminalIoRouter
-                    // rewrites that token to ConPTY win32-input Shift+Enter; history keeps
-                    // the LF. Plain Enter remains CR and therefore still submits.
+                    // and Antigravity (agy) ignores a bracketed LF paste while accepting
+                    // bare LF (Ctrl+J) as insert-newline on both Windows ConPTY hosts.
+                    // Feed one logical LF through xterm's public input/onData path. On
+                    // Windows, TerminalIoRouter additionally rewrites Codex's bare LF to
+                    // ConPTY win32-input Shift+Enter; Antigravity receives the raw LF
+                    // directly (no Win32 rewrite). History keeps the LF, and plain Enter
+                    // remains CR so it still submits.
                     this.vibeTerminal?.input('\n', true);
                 } else if (this.socket && this.socket.readyState === WebSocket.OPEN) {
                     // Other TUIs (including OpenCode) already handle a bracketed LF as

@@ -3825,8 +3825,7 @@ html[data-viberails-host="vscode"][data-viberails-vscode-theme="enabled"] body:i
     align-items: center;
     gap: 4px;
     margin-left: auto;
-    flex: 0 1 auto;
-    min-width: 0;
+    flex: 0 0 auto;
     overflow: hidden;
     white-space: nowrap;
     padding-left: 6px;
@@ -3873,8 +3872,7 @@ html[data-viberails-host="vscode"][data-viberails-vscode-theme="enabled"] body:i
     opacity: 0.9;
 }
 
-/* Status icon — FA icons for static states, spinner for thinking. Never
-   shrinks: when the section runs out of room the text ellipsizes, not this. */
+/* Status icon — FA icons for static states, spinner for thinking. */
 #vb-terminal-panel .vb-tab-status-icon {
     display: inline-flex;
     align-items: center;

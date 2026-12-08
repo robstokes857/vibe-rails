@@ -52,6 +52,9 @@ public sealed class SessionStateEventObserverTests
     [InlineData("Codex", "\n", false)]
     [InlineData("Codex", "\r", true)]
     [InlineData("Codex", "\r\n", true)]
+    [InlineData("Antigravity", "\n", false)]
+    [InlineData("Antigravity", "\r", true)]
+    [InlineData("Antigravity", "\r\n", true)]
     [InlineData("OpenCode", "\n", true)]
     public async Task InputSubmit_UsesCliSpecificLineFeedSemantics(
         string cli,

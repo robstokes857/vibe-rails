@@ -42,7 +42,9 @@ public sealed class SessionStateEventObserver : ITerminalIoObserver
         if (input is "\r" or "\r\n")
             return "submit";
 
-        if (input == "\n" && !string.Equals(cli, "Codex", StringComparison.OrdinalIgnoreCase))
+        if (input == "\n"
+            && !string.Equals(cli, "Codex", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(cli, "Antigravity", StringComparison.OrdinalIgnoreCase))
             return "submit";
 
         return null;

@@ -91,6 +91,7 @@ public sealed class CodexWindowsInputRewriterTests
     public void ShouldRewrite_OtherClis_IsFalse()
     {
         Assert.False(CodexWindowsInputRewriter.ShouldRewrite(LLM.Claude));
+        Assert.False(CodexWindowsInputRewriter.ShouldRewrite(LLM.Antigravity));
         Assert.False(CodexWindowsInputRewriter.ShouldRewrite(LLM.OpenCode));
         Assert.False(CodexWindowsInputRewriter.ShouldRewrite(LLM.NotSet));
     }

@@ -864,10 +864,11 @@ Interface:
 
 Notes:
 - Uses static dictionaries for session accumulators and remote connections (shared across scoped instances).
-- Uses `InputAccumulator` for input recording. Codex sessions opt into its
+- Uses `InputAccumulator` for input recording. Codex and Antigravity sessions opt into its
   LF-as-literal mode because VibeRails records modified Enter as LF and plain
-  Enter/submit as CR. On Windows the router rewrites that PTY-bound LF to a real
-  ConPTY Shift+Enter record; other CLIs retain the default LF-or-CR completion behavior.
+  Enter/submit as CR. On Windows the router rewrites Codex's PTY-bound LF to a real
+  ConPTY Shift+Enter record; Antigravity takes the raw LF directly (no Win32 rewrite);
+  other CLIs retain the default LF-or-CR completion behavior.
 - On complete: closes remote connection and deregisters remote active terminal.
 - Accepts source metadata in `RecordInput`/`LogOutput`.
 - Publishes terminal I/O events through `ITerminalIoObserverService`.
@@ -1024,7 +1025,7 @@ Owns session preparation (`PrepareSessionAsync`) — builds the `PreparedTermina
   `ILlmProxySessionState` for per-tab proxy gate state.)
 
 ### `Pty/` additional files
-- `KeyTranslator.cs` — translates `Console.ReadKey` results to ANSI escape sequences for the CLI terminal path. Its optional modified-Enter mode maps Shift/Ctrl+Enter to LF and is enabled by `TerminalRunner` only for Codex; all other CLIs keep CR. On Windows, `TerminalIoRouter` then rewrites that bare LF to a ConPTY win32-input Shift+Enter (`CSI 13;28;0;1;16;1_`) so Codex sees `KeyCode::Enter + SHIFT` instead of ConPTY's Ctrl+Enter translation of raw LF.
+- `KeyTranslator.cs` — translates `Console.ReadKey` results to ANSI escape sequences for the CLI terminal path. Its optional modified-Enter mode maps Shift/Ctrl+Enter to LF and is enabled by `TerminalRunner` for Codex and Antigravity; all other CLIs keep CR. On Windows, `TerminalIoRouter` additionally rewrites Codex's bare LF to a ConPTY win32-input Shift+Enter (`CSI 13;28;0;1;16;1_`) so Codex sees `KeyCode::Enter + SHIFT` instead of ConPTY's Ctrl+Enter translation of raw LF; Antigravity consumes bare LF directly as insert-newline on both ConPTY hosts.
 - `ShellCommandBuilder.cs` — builds a chain of setup commands joined with `;` followed by the CLI launch command.
 
 ### `Protocol/` additional files

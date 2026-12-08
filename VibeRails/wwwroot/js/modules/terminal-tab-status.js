@@ -253,13 +253,13 @@ export class TabStatusController {
 
     onTerminalData(data) {
         // xterm normally emits CR for Enter, but attached/remote input paths
-        // can surface LF or CRLF. Codex is the one exception: its composer uses
-        // a bare LF for insert-newline, while CR and CRLF remain submit bytes.
-        // Every other CLI keeps the established LF-or-CR submit behavior.
+        // can surface LF or CRLF. Codex and Antigravity are the exceptions:
+        // their composers use a bare LF for insert-newline, while CR and CRLF
+        // remain submit bytes. Every other CLI keeps LF-or-CR submit behavior.
         const cliKey = (this._options.getCliKey?.() || '').toLowerCase();
-        const isCodexComposerLineFeed = cliKey === 'codex' && data === '\n';
+        const isComposerLineFeed = (cliKey === 'codex' || cliKey === 'antigravity') && data === '\n';
         const isSubmit = data === '\r' || data === '\r\n' ||
-            (data === '\n' && !isCodexComposerLineFeed);
+            (data === '\n' && !isComposerLineFeed);
         if (isSubmit &&
             (this._status === TAB_STATUS.CONNECTED ||
              this._status === TAB_STATUS.READY ||
@@ -271,8 +271,8 @@ export class TabStatusController {
             this._transitionTo(TAB_STATUS.CONNECTED);
             return;
         }
-        // Recognise a single printable byte (0x20–0x7E), plus the Codex-only
-        // composer LF above, as the user composing input. Keep the printable
+        // Recognise a single printable byte (0x20–0x7E), plus a composer LF
+        // above, as the user composing input. Keep the printable
         // test narrowly scoped to avoid re-introducing the ACTIVE-state false
         // positives that motivated its retirement:
         //   - CSI sequences (arrow keys "\x1b[B", function keys, focus
@@ -290,7 +290,7 @@ export class TabStatusController {
         // responses, which is exactly the ACTIVE-state failure mode this avoids.
         const code = data.length === 1 ? data.charCodeAt(0) : -1;
         const isPrintableKeystroke = code >= 0x20 && code <= 0x7e;
-        if (!isPrintableKeystroke && !isCodexComposerLineFeed) {
+        if (!isPrintableKeystroke && !isComposerLineFeed) {
             return;
         }
 

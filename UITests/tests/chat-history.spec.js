@@ -344,6 +344,51 @@ test('Automation lifecycle refreshes remove provisional wrapper rows and preserv
     await expect(chatIcon).toHaveAttribute('alt', 'Codex');
 });
 
+test('long terminal titles leave room for the full status on normal-width tabs', async ({ page }) => {
+    await openHistory(page);
+    await page.evaluate(async () => {
+        const { TabStatusController } = await import('/js/modules/terminal-tab-status.js');
+        const panel = document.createElement('div');
+        panel.id = 'vb-terminal-panel';
+        document.querySelector('#fixture').append(panel);
+        for (const [name, width, ready] of [['thinking', 260, false], ['ready', 260, true], ['compact', 200, false]]) {
+            const item = document.createElement('div');
+            item.className = 'vb-terminal-tab-item';
+            item.style.cssText = `width:${width}px; height:52px; flex:none`;
+            const button = document.createElement('button');
+            button.className = 'vb-terminal-tab-button';
+            item.append(button);
+            panel.append(item);
+            const state = { label: 'A very long terminal title that needs to be truncated' };
+            const status = new TabStatusController(state, { item, button }, { getCliKey: () => 'codex', isActiveTab: () => true });
+            status.render();
+            status.onSocketOpen();
+            status.onTerminalData('\r');
+            if (ready) status.onSessionIdle();
+            item.dataset.testStatus = name;
+        }
+    });
+    for (const [name, label] of [['thinking', 'Thinking'], ['ready', 'Ready']]) {
+        const tab = page.locator(`[data-test-status="${name}"]`);
+        const status = tab.locator('.vb-tab-status-text');
+        await expect(status).toHaveText(label);
+        await expect(status).toBeVisible();
+        const layout = await tab.evaluate(item => {
+            const text = item.querySelector('.vb-tab-status-text');
+            const title = item.querySelector('.vb-terminal-tab-label');
+            const icon = item.querySelector('.vb-tab-status-icon');
+            return { textWidth: text.clientWidth, textContentWidth: text.scrollWidth,
+                titleWidth: title.clientWidth, titleContentWidth: title.scrollWidth,
+                iconRight: icon.getBoundingClientRect().right, tabRight: item.getBoundingClientRect().right };
+        });
+        expect(layout.textWidth).toBeGreaterThanOrEqual(layout.textContentWidth);
+        expect(layout.titleWidth).toBeLessThan(layout.titleContentWidth);
+        expect(layout.iconRight).toBeLessThanOrEqual(layout.tabRight);
+    }
+    await expect(page.locator('[data-test-status="compact"] .vb-tab-status-text')).toBeHidden();
+    await expect(page.locator('[data-test-status="compact"] .vb-tab-status-icon')).toBeVisible();
+});
+
 test('a server title refresh also renames its live terminal tab and preserves its status', async ({ page }) => {
     await openHistory(page);
     await page.evaluate(async () => {
