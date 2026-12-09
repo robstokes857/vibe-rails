@@ -1,5 +1,4 @@
 using Microsoft.Data.Sqlite;
-using Microsoft.Extensions.Logging.Abstractions;
 using VibeRails.Services.Board;
 using VibeRails.Services.Board.Research;
 using VibeRails.Services.Git;
@@ -193,6 +192,22 @@ public sealed class BoardResearchTests : IDisposable
     }
 
     [Fact]
+    public async Task FailedAttemptLogsItsCardAndTheErrorThatEndedIt()
+    {
+        var card = await CardAsync();
+        var lines = new List<(Serilog.Events.LogEventLevel Level, string Line)>();
+        var client = new ScriptedClient((_, _) => throw new InvalidOperationException("Research request failed: HTTP 504."));
+        await new BoardResearchService(store, client, null!, (level, line) => lines.Add((level, line))).RunOnceAsync(root, Ct);
+
+        Assert.Contains(lines, l => l.Line.StartsWith($"[BoardResearch] Researching {card.Key} ({card.Id}) attempt research_", StringComparison.Ordinal));
+        var outcome = Assert.Single(lines, l => l.Line.Contains(" ended ", StringComparison.Ordinal));
+        Assert.Equal(Serilog.Events.LogEventLevel.Warning, outcome.Level);
+        Assert.Contains($"{card.Key} ({card.Id})", outcome.Line);
+        Assert.Contains("ended failed, reason unavailable: InvalidOperationException: Research request failed: HTTP 504.", outcome.Line);
+        Assert.Contains("1 provider step(s)", outcome.Line);
+    }
+
+    [Fact]
     public async Task ToolLoopReturnsBoundedResultsAndSavesASourcedBrief()
     {
         var card = await CardAsync();
@@ -295,7 +310,7 @@ public sealed class BoardResearchTests : IDisposable
         var originalRemote = ParserConfigs.GetGitRemoteUrl();
         var card = await CardAsync();
         var client = new ScriptedClient((_, _) => Task.FromResult(new ResearchResponse([], "No file sources available", 10, 2)));
-        using var job = new BoardResearchJob(new(store, client, null!), NullLogger<BoardResearchJob>.Instance);
+        using var job = new BoardResearchJob(new(store, client, null!));
         try
         {
             ParserConfigs.SetGitState(root, false);

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Serilog.Events;
 using VibeRails.Services.Integrations.VibeCodeRemote;
 
 namespace VibeRails.Services.Board.Research;
@@ -30,7 +31,12 @@ public sealed partial class BoardResearchClient
         {
             if (availability is null || !accountKeys.SameAccount(availability.Fingerprint, accountFingerprint))
                 availability = new Availability(accountFingerprint);
-            if (clock.GetUtcNow() < availability.RefreshAt) result = Task.FromResult(availability.Enabled);
+            if (clock.GetUtcNow() < availability.RefreshAt)
+            {
+                result = Task.FromResult(availability.Enabled);
+                write(LogEventLevel.Information, $"[BoardResearch] Availability from the cached check: {(availability.Enabled ? "enabled" : "not enabled")}; "
+                    + $"the next check is after {availability.RefreshAt.UtcDateTime:yyyy-MM-dd HH:mm:ss}Z.");
+            }
             else
             {
                 if (availability.Refresh is null || availability.Refresh.IsCompleted)
@@ -50,23 +56,27 @@ public sealed partial class BoardResearchClient
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, CheckEndpoint);
             request.Headers.Add("X-Api-Key", apiKey);
-            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
-            if (response.IsSuccessStatusCode && response.Content.Headers.ContentLength is not > 4096)
+            var (response, body) = await ExchangeAsync(request, null, 4096, deadline.Token);
+            using var _ = response;
+            if (response.IsSuccessStatusCode && body is not null)
             {
-                await response.Content.LoadIntoBufferAsync(4096, deadline.Token);
-                using var json = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(deadline.Token),
-                    new JsonDocumentOptions { MaxDepth = 4 });
+                using var json = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 4 });
                 var root = json.RootElement;
                 enabled = root.ValueKind == JsonValueKind.Object && root.EnumerateObject().Count() == 1
                     && root.TryGetProperty("enabled", out var value) && value.ValueKind == JsonValueKind.True;
             }
         }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or IOException) { }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or IOException)
+        {
+            write(LogEventLevel.Warning, $"[BoardResearch] Availability check failed: {ex.GetType().Name}: {ex.Message}");
+        }
         lock (checkSync)
         {
             cache.Enabled = enabled;
             cache.RefreshAt = clock.GetUtcNow().AddMinutes(15);
         }
+        write(enabled ? LogEventLevel.Information : LogEventLevel.Warning,
+            $"[BoardResearch] Availability check result: {(enabled ? "enabled" : "not enabled")}, cached until {cache.RefreshAt.UtcDateTime:yyyy-MM-dd HH:mm:ss}Z.");
         return enabled;
     }
 }

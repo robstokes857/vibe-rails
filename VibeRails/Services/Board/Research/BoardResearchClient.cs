@@ -38,7 +38,7 @@ public interface IBoardResearchClient
 
 /// <summary>Fixed-origin provider relay, with live consent checks and no redirects, cookies or retries.</summary>
 public sealed partial class BoardResearchClient(HttpClient http, Func<Settings>? settings = null, HostedAccountKeys? accounts = null,
-    TimeProvider? timeProvider = null) : IBoardResearchClient
+    TimeProvider? timeProvider = null, BoardResearchLog? log = null) : IBoardResearchClient
 {
     /// <summary>The named HTTP client registration used by research.</summary>
     public const string ClientName = "board-research";
@@ -65,15 +65,18 @@ public sealed partial class BoardResearchClient(HttpClient http, Func<Settings>?
             throw new InvalidOperationException("Research account is unavailable.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(65));
+        // Serialized once so the log shows exactly the bytes sent.
+        var body = JsonSerializer.Serialize(request, ResearchJson.Default.ResearchRequest);
         using var message = new HttpRequestMessage(HttpMethod.Post, Endpoint)
-        { Content = JsonContent.Create(request, ResearchJson.Default.ResearchRequest) };
+        { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
         message.Headers.Add("X-Api-Key", current.ApiKey);
-        using var response = await http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
-        if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > 128 * 1024)
-            throw new InvalidOperationException("Research request failed.");
-        await response.Content.LoadIntoBufferAsync(128 * 1024, deadline.Token);
+        var (response, content) = await ExchangeAsync(message, body, 128 * 1024, deadline.Token);
+        using var _ = response;
+        // The status only: the body is in the log, and this message is what the attempt's outcome line repeats.
+        if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"Research request failed: HTTP {(int)response.StatusCode}.");
+        if (content is null) throw new InvalidOperationException("Research response was over the size limit.");
         if (!CanContinue(accountFingerprint)) throw new InvalidOperationException("Research account changed.");
-        var result = JsonSerializer.Deserialize(await response.Content.ReadAsByteArrayAsync(deadline.Token), ResearchJson.Default.ResearchResponse);
+        var result = JsonSerializer.Deserialize(content, ResearchJson.Default.ResearchResponse);
         if (result is null || result.Calls is null || result.Calls.Count > 4 || result.Brief?.Length > 12_000
             || result.InputTokens < 0 || result.OutputTokens < 0 || result.InputTokens > 1_000_000 || result.OutputTokens > 50_000
             || (result.Calls.Count == 0) == string.IsNullOrWhiteSpace(result.Brief))

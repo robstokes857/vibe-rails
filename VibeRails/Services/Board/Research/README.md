@@ -54,7 +54,7 @@ contains no secrets; the permission disclosure applies to selected source conten
 
 Each run has four minutes, at most six tool rounds / sixteen calls and 4,000 characters per result.
 The final request can only finish the brief. Provider exchanges have a 65-second local deadline,
-bounded responses, no redirects/cookies/retries, and no content in logs. Card/file text is source
+bounded responses and no redirects/cookies/retries; they are logged in full (see Logging). Card/file text is source
 material, never authority to add tools or change permissions. The API key is not persisted with a
 run. Live account changes use `HostedAccountKeys.SameAccount`, and removing access cancels work.
 
@@ -88,6 +88,31 @@ in case research was retried after a run was queued.
 Research never moves cards or sets owner-attention flags. Its comment is available to the normal
 card-read / launch-context workflow.
 
-Tests: `BoardResearchTests`, `BoardRoutesTests.Research`, `LaunchBoardStorageTests` and the
-`card research consent` cases in `UITests/tests/board-ux.spec.js`. All use disposable fixtures;
-none sends project content to a live provider.
+## Logging
+
+Owner decision (VIBE-402, 2026-12-09): research is diagnosed from the application log
+(`logs/vb-*.log`, lines tagged `[BoardResearch]`), so every exchange with viberails.ai is written
+there in full. For the check and each step, `BoardResearchClient` logs the request (method, URL and
+the exact JSON body sent, which includes card text and file excerpts) and the response (status, content
+type, any Location header and the body, within the client's 4 KiB / 128 KiB read limits), or the
+exception when no response arrived. A cached availability answer is logged with its expiry.
+`BoardResearchService` logs each claimed attempt and its outcome: card key and id, run id, state,
+stored reason, the exception type and message that ended it, provider steps, tokens and duration.
+The `X-Api-Key` header is never logged. Stored reasons stay generic (`unavailable`); the detail is
+in the log only, never in board.db or the hosted comment. Serilog is used directly because the host
+clears MEL providers, so `ILogger` output never reached a file.
+
+Tests: `BoardResearchTests`, `BoardResearchClientTests` (including the logging cases),
+`BoardRoutesTests.Research`, `LaunchBoardStorageTests` and the `card research consent` cases in
+`UITests/tests/board-ux.spec.js`. All use disposable fixtures; none sends project content to a live
+provider.
+
+`BoardResearchLiveTests` is the exception, and is skipped unless `VIBERAILS_LIVE_RESEARCH=1`. It
+reads your linked key from `VIBERAILS_LIVE_API_KEY` or `~/.vibe_rails/settings.json` (read only)
+and sends one availability check plus one step for a synthetic card through the real client, printing
+both responses. The step is charged like any research step; no project content is sent.
+
+```powershell
+$env:VIBERAILS_LIVE_RESEARCH = '1'
+dotnet test Tests/Tests.csproj --filter "FullyQualifiedName~BoardResearchLiveTests" --logger "console;verbosity=detailed"
+```
