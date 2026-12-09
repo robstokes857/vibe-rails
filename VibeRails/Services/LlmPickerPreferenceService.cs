@@ -35,6 +35,7 @@ public sealed partial class LlmPickerPreferenceService(IRepository repository, V
         new("codex", "Codex"),
         new("glm-5.2", "GLM 5.2"),
         new("glm-5.3", "GLM 5.3"),
+        new("glm-5.4", "GLM 5.4"),
         new("deepseek-v4-pro", "DeepSeek V4 Pro"),
         new("kimi-k3", "Kimi K3"),
         new("grok", "Grok"),

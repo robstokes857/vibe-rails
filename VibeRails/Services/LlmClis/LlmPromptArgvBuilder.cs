@@ -27,7 +27,7 @@ internal static class LlmPromptArgvBuilder
             argv.Add($"--interactive={prompt}");
         else if (llm == LLM.Antigravity)
             argv.Add($"--prompt-interactive={prompt}");
-        else if (llm == LLM.OpenCode || llm == LLM.Glm52 || llm == LLM.Glm53 || llm == LLM.DeepSeekV4Pro || llm == LLM.KimiK3)
+        else if (llm == LLM.OpenCode || llm == LLM.Glm52 || llm == LLM.Glm53 || llm == LLM.Glm54 || llm == LLM.DeepSeekV4Pro || llm == LLM.KimiK3)
             argv.Add($"--prompt={prompt}");
         else
         {

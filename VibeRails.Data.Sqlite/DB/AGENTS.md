@@ -374,6 +374,7 @@ existence in another project is not itself disclosed.
 | 9 | Glm53 | Pseudo-CLI: OpenCode launched with `--model=zai-coding-plan/glm-5.3` (glm-5.3 exists only under the `zai-coding-plan` provider). `LlmParser` special-cases the string `"glm-5.3"`. Traffic goes direct to Z.AI — the OpenCode proxy does not remap `zai-coding-plan`. |
 | 10 | DeepSeekV4Pro | Pseudo-CLI: OpenCode launched with `--model=deepseek/deepseek-v4-pro`. `LlmParser` special-cases the string `"deepseek-v4-pro"`. Traffic goes direct to DeepSeek — the OpenCode proxy does not remap the `deepseek` provider. |
 | 11 | KimiK3 | Pseudo-CLI: OpenCode launched with `--model=moonshotai/kimi-k3`. `LlmParser` special-cases the string `"kimi-k3"`. Traffic goes direct to Moonshot AI — the OpenCode proxy does not remap the `moonshotai` provider. |
+| 12 | Glm54 | Pseudo-CLI: OpenCode launched with `--model=zai-coding-plan/glm-5.4`. `LlmParser` special-cases the string `"glm-5.4"`. Appended after `KimiK3` so every earlier value keeps its integer. Traffic goes direct to Z.AI — the OpenCode proxy does not remap `zai-coding-plan`. |
 
 **Key operations:**
 

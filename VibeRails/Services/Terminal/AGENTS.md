@@ -1013,7 +1013,7 @@ answered `pro_required` is noted and logged once at Information. De-registration
 Owns session preparation (`PrepareSessionAsync`) — builds the `PreparedTerminalSession` record
 (launch command, setup commands, environment, optional executable/argv) for terminal sessions.
 - Adds the VibeRails MCP stdio registration setup command for managed CLIs
-  (Claude, Codex, Antigravity, Copilot, native Grok, and OpenCode-backed CLIs incl. GLM 5.2 / GLM 5.3 / DeepSeek V4 Pro / Kimi K3).
+  (Claude, Codex, Antigravity, Copilot, native Grok, and OpenCode-backed CLIs incl. GLM 5.2 / GLM 5.3 / GLM 5.4 / DeepSeek V4 Pro / Kimi K3).
 - Builds base env vars (`LANG`, `LC_ALL`, `PYTHONIOENCODING`).
 - Merges CLI-specific env vars via `LlmCliEnvironmentService` when an environment name is provided.
 - Resolves the MCP stdio server command path through `InstalledVibeRails.ExecutableForCallbacks`: the per-user install (`~/.vibe_rails/vb[.exe]`, what install.ps1/install.sh overlay) whenever it exists, so the registration tracks whatever the user has installed and survives extension upgrades; otherwise the running `vb.exe mcp`, or `dotnet <dll> mcp` for a framework-dependent build. A version difference between install and running backend is logged, not a reason to fall back (VB-K5SCD-210).

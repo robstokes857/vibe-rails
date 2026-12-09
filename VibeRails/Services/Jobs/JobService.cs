@@ -424,7 +424,7 @@ public sealed class JobService(
                     ?? throw JobServiceException.BadRequest("The selected Environment no longer exists.");
 
                 if (environment.LLM is not (LLM.Codex or LLM.Claude or LLM.Antigravity
-                    or LLM.Copilot or LLM.OpenCode or LLM.Glm52 or LLM.Grok46 or LLM.Glm53 or LLM.DeepSeekV4Pro
+                    or LLM.Copilot or LLM.OpenCode or LLM.Glm52 or LLM.Grok46 or LLM.Glm53 or LLM.Glm54 or LLM.DeepSeekV4Pro
                     or LLM.KimiK3))
                 {
                     throw JobServiceException.BadRequest("The selected LLM cannot run as an Automation.");

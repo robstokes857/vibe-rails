@@ -269,6 +269,7 @@ public partial class CommandServiceTests : IDisposable
     [InlineData(LLM.Glm52)]
     [InlineData(LLM.Grok46)]
     [InlineData(LLM.Glm53)]
+    [InlineData(LLM.Glm54)]
     [InlineData(LLM.DeepSeekV4Pro)]
     [InlineData(LLM.KimiK3)]
     public async Task PrepareSession_NonClaude_DoesNotSetForceSyncOutputEnvVar(LLM llm)
@@ -326,6 +327,7 @@ public partial class CommandServiceTests : IDisposable
     [InlineData(LLM.OpenCode)]
     [InlineData(LLM.Glm52)]
     [InlineData(LLM.Glm53)]
+    [InlineData(LLM.Glm54)]
     [InlineData(LLM.DeepSeekV4Pro)]
     [InlineData(LLM.KimiK3)]
     public async Task PrepareSession_OpenCodeBackedClis_AddVibeRailsMcpBeforeLaunch(LLM llm)
@@ -714,6 +716,47 @@ public partial class CommandServiceTests : IDisposable
         Assert.True(
             prepared.Environment.ContainsKey("XDG_CONFIG_HOME"),
             "GLM 5.3 must share OpenCode's XDG_CONFIG_HOME env isolation.");
+    }
+
+    [Fact]
+    public async Task PrepareSession_Glm54_UsesOpencodeExecutableWithPinnedModel()
+    {
+        var service = CreateService();
+
+        // GLM 5.4 is an OpenCode-backed pseudo-CLI like GLM 5.3 and pins the same
+        // zai-coding-plan provider (added 2026-12-09).
+        var prepared = await service.PrepareSessionAsync(LLM.Glm54, envName: null, extraArgs: null);
+
+        Assert.Equal("opencode --standalone", prepared.LaunchCommand);
+        Assert.Contains(
+            "\"model\":\"zai-coding-plan/glm-5.4\"",
+            prepared.Environment[LlmProxyZaiConfig.ConfigContentVariable]);
+    }
+
+    [Fact]
+    public async Task PrepareSession_Glm54_PassesPromptViaPromptFlag()
+    {
+        var service = CreateService();
+
+        var prepared = await service.PrepareSessionAsync(
+            LLM.Glm54, envName: null, extraArgs: null, initialPrompt: "hello world");
+
+        Assert.StartsWith("opencode --standalone --prompt=", prepared.LaunchCommand);
+    }
+
+    [Fact]
+    public async Task PrepareSession_Glm54_InjectsOpenCodeProxyConfigWithoutRemappingCodingPlanProvider()
+    {
+        // Like GLM 5.3: the proxy config is injected, but the pinned zai-coding-plan
+        // provider is not remapped, so GLM 5.4's traffic goes direct to Z.AI.
+        var service = CreateService(openCodeLlmProxyEnabled: true);
+
+        var prepared = await service.PrepareSessionAsync(LLM.Glm54, envName: null, extraArgs: null);
+
+        Assert.True(prepared.OpenCodeProxyActive);
+        var config = prepared.Environment[LlmProxyZaiConfig.ConfigContentVariable];
+        Assert.Contains("\"model\":\"zai-coding-plan/glm-5.4\"", config);
+        Assert.DoesNotContain("\"zai-coding-plan\":", config);
     }
 
     [Fact]

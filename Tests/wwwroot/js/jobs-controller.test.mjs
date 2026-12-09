@@ -355,7 +355,8 @@ test('Automation maps every non-shell Environment CLI to the shared LLM enum val
         ['grok', 8],
         ['glm-5.3', 9],
         ['deepseek-v4-pro', 10],
-        ['kimi-k3', 11]
+        ['kimi-k3', 11],
+        ['glm-5.4', 12]
     ];
 
     for (const [cli, llm] of expected) {
@@ -476,7 +477,7 @@ test('Agent rows display every supported CLI by its app-wide name', () => {
     };
     const providers = [
         [1, 'Codex'], [2, 'Claude'], [3, 'Antigravity'], [4, 'Copilot'],
-        [6, 'OpenCode'], [7, 'GLM 5.2'], [8, 'Grok'], [9, 'GLM 5.3']
+        [6, 'OpenCode'], [7, 'GLM 5.2'], [8, 'Grok'], [9, 'GLM 5.3'], [12, 'GLM 5.4']
     ];
     controller.environments = providers.map(([llm, name], index) => ({
         id: index + 1,
@@ -497,7 +498,7 @@ test('Agent rows display every supported CLI by its app-wide name', () => {
 
     controller.renderJobs();
 
-    for (const name of ['Codex', 'Claude', 'Antigravity', 'Copilot', 'OpenCode', 'GLM 5.2', 'Grok', 'GLM 5.3']) {
+    for (const name of ['Codex', 'Claude', 'Antigravity', 'Copilot', 'OpenCode', 'GLM 5.2', 'Grok', 'GLM 5.3', 'GLM 5.4']) {
         assert.match(list.innerHTML, new RegExp(`>${name}<`));
     }
 });

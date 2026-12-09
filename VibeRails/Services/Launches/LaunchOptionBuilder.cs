@@ -22,7 +22,7 @@ public static class LaunchOptionBuilder
         var options = preset.Options ?? new();
         if (options.Claude is not null && preset.Cli != LLM.Claude
             || options.Codex is not null && preset.Cli != LLM.Codex
-            || options.OpenCode is not null && preset.Cli is not (LLM.OpenCode or LLM.Glm52 or LLM.Glm53 or LLM.DeepSeekV4Pro or LLM.KimiK3))
+            || options.OpenCode is not null && preset.Cli is not (LLM.OpenCode or LLM.Glm52 or LLM.Glm53 or LLM.Glm54 or LLM.DeepSeekV4Pro or LLM.KimiK3))
             throw new LaunchValidationException("Provider options must belong to the selected CLI.");
         // The base builder tolerates an old Codex mode. New definitions and old queued snapshots
         // must reject a setting that cannot be honored, rather than silently dropping it.

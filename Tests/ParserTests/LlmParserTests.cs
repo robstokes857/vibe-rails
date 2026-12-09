@@ -58,6 +58,14 @@ public class LlmParserTests
     }
 
     [Fact]
+    public void Parse_ReturnsGlm54_ForGlm54String()
+    {
+        var result = _parser.Parse("glm-5.4");
+
+        Assert.Equal(LLM.Glm54, result);
+    }
+
+    [Fact]
     public void Parse_ReturnsDeepSeekV4Pro_ForDeepSeekV4ProString()
     {
         var result = _parser.Parse("deepseek-v4-pro");
@@ -109,6 +117,17 @@ public class LlmParserTests
     }
 
     [Theory]
+    [InlineData("GLM-5.4")]
+    [InlineData("Glm-5.4")]
+    [InlineData(" glm-5.4 ")]
+    public void Parse_HandlesGlm54CaseInsensitiveAndWhitespace(string input)
+    {
+        var result = _parser.Parse(input);
+
+        Assert.Equal(LLM.Glm54, result);
+    }
+
+    [Theory]
     [InlineData("DEEPSEEK-V4-PRO")]
     [InlineData("DeepSeek-V4-Pro")]
     [InlineData(" deepseek-v4-pro ")]
@@ -156,6 +175,24 @@ public class LlmParserTests
     }
 
     [Fact]
+    public void Normalize_ReturnsWireFormat_ForGlm54()
+    {
+        var result = _parser.Normalize("glm-5.4");
+
+        Assert.Equal("glm-5.4", result);
+    }
+
+    [Fact]
+    public void Glm54IsAppendedSoStoredIntegersDoNotMove()
+    {
+        // The LLM integer is stored in the databases. A new CLI is appended, never inserted.
+        Assert.Equal(9, (int)LLM.Glm53);
+        Assert.Equal(10, (int)LLM.DeepSeekV4Pro);
+        Assert.Equal(11, (int)LLM.KimiK3);
+        Assert.Equal(12, (int)LLM.Glm54);
+    }
+
+    [Fact]
     public void Normalize_ReturnsWireFormat_ForDeepSeekV4Pro()
     {
         var result = _parser.Normalize("deepseek-v4-pro");
@@ -199,6 +236,7 @@ public class LlmParserTests
         Assert.Contains(LLM.Glm52, _parser.All);
         Assert.Contains(LLM.Grok46, _parser.All);
         Assert.Contains(LLM.Glm53, _parser.All);
+        Assert.Contains(LLM.Glm54, _parser.All);
         Assert.Contains(LLM.DeepSeekV4Pro, _parser.All);
         Assert.Contains(LLM.KimiK3, _parser.All);
     }
@@ -207,6 +245,7 @@ public class LlmParserTests
     [InlineData(LLM.Glm52, "glm-5.2")]
     [InlineData(LLM.Grok46, "grok")]
     [InlineData(LLM.Glm53, "glm-5.3")]
+    [InlineData(LLM.Glm54, "glm-5.4")]
     [InlineData(LLM.DeepSeekV4Pro, "deepseek-v4-pro")]
     [InlineData(LLM.KimiK3, "kimi-k3")]
     [InlineData(LLM.Claude, "Claude")]

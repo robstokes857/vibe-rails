@@ -407,7 +407,8 @@ export class AiAgentsController {
                       8: 'grok',
                       9: 'glm-5.3',
                       10: 'deepseek-v4-pro',
-                      11: 'kimi-k3'
+                      11: 'kimi-k3',
+                      12: 'glm-5.4'
                   }[saved?.cli]) ||
             'codex';
         const isPreset = type === 'preset';
@@ -630,6 +631,7 @@ export class AiAgentsController {
                                   'opencode',
                                   'glm-5.2',
                                   'glm-5.3',
+                                  'glm-5.4',
                                   'deepseek-v4-pro',
                                   'kimi-k3'
                               ].includes(code)
@@ -692,6 +694,7 @@ export class AiAgentsController {
                                   'opencode',
                                   'glm-5.2',
                                   'glm-5.3',
+                                  'glm-5.4',
                                   'deepseek-v4-pro',
                                   'kimi-k3'
                               ].includes(code)

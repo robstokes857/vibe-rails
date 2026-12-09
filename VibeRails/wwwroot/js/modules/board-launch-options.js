@@ -2,10 +2,10 @@ import { escapeHtml } from './utils.js';
 import { codexModelSupportsSpeed, codexModelSupportsEffort, normalizeCodexModelEffort, normalizeLlmModel, renderLlmModelOptions, refreshLlmModelCatalog } from './llm-model-catalog.js';
 
 const pinnedModels = Object.freeze({
-    'glm-5.2': 'zai/glm-5.2', 'glm-5.3': 'zai-coding-plan/glm-5.3',
+    'glm-5.2': 'zai/glm-5.2', 'glm-5.3': 'zai-coding-plan/glm-5.3', 'glm-5.4': 'zai-coding-plan/glm-5.4',
     'deepseek-v4-pro': 'deepseek/deepseek-v4-pro', 'kimi-k3': 'moonshotai/kimi-k3'
 });
-const openCodeClis = ['opencode', 'glm-5.2', 'glm-5.3', 'deepseek-v4-pro', 'kimi-k3'];
+const openCodeClis = ['opencode', 'glm-5.2', 'glm-5.3', 'glm-5.4', 'deepseek-v4-pro', 'kimi-k3'];
 const pendingDefaults = new WeakMap();
 
 /** Wait for the current editors, including a selection changed during an earlier request. */

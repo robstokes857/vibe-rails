@@ -15,8 +15,8 @@ Native-terminal launches (`IBaseLlmCliLauncher.LaunchInTerminal`, used by
 - **Base CLI**: `vb --env {cliWireName} --workdir "{dir}" [-- <cli args>]`
 
 `ILlmParser.Parse()` resolves the value:
-1. The special-case strings `"glm-5.2"` / `"grok"` / `"glm-5.3"` / `"deepseek-v4-pro"` / `"kimi-k3"` (can't be a C# enum name) →
-   GLM 5.2 / GLM 5.3 / DeepSeek V4 Pro / Kimi K3 are OpenCode-backed pseudo-CLI base launches; `"grok"` is the native Grok Build CLI (`"grok-4.6"` still parses as that same CLI)
+1. The special-case strings `"glm-5.2"` / `"grok"` / `"glm-5.3"` / `"glm-5.4"` / `"deepseek-v4-pro"` / `"kimi-k3"` (can't be a C# enum name) →
+   GLM 5.2 / GLM 5.3 / GLM 5.4 / DeepSeek V4 Pro / Kimi K3 are OpenCode-backed pseudo-CLI base launches; `"grok"` is the native Grok Build CLI (`"grok-4.6"` still parses as that same CLI)
 2. If it matches an LLM enum name (claude/codex/antigravity/copilot/shell/opencode, case-insensitive)
    → base CLI launch
 
@@ -45,7 +45,7 @@ IBaseLlmCliLauncher (Interface)
     └── LaunchLLMService (Orchestrator - selects launcher by LLM type)
 ```
 
-> **Pseudo-CLIs:** `LLM.Glm52`, `LLM.Glm53`, `LLM.DeepSeekV4Pro`, and `LLM.KimiK3` (OpenCode launched with a pinned `--model` flag)
+> **Pseudo-CLIs:** `LLM.Glm52`, `LLM.Glm53`, `LLM.Glm54`, `LLM.DeepSeekV4Pro`, and `LLM.KimiK3` (OpenCode launched with a pinned `--model` flag)
 > reuse `IOpencodeLlmCliLauncher`. Their binary is `opencode` (mapped in
 > `CommandService.PrepareSessionAsync`), and the model arg is injected server-side. `LLM.Grok46`
 > is the native Grok Build CLI (`GrokLlmCliLauncher`, binary `grok`). Its model is selectable (`-m grok-4.7` / `-m grok-4.6`); a bare launch omits the flag.

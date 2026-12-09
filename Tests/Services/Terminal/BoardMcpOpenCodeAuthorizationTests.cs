@@ -11,6 +11,7 @@ public sealed class BoardMcpOpenCodeAuthorizationTests
     [InlineData(LLM.OpenCode)]
     [InlineData(LLM.Glm52)]
     [InlineData(LLM.Glm53)]
+    [InlineData(LLM.Glm54)]
     [InlineData(LLM.DeepSeekV4Pro)]
     [InlineData(LLM.KimiK3)]
     public void AppliesOnlyBoardToolsWithoutChangingProxyConfig(LLM llm)

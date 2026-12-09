@@ -48,7 +48,7 @@ public static partial class BaseLlmOptionsBuilder
         {
             LLM.Antigravity => ["accept-edits", "auto", "plan"],
             LLM.Copilot => ["interactive", "plan", "autopilot"],
-            LLM.OpenCode or LLM.Glm52 or LLM.Glm53 or LLM.DeepSeekV4Pro or LLM.KimiK3 => ["build", "plan"],
+            LLM.OpenCode or LLM.Glm52 or LLM.Glm53 or LLM.Glm54 or LLM.DeepSeekV4Pro or LLM.KimiK3 => ["build", "plan"],
             _ => ["plan"]
         };
         if (mode.Length > 0 && !modes.Contains(mode)) throw new ArgumentException("Unsupported startup mode for this CLI.");
@@ -86,7 +86,7 @@ public static partial class BaseLlmOptionsBuilder
                 LLM.Codex => "--dangerously-bypass-approvals-and-sandbox",
                 LLM.Claude or LLM.Antigravity => "--dangerously-skip-permissions",
                 LLM.Copilot or LLM.Grok46 => "--yolo",
-                LLM.OpenCode or LLM.Glm52 or LLM.Glm53 or LLM.DeepSeekV4Pro or LLM.KimiK3 => "--auto",
+                LLM.OpenCode or LLM.Glm52 or LLM.Glm53 or LLM.Glm54 or LLM.DeepSeekV4Pro or LLM.KimiK3 => "--auto",
                 _ => throw new ArgumentException("This CLI has no YOLO mode.")
             });
         }
@@ -98,7 +98,7 @@ public static partial class BaseLlmOptionsBuilder
 
     public static string? PinnedModel(LLM llm) => llm switch
     {
-        LLM.Glm52 => "zai/glm-5.2", LLM.Glm53 => "zai-coding-plan/glm-5.3",
+        LLM.Glm52 => "zai/glm-5.2", LLM.Glm53 => "zai-coding-plan/glm-5.3", LLM.Glm54 => "zai-coding-plan/glm-5.4",
         LLM.DeepSeekV4Pro => "deepseek/deepseek-v4-pro", LLM.KimiK3 => "moonshotai/kimi-k3",
         _ => null
     };

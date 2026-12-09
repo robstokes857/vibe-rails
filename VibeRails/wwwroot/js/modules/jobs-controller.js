@@ -20,7 +20,8 @@ const LLM = Object.freeze({
     GROK_46: 8,
     GLM_53: 9,
     DEEPSEEK_V4_PRO: 10,
-    KIMI_K3: 11
+    KIMI_K3: 11,
+    GLM_54: 12
 });
 
 const LLM_BY_CLI = Object.freeze({
@@ -31,6 +32,7 @@ const LLM_BY_CLI = Object.freeze({
     opencode: LLM.OPENCODE,
     'glm-5.2': LLM.GLM_52,
     'glm-5.3': LLM.GLM_53,
+    'glm-5.4': LLM.GLM_54,
     'deepseek-v4-pro': LLM.DEEPSEEK_V4_PRO,
     'kimi-k3': LLM.KIMI_K3,
     // grok-4.6 is the retired wire name. grok must stay last so CLI_BY_LLM emits it.

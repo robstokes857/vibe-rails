@@ -20,7 +20,8 @@ public sealed class LlmPickerPreferenceServiceTests
         var store = new Mock<ILaunchStore>(MockBehavior.Strict);
         store.Setup(s => s.ListPresetsAsync(It.IsAny<CancellationToken>())).ReturnsAsync([Preset("agent"), Preset("quick", ""), Preset("disabled", enabled: false)]);
         var items = (await new LlmPickerPreferenceService(repository.Object, store.Object).GetAsync(Ct)).Items;
-        Assert.Equal(11, items.Count(i => i.Kind == "base"));
+        Assert.Equal(12, items.Count(i => i.Kind == "base"));
+        Assert.Contains(items, i => i.Key == "base:glm-5.4" && i.Kind == "base");
         Assert.Contains(items, i => i.Key == "preset:agent:codex" && i.Kind == "agent" && i.Enabled);
         Assert.Contains(items, i => i.Key == "preset:quick:codex" && i.Kind == "quick-launch");
         Assert.Contains(items, i => i.Key == "preset:disabled:codex" && !i.Enabled);

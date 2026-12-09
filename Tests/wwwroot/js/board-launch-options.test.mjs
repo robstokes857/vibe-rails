@@ -27,7 +27,7 @@ test('base selections expose provider options; saved environments keep their set
         model: 'gemini-4-neon', effort: 'xhigh', mode: 'auto', yolo: false, speed: ''
     });
     assert.equal(normalizeBoardLaunchOptions('base:antigravity', { effort: 'max' }).effort, '');
-    for (const cli of ['claude', 'codex', 'antigravity', 'copilot', 'grok', 'opencode', 'glm-5.2', 'glm-5.3', 'deepseek-v4-pro', 'kimi-k3']) {
+    for (const cli of ['claude', 'codex', 'antigravity', 'copilot', 'grok', 'opencode', 'glm-5.2', 'glm-5.3', 'glm-5.4', 'deepseek-v4-pro', 'kimi-k3']) {
         assert.match(renderBoardLaunchOptions(`base:${cli}`), /data-board-launch-yolo/);
         assert.equal(normalizeBoardLaunchOptions(`base:${cli}`, { yolo: true }).yolo, true);
     }
@@ -54,7 +54,7 @@ test('model lists come from the exact same catalog as the environment editor', (
 });
 
 test('OpenCode-backed providers display fixed models and omit unsupported effort', () => {
-    for (const cli of ['glm-5.2', 'glm-5.3', 'deepseek-v4-pro', 'kimi-k3']) {
+    for (const cli of ['glm-5.2', 'glm-5.3', 'glm-5.4', 'deepseek-v4-pro', 'kimi-k3']) {
         const html = renderBoardLaunchOptions(`base:${cli}`);
         assert.match(html, /Fixed model/);
         assert.doesNotMatch(html, /data-board-launch-effort/);

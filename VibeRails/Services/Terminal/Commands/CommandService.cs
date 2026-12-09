@@ -69,7 +69,8 @@ public class CommandService : ICommandService
         LLM.Grok46,
         LLM.Glm53,
         LLM.DeepSeekV4Pro,
-        LLM.KimiK3
+        LLM.KimiK3,
+        LLM.Glm54
     };
 
     public CommandService(
@@ -153,7 +154,7 @@ public class CommandService : ICommandService
         // and re-expressed through OPENCODE_CONFIG_CONTENT (inline JSON config, OpenCode's
         // highest-precedence config document) as the `model` and `default_agent` keys, with
         // OPENCODE_PURE for the plugins-off toggle. See OpenCodeSessionConfig.
-        var isOpenCodeBacked = llm is LLM.OpenCode or LLM.Glm52 or LLM.Glm53 or LLM.DeepSeekV4Pro or LLM.KimiK3;
+        var isOpenCodeBacked = llm is LLM.OpenCode or LLM.Glm52 or LLM.Glm53 or LLM.Glm54 or LLM.DeepSeekV4Pro or LLM.KimiK3;
         string? openCodeSessionModel = null;
         string? openCodeDefaultAgent = null;
         var openCodePure = false;
@@ -368,15 +369,15 @@ public class CommandService : ICommandService
         // env-var-only — no opencode.json is written: OPENCODE_CONFIG_CONTENT carries an inline
         // JSON override of both providers' baseURL + auth headers (see LlmProxyZaiConfig).
         // Skip if the caller already set OPENCODE_CONFIG_CONTENT, so an explicit value is
-        // respected rather than clobbered. Glm52, Glm53, DeepSeekV4Pro, and KimiK3 are included
+        // respected rather than clobbered. Glm52, Glm53, Glm54, DeepSeekV4Pro, and KimiK3 are included
         // because they are OpenCode-backed pseudo-CLIs. Note the injected config only remaps the
-        // zai/xai providers, so Glm53's pinned zai-coding-plan model, DeepSeekV4Pro's pinned
+        // zai/xai providers, so Glm53's and Glm54's pinned zai-coding-plan models, DeepSeekV4Pro's pinned
         // deepseek model, and KimiK3's pinned moonshotai model are NOT proxied — they talk to
         // their providers directly (deliberate).
         var inheritedOpenCodeConfig = Environment.GetEnvironmentVariable(
             LlmProxyZaiConfig.ConfigContentVariable);
         var openCodeProxyActive = proxySettings.OpenCodeLlmProxyLaunchEnabled
-            && (llm == LLM.OpenCode || llm == LLM.Glm52 || llm == LLM.Glm53 || llm == LLM.DeepSeekV4Pro || llm == LLM.KimiK3)
+            && (llm == LLM.OpenCode || llm == LLM.Glm52 || llm == LLM.Glm53 || llm == LLM.Glm54 || llm == LLM.DeepSeekV4Pro || llm == LLM.KimiK3)
             && !environment.ContainsKey(LlmProxyZaiConfig.ConfigContentVariable)
             && string.IsNullOrEmpty(inheritedOpenCodeConfig);
         if (openCodeProxyActive)
@@ -464,9 +465,9 @@ public class CommandService : ICommandService
         LLM.Antigravity => $"--prompt-interactive={quoted}",
         // OpenCode's TUI treats a positional arg as the [project] path, not a prompt,
         // so the initial prompt must ride on --prompt (never the default branch).
-        // Glm52 / Glm53 / DeepSeekV4Pro / KimiK3 are OpenCode under the hood and share the --prompt convention.
+        // Glm52 / Glm53 / Glm54 / DeepSeekV4Pro / KimiK3 are OpenCode under the hood and share the --prompt convention.
         // Native Grok takes a trailing positional as the first TUI turn; -p is headless.
-        LLM.OpenCode or LLM.Glm52 or LLM.Glm53 or LLM.DeepSeekV4Pro or LLM.KimiK3 => $"--prompt={quoted}",
+        LLM.OpenCode or LLM.Glm52 or LLM.Glm53 or LLM.Glm54 or LLM.DeepSeekV4Pro or LLM.KimiK3 => $"--prompt={quoted}",
         // EscapeArg quotes the marker on Windows: PowerShell consumes a bare -- before a
         // .ps1 shim runs, and a prompt starting with --config= became an option (VIBE-319).
         _ => $"{EscapeArg("--")} {quoted}"
@@ -619,7 +620,7 @@ public class CommandService : ICommandService
     /// <summary>
     /// Every CLI's enum name lowercased is its executable — except Antigravity (binary <c>agy</c>),
     /// native Grok (binary <c>grok</c>, not <c>grok46</c>), and the OpenCode-backed
-    /// pseudo-CLIs Glm52 / Glm53 / DeepSeekV4Pro / KimiK3 (binary <c>opencode</c>).
+    /// pseudo-CLIs Glm52 / Glm53 / Glm54 / DeepSeekV4Pro / KimiK3 (binary <c>opencode</c>).
     ///
     /// Must stay in step with <c>IBaseLlmCliLauncher.CliExecutable</c>, which is the same mapping
     /// expressed per-launcher for the native-terminal path. The two agree today; Antigravity is the
@@ -629,7 +630,7 @@ public class CommandService : ICommandService
     {
         LLM.Antigravity => "agy",
         LLM.Grok46 => "grok",
-        LLM.Glm52 or LLM.Glm53 or LLM.DeepSeekV4Pro or LLM.KimiK3 => "opencode",
+        LLM.Glm52 or LLM.Glm53 or LLM.Glm54 or LLM.DeepSeekV4Pro or LLM.KimiK3 => "opencode",
         _ => llm.ToString().ToLower()
     };
 
@@ -931,7 +932,7 @@ public class CommandService : ICommandService
             LLM.Grok46 => (
                 SuppressCommandOutput($"grok mcp remove {VibeRailsMcpServerName}"),
                 $"grok mcp add --scope user {VibeRailsMcpServerName} -- {serverCommand}"),
-            LLM.OpenCode or LLM.Glm52 or LLM.Glm53 or LLM.DeepSeekV4Pro or LLM.KimiK3 => (
+            LLM.OpenCode or LLM.Glm52 or LLM.Glm53 or LLM.Glm54 or LLM.DeepSeekV4Pro or LLM.KimiK3 => (
                 null,
                 $"{openCodeExecutable} mcp add {VibeRailsMcpServerName} -- {serverCommand}"),
             _ => (null, null)

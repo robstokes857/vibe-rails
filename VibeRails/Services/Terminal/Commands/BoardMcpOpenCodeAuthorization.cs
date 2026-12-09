@@ -11,7 +11,7 @@ public static class BoardMcpOpenCodeAuthorization
 
     public static void Apply(LLM llm, Dictionary<string, string> environment)
     {
-        if (llm is not (LLM.OpenCode or LLM.Glm52 or LLM.Glm53 or LLM.DeepSeekV4Pro or LLM.KimiK3))
+        if (llm is not (LLM.OpenCode or LLM.Glm52 or LLM.Glm53 or LLM.Glm54 or LLM.DeepSeekV4Pro or LLM.KimiK3))
             return;
 
         var current = environment.TryGetValue(PermissionVariable, out var configured)

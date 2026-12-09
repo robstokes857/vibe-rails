@@ -115,7 +115,7 @@ public partial class CommandServiceTests
             {
                 LLM.Copilot => "--interactive=" + expected,
                 LLM.Antigravity => "--prompt-interactive=" + expected,
-                LLM.OpenCode or LLM.Glm52 or LLM.Glm53 or LLM.DeepSeekV4Pro or LLM.KimiK3 => "--prompt=" + expected,
+                LLM.OpenCode or LLM.Glm52 or LLM.Glm53 or LLM.Glm54 or LLM.DeepSeekV4Pro or LLM.KimiK3 => "--prompt=" + expected,
                 _ => expected
             };
             Assert.Equal(expectedArg, prepared.Argv![^1]);
@@ -155,12 +155,12 @@ public partial class CommandServiceTests
         {
             LLM.Copilot => "--interactive=" + expectedPrompt,
             LLM.Antigravity => "--prompt-interactive=" + expectedPrompt,
-            LLM.OpenCode or LLM.Glm52 or LLM.Glm53 or LLM.DeepSeekV4Pro or LLM.KimiK3 => "--prompt=" + expectedPrompt,
+            LLM.OpenCode or LLM.Glm52 or LLM.Glm53 or LLM.Glm54 or LLM.DeepSeekV4Pro or LLM.KimiK3 => "--prompt=" + expectedPrompt,
             _ => expectedPrompt
         };
         Assert.Equal(expectedArgument, prepared.Argv![^1]);
         Assert.DoesNotContain("Creating a story is optional", prepared.LaunchCommand);
-        if (llm is LLM.OpenCode or LLM.Glm52 or LLM.Glm53 or LLM.DeepSeekV4Pro or LLM.KimiK3)
+        if (llm is LLM.OpenCode or LLM.Glm52 or LLM.Glm53 or LLM.Glm54 or LLM.DeepSeekV4Pro or LLM.KimiK3)
         {
             // OpenCode v2 has no TUI --model flag: the caller's choice is lifted out of argv
             // into the OPENCODE_CONFIG_CONTENT inline config instead.

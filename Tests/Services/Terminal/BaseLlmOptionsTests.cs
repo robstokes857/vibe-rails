@@ -75,6 +75,7 @@ public sealed class BaseLlmOptionsTests
     [InlineData(LLM.OpenCode, "--agent")]
     [InlineData(LLM.Glm52, "--agent")]
     [InlineData(LLM.Glm53, "--agent")]
+    [InlineData(LLM.Glm54, "--agent")]
     [InlineData(LLM.DeepSeekV4Pro, "--agent")]
     [InlineData(LLM.KimiK3, "--agent")]
     public void PlanModeUsesProviderFlag(LLM cli, string flag) =>
@@ -101,6 +102,7 @@ public sealed class BaseLlmOptionsTests
     [InlineData(LLM.OpenCode, "--auto")]
     [InlineData(LLM.Glm52, "--auto")]
     [InlineData(LLM.Glm53, "--auto")]
+    [InlineData(LLM.Glm54, "--auto")]
     [InlineData(LLM.DeepSeekV4Pro, "--auto")]
     [InlineData(LLM.KimiK3, "--auto")]
     public void YoloUsesTheProviderLaunchFlag(LLM cli, string flag)
@@ -126,8 +128,12 @@ public sealed class BaseLlmOptionsTests
     }
 
     [Fact]
-    public void FixedModelIsNotDuplicated() =>
+    public void FixedModelIsNotDuplicated()
+    {
         Assert.Equal(["--agent", "build"], BaseLlmOptionsBuilder.BuildArguments(LLM.Glm53, new("zai-coding-plan/glm-5.3", Mode: "build")));
+        Assert.Equal(["--agent", "build"], BaseLlmOptionsBuilder.BuildArguments(LLM.Glm54, new("zai-coding-plan/glm-5.4", Mode: "build")));
+        Assert.Equal("zai-coding-plan/glm-5.4", BaseLlmOptionsBuilder.PinnedModel(LLM.Glm54));
+    }
 
     [Fact]
     public void ClaudeOneMillionContextSuffixIsAccepted()
@@ -156,6 +162,7 @@ public sealed class BaseLlmOptionsTests
     [InlineData(LLM.Copilot, "claude-fable-5-1[1m]", "", "")]
     [InlineData(LLM.OpenCode, "anthropic/claude-fable-5-1[1m]", "", "")]
     [InlineData(LLM.Glm53, "zai/glm-5.3", "", "")]
+    [InlineData(LLM.Glm54, "zai/glm-5.4", "", "")]
     [InlineData(LLM.Claude, "", "ultra", "")]
     [InlineData(LLM.Antigravity, "", "max", "")]
     [InlineData(LLM.Antigravity, "", "ultra", "")]

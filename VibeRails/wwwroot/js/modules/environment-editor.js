@@ -12,7 +12,7 @@ export function environmentField(root, id) {
 // EnvironmentRoutes rejects a name LlmParser resolves to a built-in CLI (any casing, and any
 // number, because enum values parse too) and EnvironmentNameValidator's Windows device names.
 const RESERVED_WORKER_NAMES = new Set([
-    'codex', 'claude', 'antigravity', 'copilot', 'shell', 'opencode', 'glm52', 'grok46', 'glm53',
+    'codex', 'claude', 'antigravity', 'copilot', 'shell', 'opencode', 'glm52', 'grok46', 'glm53', 'glm54',
     'deepseekv4pro', 'kimik3', 'grok', 'deepseek-v4-pro', 'kimi-k3', 'con', 'prn', 'aux', 'nul',
     ...[1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap(digit => [`com${digit}`, `lpt${digit}`])
 ]);

@@ -10,7 +10,8 @@ export function getLlmName(llmEnum) {
         8: 'Grok',
         9: 'GLM 5.3',
         10: 'DeepSeek V4 Pro',
-        11: 'Kimi K3'
+        11: 'Kimi K3',
+        12: 'GLM 5.4'
     };
     return names[llmEnum] || 'Unknown';
 }
@@ -144,6 +145,12 @@ export function getCliBrand(cli) {
             className: 'badge-cli-glm',
             accentColor: '#1F63EC'
         },
+        'glm-5.4': {
+            label: 'GLM 5.4',
+            logo: getAssetPath('assets/img/z-ai.svg'),
+            className: 'badge-cli-glm',
+            accentColor: '#1F63EC'
+        },
         'deepseek-v4-pro': {
             label: 'DeepSeek V4 Pro',
             logo: getAssetPath('assets/img/deepseek-color.png'),
@@ -185,6 +192,7 @@ export const BASE_LLM_CHOICES = Object.freeze([
     { cli: 'codex', label: 'Codex' },
     { cli: 'glm-5.2', label: 'GLM 5.2' },
     { cli: 'glm-5.3', label: 'GLM 5.3' },
+    { cli: 'glm-5.4', label: 'GLM 5.4' },
     { cli: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro' },
     { cli: 'kimi-k3', label: 'Kimi K3' },
     { cli: 'grok', label: 'Grok' },

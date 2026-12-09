@@ -73,6 +73,7 @@ function createFixtureState() {
         ['opencode', 'OpenCode'],
         ['glm-5.2', 'GLM 5.2'],
         ['glm-5.3', 'GLM 5.3'],
+        ['glm-5.4', 'GLM 5.4'],
         ['deepseek-v4-pro', 'DeepSeek V4 Pro'],
         ['kimi-k3', 'Kimi K3'],
         ['grok', 'Grok'],
@@ -379,7 +380,7 @@ async function closeEnvironmentModal(page) {
 }
 
 test.describe('Agents editor', () => {
-    for (const cli of ['claude', 'copilot', 'antigravity', 'grok', 'opencode', 'glm-5.2', 'glm-5.3', 'deepseek-v4-pro', 'kimi-k3']) {
+    for (const cli of ['claude', 'copilot', 'antigravity', 'grok', 'opencode', 'glm-5.2', 'glm-5.3', 'glm-5.4', 'deepseek-v4-pro', 'kimi-k3']) {
         test(`the Agent editor saves the shared ${cli} controls`, async ({ page }) => {
             const { writes } = await installStatefulApi(page);
             await openApp(page);

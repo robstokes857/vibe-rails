@@ -38,6 +38,11 @@ namespace VibeRails.Services
 
         // OpenCode-backed pseudo-CLI: Kimi K3 (Moonshot AI). LlmParser special-cases the
         // hyphenated wire name "kimi-k3" to this value.
-        KimiK3
+        KimiK3,
+
+        // OpenCode-backed pseudo-CLI: GLM 5.4 (Z.AI). LlmParser special-cases the
+        // hyphenated wire name "glm-5.4" to this value. Appended after KimiK3 on purpose:
+        // the stored integer is 12, and every earlier member keeps its value.
+        Glm54
     }
 }

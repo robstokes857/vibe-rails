@@ -45,6 +45,7 @@ public partial class CommandServiceTests
     [InlineData(LLM.OpenCode)]
     [InlineData(LLM.Glm52)]
     [InlineData(LLM.Glm53)]
+    [InlineData(LLM.Glm54)]
     [InlineData(LLM.DeepSeekV4Pro)]
     [InlineData(LLM.KimiK3)]
     public async Task OrdinaryLaunch_DoesNotInferBoardAuthorizationFromPromptOrEnvironment(LLM llm)

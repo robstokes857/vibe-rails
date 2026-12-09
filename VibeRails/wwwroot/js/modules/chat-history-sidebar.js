@@ -1554,7 +1554,7 @@ export class ChatHistorySidebar {
     }
 
     _getLlmFilterOptions() {
-        const providers = new Set(['claude', 'codex', 'opencode', 'glm-5.2', 'glm-5.3', 'deepseek-v4-pro', 'kimi-k3', 'grok', 'antigravity', 'copilot', 'shell',
+        const providers = new Set(['claude', 'codex', 'opencode', 'glm-5.2', 'glm-5.3', 'glm-5.4', 'deepseek-v4-pro', 'kimi-k3', 'grok', 'antigravity', 'copilot', 'shell',
             ...this.allItems.map(item => canonicalLlmCli(item.cli)).filter(Boolean)]);
         return [
             { value: 'reset', label: 'All providers', logoHtml: '<i class="fa-solid fa-rotate-left"></i>' },

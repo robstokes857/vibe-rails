@@ -67,6 +67,7 @@ public sealed class EnvironmentRoutesNameCollisionTests
     [InlineData("glm-5.2")]
     [InlineData("grok-4.6")]
     [InlineData("glm-5.3")]
+    [InlineData("glm-5.4")]
     [InlineData("deepseek-v4-pro")]
     public async Task CreateEnvironment_RefusesThePseudoCliName(string name)
     {

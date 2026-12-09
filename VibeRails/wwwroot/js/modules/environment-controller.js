@@ -226,7 +226,7 @@ export class EnvironmentController {
         return null;
     }
 
-    // GLM 5.2, GLM 5.3, DeepSeek V4 Pro, and Kimi K3 are OpenCode-backed pseudo-CLIs: they launch
+    // GLM 5.2, GLM 5.3, GLM 5.4, DeepSeek V4 Pro, and Kimi K3 are OpenCode-backed pseudo-CLIs: they launch
     // `opencode` with a pinned --model flag. They share the OpenCode settings form, env handling,
     // and arg builder, so most call sites route through this helper instead of checking
     // === 'opencode'. Native Grok is NOT OpenCode-backed — use isNativeGrokCli.
@@ -235,6 +235,7 @@ export class EnvironmentController {
         return cliLower === 'opencode'
             || cliLower === 'glm-5.2'
             || cliLower === 'glm-5.3'
+            || cliLower === 'glm-5.4'
             || cliLower === 'deepseek-v4-pro'
             || cliLower === 'kimi-k3';
     }
@@ -250,6 +251,7 @@ export class EnvironmentController {
         const cliLower = (cli || '').toLowerCase();
         if (cliLower === 'glm-5.2') return 'zai/glm-5.2';
         if (cliLower === 'glm-5.3') return 'zai-coding-plan/glm-5.3';
+        if (cliLower === 'glm-5.4') return 'zai-coding-plan/glm-5.4';
         if (cliLower === 'deepseek-v4-pro') return 'deepseek/deepseek-v4-pro';
         if (cliLower === 'kimi-k3') return 'moonshotai/kimi-k3';
         return null;
@@ -1480,7 +1482,7 @@ export class EnvironmentController {
     }
 
     // The display names the Initial Message wording uses — matching the product's own voice
-    // (the Antigravity CLI is spoken of as "agy", GLM 5.2 / GLM 5.3 / DeepSeek V4 Pro / Kimi K3
+    // (the Antigravity CLI is spoken of as "agy", GLM 5.2 / GLM 5.3 / GLM 5.4 / DeepSeek V4 Pro / Kimi K3
     // are not called OpenCode).
     cliDisplayName(cli) {
         const cliLower = (cli || '').toLowerCase();
@@ -1490,6 +1492,7 @@ export class EnvironmentController {
         if (cliLower === 'antigravity') return 'agy';
         if (cliLower === 'glm-5.2') return 'GLM 5.2';
         if (cliLower === 'glm-5.3') return 'GLM 5.3';
+        if (cliLower === 'glm-5.4') return 'GLM 5.4';
         if (cliLower === 'deepseek-v4-pro') return 'DeepSeek V4 Pro';
         if (cliLower === 'kimi-k3') return 'Kimi K3';
         if (cliLower === 'grok' || cliLower === 'grok-4.6') return 'Grok';
