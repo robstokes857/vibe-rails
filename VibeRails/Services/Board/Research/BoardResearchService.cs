@@ -21,18 +21,30 @@ public sealed class BoardResearchService(IBoardStore store, IBoardResearchClient
         }
     }
 
+    /// <summary>One attempt's running result: what is stored when it ends, and the detail only the log gets.</summary>
+    private sealed class Attempt(BoardResearchClaim claim)
+    {
+        public readonly long Started = System.Diagnostics.Stopwatch.GetTimestamp();
+        public readonly string Label = $"{claim.Card.Key} ({claim.Card.Id}) attempt {claim.RunId}";
+        public int InputTokens, OutputTokens, Rounds;
+        public string State = "failed";
+        public string? Brief;
+        public string? Reason = "unavailable";
+        public string? Detail;
+
+        public void End(string? reason, string? detail = null) { Reason = reason; Detail = detail; }
+
+        public string Outcome(bool saved) =>
+            $"[BoardResearch] {Label} ended {(saved ? State : "stale (the card changed, or the attempt was replaced)")}"
+            + (saved && Reason is not null ? $", reason {Reason}" : "") + (Detail is null ? "" : $": {Detail}")
+            + $". {Rounds} provider step(s), {InputTokens} input / {OutputTokens} output tokens, "
+            + $"{System.Diagnostics.Stopwatch.GetElapsedTime(Started).TotalSeconds:0.0} s.";
+    }
+
     private async Task ResearchAsync(BoardResearchClaim claim, CancellationToken ct)
     {
-        var inputTokens = 0;
-        var outputTokens = 0;
-        var state = "failed";
-        string? brief = null;
-        string? reason = "unavailable";
-        string? detail = null;
-        var rounds = 0;
-        var started = System.Diagnostics.Stopwatch.GetTimestamp();
-        var attempt = $"{claim.Card.Key} ({claim.Card.Id}) attempt {claim.RunId}";
-        write(LogEventLevel.Information, $"[BoardResearch] Researching {attempt}.");
+        var attempt = new Attempt(claim);
+        write(LogEventLevel.Information, $"[BoardResearch] Researching {attempt.Label}.");
         var tools = new BoardResearchTools(store, search, claim);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromMinutes(4));
@@ -41,65 +53,79 @@ public sealed class BoardResearchService(IBoardStore store, IBoardResearchClient
         var monitor = WatchAsync(claim, fingerprint, deadline, monitorStop.Token);
         try
         {
-            if (fingerprint is null) { reason = "account_required"; detail = "no linked account with remote access"; return; }
-            if (!await client.IsEnabledAsync(fingerprint, deadline.Token))
-            { reason = "unavailable"; detail = "the availability check did not allow research"; return; }
-            var turns = new List<ResearchTurn>();
-            var ids = new HashSet<string>(StringComparer.Ordinal);
-            var card = new ResearchCard(claim.Card.Key, claim.Card.Title,
-                BoardResearchTools.Bound(claim.Card.Description, 30_000), claim.Card.Type);
-            for (var round = 0; round <= 6; round++)
-            {
-                deadline.Token.ThrowIfCancellationRequested();
-                if (!await store.IsResearchCurrentAsync(claim, deadline.Token)) { reason = "card_changed"; return; }
-                rounds = round + 1;
-                var response = await client.StepAsync(fingerprint, new(card, turns), deadline.Token);
-                inputTokens += response.InputTokens;
-                outputTokens += response.OutputTokens;
-                using (var usageDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
-                    await store.RecordResearchUsageAsync(claim, inputTokens, outputTokens, usageDeadline.Token);
-                if (response.Brief is { Length: > 0 })
-                {
-                    brief = response.Brief + "\n\nSources read:\n"
-                        + (tools.Sources.Count == 0 ? "No sources could be verified." : string.Join('\n', tools.Sources.Select(s => "- " + s)))
-                        + (tools.Links.Count == 0 ? "" : "\n\nRelated cards:\n" + string.Join('\n', tools.Links.Select(l => "- " + l.Reason)));
-                    brief = BoardResearchTools.Bound(brief, 19_000);
-                    state = "complete"; reason = null; return;
-                }
-                if (round == 6 || response.Calls.Count == 0 || ids.Count + response.Calls.Count > 16
-                    || inputTokens + outputTokens > 150_000) { reason = "budget_reached"; return; }
-                var results = new List<ResearchResult>();
-                foreach (var call in response.Calls)
-                {
-                    if (call is null || !ids.Add(call.Id)) throw new InvalidOperationException("Repeated tool call.");
-                    deadline.Token.ThrowIfCancellationRequested();
-                    if (!await store.IsResearchCurrentAsync(claim, deadline.Token)) { reason = "card_changed"; return; }
-                    results.Add(new(call.Id, await tools.ExecuteAsync(call, deadline.Token)));
-                }
-                turns.Add(new(response.Calls, results));
-            }
+            if (fingerprint is null) attempt.End("account_required", "no linked account with remote access");
+            else if (!await client.IsEnabledAsync(fingerprint, deadline.Token))
+                attempt.End("unavailable", "the availability check did not allow research");
+            else await RunStepsAsync(attempt, claim, tools, fingerprint, deadline.Token);
         }
         catch (OperationCanceledException)
         {
-            state = ct.IsCancellationRequested ? "cancelled" : "failed"; reason = "interrupted";
-            detail = ct.IsCancellationRequested ? "the backend is stopping"
-                : "stopped by the four-minute deadline, a card change, a cancel, disabled research or an account change";
+            attempt.State = ct.IsCancellationRequested ? "cancelled" : "failed";
+            attempt.End("interrupted", ct.IsCancellationRequested ? "the backend is stopping"
+                : "stopped by the four-minute deadline, a card change, a cancel, disabled research or an account change");
         }
-        // The stored reason stays generic; the log line below and the client's request/response lines carry the detail.
-        catch (Exception ex) { reason = "unavailable"; detail = $"{ex.GetType().Name}: {ex.Message}"; }
+        // The stored reason stays generic; the outcome line and the client's request/response lines carry the detail.
+        catch (Exception ex) { attempt.End("unavailable", $"{ex.GetType().Name}: {ex.Message}"); }
         finally
         {
             await monitorStop.CancelAsync();
             await monitor;
             using var saveDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            var saved = await store.FinishResearchAsync(claim, state, brief, tools.Links, inputTokens, outputTokens, reason, saveDeadline.Token);
-            write(saved && state == "complete" ? LogEventLevel.Information : LogEventLevel.Warning,
-                $"[BoardResearch] {attempt} ended {(saved ? state : "stale (the card changed, or the attempt was replaced)")}"
-                + (saved && reason is not null ? $", reason {reason}" : "") + (detail is null ? "" : $": {detail}")
-                + $". {rounds} provider step(s), {inputTokens} input / {outputTokens} output tokens, "
-                + $"{System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds:0.0} s.");
+            var saved = await store.FinishResearchAsync(claim, attempt.State, attempt.Brief, tools.Links,
+                attempt.InputTokens, attempt.OutputTokens, attempt.Reason, saveDeadline.Token);
+            write(saved && attempt.State == "complete" ? LogEventLevel.Information : LogEventLevel.Warning, attempt.Outcome(saved));
         }
     }
+
+    private async Task RunStepsAsync(Attempt attempt, BoardResearchClaim claim, BoardResearchTools tools, string fingerprint, CancellationToken ct)
+    {
+        var turns = new List<ResearchTurn>();
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        var card = new ResearchCard(claim.Card.Key, claim.Card.Title,
+            BoardResearchTools.Bound(claim.Card.Description, 30_000), claim.Card.Type);
+        for (var round = 0; round <= 6; round++)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!await store.IsResearchCurrentAsync(claim, ct)) { attempt.End("card_changed"); return; }
+            attempt.Rounds = round + 1;
+            var response = await client.StepAsync(fingerprint, new(card, turns), ct);
+            attempt.InputTokens += response.InputTokens;
+            attempt.OutputTokens += response.OutputTokens;
+            using (var usageDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
+                await store.RecordResearchUsageAsync(claim, attempt.InputTokens, attempt.OutputTokens, usageDeadline.Token);
+            if (response.Brief is { Length: > 0 })
+            {
+                attempt.Brief = ComposeBrief(response.Brief, tools);
+                attempt.State = "complete";
+                attempt.End(null);
+                return;
+            }
+            if (round == 6 || response.Calls.Count == 0 || ids.Count + response.Calls.Count > 16
+                || attempt.InputTokens + attempt.OutputTokens > 150_000) { attempt.End("budget_reached"); return; }
+            var results = await ExecuteCallsAsync(response.Calls, ids, claim, tools, ct);
+            if (results is null) { attempt.End("card_changed"); return; }
+            turns.Add(new(response.Calls, results));
+        }
+    }
+
+    /// <summary>Runs one round's tool calls, or returns null when the card changed part way.</summary>
+    private async Task<List<ResearchResult>?> ExecuteCallsAsync(IReadOnlyList<ResearchCall> calls, HashSet<string> ids,
+        BoardResearchClaim claim, BoardResearchTools tools, CancellationToken ct)
+    {
+        var results = new List<ResearchResult>();
+        foreach (var call in calls)
+        {
+            if (call is null || !ids.Add(call.Id)) throw new InvalidOperationException("Repeated tool call.");
+            ct.ThrowIfCancellationRequested();
+            if (!await store.IsResearchCurrentAsync(claim, ct)) return null;
+            results.Add(new(call.Id, await tools.ExecuteAsync(call, ct)));
+        }
+        return results;
+    }
+
+    private static string ComposeBrief(string brief, BoardResearchTools tools) => BoardResearchTools.Bound(brief + "\n\nSources read:\n"
+        + (tools.Sources.Count == 0 ? "No sources could be verified." : string.Join('\n', tools.Sources.Select(s => "- " + s)))
+        + (tools.Links.Count == 0 ? "" : "\n\nRelated cards:\n" + string.Join('\n', tools.Links.Select(l => "- " + l.Reason))), 19_000);
 
     private async Task WatchAsync(BoardResearchClaim claim, string? fingerprint, CancellationTokenSource run, CancellationToken ct)
     {
