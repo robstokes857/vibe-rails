@@ -18,7 +18,7 @@ export function cardIdentityHtml(card) {
                 ${identityRow('permanent', 'Permanent ID', card.key)}
             </div>
             <button type="button" class="btn btn-sm btn-secondary" data-board-clone-card>
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4"/></svg>
+                <i class="fa-regular fa-clone" aria-hidden="true"></i>
                 Clone card
             </button>
         </div>

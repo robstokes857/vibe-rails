@@ -623,9 +623,9 @@ public sealed partial class BoardStore : IBoardStore
             insert.Transaction = transaction;
             insert.CommandText = """
                 INSERT INTO BoardCards
-                    (Id, ProjectPath, Number, ColumnId, Position, Title, Description, Assignee, Priority, Type, Points, Tags, Blocked, Flagged, CreatedUTC, UpdatedUTC, CardKey, DisplayId, AgentMade, AgentMadeBy, AgentMadeSessionId, WorkflowMode, ManagerSelection, ManagerOptionsJson, PostProcessed, RemoteCreated)
+                    (Id, ProjectPath, Number, ColumnId, Position, Title, Description, Assignee, Priority, Type, Points, Tags, Blocked, Flagged, CreatedUTC, UpdatedUTC, CardKey, DisplayId, AgentMade, AgentMadeBy, AgentMadeSessionId, WorkflowMode, ManagerSelection, ManagerOptionsJson, PostProcessed, RemoteCreated, ResearchAgentEligible)
                 VALUES
-                    ($id, $project, $number, $column, $position, $title, $description, $assignee, $priority, $type, $points, $tags, $blocked, $flagged, $created, $updated, $cardKey, $displayId, $agentMade, $agentMadeBy, $agentMadeSession, $workflow, $manager, $managerOptions, 0, $remoteCreated);
+                    ($id, $project, $number, $column, $position, $title, $description, $assignee, $priority, $type, $points, $tags, $blocked, $flagged, $created, $updated, $cardKey, $displayId, $agentMade, $agentMadeBy, $agentMadeSession, $workflow, $manager, $managerOptions, 0, $remoteCreated, $agentMade);
                 """;
             insert.Parameters.AddWithValue("$id", id);
             insert.Parameters.AddWithValue("$cardKey", cardKey);
@@ -2204,6 +2204,12 @@ public sealed partial class BoardStore : IBoardStore
             SqliteSchema.Execute(db, transaction, AgentSkipsSchemaSql));
         SqliteMigrationRunner.Apply(connection, "board-research", 1, MigrationKind.Additive, (db, transaction) =>
             SqliteSchema.Execute(db, transaction, ResearchSchemaSql));
+        // Older agent-made cards and older writers stay ineligible; do not backfill research work.
+        SqliteMigrationRunner.Apply(connection, "board-research", 2, MigrationKind.Additive, (db, transaction) =>
+        {
+            SqliteSchema.AdoptStatement(db, transaction, "ALTER TABLE BoardCards ADD COLUMN ResearchAgentEligible INTEGER");
+            SqliteSchema.Execute(db, transaction, AgentResearchSchemaSql);
+        });
         ReconcileDerivedRows(connection);
     }
 

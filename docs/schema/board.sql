@@ -161,6 +161,9 @@ CREATE TABLE BoardAdoLinks ( CardId TEXT NOT NULL REFERENCES BoardCards(Id) ON D
 -- table BoardAgentCompletions
 CREATE TABLE BoardAgentCompletions ( ProjectPath TEXT NOT NULL, SessionId TEXT NOT NULL, Outcome TEXT NOT NULL, Summary TEXT NOT NULL, CompletedUTC TEXT NOT NULL, PRIMARY KEY (SessionId) );
 
+-- table BoardAgentResearchRuns
+CREATE TABLE BoardAgentResearchRuns ( CardId TEXT PRIMARY KEY REFERENCES BoardCards(Id) ON DELETE CASCADE, RunId TEXT NOT NULL, State TEXT NOT NULL, Snapshot TEXT NOT NULL, StartedUTC TEXT NOT NULL, Brief TEXT NULL, Reason TEXT NULL );
+
 -- table BoardAgentSkips
 CREATE TABLE BoardAgentSkips ( Id TEXT PRIMARY KEY, CardId TEXT NOT NULL REFERENCES BoardCards(Id) ON DELETE CASCADE, EventId TEXT NOT NULL, StepName TEXT NOT NULL, Reason TEXT NOT NULL, AuthorLabel TEXT NOT NULL, AuthorCli TEXT NULL, SessionId TEXT NULL, CreatedUTC TEXT NOT NULL, DismissedUTC TEXT NULL );
 
@@ -189,7 +192,7 @@ CREATE TABLE BoardCardSequences ( ProjectPath TEXT PRIMARY KEY COLLATE NOCASE, L
 CREATE TABLE BoardCardSessions ( SessionId TEXT PRIMARY KEY, CardId TEXT NOT NULL REFERENCES BoardCards(Id) ON DELETE CASCADE, TabId TEXT NULL, Selection TEXT NOT NULL, Cli TEXT NOT NULL, DisplayName TEXT NOT NULL, Origin TEXT NOT NULL, CreatedUTC TEXT NOT NULL );
 
 -- table BoardCards
-CREATE TABLE BoardCards ( Id TEXT PRIMARY KEY, ProjectPath TEXT NOT NULL, Number INTEGER NOT NULL, ColumnId TEXT NOT NULL REFERENCES BoardColumns(Id), Position INTEGER NOT NULL, Title TEXT NOT NULL, Description TEXT NOT NULL DEFAULT '', Assignee TEXT NULL, Priority TEXT NOT NULL DEFAULT 'medium', Type TEXT NOT NULL DEFAULT 'task', Points INTEGER NULL, Tags TEXT NOT NULL DEFAULT '[]', Blocked INTEGER NOT NULL DEFAULT 0, CreatedUTC TEXT NOT NULL, UpdatedUTC TEXT NOT NULL, Flagged INTEGER NOT NULL DEFAULT 0, CardKey TEXT, DeletedUTC TEXT, DisplayId TEXT, AgentMade INTEGER NOT NULL DEFAULT 0, AgentMadeBy TEXT, AgentMadeSessionId TEXT, WorkflowMode TEXT, ManagerSelection TEXT, ManagerOptionsJson TEXT, Pinned INTEGER, RemoteCreated INTEGER, PostProcessed INTEGER NOT NULL DEFAULT 1, GhostReason TEXT, UNIQUE(ProjectPath, Number) );
+CREATE TABLE BoardCards ( Id TEXT PRIMARY KEY, ProjectPath TEXT NOT NULL, Number INTEGER NOT NULL, ColumnId TEXT NOT NULL REFERENCES BoardColumns(Id), Position INTEGER NOT NULL, Title TEXT NOT NULL, Description TEXT NOT NULL DEFAULT '', Assignee TEXT NULL, Priority TEXT NOT NULL DEFAULT 'medium', Type TEXT NOT NULL DEFAULT 'task', Points INTEGER NULL, Tags TEXT NOT NULL DEFAULT '[]', Blocked INTEGER NOT NULL DEFAULT 0, CreatedUTC TEXT NOT NULL, UpdatedUTC TEXT NOT NULL, Flagged INTEGER NOT NULL DEFAULT 0, CardKey TEXT, DeletedUTC TEXT, DisplayId TEXT, AgentMade INTEGER NOT NULL DEFAULT 0, AgentMadeBy TEXT, AgentMadeSessionId TEXT, WorkflowMode TEXT, ManagerSelection TEXT, ManagerOptionsJson TEXT, Pinned INTEGER, RemoteCreated INTEGER, PostProcessed INTEGER NOT NULL DEFAULT 1, GhostReason TEXT, ResearchAgentEligible INTEGER, UNIQUE(ProjectPath, Number) );
 
 -- table BoardChangeStamp
 CREATE TABLE BoardChangeStamp(Id INTEGER PRIMARY KEY CHECK (Id = 1), Stamp INTEGER NOT NULL);
@@ -364,6 +367,9 @@ CREATE TABLE SchemaMigrations ( Component TEXT NOT NULL, Version INTEGER NOT NUL
 
 -- table sqlite_sequence
 CREATE TABLE sqlite_sequence(name,seq);
+
+-- trigger BoardAgentResearch_Disabled
+CREATE TRIGGER BoardAgentResearch_Disabled AFTER UPDATE OF Enabled ON BoardResearchSettings WHEN NEW.Enabled = 0 BEGIN UPDATE BoardAgentResearchRuns SET State = 'cancelled', Reason = 'disabled' WHERE State IN ('queued','running') AND CardId IN (SELECT c.Id FROM BoardCards c JOIN BoardColumns k ON k.Id = c.ColumnId WHERE k.BoardId = NEW.BoardId); END;
 
 -- trigger BoardCards_AdditionalLaneAutomation_Insert
 CREATE TRIGGER BoardCards_AdditionalLaneAutomation_Insert AFTER INSERT ON BoardCards BEGIN INSERT INTO BoardPendingAdditionalAutomations (CardId, ColumnId, JobId, EventKey, DueUnixMs) SELECT NEW.Id, NEW.ColumnId, a.JobId, lower(hex(randomblob(16))), CAST(unixepoch('subsec') * 1000 AS INTEGER) + 60000 FROM BoardLaneAdditionalAutomations a WHERE a.ColumnId = NEW.ColumnId; END;

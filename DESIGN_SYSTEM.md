@@ -46,7 +46,7 @@ Keep the selected colors exact. Orange on `#33251F` has approximately 4.68:1 con
 
 Saved cards show Display ID and Permanent ID as compact, selectable code values with
 separate copy icon buttons. Neither is an input. Place a small secondary **Clone card**
-action beside the identity rows; wrap it below only when space requires it. Keep provenance
+action with a Font Awesome clone icon beside the identity rows; wrap it below only when space requires it. Keep provenance
 below with a small gap, without explanatory copy or a reserved empty status row.
 Copy success uses a check icon for 1.6 seconds and a screen-reader status.
 
@@ -79,7 +79,7 @@ their existing exclusions.
 The desktop's Board settings offer an initially off **Automatically research new cards** switch.
 Explain before enabling that selected card details, related-card discussion and committed text
 files are sent through viberails.ai to OpenAI and retained by viberails.ai. Research covers future
-human-created cards, including hosted cards after desktop sync; an open desktop is required.
+human- and agent-created cards, including hosted cards after desktop sync; an open desktop is required.
 State that uncommitted files are excluded. Preserve the original description.
 
 Saved cards show a separate **Research** section with plain-language queued, researching,

@@ -21,8 +21,27 @@ public sealed partial class BoardStore
         CREATE INDEX IF NOT EXISTS IX_BoardResearchUsage_Card ON BoardResearchUsage(CardId);
         """;
 
+    // Kept separate so a still-running older backend cannot cancel agent attempts as ineligible.
+    private const string AgentResearchSchemaSql = """
+        CREATE TABLE IF NOT EXISTS BoardAgentResearchRuns (
+            CardId TEXT PRIMARY KEY REFERENCES BoardCards(Id) ON DELETE CASCADE,
+            RunId TEXT NOT NULL, State TEXT NOT NULL, Snapshot TEXT NOT NULL,
+            StartedUTC TEXT NOT NULL, Brief TEXT NULL, Reason TEXT NULL
+        );
+        CREATE TRIGGER IF NOT EXISTS BoardAgentResearch_Disabled
+        AFTER UPDATE OF Enabled ON BoardResearchSettings WHEN NEW.Enabled = 0
+        BEGIN
+            UPDATE BoardAgentResearchRuns SET State = 'cancelled', Reason = 'disabled'
+            WHERE State IN ('queued','running') AND CardId IN
+                (SELECT c.Id FROM BoardCards c JOIN BoardColumns k ON k.Id = c.ColumnId WHERE k.BoardId = NEW.BoardId);
+        END;
+        """;
+
+    private static string ResearchRunTable(bool agentMade) => agentMade ? "BoardAgentResearchRuns" : "BoardResearchRuns";
+
     private const string ResearchEligibleSql = """
-        c.DeletedUTC IS NULL AND c.AgentMade = 0 AND s.Enabled = 1 AND c.CreatedUTC >= s.EnabledUTC
+        c.DeletedUTC IS NULL AND (c.AgentMade = 0 OR c.ResearchAgentEligible = 1)
+        AND s.Enabled = 1 AND c.CreatedUTC >= s.EnabledUTC
         AND (COALESCE(c.RemoteCreated, 0) = 0 OR EXISTS
             (SELECT 1 FROM BoardComments m WHERE m.CardId = c.Id AND m.Kind = 'created'
                 AND json_valid(m.Changes) AND json_extract(m.Changes, '$.researchEligible.to') = 1))
@@ -113,11 +132,11 @@ public sealed partial class BoardStore
         if (card is null) return null;
         await ReconcileResearchAsync(db, null, projectPath, card.Id, ct);
         await using var cmd = db.CreateCommand();
-        cmd.CommandText = """
+        cmd.CommandText = $"""
             SELECT State, Brief,
                 COALESCE((SELECT SUM(InputTokens) FROM BoardResearchUsage WHERE CardId = $id), 0),
                 COALESCE((SELECT SUM(OutputTokens) FROM BoardResearchUsage WHERE CardId = $id), 0), Reason, StartedUTC
-            FROM BoardResearchRuns WHERE CardId = $id;
+            FROM {ResearchRunTable(card.AgentMade)} WHERE CardId = $id;
             """;
         cmd.Parameters.AddWithValue("$id", card.Id);
         await using (var reader = await cmd.ExecuteReaderAsync(ct))
@@ -142,7 +161,10 @@ public sealed partial class BoardStore
             SELECT c.Id FROM BoardCards c JOIN BoardColumns k ON k.Id = c.ColumnId
             JOIN BoardResearchSettings s ON s.BoardId = k.BoardId
             LEFT JOIN BoardResearchRuns r ON r.CardId = c.Id
-            WHERE c.ProjectPath = $project{ProjectPathCollation} AND {ResearchEligibleSql} AND (r.CardId IS NULL OR r.State = 'queued')
+            LEFT JOIN BoardAgentResearchRuns a ON a.CardId = c.Id
+            WHERE c.ProjectPath = $project{ProjectPathCollation} AND {ResearchEligibleSql}
+                AND (CASE WHEN c.AgentMade <> 0 THEN a.State ELSE r.State END IS NULL
+                     OR CASE WHEN c.AgentMade <> 0 THEN a.State ELSE r.State END = 'queued')
             ORDER BY c.CreatedUTC, c.Id LIMIT 10;
             """;
         cmd.Parameters.AddWithValue("$project", NormalizeProjectPath(projectPath));
@@ -166,12 +188,13 @@ public sealed partial class BoardStore
             return null;
         }
         var claim = new BoardResearchClaim(NewId("research"), card, BoardResearchSnapshot.Of(card));
-        var wrote = await ResearchExecuteAsync(db, tx, """
-            INSERT INTO BoardResearchRuns (CardId, RunId, State, Snapshot, StartedUTC)
+        var table = ResearchRunTable(card.AgentMade);
+        var wrote = await ResearchExecuteAsync(db, tx, $"""
+            INSERT INTO {table} (CardId, RunId, State, Snapshot, StartedUTC)
             VALUES ($id, $run, 'running', $snapshot, $now)
             ON CONFLICT(CardId) DO UPDATE SET RunId = excluded.RunId, State = 'running', Snapshot = excluded.Snapshot,
                 StartedUTC = excluded.StartedUTC, Reason = NULL
-            WHERE BoardResearchRuns.State = 'queued';
+            WHERE {table}.State = 'queued';
             """, ct, ("$id", card.Id), ("$run", claim.RunId), ("$snapshot", claim.Snapshot), ("$now", ToDb(DateTime.UtcNow)));
         await tx.CommitAsync(ct);
         return wrote == 1 ? claim : null;
@@ -183,7 +206,7 @@ public sealed partial class BoardStore
         if (card is null || BoardResearchSnapshot.Of(card) != claim.Snapshot || !await ResearchEligibleAsync(db, tx, card.Id, ct)) return false;
         await using var cmd = db.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = "SELECT 1 FROM BoardResearchRuns WHERE CardId = $id AND RunId = $run AND State = 'running' AND StartedUTC > $cutoff";
+        cmd.CommandText = $"SELECT 1 FROM {ResearchRunTable(card.AgentMade)} WHERE CardId = $id AND RunId = $run AND State = 'running' AND StartedUTC > $cutoff";
         cmd.Parameters.AddWithValue("$id", card.Id);
         cmd.Parameters.AddWithValue("$run", claim.RunId);
         cmd.Parameters.AddWithValue("$cutoff", ToDb(DateTime.UtcNow.AddMinutes(-5)));
@@ -226,8 +249,8 @@ public sealed partial class BoardStore
         var current = await ResearchCurrentAsync(db, tx, claim, ct);
         await WriteResearchUsageAsync(db, tx, claim, inputTokens, outputTokens, ct);
         if (!current) { state = "stale"; brief = null; reason = "card_changed"; }
-        var updated = await ResearchExecuteAsync(db, tx, """
-            UPDATE BoardResearchRuns SET State = $state, Brief = $brief, Reason = $reason
+        var updated = await ResearchExecuteAsync(db, tx, $"""
+            UPDATE {ResearchRunTable(claim.Card.AgentMade)} SET State = $state, Brief = $brief, Reason = $reason
             WHERE CardId = $id AND RunId = $run AND State = 'running';
             """, ct, ("$state", state), ("$brief", brief), ("$reason", reason), ("$id", claim.Card.Id), ("$run", claim.RunId));
         if (updated == 1 && current && state == "complete" && !string.IsNullOrWhiteSpace(brief))
@@ -260,8 +283,8 @@ public sealed partial class BoardStore
         await RequireWritableBoardAsync(db, tx, card.BoardId, ct);
         if (retry && !await ResearchEligibleAsync(db, tx, card.Id, ct))
             throw new BoardValidationException("Automatic research is not enabled for this card.");
-        await ResearchExecuteAsync(db, tx, """
-            INSERT INTO BoardResearchRuns (CardId, RunId, State, Snapshot, StartedUTC)
+        await ResearchExecuteAsync(db, tx, $"""
+            INSERT INTO {ResearchRunTable(card.AgentMade)} (CardId, RunId, State, Snapshot, StartedUTC)
             VALUES ($id, $run, $state, '', $now)
             ON CONFLICT(CardId) DO UPDATE SET RunId = excluded.RunId, State = excluded.State,
                 Snapshot = '', StartedUTC = excluded.StartedUTC, Reason = NULL;
@@ -272,16 +295,20 @@ public sealed partial class BoardStore
 
     // Eligibility can disappear through a cross-board move, tracker connection or an older writer.
     // Persist cancellation so later reads/moves cannot resurrect a pending attempt we already released.
-    private static Task<int> ReconcileResearchAsync(SqliteConnection db, SqliteTransaction? tx, string project,
-        string? cardId, CancellationToken ct) => ResearchExecuteAsync(db, tx, $"""
-            UPDATE BoardResearchRuns SET State = 'cancelled', Reason = 'ineligible'
+    private static async Task ReconcileResearchAsync(SqliteConnection db, SqliteTransaction? tx, string project,
+        string? cardId, CancellationToken ct)
+    {
+        foreach (var table in new[] { "BoardResearchRuns", "BoardAgentResearchRuns" })
+            await ResearchExecuteAsync(db, tx, $"""
+            UPDATE {table} SET State = 'cancelled', Reason = 'ineligible'
             WHERE State IN ('queued','running') AND ($id IS NULL OR CardId = $id)
                 AND CardId IN (SELECT Id FROM BoardCards WHERE ProjectPath = $project{ProjectPathCollation})
                 AND NOT EXISTS (
                     SELECT 1 FROM BoardCards c JOIN BoardColumns k ON k.Id = c.ColumnId
                     JOIN BoardResearchSettings s ON s.BoardId = k.BoardId
-                    WHERE c.Id = BoardResearchRuns.CardId AND {ResearchEligibleSql});
+                    WHERE c.Id = {table}.CardId AND {ResearchEligibleSql});
             """, ct, ("$project", NormalizeProjectPath(project)), ("$id", cardId));
+    }
 
     private static async Task<int> ResearchExecuteAsync(SqliteConnection db, SqliteTransaction? tx, string sql,
         CancellationToken ct, params (string Key, object? Value)[] values)
