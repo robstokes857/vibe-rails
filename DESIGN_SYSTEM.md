@@ -79,7 +79,7 @@ their existing exclusions.
 The desktop's Board settings offer an initially off **Automatically research new cards** switch.
 Explain before enabling that selected card details, related-card discussion and committed text
 files are sent through viberails.ai to OpenAI and retained by viberails.ai. Research covers future
-human- and agent-created cards, including hosted cards after desktop sync; an open desktop is required.
+human-created cards, including hosted browser cards after desktop sync; an open desktop is required.
 State that uncommitted files are excluded. Preserve the original description.
 
 Saved cards show a separate **Research** section with plain-language queued, researching,

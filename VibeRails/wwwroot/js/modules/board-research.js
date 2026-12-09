@@ -5,7 +5,7 @@ const options = signal => ({ signal, showLoading: false, preferErrorResponseMess
 
 export const researchSettingsMarkup = () => `<section class="mt-3 mb-3" data-research-settings>
     <h3 class="board-editor-label">Card research</h3>
-    <p class="board-editor-muted" id="board-research-disclosure">Research sends selected card details, related-card discussion and committed text files through viberails.ai to OpenAI. viberails.ai retains these exchanges. Uncommitted files are excluded. Applies to new cards made by people or agents, including hosted cards after sync, while this desktop is open. Your original description stays unchanged.</p>
+    <p class="board-editor-muted" id="board-research-disclosure">Research sends selected card details, related-card discussion and committed text files through viberails.ai to OpenAI. viberails.ai retains these exchanges. Uncommitted files are excluded. Applies to new cards you create, including cards created on viberails.ai after sync, while this desktop is open. Cards made by agents are not researched. Your original description stays unchanged.</p>
     <div class="form-check form-switch"><input class="form-check-input me-2" type="checkbox" id="board-research-enabled" aria-describedby="board-research-disclosure" disabled>
     <label class="form-check-label" for="board-research-enabled">Automatically research new cards</label></div>
     <p class="board-editor-muted" role="status" aria-live="polite" data-research-message>Loading research settings…</p>

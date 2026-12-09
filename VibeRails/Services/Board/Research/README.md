@@ -5,12 +5,12 @@ The disclosure covers sending selected card details, related-card discussion and
 files through viberails.ai to OpenAI, and retention of those exchanges by viberails.ai. A linked
 account and an open root backend are required. Enterprise instructions are a later feature.
 
-New human- and agent-created cards newer than the latest enable time qualify. Existing agent-made
-cards and agent-made cards created by older desktop versions are not backfilled. Old cards, tracker boards
-and imported shared boards do not qualify. Hosted browser and MCP creation carry the additive
-`researchEligible: { to: true }` creation-log field; after ordinary sync the desktop can research
-them. Older hosted clients without that marker do not trigger research. The marker never enables
-research without the local Board setting.
+Only human-created cards newer than the latest enable time qualify. Agent-made cards never do
+(owner decision, VIBE-402, 2026-12-09): an agent that makes a card has usually done the research
+already, or does it then. Old cards, tracker boards and imported shared boards do not qualify
+either. Hosted browser creation carries the additive `researchEligible: { to: true }`
+creation-log field; after ordinary sync the desktop treats it like a new local human card. Hosted
+MCP creation does not carry it. The marker never enables research without the local Board setting.
 
 The root's `BoardResearchJob` checks its own project every five seconds and runs one card at a
 time. `IBoardStore` claims each card transactionally across processes. No daemon, shell tool,
@@ -64,9 +64,10 @@ The additive `board-research/1` migration creates settings, current attempts and
 usage in `board.db`. Existing tables/data stay in place. A snapshot of the card's input and last
 activity prevents stale results from being applied. A one-second watcher cancels calls when the
 card changes, the owner cancels, permission is disabled or the linked account changes.
-`board-research/2` adds a nullable creation marker for newly agent-made cards and a separate run
-table. This prevents older backends from cancelling agent runs as ineligible. A settings trigger
-cancels agent runs when any version disables research. Older cards are never backfilled.
+`board-research/2` added a nullable creation marker for agent-made cards and a separate
+agent run table for 10.14.15, the only version that researched agent-made cards. The current
+version no longer writes the marker, so 10.14.15 skips agent cards it creates too. It still
+reads that table for status and cancels pending agent runs as ineligible. The schema stays.
 
 Completion writes the brief, same-project links and one ordinary **Research** comment together.
 The original description is untouched. The comment follows normal hosted Board activity sync;

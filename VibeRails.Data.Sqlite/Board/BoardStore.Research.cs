@@ -21,7 +21,9 @@ public sealed partial class BoardStore
         CREATE INDEX IF NOT EXISTS IX_BoardResearchUsage_Card ON BoardResearchUsage(CardId);
         """;
 
-    // Kept separate so a still-running older backend cannot cancel agent attempts as ineligible.
+    // board-research/2 schema. Only 10.14.15 researched agent-made cards; its attempts live here.
+    // Agent-made cards are never researched now (owner decision, VIBE-402): the current version
+    // reads these rows for status, cancels pending ones as ineligible, and never starts one.
     private const string AgentResearchSchemaSql = """
         CREATE TABLE IF NOT EXISTS BoardAgentResearchRuns (
             CardId TEXT PRIMARY KEY REFERENCES BoardCards(Id) ON DELETE CASCADE,
@@ -39,8 +41,9 @@ public sealed partial class BoardStore
 
     private static string ResearchRunTable(bool agentMade) => agentMade ? "BoardAgentResearchRuns" : "BoardResearchRuns";
 
+    // Human-created cards only. An agent that makes a card has usually done the research already.
     private const string ResearchEligibleSql = """
-        c.DeletedUTC IS NULL AND (c.AgentMade = 0 OR c.ResearchAgentEligible = 1)
+        c.DeletedUTC IS NULL AND c.AgentMade = 0
         AND s.Enabled = 1 AND c.CreatedUTC >= s.EnabledUTC
         AND (COALESCE(c.RemoteCreated, 0) = 0 OR EXISTS
             (SELECT 1 FROM BoardComments m WHERE m.CardId = c.Id AND m.Kind = 'created'
@@ -161,10 +164,8 @@ public sealed partial class BoardStore
             SELECT c.Id FROM BoardCards c JOIN BoardColumns k ON k.Id = c.ColumnId
             JOIN BoardResearchSettings s ON s.BoardId = k.BoardId
             LEFT JOIN BoardResearchRuns r ON r.CardId = c.Id
-            LEFT JOIN BoardAgentResearchRuns a ON a.CardId = c.Id
             WHERE c.ProjectPath = $project{ProjectPathCollation} AND {ResearchEligibleSql}
-                AND (CASE WHEN c.AgentMade <> 0 THEN a.State ELSE r.State END IS NULL
-                     OR CASE WHEN c.AgentMade <> 0 THEN a.State ELSE r.State END = 'queued')
+                AND (r.State IS NULL OR r.State = 'queued')
             ORDER BY c.CreatedUTC, c.Id LIMIT 10;
             """;
         cmd.Parameters.AddWithValue("$project", NormalizeProjectPath(projectPath));
@@ -188,13 +189,12 @@ public sealed partial class BoardStore
             return null;
         }
         var claim = new BoardResearchClaim(NewId("research"), card, BoardResearchSnapshot.Of(card));
-        var table = ResearchRunTable(card.AgentMade);
-        var wrote = await ResearchExecuteAsync(db, tx, $"""
-            INSERT INTO {table} (CardId, RunId, State, Snapshot, StartedUTC)
+        var wrote = await ResearchExecuteAsync(db, tx, """
+            INSERT INTO BoardResearchRuns (CardId, RunId, State, Snapshot, StartedUTC)
             VALUES ($id, $run, 'running', $snapshot, $now)
             ON CONFLICT(CardId) DO UPDATE SET RunId = excluded.RunId, State = 'running', Snapshot = excluded.Snapshot,
                 StartedUTC = excluded.StartedUTC, Reason = NULL
-            WHERE {table}.State = 'queued';
+            WHERE BoardResearchRuns.State = 'queued';
             """, ct, ("$id", card.Id), ("$run", claim.RunId), ("$snapshot", claim.Snapshot), ("$now", ToDb(DateTime.UtcNow)));
         await tx.CommitAsync(ct);
         return wrote == 1 ? claim : null;
@@ -206,7 +206,7 @@ public sealed partial class BoardStore
         if (card is null || BoardResearchSnapshot.Of(card) != claim.Snapshot || !await ResearchEligibleAsync(db, tx, card.Id, ct)) return false;
         await using var cmd = db.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = $"SELECT 1 FROM {ResearchRunTable(card.AgentMade)} WHERE CardId = $id AND RunId = $run AND State = 'running' AND StartedUTC > $cutoff";
+        cmd.CommandText = "SELECT 1 FROM BoardResearchRuns WHERE CardId = $id AND RunId = $run AND State = 'running' AND StartedUTC > $cutoff";
         cmd.Parameters.AddWithValue("$id", card.Id);
         cmd.Parameters.AddWithValue("$run", claim.RunId);
         cmd.Parameters.AddWithValue("$cutoff", ToDb(DateTime.UtcNow.AddMinutes(-5)));
@@ -249,8 +249,8 @@ public sealed partial class BoardStore
         var current = await ResearchCurrentAsync(db, tx, claim, ct);
         await WriteResearchUsageAsync(db, tx, claim, inputTokens, outputTokens, ct);
         if (!current) { state = "stale"; brief = null; reason = "card_changed"; }
-        var updated = await ResearchExecuteAsync(db, tx, $"""
-            UPDATE {ResearchRunTable(claim.Card.AgentMade)} SET State = $state, Brief = $brief, Reason = $reason
+        var updated = await ResearchExecuteAsync(db, tx, """
+            UPDATE BoardResearchRuns SET State = $state, Brief = $brief, Reason = $reason
             WHERE CardId = $id AND RunId = $run AND State = 'running';
             """, ct, ("$state", state), ("$brief", brief), ("$reason", reason), ("$id", claim.Card.Id), ("$run", claim.RunId));
         if (updated == 1 && current && state == "complete" && !string.IsNullOrWhiteSpace(brief))

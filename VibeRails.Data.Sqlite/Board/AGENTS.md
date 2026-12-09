@@ -1,11 +1,12 @@
 # Board persistence
 
 `board-research/1` (VIBE-398) adds BoardResearchSettings, BoardResearchRuns and BoardResearchUsage.
-`board-research/2` adds nullable `BoardCards.ResearchAgentEligible`; new agent-created cards
-write 1, while existing rows and older writers remain ineligible. No cards are backfilled.
-Agent attempts use `BoardAgentResearchRuns` so older backends cannot cancel them as ineligible;
-a settings trigger cancels them even when an older backend disables research.
-Consent starts with future human- and eligible agent-created cards; claims and
+`board-research/2` adds nullable `BoardCards.ResearchAgentEligible` and `BoardAgentResearchRuns`.
+Only 10.14.15 wrote the marker (1 on new agent-made cards) and researched those cards. Agent-made
+cards are no longer researched (VIBE-402): the column is not written, eligibility requires
+`AgentMade = 0`, and agent run rows are only read for status or cancelled as ineligible. Its
+settings trigger still cancels them when any version disables research. No backfill, no cleanup.
+Consent starts with future human-created cards; claims and
 completion are conditional and cross-process. The usage ledger keeps confirmed counts after
 cancellation/retry. These tables have their own UI polling and are intentionally unstamped;
 successful results also write an ordinary stamped comment. See
