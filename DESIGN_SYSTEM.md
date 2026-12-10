@@ -125,14 +125,26 @@ and the card has been unchanged for a minute. Starting agent work on the card is
 research and stops any further research on that card; an attempt already running still saves its
 findings. Keep an accessible live status and dispose requests when the editor closes.
 
-Findings are shown once (VIBE-409). They are saved as an ordinary Research comment, so the same
-sources reach the hosted Board and coding agents, and the desktop draws that comment in the
-Research section as a comment entry: the Vibe Rails mark, **Card research**, the time, Delete, and
-the body clamped with **Show more** like any long comment. The comment thread below leaves that
-one entry out and its count does not include it; older Research comments stay in the thread. The
-body starts at the findings: the comment's own leading "Research" heading is not repeated under
-the section label. Never show the findings a second time behind a disclosure. The hosted Board
-has no Research section and keeps the comment in its thread.
+Findings are shown once (VIBE-409). The Research section draws the current research as a comment
+entry: the mark and name of whoever last changed it (**Card research** for the automatic
+findings, otherwise the agent), the time, that change's one-line summary, Delete, and the body
+clamped with **Show more** like any long comment. The body starts at the findings: a leading
+"Research" heading is not repeated under the section label. Never show the findings a second
+time behind a disclosure. Research comments never appear in the comment thread or its count.
+
+Agents receive the current research when they start work on a card and keep it current through
+the Board tools (VIBE-410). Every change is kept: nothing is edited in place and nothing is
+removed, so each one reaches Board sync and the Board backup. Under the current research, a
+collapsed **History** disclosure shows the number of changes. Open, it lists them newest first,
+one row each: who, when, lines added and removed (`+4 −2`, in the success and danger text
+colours) and the summary. Opening a row shows that change as a diff of plain text lines: removed
+text struck through on the danger tint, added text on the success tint, and unchanged runs of
+more than six lines folded to a count. The first entry reads "created" and a removal "removed".
+History is read-only. Never convey added or removed by colour alone: keep the `+` and `−` signs
+and the strike-through. When an agent removes the research, the section keeps one line saying
+who removed it and when, above History; when the owner deletes it, the section hides. The hosted
+Board has no Research section: it keeps the Research comment in its thread and stores every
+later change in its card history.
 
 ## Design principles
 

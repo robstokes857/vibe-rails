@@ -3,16 +3,31 @@
 `board-research.js` mounts the opt-in Board setting and the saved card's Research section.
 It uses the shared request helper, preserves editor drafts and aborts its polling on disposal.
 The desktop owns the status; the same final Research comment syncs to the hosted Board.
-Findings are shown once (VIBE-409): the section sits directly under the description and
-`BoardController.renderResearchFindings` draws the newest research comment
-(`latestResearchComment`: author kind `system`, label `Card research`) there with the ordinary
-comment renderer, so it has a comment's look, clamp and Delete. `renderCardDiscussion` leaves that
-one entry out of the thread and its count. The comment's own leading "Research" heading is
-dropped under the section label (`researchFindingsBody`). Do not bring back a second copy behind
-a disclosure, and never insert provider HTML directly. `mountCardResearch` returns
-`{ render, dispose }`; `onFindings` tells the controller to read the card again when an attempt
-saves findings while the editor is open. A card with findings shows the section even when its
-board has research switched off.
+Research is shown once (VIBE-409), in a section directly under the description. The card response
+carries it as `card.research` (`latest`: the newest version with its author, time, text and
+one-line summary; `versions`: how many there are), and never as a comment (VIBE-410).
+`researchView(card)` says what to draw: `findings`, `removed` (an agent removed it) or nothing
+(none, or the owner deleted it). `board-research-view.js` (`ResearchSection`) draws it: the
+current version with the controller's ordinary comment renderer, so it has a comment's look,
+clamp and session link; its Delete removes the research through `DELETE …/research`, and the
+change summary sits under the header. The controller hands the section a small `host` object
+(the card id, the comment renderer, author and time formatting, the editor's busy state) and
+calls `renderResearch` whenever it reads the card. The section records what it drew in
+`data-research-view`, which the status line reads. Do not bring back a second copy behind a
+disclosure, and never insert provider HTML directly.
+`mountCardResearch` returns `{ render, dispose }`; `onFindings` tells the controller to read the
+card again when an attempt saves findings while the editor is open. A card with research shows
+the section even when its board has research switched off.
+
+**History** appears under the entry once there are two versions. It is a closed `<details>` whose
+label counts the changes; `ResearchSection` reads `GET …/research/versions` when it is first
+opened, and again after the research changes. `board-research-history.js` is pure: `historyRows` pairs each version with the
+one before it (newest first; when the API held older versions back, its first is only a base),
+`diffLines` is a line diff that marks the changed words of an edited line, `foldUnchanged` folds
+long unchanged runs, and `historyHtml` / `diffHtml` build escaped markup. A row's diff is built
+when the row is opened. Research text is card data: it reaches the page only through `escapeHtml`
+or the comment renderer. Added and removed lines keep their `+` / `−` sign and `ins` / `del`
+element, so the tint is never the only signal (DESIGN_SYSTEM.md "Automatic card research").
 
 ## Card dialog chrome and description tools (VIBE-409)
 

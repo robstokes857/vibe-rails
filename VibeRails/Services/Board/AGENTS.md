@@ -8,6 +8,15 @@ uses bounded local tools and saves a separate Research comment, never replacing 
 Read [the research contract](Research/README.md) before changing eligibility, provider calls,
 file access, cancellation or launch coordination. Enterprise policy injection is not implemented.
 
+A card's research is versioned (VIBE-410). A working agent receives the current version in its
+launch prompt and keeps it current with `edit_board_research` (one passage) or
+`update_board_research` (the whole text); `get_board_research` and `delete_board_research`
+complete the set, and the card dialog's Research section shows a History of who changed what. Every version is an appended Card Log row: the Research comment, or a
+`change` entry carrying `research`. **Never edit or delete one** (owner requirement): appended
+rows are what Board sync uploads and the data backup captures. Research is the one thing read
+back from the Card Log; card fields still are not. Contract:
+[Research versions](Research/README.md#research-versions-agents-keep-it-current-vibe-410).
+
 The top navigation's **Context** workspace edits five levels in order: **App**, **Project**,
 **Board**, **Card** and **Card type**. The Board settings Context link opens that workspace with
 its board selected. `Services/Terminal/Commands/ContextLevels.cs` renders the same labelled

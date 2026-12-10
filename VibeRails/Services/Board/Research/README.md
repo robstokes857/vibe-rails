@@ -110,12 +110,13 @@ reads that table for status and cancels pending agent runs as ineligible. The sc
 Completion writes the brief, same-project links and one ordinary **Research** comment together.
 The original description is untouched. The comment follows normal hosted Board activity sync;
 its `syncToJira=false` metadata prevents automatic tracker delivery. Research status and controls
-remain local. Sources actually read are listed separately from model-written findings.
+remain local. Sources actually read are listed separately from model-written findings. That
+comment is the first version of the card's research; see [Research versions](#research-versions-agents-keep-it-current-vibe-410).
 
 The card editor's Research section sits directly under the description. It has one status line
-and, once findings are saved, shows them once (VIBE-409): it draws the newest Research comment
-as a comment entry, and the comment thread below leaves that entry out. It has no Retry or
-Cancel. It polls every two seconds while an attempt
+and shows the card's current research once (VIBE-409): the newest version, drawn as a comment
+entry, with a History of every change under it. Research comments never appear in the comment
+thread. It has no Retry or Cancel. It polls every two seconds while an attempt
 is queued or running and every five while the card waits for a description, and disposes its
 requests on close. Besides stored states the status reads `queued` (due; reason `retry` or
 `changed` after an earlier attempt), `waiting` and `skipped` (work started first). Crashed
@@ -126,8 +127,67 @@ lose eligibility, such as a move to a Board with research disabled. Returning to
 Board does not silently restart that cancelled attempt.
 
 Direct card launches, lane Automations and manual card Automations never wait for research.
-Research never moves cards or sets owner-attention flags. Its comment is available to the normal
-card-read / launch-context workflow.
+Research never moves cards or sets owner-attention flags. The current research travels in a
+working agent's launch prompt and in the card read (next section).
+
+## Research versions: agents keep it current (VIBE-410)
+
+Owner request, 2026-12-10: the research goes to the agent at startup, agents keep it current over
+MCP, the card shows who changed what and when, and every change is backed up.
+
+**A version is a Card Log row.** The Research comment above is the first one. Every later save or
+removal is a `change` entry whose `Changes` is `{"research":{"to":{"text":…,"summary":…}}}`
+(`BoardResearchText`, `BoardStore.ResearchVersions.cs`); a null `text` is a removal. The newest
+row, by insertion order, is the research as it stands. There is no research table, migration or
+backfill, and a card researched before this feature needs no conversion.
+
+**Nothing is edited in place and nothing is deleted** (owner requirement). The store code for
+versions only inserts, and `BoardResearchVersionsTests` fails if it gains a DELETE or UPDATE. So
+each create, update and removal:
+
+- goes out with Board sync: `research` is one of the portable change fields, and viberails.ai
+  stores the entry as received (its history line reads "Research updated: <summary>");
+- is in the Board data backup, which reads every row of board.db
+  ([data backup](../DataBackup/README.md)). An edit in place could be lost between two captures;
+  an appended row cannot.
+
+Deleting the card itself still removes its rows, as it does all of the card's content.
+
+| Caller | Effect |
+| --- | --- |
+| `get_board_research` | The current text, who last changed it and when. Never the history. |
+| `update_board_research(summary, body)` | Appends a version by the caller: the whole text. Also creates research on a card that has none. |
+| `edit_board_research(summary, passage)` | Appends a version that changes one passage: `passage.find` must occur exactly once and becomes `passage.replace`. |
+| `delete_board_research(reason)` | Appends a removal. Hides no comment. |
+| The owner: `DELETE /api/v1/board/cards/{card}/research` | Appends a removal and hides the card's Research comments from discussion, as deleting that comment did before. Tool credentials do not reach this route. |
+
+The four tools are in `BoardMcpAuthorization.ToolNames`, so a card launch pre-approves them. Text
+is limited to 20,000 characters and a summary to 200; an agent must give a summary. A read-only
+shared card refuses writes. An edit is pinned to the version it was made from: a change that
+landed in between is refused with a conflict, not overwritten.
+
+A Research comment the owner deleted while it was the newest version is gone: that was the only
+way to remove research before this feature. With a later version after it, it stays an earlier
+step of the history.
+
+**What an agent receives.** `BoardLaunchService.ComposePromptAsync` reads the newest version, and
+`BoardPromptComposer.ResearchInsert` adds it to a `work` or worker prompt as its own nonce-fenced
+data block after the card block: sanitized like the description, naming who changed it last, and
+followed by one sentence on checking it and keeping it current. It is inserted last, into the room
+the finished prompt has left, at most 8,000 characters. A longer text is cut with a pointer to
+`get_board_research`; with less than 500 characters of room only that pointer goes in; with no
+room nothing does. Research therefore never makes a launch too long. Manager, code review and
+discussion prompts do not carry it: they read the card. Research comments are not counted in the
+prompt's "Card activity" line.
+
+`get_board_card` prints a Research section (6,000 characters, then a pointer) and leaves Research
+comments out of Comments. The context estimate has a Research row covering both. A public card
+share publishes the current research in place of the first findings.
+
+**Card dialog.** `GET /api/v1/board/cards/{card}` carries `research` (`latest` and `versions`) and
+no Research comment. `GET /api/v1/board/cards/{card}/research/versions` returns the newest 31
+versions for History: 30 changes and the base of the oldest. The
+[frontend guide](../../../wwwroot/AGENTS.md) covers the section and its diff.
 
 viberails.ai stores each step that reaches the provider (`ConversationTitleUsages`, operation
 `board-card-research`), with a required `BoardResearchSteps` row naming the user and the card's
@@ -151,7 +211,10 @@ clears MEL providers, so `ILogger` output never reached a file.
 Tests: `BoardResearchTests` (including the VIBE-402 start, change, retry and work-started
 cases), `BoardResearchClientTests` (including the logging cases), `BoardRoutesTests.Research`,
 `LaunchBoardStorageTests` and the `card research consent` cases in
-`UITests/tests/board-ux.spec.js`. All use disposable fixtures; none sends project content to a live
+`UITests/tests/board-ux.spec.js`. Versions (VIBE-410): `BoardResearchVersionsTests` (appended
+rows, the sync upload, the data backup, nothing deleted), `BoardToolTests.Research`,
+`BoardPromptResearchTests`, the research case in `CardShareCaptureTests`,
+`board-research-history.test.mjs` and the `research history` cases in `board-ux.spec.js`. All use disposable fixtures; none sends project content to a live
 provider.
 
 `BoardResearchLiveTests` is the exception, and is skipped unless `VIBERAILS_LIVE_RESEARCH=1`. It

@@ -780,7 +780,9 @@ public sealed partial class BoardService(
         // Older comments may have been written before their session was linked.
         // Resolve those labels on read without rewriting historical comment rows.
         var authors = new Dictionary<string, BoardAuthor?>();
-        var comments = await ResolveAuthorsAsync(detail.Comments, authors, cancellationToken);
+        // Research comments are versions of the card's research (VIBE-410): the Research section and its
+        // history show them, so the discussion does not.
+        var comments = await ResolveAuthorsAsync(detail.Comments.Where(comment => !BoardResearchText.IsAutomatic(comment.Author)).ToList(), authors, cancellationToken);
         var notes = await ResolveAuthorsAsync(detail.Notes, authors, cancellationToken);
         var jiraUrl = summary.JiraIssueKey is null ? null : await GetJiraIssueUrlAsync(detail.Card.ProjectPath, detail.Card.Id, cancellationToken);
         IReadOnlyList<BoardJiraDeliveryDto> jiraDeliveries = summary.JiraIssueKey is null ? [] : (await store.GetJiraDeliveriesAsync(detail.Card.ProjectPath, detail.Card.Id, cancellationToken))
@@ -825,6 +827,7 @@ public sealed partial class BoardService(
             AgentSkip = (await GetAgentSkipsAsync(detail.Card.ProjectPath, [detail.Card.Id], cancellationToken)).GetValueOrDefault(detail.Card.Id),
             LinkedCards = detail.LinkedCards.Select(card => ToDto(card, detail.Card.ProjectPath)).ToList(),
             PreviousWork = BoardHandoffService.WithFileStatus(detail.PreviousWork, detail.Card.ProjectPath),
+            Research = ToResearchDto(detail.Research),
             FileCandidates = detail.PreviousWork is null && detail.Commits.Count > 0
                 ? await store.GetHandoffCandidatesAsync(detail.Card.ProjectPath, detail.Card.Id, cancellationToken) : []
         };

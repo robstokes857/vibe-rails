@@ -515,7 +515,8 @@ public sealed partial class BoardStore : IBoardStore
         {
             CodeLinks = await ReadCodeLinksAsync(connection, null, card.Id, cancellationToken),
             LinkedCards = await ReadLinkedCardsAsync(connection, project, card.Id, cancellationToken, includeOtherProjects: true),
-            PreviousWork = await ReadHandoffAsync(connection, card.Id, cancellationToken)
+            PreviousWork = await ReadHandoffAsync(connection, card.Id, cancellationToken),
+            Research = await ReadResearchHistoryAsync(connection, null, card.Id, 1, cancellationToken)
         };
     }
 
@@ -1445,7 +1446,7 @@ public sealed partial class BoardStore : IBoardStore
     private static string CardSelect(string description, string extraColumns = "") => $"""
         SELECT c.Id, c.ProjectPath, c.Number, c.ColumnId, c.Position, c.Title, {description}, c.Assignee, c.Priority,
                c.Points, c.Tags, c.Blocked, c.CreatedUTC, c.UpdatedUTC,
-               (SELECT COUNT(*) FROM BoardComments m WHERE m.CardId = c.Id AND m.Kind IN ('comment', 'note') AND m.DiscussionHidden = 0 AND NOT EXISTS (SELECT 1 FROM BoardDeletedComments d WHERE d.CommentId = m.Id)) AS CommentCount,
+               (SELECT COUNT(*) FROM BoardComments m WHERE m.CardId = c.Id AND m.Kind IN ('comment', 'note') AND m.DiscussionHidden = 0 AND NOT ({ResearchCommentSql}) AND NOT EXISTS (SELECT 1 FROM BoardDeletedComments d WHERE d.CommentId = m.Id)) AS CommentCount,
                (SELECT o.OptionsJson FROM BoardCardOptions o WHERE o.CardId = c.Id),
                c.Type,
                (SELECT k.BoardId FROM BoardColumns k WHERE k.Id = c.ColumnId), c.Flagged,

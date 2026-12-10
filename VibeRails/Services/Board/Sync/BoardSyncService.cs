@@ -831,7 +831,9 @@ public sealed partial class BoardSyncService(
         // "context" is not a card field: it is the agent-context sample a launch records (VB-63,
         // BoardStore.ContextSamples.cs). The hosted contract stores unknown change fields verbatim
         // and never applies them, so the numbers reach viberails.ai without a server change.
-        foreach (var field in new[] { "displayId", "title", "description", "type", "priority", "points", "assignee", BoardSyncWire.FieldLaunchOptions, "tags", "blocked", "flagged", "lane", "deletedComment", BoardStore.ContextChangeField, BoardAttention.ChangeField, BoardCommentPurpose.ChangeField })
+        // "research" is a version of the card's research (VIBE-410): its text and one-line summary.
+        // Every research change is kept there too, which is the owner's backup requirement.
+        foreach (var field in new[] { "displayId", "title", "description", "type", "priority", "points", "assignee", BoardSyncWire.FieldLaunchOptions, "tags", "blocked", "flagged", "lane", "deletedComment", BoardStore.ContextChangeField, BoardAttention.ChangeField, BoardCommentPurpose.ChangeField, BoardResearchText.ChangeField })
         {
             if (source[field] is not JsonObject values) continue;
             var copy = new JsonObject();

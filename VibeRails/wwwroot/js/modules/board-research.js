@@ -38,51 +38,61 @@ export function mountResearchSettings(app, root, board) {
     return () => abort.abort();
 }
 
-/** Findings are saved as an ordinary comment that the research service writes as VibeRails. */
-export const isResearchComment = entry => entry?.author?.kind === 'system' && entry.author.label === 'Card research';
-
-/** The newest research comment: the Research section draws it, so the thread leaves it out (VIBE-409). */
-export function latestResearchComment(card) {
-    return (card?.comments || []).filter(isResearchComment)
-        .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)) || String(a.id).localeCompare(String(b.id)))
-        .at(-1) || null;
+/**
+ * What the Research section draws for a card (VIBE-410). `card.research` holds the newest version of
+ * the card's research and the number of versions; its text is null when that version removed the
+ * research. 'findings' is the current research. 'removed' is a removal by an agent, which the owner
+ * should see. '' is nothing to draw: no research, or the owner deleted it.
+ */
+export function researchView(card) {
+    const latest = card?.research?.latest;
+    if (!latest) return '';
+    if (latest.text != null) return 'findings';
+    return latest.author?.kind === 'user' ? '' : 'removed';
 }
 
-/** The findings without the comment's own leading "Research" heading: the section label already says it. */
-export const researchFindingsBody = body => String(body ?? '').replace(/^\s*#{1,6}[ \t]+Research[ \t]*(?:\r?\n)+/, '');
-
-/** `shown`: the card already has findings, so the section is visible before its status arrives. */
-export const researchSectionMarkup = (shown = false) => `<section class="board-block board-research" data-card-research${shown ? '' : ' hidden'}>
+/** `view`: what the card already has to draw (researchView), so the section is visible before its status arrives. */
+export const researchSectionMarkup = (view = '') => `<section class="board-block board-research" data-card-research data-research-view="${view === 'findings' || view === 'removed' ? view : ''}"${view ? '' : ' hidden'}>
     <h3 class="board-block-label">Research</h3>
     <p class="board-editor-muted" data-research-status role="status" aria-live="polite"></p>
     <div class="board-research-findings" data-research-findings></div>
+    <details class="board-research-history" data-research-history hidden>
+        <summary><span data-research-history-label>History</span></summary>
+        <div class="board-research-history-list" data-research-history-list></div>
+    </details>
 </section>`;
+
+// What an automatic attempt is doing, or how its last one ended without findings.
+const ATTEMPT = { running: 'Researching…',
+    waiting: 'Research starts once the description has at least 20 characters.',
+    cancelled: 'Research was cancelled. Your card is unchanged.',
+    stale: 'The description changed a lot during research, so its findings were not saved.',
+    failed: 'Research did not finish. Your card is unchanged.' };
+
+const queuedText = reason => reason === 'retry' ? 'Research did not finish. Trying once more in about a minute. Keep this desktop open.'
+    : reason === 'changed' ? 'The description changed a lot, so research will run again once the card has been unchanged for a minute.'
+    : 'Research starts once the card has been unchanged for a minute. Keep this desktop open.';
 
 // Status only (owner decision, VIBE-402): research starts, retries and stops by itself, so the
 // section has no Retry or Cancel. Starting agent work on the card ends further research.
-// `shown`: the findings are drawn under this line, so it does not send the reader elsewhere.
-export function researchStatusText(value, shown = false) {
+// `view` is what the section draws under this line (researchView), so the line never contradicts it.
+export function researchStatusText(value, view = '') {
     if (value.reason === 'account_required') return 'Link your viberails.ai account to research cards.';
-    if (value.state === 'complete') return shown ? 'Check these findings against your current working files.'
-        : 'Research finished, but its findings are no longer among the comments of this card.';
-    if (value.state === 'queued') return value.reason === 'retry' ? 'Research did not finish. Trying once more in about a minute. Keep this desktop open.'
-        : value.reason === 'changed' ? 'The description changed a lot, so research will run again once the card has been unchanged for a minute.'
-        : 'Research starts once the card has been unchanged for a minute. Keep this desktop open.';
-    const labels = { running: 'Researching…',
-        waiting: 'Research starts once the description has at least 20 characters.',
-        skipped: 'Not researched: agent work started on this card first.',
-        cancelled: 'Research was cancelled. Your card is unchanged.',
-        stale: 'The description changed a lot during research, so its findings were not saved.',
-        failed: 'Research did not finish. Your card is unchanged.' };
-    return labels[value.state] || 'Automatic research is off for this card.';
+    if (value.state === 'queued') return queuedText(value.reason);
+    if (ATTEMPT[value.state]) return ATTEMPT[value.state];
+    // Complete, skipped or off: nothing is in flight, so the line is about what is drawn below it.
+    if (view === 'findings') return 'Check these findings against your current working files.';
+    if (view === 'removed') return 'An agent removed this research. History shows what it said.';
+    if (value.state === 'complete') return "This card's research was deleted.";
+    return value.state === 'skipped' ? 'Not researched: agent work started on this card first.' : 'Automatic research is off for this card.';
 }
 
 const usageText = value => value.inputTokens || value.outputTokens
     ? ` Used ${Number(value.inputTokens || 0).toLocaleString()} input and ${Number(value.outputTokens || 0).toLocaleString()} output tokens.` : '';
 
 /**
- * Keeps the section's status line current. The owner draws the findings into `[data-research-findings]`
- * (they are a comment, with a comment's actions) and calls `render()` after doing so; `onFindings` fires
+ * Keeps the section's status line current. The owner draws the research into `[data-research-findings]`,
+ * records what it drew in the section's `data-research-view` and calls `render()`; `onFindings` fires
  * when an attempt saves new findings while the editor is open, so the owner can read the card again.
  */
 export function mountCardResearch(app, root, card, { onFindings = null } = {}) {
@@ -93,12 +103,12 @@ export function mountCardResearch(app, root, card, { onFindings = null } = {}) {
     // has, the line must not say they are missing from the card.
     let timer, last = null, lastBrief, arriving = false;
     const live = () => !abort.signal.aborted && root.isConnected;
-    const shown = () => Boolean(root.querySelector('[data-research-findings]')?.firstElementChild);
+    const view = () => root.dataset.researchView || '';
     const url = `${base}/cards/${encodeURIComponent(card.id)}/research`;
     function render() {
         if (!last || !live()) return;
-        root.hidden = last.state === 'off' && !shown();
-        status.textContent = researchStatusText(last, shown() || arriving) + usageText(last);
+        root.hidden = last.state === 'off' && !view();
+        status.textContent = researchStatusText(last, view() || (arriving ? 'findings' : '')) + usageText(last);
     }
     async function refresh() {
         clearTimeout(timer);

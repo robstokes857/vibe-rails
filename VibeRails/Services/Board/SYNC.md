@@ -319,6 +319,11 @@ launch records (estimated tokens, prompt and card-read split, intent, CLI and th
 sent as an ordinary `change` entry. The hosted contract stores unknown change fields verbatim
 and never applies them, so no server change was needed; the desktop's pull side retains them
 the same way. Session ids stay out of it.
+The allowlist carries `research` too (VIBE-410): one version of a card's research as
+`{"to":{"text":…,"summary":…}}`, where a null `text` is a removal. The desktop appends one such
+`change` entry for every save or removal and never edits or deletes one, so the hosted copy holds
+the whole research history. The server stores it as received and never applies it; its history
+line reads "Research updated: <summary>" or "Research removed: <summary>".
 
 Configured boards also send a desktop-owned snapshot per card: linked session
 IDs, names, CLI, creation/end time, exit code, bounded summary and Automation classification; linked commit metadata and saved

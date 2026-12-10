@@ -5298,9 +5298,12 @@
 
                 .board-comment-meta {
                     display: flex;
+                    /* An agent's entry carries its session link, the time and Delete: in a narrow dialog
+                       they drop under the author instead of running past the entry's edge (VIBE-410). */
+                    flex-wrap: wrap;
                     align-items: baseline;
                     justify-content: space-between;
-                    gap: 0.5rem;
+                    gap: 0.2rem 0.5rem;
                     padding-bottom: 0.35rem;
                     margin-bottom: 0.4rem;
                     border-bottom: 1px solid color-mix(in srgb, var(--color-border, #334155) 55%, transparent);
@@ -5450,6 +5453,121 @@
                 .board-research [data-research-status] { margin: 0; }
                 .board-research [data-research-status]:empty { display: none; }
                 .board-research-findings:not(:empty) { margin-top: 0.6rem; }
+
+                /* Research history (VIBE-410): who changed the research, when and how much, with the
+                   change itself as a diff of plain text lines. */
+                .board-research-summary { margin: 0 0 0.4rem; color: var(--color-text-muted, #94a3b8); font-size: 0.8rem; }
+                .board-research-removed {
+                    display: flex;
+                    align-items: center;
+                    gap: 0.5rem;
+                    margin: 0;
+                    color: var(--color-text-muted, #94a3b8);
+                    font-size: 0.85rem;
+                }
+                .board-research-removed strong { color: var(--color-text, #f8fafc); font-weight: 600; }
+                .board-research-history { margin-top: 0.5rem; }
+                .board-research-history > summary {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 0.35rem;
+                    min-height: 28px;
+                    color: var(--color-primary, #8b5cf6);
+                    font-size: 0.82rem;
+                    cursor: pointer;
+                    list-style: none;
+                }
+                .board-research-history > summary::-webkit-details-marker,
+                .board-research-change > summary::-webkit-details-marker { display: none; }
+                .board-research-history > summary::before,
+                .board-research-change > summary::before {
+                    content: '\25b8';
+                    flex: none;
+                    color: var(--color-text-muted, #94a3b8);
+                    transition: transform 0.12s ease;
+                }
+                .board-research-history[open] > summary::before,
+                .board-research-change[open] > summary::before { transform: rotate(90deg); }
+                .board-research-history-list { display: grid; gap: 0.3rem; margin-top: 0.35rem; }
+                .board-research-history-list > p { margin: 0; }
+                .board-research-change {
+                    border: 1px solid var(--color-border, #334155);
+                    border-radius: 6px;
+                    background: var(--color-bg-surface, #1e1e1e);
+                }
+                .board-research-change > summary {
+                    display: flex;
+                    align-items: center;
+                    gap: 0.5rem;
+                    min-height: 32px;
+                    padding: 0.25rem 0.6rem;
+                    font-size: 0.78rem;
+                    cursor: pointer;
+                    list-style: none;
+                }
+                .board-research-change-author { flex: none; color: var(--color-text, #f8fafc); font-weight: 600; }
+                .board-research-change-when { flex: none; color: var(--color-text-muted, #94a3b8); }
+                .board-research-stats { flex: none; font-family: var(--font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; }
+                .board-diff-added { color: var(--color-success, #10b981); }
+                .board-diff-removed { color: var(--color-danger, #ef4444); }
+                .board-research-kind {
+                    flex: none;
+                    padding: 0 0.4rem;
+                    border: 1px solid var(--color-border, #334155);
+                    border-radius: 999px;
+                    color: var(--color-text-muted, #94a3b8);
+                    font-size: 0.7rem;
+                }
+                .board-research-kind.is-removed {
+                    border-color: color-mix(in srgb, var(--color-danger, #ef4444) 45%, transparent);
+                    color: var(--color-danger, #ef4444);
+                }
+                .board-research-change-summary {
+                    min-width: 0;
+                    overflow: hidden;
+                    color: var(--color-text-secondary, #cbd5e1);
+                    text-overflow: ellipsis;
+                    white-space: nowrap;
+                }
+                .board-research-change[open] > summary { flex-wrap: wrap; }
+                .board-research-change[open] .board-research-change-summary { white-space: normal; }
+                .board-research-diff {
+                    max-height: 22rem;
+                    overflow: auto;
+                    padding: 0.3rem 0;
+                    border-top: 1px solid var(--color-border, #334155);
+                    font-size: 0.78rem;
+                    line-height: 1.5;
+                }
+                .board-diff-line {
+                    display: grid;
+                    grid-template-columns: 1.5rem minmax(0, 1fr);
+                    padding-right: 0.6rem;
+                    white-space: pre-wrap;
+                    overflow-wrap: anywhere;
+                }
+                .board-diff-sign { color: var(--color-text-muted, #94a3b8); text-align: center; user-select: none; }
+                .board-diff-text { background: none; color: inherit; text-decoration: none; }
+                /* The sign and the strike-through carry the meaning; the tint only repeats it. */
+                .board-diff-line.is-del { background: color-mix(in srgb, var(--color-danger, #ef4444) 13%, transparent); }
+                .board-diff-line.is-del .board-diff-sign { color: var(--color-danger, #ef4444); }
+                .board-diff-line.is-del .board-diff-text {
+                    color: var(--color-text-secondary, #cbd5e1);
+                    text-decoration: line-through;
+                    text-decoration-color: color-mix(in srgb, var(--color-danger, #ef4444) 75%, transparent);
+                }
+                .board-diff-line.is-add { background: color-mix(in srgb, var(--color-success, #10b981) 13%, transparent); }
+                .board-diff-line.is-add .board-diff-sign { color: var(--color-success, #10b981); }
+                .board-diff-text mark { padding: 0 1px; border-radius: 2px; color: inherit; }
+                .board-diff-line.is-del mark { background: color-mix(in srgb, var(--color-danger, #ef4444) 34%, transparent); }
+                .board-diff-line.is-add mark { background: color-mix(in srgb, var(--color-success, #10b981) 34%, transparent); }
+                .board-diff-fold { padding: 0.1rem 0.6rem 0.1rem 1.5rem; color: var(--color-text-muted, #94a3b8); font-size: 0.72rem; }
+                @media (pointer: coarse) {
+                    .board-research-history > summary, .board-research-change > summary { min-height: 44px; }
+                }
+                @media (prefers-reduced-motion: reduce) {
+                    .board-research-history > summary::before, .board-research-change > summary::before { transition: none; }
+                }
                 .board-text-reference { display: inline; border: 1px solid var(--color-border); border-radius: 4px; padding: 0 .3em; background: var(--color-bg-elevated); color: var(--color-primary); font: inherit; overflow-wrap: anywhere; }
 
                 img.board-image {

@@ -1,0 +1,162 @@
+using System.Data;
+using Microsoft.Data.Sqlite;
+
+namespace VibeRails.Services.Board;
+
+/// <summary>
+/// Research versions (VIBE-410). A version is a Card Log row: the Research comment automatic research
+/// writes, or a <c>change</c> row whose <c>Changes</c> carries <c>research</c> (see
+/// <see cref="BoardResearchText"/>). The newest row is the research as it stands. This file only ever
+/// inserts rows, so every create, update and removal stays in BoardComments, where Board sync and the
+/// data backup already read it. No table, migration or backfill.
+/// </summary>
+public sealed partial class BoardStore
+{
+    private const string ResearchCommentSql =
+        $"m.Kind = 'comment' AND m.AuthorKind = 'system' AND m.AuthorLabel = '{BoardResearchText.AutomaticLabel}'";
+
+    // The instr test keeps json_type away from the long Changes of ordinary history; json_type then
+    // decides, and only on JSON that parses.
+    private const string ResearchVersionRowsSql = $"""
+        FROM BoardComments m
+        WHERE m.CardId = $card AND m.DiscussionHidden = 0
+          AND (({ResearchCommentSql})
+            OR (m.Kind = 'change' AND CASE WHEN instr(m.Changes, '"research"') > 0 AND json_valid(m.Changes)
+                THEN json_type(m.Changes, '$.research.to') = 'object' ELSE 0 END))
+        """;
+
+    /// <inheritdoc />
+    public async Task<BoardResearchHistory?> GetResearchHistoryAsync(string projectPath, string cardId, int limit, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        var card = await ReadCardAsync(connection, null, NormalizeProjectPath(projectPath), cardId, cancellationToken);
+        return card is null ? null : await ReadResearchHistoryAsync(connection, null, card.Id, limit, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<BoardResearchVersion?> SaveResearchVersionAsync(string projectPath, string cardId, BoardResearchSave save, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(save);
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
+        var card = await ReadCardForWriteAsync(connection, transaction, NormalizeProjectPath(projectPath), cardId, cancellationToken);
+        if (card is null) return null;
+        var latest = (await ReadResearchHistoryAsync(connection, transaction, card.Id, 1, cancellationToken)).Latest;
+        RequireResearchChange(latest, save);
+        var now = DateTime.UtcNow;
+        if (save.Text is null && save.Author.Kind == BoardAuthor.UserKind)
+            await HideResearchCommentsAsync(connection, transaction, card.Id, save.Author, now, cancellationToken);
+        await InsertLogEntryAsync(connection, transaction, card.Id, save.Author, BoardCommentKinds.Change,
+            ResearchLogBody(latest, save), BoardResearchText.ToChanges(save.Text, save.Summary), now, cancellationToken);
+        // Read back what History will show, so the caller gets the stored id, author and time.
+        var saved = (await ReadResearchHistoryAsync(connection, transaction, card.Id, 1, cancellationToken)).Latest;
+        await transaction.CommitAsync(cancellationToken);
+        return saved;
+    }
+
+    // The store is the last check: a save must change something, and an edit made from an older read is refused.
+    private static void RequireResearchChange(BoardResearchVersion? latest, BoardResearchSave save)
+    {
+        if (save.Text?.Length > BoardResearchText.MaxLength)
+            throw new BoardValidationException($"Research is limited to {BoardResearchText.MaxLength:N0} characters.");
+        if (save.ExpectedLatestId is { } expected && expected != latest?.Id)
+            throw new BoardConflictException("The research changed while you were editing it. Read it again, then repeat your change.");
+        if (save.Text is null && latest?.Text is null)
+            throw new BoardValidationException("This card has no research to remove.");
+        if (save.Text is not null && save.Text == latest?.Text)
+            throw new BoardValidationException("The research already reads this way; nothing was saved.");
+    }
+
+    /// <summary>The readable History line of a version; the text itself is in <c>Changes</c>.</summary>
+    private static string ResearchLogBody(BoardResearchVersion? latest, BoardResearchSave save)
+    {
+        var action = save.Text is null ? "Research removed" : latest?.Text is null ? "Research saved" : "Research updated";
+        return save.Summary is null ? action : action + ": " + save.Summary;
+    }
+
+    // A user removing research also hides its Research comments, which is what deleting them did before
+    // VIBE-410: older versions and the hosted Board stop listing them. The rows stay, and stay in the
+    // research history here, because a later version follows them.
+    private static async Task HideResearchCommentsAsync(SqliteConnection connection, SqliteTransaction transaction, string cardId,
+        BoardAuthor author, DateTime now, CancellationToken cancellationToken)
+    {
+        var ids = new List<string>();
+        await using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = $"""
+                SELECT m.Id FROM BoardComments m
+                WHERE m.CardId = $card AND {ResearchCommentSql} AND m.DiscussionHidden = 0
+                  AND NOT EXISTS (SELECT 1 FROM BoardDeletedComments d WHERE d.CommentId = m.Id)
+                ORDER BY m.rowid;
+                """;
+            command.Parameters.AddWithValue("$card", cardId);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken)) ids.Add(reader.GetString(0));
+        }
+        // The deletedComment entry hides the comment here (InsertLogEntryAsync) and on viberails.ai.
+        foreach (var id in ids)
+            await InsertLogEntryAsync(connection, transaction, cardId, author, BoardCommentKinds.Change,
+                "Deleted a comment", DeletedCommentChanges(id), now, cancellationToken);
+    }
+
+    /// <summary>The newest <paramref name="limit"/> versions, oldest first, and how many there are in all.</summary>
+    private static async Task<BoardResearchHistory> ReadResearchHistoryAsync(SqliteConnection connection, SqliteTransaction? transaction,
+        string cardId, int limit, CancellationToken cancellationToken)
+    {
+        var rows = await ReadResearchRowsAsync(connection, transaction, cardId, cancellationToken);
+        if (rows.Count == 0) return BoardResearchHistory.Empty;
+        var wanted = rows.Skip(Math.Max(0, rows.Count - Math.Max(1, limit))).ToList();
+        return new(await ReadResearchVersionsAsync(connection, transaction, wanted, cancellationToken), rows.Count);
+    }
+
+    // Insertion order, so the last write is the newest whatever the clocks say. Texts are not read
+    // here: a card detail needs one version, however long the history is.
+    private static async Task<List<long>> ReadResearchRowsAsync(SqliteConnection connection, SqliteTransaction? transaction,
+        string cardId, CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = $"""
+            SELECT m.rowid, m.Kind = 'comment' AND EXISTS (SELECT 1 FROM BoardDeletedComments d WHERE d.CommentId = m.Id)
+            {ResearchVersionRowsSql} ORDER BY m.rowid;
+            """;
+        command.Parameters.AddWithValue("$card", cardId);
+        var rows = new List<(long RowId, bool Deleted)>();
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+            while (await reader.ReadAsync(cancellationToken)) rows.Add((reader.GetInt64(0), reader.GetBoolean(1)));
+        // Deleting the Research comment was how research was removed before VIBE-410. With nothing saved
+        // after it, that research is gone; with a later version, it is an earlier step of the history.
+        while (rows.Count > 0 && rows[^1].Deleted) rows.RemoveAt(rows.Count - 1);
+        return rows.Select(row => row.RowId).ToList();
+    }
+
+    private static async Task<IReadOnlyList<BoardResearchVersion>> ReadResearchVersionsAsync(SqliteConnection connection, SqliteTransaction? transaction,
+        IReadOnlyList<long> rows, CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        // CASE evaluates lazily: json_type only reads the change rows, whose JSON the row query checked.
+        command.CommandText = """
+            SELECT m.Id, m.AuthorKind, m.AuthorLabel, m.AuthorCli, m.SessionId, m.CreatedUTC, m.Kind, m.Body,
+                CASE WHEN m.Kind = 'change' THEN
+                    CASE WHEN json_type(m.Changes, '$.research.to.text') = 'text' THEN json_extract(m.Changes, '$.research.to.text') END END,
+                CASE WHEN m.Kind = 'change' THEN
+                    CASE WHEN json_type(m.Changes, '$.research.to.summary') = 'text' THEN json_extract(m.Changes, '$.research.to.summary') END END
+            FROM BoardComments m WHERE m.rowid IN (SELECT value FROM json_each($rows)) ORDER BY m.rowid;
+            """;
+        command.Parameters.AddWithValue("$rows", "[" + string.Join(',', rows) + "]");
+        var versions = new List<BoardResearchVersion>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken)) versions.Add(ReadResearchVersion(reader));
+        return versions;
+    }
+
+    private static BoardResearchVersion ReadResearchVersion(SqliteDataReader reader)
+    {
+        static string? Text(SqliteDataReader row, int column) => row.IsDBNull(column) ? null : row.GetString(column);
+        var author = new BoardAuthor(reader.GetString(1), reader.GetString(2), Text(reader, 3), Text(reader, 4));
+        var text = reader.GetString(6) == BoardCommentKinds.Comment ? BoardResearchText.WithoutHeading(reader.GetString(7)) : Text(reader, 8);
+        return new(reader.GetString(0), author, ParseDb(reader.GetString(5)), text, Text(reader, 9));
+    }
+}

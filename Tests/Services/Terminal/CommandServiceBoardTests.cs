@@ -186,6 +186,8 @@ public partial class CommandServiceTests
             "save_board_handoff",
             "read_board_session",
             "get_board_notes", "read_board_attachment", "read_board_commit", "read_board_check",
+            // VIBE-410: a card agent reads the research it was launched with and keeps it current.
+            "get_board_research", "update_board_research", "edit_board_research", "delete_board_research",
             "exempt_code_quality_file", "list_code_quality_exemptions", "revoke_code_quality_exemption",
             "list_board_agent_options", "start_board_agent",
             "create_board_card", "update_board_card", "move_board_card", "add_board_comment",

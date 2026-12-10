@@ -491,6 +491,16 @@ async function deleteBoardCommentAsync(cardId, commentId) {
     return call(`/cards/${enc(cardId)}/comments/${enc(commentId)}`, 'DELETE');
 }
 
+// The versions behind the card dialog's research History, oldest first (VIBE-410).
+async function getBoardResearchVersionsAsync(cardId, signal) {
+    return call(`/cards/${enc(cardId)}/research/versions`, 'GET', null, signal ? { signal } : undefined);
+}
+
+// The owner removing research: recorded as one more version, so its history keeps the removed text.
+async function deleteBoardResearchAsync(cardId) {
+    return call(`/cards/${enc(cardId)}/research`, 'DELETE');
+}
+
 async function mergeBoardCardsAsync(cardId, targetCard) {
     return call(`/cards/${enc(cardId)}/merge`, 'POST', { targetCard });
 }
@@ -507,6 +517,8 @@ export const BoardApi = {
     addCodeLinkAsync,
     removeCodeLinkAsync,
     deleteBoardCommentAsync,
+    getBoardResearchVersionsAsync,
+    deleteBoardResearchAsync,
     mergeBoardCardsAsync,
     attach,
     getBoardHistoryAsync,

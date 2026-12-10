@@ -1070,6 +1070,20 @@ links again. Research does not rewrite descriptions,
 launch commands or set attention flags. See [the component contract](VibeRails/Services/Board/Research/README.md)
 for bounds, retry semantics and tests. No listener or middleware exception is added.
 
+**Research versions (VIBE-410).** Agents read and change a card's research through four Board
+tools (`get_board_research`, `update_board_research`, `edit_board_research`,
+`delete_board_research`), which are in the
+Board launch grant list and use the same card resolution, author attribution and read-only
+shared-board refusal as the other Board writes. Every write appends a Card Log entry; none edits
+or deletes one, so an agent cannot erase what research said earlier. Research text is untrusted
+card data: the launch prompt carries it in its own nonce-fenced block, sanitized like the
+description and cut to the room the prompt has left, and the dialog renders it escaped. The two
+dashboard routes, `GET /api/v1/board/cards/{card}/research/versions` and
+`DELETE /api/v1/board/cards/{card}/research`, sit under `/api/v1/board` with both credentials and
+server-derived project scope. `AgentCredentialService.Allows` admits neither, so the owner's
+removal, which also hides the Research comments, is not reachable with tool credentials. The
+version text also leaves the machine through Board sync, as the Research comment already did.
+
 ### Automatic conversation titles (VIBE-149)
 
 The owner authorized automatic title requests on 2026-10-12. Only newly created,

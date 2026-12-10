@@ -61,7 +61,8 @@ import { cardSharingSection, bindCardSharing } from './board-card-sharing.js';
 import { requestReviewSection, bindRequestReview, commitApprovalBadge } from './board-card-request-review.js';
 import { cardReviewsSection, bindCardReviews } from './board-card-reviews.js';
 import { contextSectionMarkup, bindCardContext } from './board-card-context.js';
-import { researchSettingsMarkup, mountResearchSettings, researchSectionMarkup, mountCardResearch, latestResearchComment, researchFindingsBody } from './board-research.js';
+import { researchSettingsMarkup, mountResearchSettings, researchSectionMarkup, mountCardResearch, researchView } from './board-research.js';
+import { ResearchSection } from './board-research-view.js';
 import { cardDisplayId, cardLabel } from './board-card-label.js';
 import { agentMadeSummary, bindAgentProvenance } from './board-agent-provenance.js';
 import { cardProvenanceHtml, ghostKeyHtml, ghostSettingHtml, ghostSummary, readGhostField } from './board-ghost.js';
@@ -1830,7 +1831,7 @@ export class BoardController {
                             variables: true
                         })}
                     </section>
-                    ${card ? researchSectionMarkup(Boolean(latestResearchComment(card))) : '<p class="board-editor-muted">Automatic research follows Board settings; its findings appear here once the card is saved.</p>'}
+                    ${card ? researchSectionMarkup(researchView(card)) : '<p class="board-editor-muted">Automatic research follows Board settings; its findings appear here once the card is saved.</p>'}
 
 `,
                     attachments: attachmentSection(card?.attachments?.length || 0),
@@ -2514,15 +2515,35 @@ export class BoardController {
     // Comments
     // ============================================
 
-    // The Research section's status line. Its findings are a comment, so renderCardDiscussion draws them.
+    // The Research section (VIBE-409, VIBE-410). board-research.js keeps its status line and
+    // board-research-view.js draws the research and its History; the comment thread never holds
+    // research. renderCardDiscussion draws it again whenever the card is read.
     mountResearch(editor, card) {
-        const research = mountCardResearch(this.app, editor.querySelector('[data-card-research]'), card, {
+        const root = editor.querySelector('[data-card-research]');
+        const research = mountCardResearch(this.app, root, card, {
             onFindings: () => void this.refreshCardDiscussion(editor)
         });
         editor._boardResearch = research;
         if (!research) return;
-        this.composerDisposers.push(() => research.dispose());
-        research.render();
+        const section = new ResearchSection(root, this.researchHost(editor));
+        editor._boardResearchSection = section;
+        this.composerDisposers.push(() => { section.dispose(); research.dispose(); });
+        this.renderResearch(editor, card, boardTextOptions(card));
+    }
+
+    // What the section needs from the editor: this card, the comment renderer and the editor's state.
+    researchHost(editor) {
+        return {
+            cardId: () => this.cardIdFromEditor(editor),
+            commentHtml: (entry, textOptions) => this.cardLogCommentHtml(entry, textOptions),
+            avatarHtml: (author, size) => this.avatarHtml(this.authorInfo(author), size),
+            authorLabel: author => this.authorInfo(author)?.label || 'Someone',
+            when: iso => this.formatDateTime(iso),
+            drawn: host => { editor._boardDiscussionImages?.hydrate(host); this.applyCommentClamps(host); },
+            busy: () => Boolean(editor._boardSaving || editor._boardStarting || editor._boardDeletingComment),
+            changed: async () => { await this.refreshCardDiscussion(editor); await this.refresh(); },
+            failed: message => this.app.showToast('Board', message, 'error')
+        };
     }
 
     // New findings were saved while the editor was open: read the card's discussion again.
@@ -2533,16 +2554,9 @@ export class BoardController {
         } catch { /* The ten-second activity poll reads the card again. */ }
     }
 
-    // Research findings are shown once (VIBE-409): the newest research comment is drawn in the
-    // Research section, with a comment's own look and actions, and the thread leaves it out.
-    renderResearchFindings(editor, entry, textOptions) {
-        const host = editor.querySelector('[data-research-findings]');
-        if (!host) return;
-        host.innerHTML = entry ? this.cardLogCommentHtml({ ...entry, body: researchFindingsBody(entry.body) }, textOptions) : '';
-        if (entry) host.closest('[data-card-research]').hidden = false;
-        editor._boardDiscussionImages?.hydrate(host);
-        this.bindCommentDeletes(editor, host);
-        this.applyCommentClamps(host);
+    // The section draws the card's research, then the status line says what it shows.
+    renderResearch(editor, card, textOptions) {
+        editor._boardResearchSection?.render(card, textOptions);
         editor._boardResearch?.render();
     }
 
@@ -2559,8 +2573,7 @@ export class BoardController {
         if (!host) return;
         // Markdown, attachments, session and commit labels are shared with the comment composer.
         const textOptions = boardTextOptions(card);
-        const research = editor.querySelector('[data-research-findings]') ? latestResearchComment(card) : null;
-        this.renderResearchFindings(editor, research, textOptions);
+        this.renderResearch(editor, card, textOptions);
         const deliveryStatus = editor.querySelector('[data-board-remote-delivery-status]');
         if (deliveryStatus) {
             const tracker = cardTracker(card);
@@ -2572,7 +2585,6 @@ export class BoardController {
                 + (pending ? `<p class="board-editor-muted">${pending} ${label} update${pending === 1 ? '' : 's'} waiting for delivery.</p>` : '');
         }
         const comments = [...new Map([...(card?.comments || []), ...(card?.notes || [])].map(entry => [entry.id, entry])).values()]
-            .filter(entry => entry.id !== research?.id)
             .sort((a, b) => Number(b.isAttention === true) - Number(a.isAttention === true)
                 || String(a.createdAt).localeCompare(String(b.createdAt)) || String(a.id).localeCompare(String(b.id)));
         this.updateSectionCount(editor, 'comments', comments.length);

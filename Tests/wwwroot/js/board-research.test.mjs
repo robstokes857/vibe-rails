@@ -2,91 +2,101 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-    isResearchComment, latestResearchComment, mountCardResearch, researchFindingsBody, researchSectionMarkup, researchStatusText
+    mountCardResearch, researchSectionMarkup, researchStatusText, researchView
 } from '../../../VibeRails/wwwroot/js/modules/board-research.js';
-import { renderCommentHtml } from '../../../VibeRails/wwwroot/js/modules/board-text.js';
 
 const turn = () => new Promise(resolve => setImmediate(resolve));
-const research = (id, createdAt, body = '## Research\n\n## Findings\n\nText') =>
-    ({ id, createdAt, body, author: { kind: 'system', label: 'Card research' } });
+const research = (text, author = { kind: 'system', label: 'Card research' }, versions = 1) =>
+    ({ research: { latest: { id: 'v', text, author, createdAt: '2026-12-10T15:41:00Z' }, versions } });
 
-test('only the comment VibeRails writes for research counts, and the newest one is the findings', () => {
-    assert.equal(isResearchComment(research('a', '2026-12-10T15:41:00Z')), true);
-    for (const entry of [null, {}, { author: { kind: 'user', label: 'Card research' } }, { author: { kind: 'system', label: 'VibeRails' } },
-        { author: { kind: 'agent', label: 'Card research' } }])
-        assert.equal(isResearchComment(entry), false);
-    assert.equal(latestResearchComment(null), null);
-    assert.equal(latestResearchComment({ comments: [{ id: 'user', author: { kind: 'user' } }] }), null);
-    const card = { comments: [research('new', '2026-12-10T16:00:00Z'), { id: 'user', author: { kind: 'user' }, createdAt: '2026-12-10T17:00:00Z' },
-        research('old', '2026-12-10T15:41:00Z'), research('tie', '2026-12-10T16:00:00Z')] };
-    assert.equal(latestResearchComment(card).id, 'tie', 'same instant: the later id');
-    assert.equal(card.comments.length, 4, 'the card is not reordered');
+test('the section draws the current research, an agent\'s removal, or nothing', () => {
+    assert.equal(researchView(research('Findings')), 'findings');
+    assert.equal(researchView(research('', { kind: 'agent', label: 'Claude' })), 'findings', 'empty text is still text');
+    // An agent removed it: the owner should see that. The owner deleted it: nothing to draw.
+    assert.equal(researchView(research(null, { kind: 'agent', label: 'Codex', cli: 'codex' }, 2)), 'removed');
+    assert.equal(researchView(research(null, { kind: 'system', label: 'VibeRails' }, 2)), 'removed');
+    assert.equal(researchView(research(null, { kind: 'user', label: 'You' }, 2)), '');
+    for (const card of [null, {}, { research: null }, { research: {} }, { comments: [{ author: { kind: 'system', label: 'Card research' } }] }])
+        assert.equal(researchView(card), '', 'a card without research, whatever its comments say');
 });
 
-test('the findings start at the findings: the comment\'s own Research heading is not repeated', () => {
-    assert.equal(researchFindingsBody('## Research\n\n## Findings\n\n**Verified**'), '## Findings\n\n**Verified**');
-    assert.equal(researchFindingsBody('## Research\r\n\r\nPlain findings'), 'Plain findings');
-    // Only a leading heading that is exactly "Research" goes.
-    for (const body of ['## Findings\n\n## Research\n\nlater', '## Research notes\n\ntext', 'Research\n\ntext', ''])
-        assert.equal(researchFindingsBody(body), body);
-    assert.equal(researchFindingsBody(null), '');
-    assert.doesNotMatch(renderCommentHtml(researchFindingsBody('## Research\n\n## Findings\n\nText')), /Research<\/h2>/);
-});
-
-test('the section is visible at once when the card has findings, and never offers a disclosure or a button', () => {
-    assert.match(researchSectionMarkup(), /data-card-research hidden>/);
-    assert.match(researchSectionMarkup(true), /data-card-research>/);
-    for (const html of [researchSectionMarkup(), researchSectionMarkup(true)]) {
+test('the section is visible at once when the card has something to draw, and History starts closed and hidden', () => {
+    assert.match(researchSectionMarkup(), /data-card-research data-research-view="" hidden>/);
+    assert.match(researchSectionMarkup('findings'), /data-card-research data-research-view="findings">/);
+    assert.match(researchSectionMarkup('removed'), /data-card-research data-research-view="removed">/);
+    // Only the two known views reach the markup.
+    assert.match(researchSectionMarkup('"><script>'), /data-research-view="">/);
+    for (const html of [researchSectionMarkup(), researchSectionMarkup('findings')]) {
         assert.match(html, /data-research-status role="status" aria-live="polite"/);
         assert.match(html, /data-research-findings/);
-        assert.doesNotMatch(html, /<details|<summary|<button|data-research-brief/);
+        assert.match(html, /<details class="board-research-history" data-research-history hidden>\s*<summary><span data-research-history-label>History<\/span><\/summary>/);
+        assert.match(html, /data-research-history-list/);
+        assert.doesNotMatch(html, /<button|data-research-brief|<details[^>]* open/);
     }
     const source = readFileSync('VibeRails/wwwroot/js/modules/board-research.js', 'utf8');
-    assert.doesNotMatch(source, /View findings|renderCommentHtml/, 'the findings are drawn once, by the comment renderer');
+    assert.doesNotMatch(source, /View findings|renderCommentHtml/, 'the research is drawn once, by the comment renderer');
 });
 
-test('status says where the findings are without sending the reader to Comments', () => {
-    assert.equal(researchStatusText({ state: 'complete' }, true), 'Check these findings against your current working files.');
-    assert.equal(researchStatusText({ state: 'complete' }, false), 'Research finished, but its findings are no longer among the comments of this card.');
-    assert.equal(researchStatusText({ state: 'complete', reason: 'account_required' }, true), 'Link your viberails.ai account to research cards.');
+test('status says what the section shows without sending the reader to Comments', () => {
+    assert.equal(researchStatusText({ state: 'complete' }, 'findings'), 'Check these findings against your current working files.');
+    assert.equal(researchStatusText({ state: 'complete' }), "This card's research was deleted.");
+    assert.equal(researchStatusText({ state: 'complete' }, 'removed'), 'An agent removed this research. History shows what it said.');
+    assert.equal(researchStatusText({ state: 'complete', reason: 'account_required' }, 'findings'), 'Link your viberails.ai account to research cards.');
     assert.equal(researchStatusText({ state: 'running' }), 'Researching…');
     assert.match(researchStatusText({ state: 'queued', reason: 'retry' }), /Trying once more/);
     assert.match(researchStatusText({ state: 'queued', reason: 'changed' }), /research will run again/);
+    assert.match(researchStatusText({ state: 'queued' }), /unchanged for a minute/);
     assert.match(researchStatusText({ state: 'waiting' }), /at least 20 characters/);
     assert.equal(researchStatusText({ state: 'off' }), 'Automatic research is off for this card.');
+    assert.equal(researchStatusText({ state: 'skipped' }), 'Not researched: agent work started on this card first.');
     for (const state of ['complete', 'running', 'queued', 'waiting', 'skipped', 'cancelled', 'stale', 'failed', 'off'])
-        assert.doesNotMatch(researchStatusText({ state }, true), /saved in Comments/);
+        assert.doesNotMatch(researchStatusText({ state }, 'findings'), /saved in Comments/);
 });
 
-function section({ findings = false } = {}) {
+test('research an agent saved reads as findings even where automatic research never ran', () => {
+    // No automatic attempt on this card: the line is about the research the section shows.
+    for (const state of ['off', 'skipped'])
+        assert.equal(researchStatusText({ state }, 'findings'), 'Check these findings against your current working files.');
+    assert.equal(researchStatusText({ state: 'off' }, 'removed'), 'An agent removed this research. History shows what it said.');
+    // An attempt in flight, or one that ended without findings, still says so above older research.
+    assert.equal(researchStatusText({ state: 'running' }, 'findings'), 'Researching…');
+    assert.equal(researchStatusText({ state: 'failed' }, 'findings'), 'Research did not finish. Your card is unchanged.');
+    assert.match(researchStatusText({ state: 'stale' }, 'findings'), /findings were not saved/);
+});
+
+function section(view = '') {
     const status = { textContent: '' };
-    const host = { firstElementChild: findings ? {} : null };
-    const root = { hidden: true, isConnected: true,
-        querySelector: selector => selector === '[data-research-status]' ? status : selector === '[data-research-findings]' ? host : null };
-    return { root, status, host };
+    const root = { hidden: true, isConnected: true, dataset: { researchView: view },
+        querySelector: selector => selector === '[data-research-status]' ? status : null };
+    return { root, status };
 }
 
-test('the status line follows the read, with usage, and stays visible for findings on a board with research off', async () => {
+test('the status line follows the read, with usage, and stays visible for research on a board with research off', async () => {
     let value = { state: 'complete', brief: 'B', inputTokens: 30654, outputTokens: 1706 };
     const calls = [];
     const app = { apiCall: async (url, method) => { calls.push([url, method]); return value; } };
-    const shown = section({ findings: true });
+    const shown = section('findings');
     const control = mountCardResearch(app, shown.root, { id: 'card a' });
     await turn();
     assert.deepEqual(calls, [['/api/v1/board/cards/card%20a/research', 'GET']]);
     assert.equal(shown.root.hidden, false);
     assert.equal(shown.status.textContent, `Check these findings against your current working files. Used ${(30654).toLocaleString()} input and ${(1706).toLocaleString()} output tokens.`);
-    // The owner deletes the findings comment and renders again: the line stops pointing at them.
-    shown.host.firstElementChild = null;
+    // The owner deletes the research and the section is drawn again: the line stops pointing at it.
+    shown.root.dataset.researchView = '';
     control.render();
-    assert.match(shown.status.textContent, /^Research finished, but its findings are no longer among the comments/);
+    assert.match(shown.status.textContent, /^This card's research was deleted\./);
+    // An agent removed it instead: the line says so.
+    shown.root.dataset.researchView = 'removed';
+    control.render();
+    assert.match(shown.status.textContent, /^An agent removed this research\./);
     control.dispose();
 
     value = { state: 'off' };
-    const off = section({ findings: true });
+    const off = section('findings');
     mountCardResearch(app, off.root, { id: 'c' });
     await turn();
-    assert.equal(off.root.hidden, false, 'findings from an earlier run stay readable');
+    assert.equal(off.root.hidden, false, 'research stays readable on a board with research off');
+    assert.equal(off.status.textContent, 'Check these findings against your current working files.');
     const none = section();
     mountCardResearch(app, none.root, { id: 'c' });
     await turn();
@@ -102,7 +112,7 @@ test('new findings saved while the editor is open ask the owner to read the card
     try {
         let value = { state: 'running' };
         let read = 0;
-        const { root, status, host } = section();
+        const { root, status } = section();
         const control = mountCardResearch({ apiCall: async () => value }, root, { id: 'c' }, { onFindings: () => read++ });
         await turn();
         assert.equal(read, 0);
@@ -112,24 +122,24 @@ test('new findings saved while the editor is open ask the owner to read the card
         await timers.pop()();
         assert.equal(read, 1);
         assert.equal(timers.length, 0, 'a finished attempt is not polled');
-        // The owner has not drawn the new comment yet: the line must not call the findings missing.
+        // The owner has not drawn the new research yet: the line must not call it deleted.
         assert.equal(status.textContent, 'Check these findings against your current working files.');
-        // Once the owner has drawn the discussion, the section speaks for what is in it.
+        // Once the owner has drawn the section, the line speaks for what is in it.
         control.render();
-        assert.match(status.textContent, /^Research finished, but its findings are no longer among the comments/, 'read again, and the comment was not there');
-        host.firstElementChild = {};
+        assert.match(status.textContent, /^This card's research was deleted\./, 'read again, and there was none');
+        root.dataset.researchView = 'findings';
         control.render();
         assert.equal(status.textContent, 'Check these findings against your current working files.');
         control.dispose();
 
-        // Nobody to draw them (no owner callback): the line says only what is true now.
+        // Nobody to draw it (no owner callback): the line says only what is true now.
         value = { state: 'running' };
         const alone = section();
         mountCardResearch({ apiCall: async () => value }, alone.root, { id: 'c' });
         await turn();
         value = { state: 'complete', brief: 'Findings' };
         await timers.pop()();
-        assert.match(alone.status.textContent, /^Research finished, but its findings are no longer among the comments/);
+        assert.match(alone.status.textContent, /^This card's research was deleted\./);
 
         // Findings that were already saved when the editor opened are part of the card it just read.
         read = 0;

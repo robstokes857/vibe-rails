@@ -1,5 +1,18 @@
 # Board persistence
 
+Research versions (VIBE-410, `BoardStore.ResearchVersions.cs`) add no schema. A version is a
+BoardComments row: the Research comment automatic research writes (`Kind='comment'`, system author
+`Card research`), or a `change` row whose `Changes` has `research.to` (`text`, `summary`; a null
+text is a removal). `ReadResearchHistoryAsync` lists them in rowid order, so the last write is the
+newest whatever the clocks say; it reads the row ids first and the texts of only the versions
+asked for, because a card detail needs one. A Research comment with a `BoardDeletedComments`
+tombstone and nothing after it is not a version: that is how research was removed before this
+feature. `SaveResearchVersionAsync` only inserts, through `InsertLogEntryAsync`, so the row is
+queued for sync like any change; a user's removal also writes the `deletedComment` entries that
+hide the card's Research comments. **Do not add an UPDATE or DELETE here**: every change must
+survive until Board sync and the data backup have it (owner requirement), and a test checks the
+file. The card is not touched or promoted by a research write.
+
 `board-research/1` (VIBE-398) adds BoardResearchSettings, BoardResearchRuns and BoardResearchUsage.
 `board-research/2` adds nullable `BoardCards.ResearchAgentEligible` and `BoardAgentResearchRuns`.
 Only 10.14.15 wrote the marker (1 on new agent-made cards) and researched those cards. Agent-made

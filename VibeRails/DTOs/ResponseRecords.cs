@@ -348,6 +348,12 @@ namespace VibeRails.DTOs
     public record DeleteBoardColumnResponse(bool Ok, string MovedToColumnId, int MovedCards);
 
     public record BoardCommentDto(string Id, BoardAuthorDto Author, string Body, DateTime CreatedAt, bool IsAttention = false, string? Purpose = null, bool SyncToJira = true);
+    /// <summary>One research version for the card dialog (VIBE-410). Text is null when that change removed the research.</summary>
+    public record BoardResearchVersionDto(string Id, BoardAuthorDto Author, DateTime CreatedAt, string? Text, string? Summary = null);
+    /// <summary>A card's research as it stands: the newest version and the number of versions.</summary>
+    public record BoardResearchDto(BoardResearchVersionDto Latest, int Versions);
+    /// <summary>The versions the History list shows, oldest first. Total counts every version; when it is larger, the first one listed is only the base of the next.</summary>
+    public record BoardResearchHistoryResponse(IReadOnlyList<BoardResearchVersionDto> Versions, int Total);
     public sealed record AutomationScriptCatalogEntry(string Path, JobScriptRuntime Runtime, bool Approved, string? UnavailableReason);
     public sealed record AutomationScriptCatalogResponse(List<AutomationScriptCatalogEntry> Scripts, bool HasMore);
     public sealed record AgentSessionEndResponse(DateTimeOffset ClosesAtUtc);
@@ -497,6 +503,9 @@ namespace VibeRails.DTOs
         public List<BoardLinkedCardDto> LinkedCards { get; init; } = [];
         public BoardHandoff? PreviousWork { get; init; }
         public IReadOnlyList<BoardFileReference> FileCandidates { get; init; } = [];
+        /// <summary>The card's research (VIBE-410), or null when it has none. Research comments are left out of Comments.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public BoardResearchDto? Research { get; init; }
         /// <summary>Why post-processing marked this finished card a ghost, or null (VIBE-185).</summary>
         public string? GhostReason { get; init; }
         /// <summary>Keep the card's slot during automatic activity promotion.</summary>
@@ -2332,6 +2341,9 @@ namespace VibeRails.DTOs
     // Kanban board DTOs
     [JsonSerializable(typeof(BoardResearchSettings))]
     [JsonSerializable(typeof(BoardResearchStatus))]
+    [JsonSerializable(typeof(BoardResearchHistoryResponse))]
+    [JsonSerializable(typeof(BoardResearchVersionDto))]
+    [JsonSerializable(typeof(BoardResearchPassage))]
     [JsonSerializable(typeof(BoardSummaryResponse))]
     [JsonSerializable(typeof(List<BoardSummaryResponse>))]
     [JsonSerializable(typeof(BoardListResponse))]

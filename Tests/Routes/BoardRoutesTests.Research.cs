@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using VibeRails.Services.Board;
 using Xunit;
@@ -40,5 +41,74 @@ public sealed partial class BoardRoutesTests
             using var removed = await SendAsync(HttpMethod.Post, $"/api/v1/board/cards/{card.Id}/research/{action}", "test-session", "test-tab", null);
             Assert.True(removed.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed, $"{action}: {removed.StatusCode}");
         }
+    }
+
+    // VIBE-410: the card dialog reads the research history and the owner removes research through the
+    // dashboard routes. A removal is one more version: the history keeps the text that was removed.
+    [Fact]
+    public async Task ResearchHistoryIsReadAndRemovedThroughScopedRoutesThatDeleteNothing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = _app.Services.GetRequiredService<IBoardStore>();
+        var board = _app.Services.GetRequiredService<IBoardService>();
+        await store.EnsureDefaultColumnsAsync(_project, ct);
+        await store.EnsureDefaultColumnsAsync(_project + "-foreign", ct);
+        var card = await store.CreateCardAsync(_project, new(null, "Research", "", null, "medium", null, [], false), ct);
+        var foreign = await store.CreateCardAsync(_project + "-foreign", new(null, "Private", "", null, "medium", null, [], false), ct);
+        var agent = BoardAuthor.Agent("Claude", "claude", "session-1");
+        await board.SaveResearchAsync(_project, card.Id, agent, new("Start in sync.cs.", null, null, "First findings"), ct);
+        await board.SaveResearchAsync(_project, card.Id, agent, new(null, "sync.cs", "board-sync.cs", "The file was renamed"), ct);
+        await board.SaveResearchAsync(_project + "-foreign", foreign.Id, agent, new("Private findings.", null, null, "Elsewhere"), ct);
+
+        async Task<JsonElement> HistoryAsync()
+        {
+            using var response = await SendAsync(HttpMethod.Get, $"/api/v1/board/cards/{card.Id}/research/versions", "test-session", "test-tab");
+            response.EnsureSuccessStatusCode();
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+            return json.RootElement.Clone();
+        }
+        static string?[] Texts(JsonElement history) => history.GetProperty("versions").EnumerateArray()
+            .Select(version => version.GetProperty("text").GetString()).ToArray();
+
+        var history = await HistoryAsync();
+        Assert.Equal(2, history.GetProperty("total").GetInt32());
+        Assert.Equal(new[] { "Start in sync.cs.", "Start in board-sync.cs." }, Texts(history));
+        var latest = history.GetProperty("versions")[1];
+        Assert.Equal(("Claude", "agent", "The file was renamed"),
+            (latest.GetProperty("author").GetProperty("label").GetString(), latest.GetProperty("author").GetProperty("kind").GetString(), latest.GetProperty("summary").GetString()));
+
+        foreach (var (method, path) in new[] { (HttpMethod.Get, "research/versions"), (HttpMethod.Delete, "research") })
+        {
+            foreach (var credentials in new[] { (Session: (string?)null, Tab: (string?)null), ("test-session", null), (null, "test-tab") })
+            {
+                using var denied = await SendAsync(method, $"/api/v1/board/cards/{card.Id}/{path}", credentials.Session, credentials.Tab);
+                Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+            }
+            using var outside = await SendAsync(method, $"/api/v1/board/cards/{foreign.Id}/{path}", "test-session", "test-tab");
+            Assert.Equal(HttpStatusCode.NotFound, outside.StatusCode);
+        }
+        Assert.Equal("Private findings.", (await store.GetResearchHistoryAsync(_project + "-foreign", foreign.Id, 1, ct))!.Text);
+
+        using (var removed = await SendAsync(HttpMethod.Delete, $"/api/v1/board/cards/{card.Id}/research", "test-session", "test-tab"))
+        {
+            removed.EnsureSuccessStatusCode();
+            using var json = JsonDocument.Parse(await removed.Content.ReadAsStringAsync(ct));
+            Assert.Equal(JsonValueKind.Null, json.RootElement.GetProperty("text").ValueKind);
+            Assert.Equal("user", json.RootElement.GetProperty("author").GetProperty("kind").GetString());
+        }
+        history = await HistoryAsync();
+        Assert.Equal(3, history.GetProperty("total").GetInt32());
+        Assert.Equal(new[] { "Start in sync.cs.", "Start in board-sync.cs.", null }, Texts(history));
+        // The card itself reports the removal, and there is nothing left to remove.
+        using (var detail = await SendAsync(HttpMethod.Get, $"/api/v1/board/cards/{card.Id}", "test-session", "test-tab"))
+        {
+            detail.EnsureSuccessStatusCode();
+            using var json = JsonDocument.Parse(await detail.Content.ReadAsStringAsync(ct));
+            var research = json.RootElement.GetProperty("research");
+            Assert.Equal((3, JsonValueKind.Null), (research.GetProperty("versions").GetInt32(), research.GetProperty("latest").GetProperty("text").ValueKind));
+        }
+        using var again = await SendAsync(HttpMethod.Delete, $"/api/v1/board/cards/{card.Id}/research", "test-session", "test-tab");
+        Assert.Equal(HttpStatusCode.BadRequest, again.StatusCode);
+        Assert.Contains("no research to remove", await again.Content.ReadAsStringAsync(ct));
     }
 }

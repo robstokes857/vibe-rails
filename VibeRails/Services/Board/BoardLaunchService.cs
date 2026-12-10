@@ -51,7 +51,11 @@ public sealed record BoardManagerLiveState(BoardManagerActiveSession? Active, IR
 /// user's context levels the prompt carries, broadest first (VIBE-229).
 /// </summary>
 public sealed record BoardLaunchPrompt(string Prompt, string? EnvironmentPrompt, IReadOnlyList<ContextLevels.Level> ContextLevels, string? BoardId, string? BoardName,
-    BoardCardDetailRecord? Detail = null, string Intent = "work");
+    BoardCardDetailRecord? Detail = null, string Intent = "work")
+{
+    /// <summary>The characters the card's research block added to <see cref="Prompt"/> (VIBE-410); 0 without one.</summary>
+    public int ResearchChars { get; init; }
+}
 
 /// <summary>
 /// Root-backend only (it needs the in-process tab host). Copies the create/start/cleanup shape of
@@ -665,11 +669,18 @@ public sealed class BoardLaunchService(
             boardName,
             boardContext?.Context,
             orderedColumns.Select(c => (IReadOnlyList<string>)laneAutomations[c.Id].Select(a => a.Name).ToList()).ToList(),
-            detail is null ? null : new BoardPromptComposer.CardActivity(detail.Comments.Count, detail.Notes.Count, detail.Sessions.Count),
+            // Research comments are the card's research, which travels in its own block, not discussion to go and read.
+            detail is null ? null : new BoardPromptComposer.CardActivity(
+                detail.Comments.Count(comment => !BoardResearchText.IsAutomatic(comment.Author)), detail.Notes.Count, detail.Sessions.Count),
             orderedColumns.SelectMany(c => laneAutomations[c.Id].Select(a => $"{c.Name} / {a.Name}: {a.Summary}. Output and next action: {a.Output}")).ToList(),
-            launchContext);
-        var prompt = BoardPromptComposer.Compose(card, column?.Name ?? "(no lane)", assigneeLabel, environmentPrompt, context, intent, workerTask: task, delegatedWorker: delegatedWorker);
-        return new BoardLaunchPrompt(prompt, environmentPrompt, context.LevelsFor(card.Type), boardId, boardName, detail, intent);
+            launchContext,
+            detail?.Research.Latest is { Text: { } research } latest ? new BoardPromptComposer.CardResearch(research, latest.Author.Label, latest.CreatedUtc) : null);
+        string Composed(BoardPromptComposer.LaunchContext launch) =>
+            BoardPromptComposer.Compose(card, column?.Name ?? "(no lane)", assigneeLabel, environmentPrompt, launch, intent, workerTask: task, delegatedWorker: delegatedWorker);
+        var prompt = Composed(context);
+        // What the research block added, for the context estimate: the same prompt composed without it.
+        var researchChars = context.Research is null ? 0 : prompt.Length - Composed(context with { Research = null }).Length;
+        return new BoardLaunchPrompt(prompt, environmentPrompt, context.LevelsFor(card.Type), boardId, boardName, detail, intent) { ResearchChars = researchChars };
     }
 
     /// <summary>

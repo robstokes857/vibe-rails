@@ -107,7 +107,11 @@ public sealed class BoardContextEstimator(
                 ContextLevels.Format(levels.Take(index + 1)).Length - ContextLevels.Format(levels.Take(index)).Length));
         if (promptParts.EnvironmentPromptChars > 0)
             contents.Add(Part("environmentPrompt", "Environment initial message", promptParts.EnvironmentPromptChars));
-        contents.Add(Part("guidance", "Card fields, lane list and tool guidance", promptParts.GuidanceChars + stats.OtherChars + lanes.Length));
+        // The card's research (VIBE-410): its block in a working agent's prompt and its section of the card read.
+        if (prompt.ResearchChars + stats.ResearchChars > 0)
+            contents.Add(Part("research", "Research", prompt.ResearchChars + stats.ResearchChars, null,
+                "bounded in the prompt and the card read; get_board_research returns all of it"));
+        contents.Add(Part("guidance", "Card fields, lane list and tool guidance", promptParts.GuidanceChars - prompt.ResearchChars + stats.OtherChars + lanes.Length));
 
         var extras = new List<BoardContextPartDto>();
         var trimmed = stats.Comments.TrimmedChars + stats.Notes.TrimmedChars;

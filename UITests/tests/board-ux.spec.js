@@ -44,21 +44,23 @@ for (const width of [1440, 390]) {
         await expect(status).toContainText('unchanged for a minute', { timeout: 8000 }); // a waiting card polls every 5 s
         research = { state: 'running' };
         await expect(status).toHaveText('Researching…');
-        // Findings are saved as an ordinary comment by VibeRails. The section draws that comment once
-        // (VIBE-409): no disclosure, no second copy in the thread, no repeated "Research" heading.
+        // The card reports its research as the newest version (VIBE-410); the server leaves the Research
+        // comment out of the discussion. The section draws it once (VIBE-409): no second copy in the
+        // thread, no repeated "Research" heading, and no History while there is a single version.
         const brief = '## Findings\n\n**Verified**\n- Findings from @src/example.cs:1.\n- A second finding.\n\n## Starting points\n\nStart with the helper.\n<script>window.researchXss=1</script>';
-        saved.comments.push({ id: 'comment_research', author: { kind: 'system', label: 'Card research' },
-            body: '## Research\n\n' + brief, createdAt: '2026-12-10T15:41:00Z', syncToJira: false });
+        saved.research = { versions: 1, latest: { id: 'comment_research', author: { kind: 'system', label: 'Card research' },
+            text: brief, createdAt: '2026-12-10T15:41:00Z' } };
         research = { state: 'complete', brief, inputTokens: 200, outputTokens: 40 };
         const section = editor.locator('[data-card-research]');
         const findings = section.locator('[data-research-findings] .board-comment');
         await expect(findings).toHaveCount(1); // the editor reads the card again when new findings are saved
         await expect(status).toHaveText('Check these findings against your current working files. Used 200 input and 40 output tokens.');
         await expect(findings.locator('.board-comment-author')).toHaveText('Card research');
-        await expect(section.locator('details')).toHaveCount(0);
+        await expect(section.locator('[data-research-history]')).toBeHidden();
         await expect(findings.locator('h2')).toHaveText(['Findings', 'Starting points']);
         await expect(findings.locator('.board-file-ref')).toHaveText('@src/example.cs:1');
-        await expect(findings.getByRole('button', { name: 'Delete comment', exact: true })).toBeVisible();
+        await expect(findings.getByRole('button', { name: 'Delete research', exact: true })).toBeVisible();
+        await expect(findings.getByRole('button', { name: 'Delete comment', exact: true })).toHaveCount(0);
         await expect(editor.locator('[data-board-comments] .board-comment')).toHaveCount(1);
         await expect(editor.locator('[data-board-comments]')).not.toContainText('A second finding');
         await expect(editor.locator('[data-board-count="comments"]')).toHaveText('1');
@@ -85,6 +87,141 @@ for (const width of [1440, 390]) {
         expect(reads).toBe(stopped);
     });
 }
+
+// VIBE-410: agents keep a card's research current, and the owner sees who changed what and when.
+for (const width of [1440, 390]) {
+    test(`research history lists each change with what was removed and added at ${width}px`, async ({ page }, testInfo) => {
+        await page.setViewportSize({ width, height: 950 });
+        let saved;
+        await openBoard(page, { onCard: card => { saved = card; } });
+        const first = 'Start in sync.cs.\nThe tests are in SyncTests.cs.\n' + Array.from({ length: 12 }, (_, line) => `Background note ${line + 1}.`).join('\n');
+        const second = first.replace('Start in sync.cs.', 'Start in board-sync.cs.');
+        const third = second + '\n<img src=x onerror="window.historyXss=1"> Check the retry limit.';
+        const claude = { kind: 'agent', label: 'Claude', cli: 'claude', sessionId: 'session_claude' };
+        const versions = [
+            { id: 'v1', author: { kind: 'system', label: 'Card research' }, createdAt: '2026-12-10T15:41:00Z', text: first },
+            { id: 'v2', author: { kind: 'agent', label: 'Codex', cli: 'codex' }, createdAt: '2026-12-10T16:05:00Z', text: second, summary: 'The file was renamed' },
+            { id: 'v3', author: claude, createdAt: '2026-12-10T17:30:00Z', text: third, summary: 'Added the retry limit <b>note</b>' }
+        ];
+        saved.research = { versions: 3, latest: versions[2] };
+        const calls = [];
+        await page.route('**/api/v1/board/cards/card_test/research', route => {
+            calls.push(route.request().method());
+            if (route.request().method() !== 'DELETE') return route.fulfill({ json: { state: 'off' } });
+            const removed = { id: 'v4', author: { kind: 'user', label: 'You' }, createdAt: '2026-12-10T18:00:00Z', text: null };
+            versions.push(removed);
+            saved.research = { versions: 4, latest: removed };
+            return route.fulfill({ json: removed });
+        });
+        let historyReads = 0;
+        await page.route('**/api/v1/board/cards/card_test/research/versions', route => {
+            historyReads++;
+            return route.fulfill({ json: { versions, total: versions.length } });
+        });
+        await page.locator('.board-card').click();
+        const editor = page.locator('[data-board-card-editor]');
+        const section = editor.locator('[data-card-research]');
+
+        // The current research is drawn as a comment entry by whoever changed it last, with that change's summary.
+        const entry = section.locator('[data-research-findings] .board-comment');
+        await expect(entry.locator('.board-comment-author')).toHaveText('Claude');
+        await expect(entry.locator('.board-research-summary')).toHaveText('Added the retry limit <b>note</b>');
+        await expect(entry.locator('.board-comment-body')).toContainText('Start in board-sync.cs.');
+        // Its Delete stays inside the entry at every width, beside the author, the session link and the time.
+        const entryBox = await entry.boundingBox();
+        const deleteBox = await entry.getByRole('button', { name: 'Delete research', exact: true }).boundingBox();
+        expect(deleteBox.x + deleteBox.width, 'Delete is inside the entry').toBeLessThanOrEqual(entryBox.x + entryBox.width + 1);
+        expect(deleteBox.x).toBeGreaterThanOrEqual(entryBox.x);
+        await expect(section.locator('[data-research-status]')).toHaveText('Check these findings against your current working files.');
+        // Research an agent saved shows on a board with automatic research off, and never in the thread.
+        await expect(editor.locator('[data-board-comments]')).not.toContainText('board-sync.cs');
+        await expect(editor.locator('[data-board-count="comments"]')).toHaveText('1');
+
+        // History is closed until asked for, and reads nothing before that.
+        const history = section.locator('[data-research-history]');
+        await expect(history.locator('> summary')).toHaveText('History · 3 changes');
+        await expect(history).not.toHaveAttribute('open', '');
+        expect(historyReads).toBe(0);
+        await history.locator('> summary').click();
+        const rows = history.locator('.board-research-change');
+        await expect(rows).toHaveCount(3);
+        expect(historyReads).toBe(1);
+        // Newest first: who, when, how much and why.
+        await expect(rows.nth(0).locator('.board-research-change-author')).toHaveText('Claude');
+        await expect(rows.nth(0).locator('.board-research-stats')).toHaveAttribute('aria-label', '1 line added, 0 removed');
+        await expect(rows.nth(0).locator('.board-research-change-summary')).toHaveText('Added the retry limit <b>note</b>');
+        await expect(rows.nth(1).locator('.board-research-change-author')).toHaveText('Codex');
+        await expect(rows.nth(1).locator('.board-research-stats')).toHaveText('+1 −1');
+        await expect(rows.nth(2).locator('.board-research-change-author')).toHaveText('Card research');
+        await expect(rows.nth(2).locator('.board-research-kind')).toHaveText('created');
+        await expect(history.locator('.board-diff-line')).toHaveCount(0); // no diff until a row is opened
+
+        // Opening a change shows the removed line struck through and the line that replaced it, with the
+        // changed word marked, and folds the unchanged lines around them.
+        await rows.nth(1).locator('> summary').click();
+        const diff = rows.nth(1).locator('.board-research-diff');
+        const removed = diff.locator('.board-diff-line.is-del');
+        const added = diff.locator('.board-diff-line.is-add');
+        await expect(removed.locator('del')).toHaveText('Start in sync.cs.');
+        await expect(added.locator('ins')).toHaveText('Start in board-sync.cs.');
+        // Only the words that differ are marked: "board-" was added in front of a name that stayed.
+        await expect(added.locator('mark')).toHaveText('board-');
+        await expect(removed.locator('mark')).toHaveCount(0);
+        await expect(removed.locator('.board-diff-sign')).toHaveText('−');
+        await expect(added.locator('.board-diff-sign')).toHaveText('+');
+        expect(await removed.locator('del').evaluate(node => getComputedStyle(node).textDecorationLine)).toBe('line-through');
+        expect(await added.locator('ins').evaluate(node => getComputedStyle(node).textDecorationLine)).toBe('none');
+        const tints = await diff.evaluate(node => ['.is-del', '.is-add', '.is-same'].map(kind => getComputedStyle(node.querySelector(kind)).backgroundColor));
+        expect(new Set(tints).size, 'removed, added and unchanged lines differ').toBe(3);
+        await expect(diff.locator('.board-diff-fold')).toHaveText('11 unchanged lines');
+        // Research text is data: markup in it is shown, never run.
+        await rows.nth(0).locator('> summary').click();
+        await expect(rows.nth(0).locator('.board-diff-line.is-add ins')).toHaveText('<img src=x onerror="window.historyXss=1"> Check the retry limit.');
+        expect(await page.evaluate(() => window.historyXss)).toBeUndefined();
+        await expect(rows.nth(0).locator('.board-research-diff img')).toHaveCount(0);
+        // The list stays inside the dialog at every width, and each row is an easy target.
+        expect(await history.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+        const rowBox = await rows.nth(2).locator('> summary').boundingBox();
+        expect(rowBox.height).toBeGreaterThanOrEqual(32);
+        await page.screenshot({ path: process.env.VB_HISTORY_SHOT ? `${process.env.VB_HISTORY_SHOT}-${width}.png` : testInfo.outputPath(`research-history-${width}.png`) });
+
+        // The owner deletes the research: one confirmed request, and the section stops drawing it.
+        await entry.getByRole('button', { name: 'Delete research', exact: true }).click();
+        const confirm = page.getByRole('alertdialog');
+        await expect(confirm).toContainText("Delete this card's research? Agents will no longer receive it.");
+        await confirm.getByRole('button', { name: 'Delete', exact: true }).click();
+        await expect(section.locator('[data-research-findings] .board-comment')).toHaveCount(0);
+        await expect(history).toBeHidden();
+        expect(calls.filter(method => method === 'DELETE')).toHaveLength(1);
+        await expect(editor.locator('[data-board-comments] .board-comment')).toHaveCount(1);
+    });
+}
+
+test('research an agent removed stays visible as one line above its history', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 950 });
+    const text = 'Start in sync.cs.';
+    const removal = { id: 'v2', author: { kind: 'agent', label: 'Codex', cli: 'codex' }, createdAt: '2026-12-10T16:05:00Z', text: null, summary: 'It described the old design' };
+    await openBoard(page, { onCard: card => { card.research = { versions: 2, latest: removal }; } });
+    await page.route('**/api/v1/board/cards/card_test/research', route => route.fulfill({ json: { state: 'complete', brief: text } }));
+    await page.route('**/api/v1/board/cards/card_test/research/versions', route => route.fulfill({ json: { total: 2, versions: [
+        { id: 'v1', author: { kind: 'system', label: 'Card research' }, createdAt: '2026-12-10T15:41:00Z', text }, removal] } }));
+    await page.locator('.board-card').click();
+    const section = page.locator('[data-board-card-editor] [data-card-research]');
+
+    await expect(section.locator('[data-research-status]')).toHaveText('An agent removed this research. History shows what it said.');
+    const line = section.locator('.board-research-removed');
+    await expect(line).toContainText('Removed by Codex');
+    await expect(line).toContainText('It described the old design');
+    await expect(section.locator('.board-comment')).toHaveCount(0);
+    await expect(section.getByRole('button')).toHaveCount(0);
+
+    await section.locator('[data-research-history] > summary').click();
+    const rows = section.locator('.board-research-change');
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0).locator('.board-research-kind')).toHaveText('removed');
+    await rows.nth(0).locator('> summary').click();
+    await expect(rows.nth(0).locator('.board-diff-line.is-del del')).toHaveText('Start in sync.cs.');
+});
 
 for (const width of [1440, 390]) {
     test(`permanent ID copies the saved key at ${width}px`, async ({ page }, testInfo) => {

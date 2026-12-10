@@ -1262,6 +1262,9 @@ public sealed partial class BoardTool(
         var previousWork = BoardHandoffService.Format(card.PreviousWork, card.FileCandidates);
         builder.Append(previousWork);
         stats.PreviousWorkChars = previousWork.Length;
+        var research = FormatCardResearch(card);
+        builder.Append(research);
+        stats.ResearchChars = research.Length;
 
         if (card.LinkedCards.Count > 0)
         {
@@ -1576,6 +1579,7 @@ public sealed partial class BoardTool(
         public int TotalChars;
         public int DescriptionChars;
         public int PreviousWorkChars;
+        public int ResearchChars;
         public int LinkedCardsChars;
         public int CommitsChars;
         public int CommitsListed;
@@ -1587,7 +1591,7 @@ public sealed partial class BoardTool(
         public ActivityRenderStats Comments { get; } = new();
         public ActivityRenderStats Notes { get; } = new();
         /// <summary>Header, lane list, timestamps and the fixed guidance sentences.</summary>
-        public int OtherChars => Math.Max(0, TotalChars - DescriptionChars - PreviousWorkChars - LinkedCardsChars - CommitsChars - SessionsChars - AttachmentsChars - Comments.Chars - Notes.Chars);
+        public int OtherChars => Math.Max(0, TotalChars - DescriptionChars - PreviousWorkChars - ResearchChars - LinkedCardsChars - CommitsChars - SessionsChars - AttachmentsChars - Comments.Chars - Notes.Chars);
     }
 
     /// <summary>One activity section's outcome: entries shown in full, previewed, omitted, and the body characters that did not reach the agent.</summary>

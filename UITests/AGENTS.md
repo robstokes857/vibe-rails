@@ -108,6 +108,10 @@ attachment viewer. VIBE-409 cases cover the compact dialog header (IDs with copy
 actions with Clone card, Escape closing a menu and not the card), research findings drawn once
 under the description, spelling without a button (Alt+Down), and a Variables menu taller than a
 390×650 window scrolled to its last note by wheel and by keyboard, keeping its place on a resize.
+VIBE-410 cases cover the research History at 1440 and 390px: the current version by its last
+author, one row per change with its counts and summary, a diff with the removed line struck
+through and the changed words marked, research text shown as text and never run, the owner's
+Delete, and the one line an agent's removal leaves.
 It starts a temporary static server and never touches the machine's board database.
 
 `board-picker.spec.js` holds a board-switch response and pauses the browser clock to cover

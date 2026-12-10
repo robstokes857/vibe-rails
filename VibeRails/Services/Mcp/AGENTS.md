@@ -247,6 +247,14 @@ not to other VCA rules. They are local, backed-up Board data with retained revoc
 They are explicit entries in `BoardMcpAuthorization.ToolNames`, on both existing transports;
 no listener or authentication exception is added. See [the contract](../Board/CHECKS.md#file-exemptions-vibe-275).
 
+A card's research has four tools (VIBE-410): `get_board_research`, `update_board_research`,
+`edit_board_research` and `delete_board_research`. A working agent's launch prompt already carries the current research and
+says to keep it current, so these are in `BoardMcpAuthorization.ToolNames` and registered on both
+transports with the rest of `BoardTool`. Each write appends a version (a Card Log entry) with the
+resolved author; none edits or deletes an earlier one. `get_board_card` prints the current
+research in its own section and leaves Research comments out of Comments. Contract:
+[Research versions](../Board/Research/README.md#research-versions-agents-keep-it-current-vibe-410).
+
 `link_board_code(url, card?)` saves a GitHub PR/commit reference without fetching the URL.
 It follows ordinary Board target resolution, author attribution, session attachment and desktop
 activity rules. References appear in `get_board_card`, card publication and future session exports.
@@ -281,6 +289,10 @@ MCP normalizes C# method names to **snake_case**, so the wire names differ from 
 | `add_board_comment` | `BoardTool.AddBoardComment` | Append a comment, attributed to the launching session, else to the MCP client's handshake name (see **Attribution**). Returns the comment id. A linked Jira issue or Azure DevOps work item receives it unless `syncToRemote=false` (`syncToJira` is the older alias; `syncToRemote ?? syncToJira ?? true`). |
 | `append_board_note` | `BoardTool.AppendBoardNote` | Compatibility alias since VIBE-1: writes a comment, exactly like `add_board_comment`, with the same limits and attribution. Retained legacy note rows show in Comments. Returns the comment id. |
 | `get_board_notes` | `BoardTool.GetBoardNotes` | The card's whole discussion (comments and retained legacy notes), oldest first, with no budget (`get_board_card` previews older entries once a card outgrows its activity budget); optional `since`. |
+| `get_board_research` | `BoardTool.GetBoardResearch` | The card's research as it stands (VIBE-410): the whole text, who last changed it and when, and the version number. Says so when there is none or it was removed. Never the history: that is the owner's view in the card dialog. Read-only. |
+| `update_board_research` | `BoardTool.UpdateBoardResearch` | Saves the research as a whole under the caller's name: the first findings on a card that has none, or a rewrite (`body`, 20,000 characters). `summary` (one line, 200 characters) is required and is what the card's History shows. Earlier versions are kept; nothing is edited in place. |
+| `edit_board_research` | `BoardTool.EditBoardResearch` | Corrects one passage without resending the rest: `passage.find` must match the current research exactly and occur once, and becomes `passage.replace` (empty removes it). Same `summary`, author and versioning as `update_board_research`. |
+| `delete_board_research` | `BoardTool.DeleteBoardResearch` | Records that the caller removed the research, with a required one-line `reason`. The removed text stays in the card's History and no comment is hidden; only the owner's dashboard removal also hides the Research comments. |
 | `add_board_attachment` | `BoardTool.AddBoardAttachment` | Attach an agent-written `*.md` / `*.txt` file (UTF-8 text, ≤ 500,000 characters). |
 | `link_board_commit` | `BoardTool.LinkBoardCommit` | Capture a commit once from the terminal's checkout, or, when that checkout does not have it, from the target card's project repository (VIBE-352), and atomically link its snapshot to the target and every card attached to the calling session in the target's project. Repeat session calls preserve existing links/snapshots. Without a session, links only the target. A commit found nowhere names both places and how to target another project's card. |
 | `attach_board_session` | `BoardTool.AttachBoardSession` | Attach the current VibeRails terminal to a card on any local board: this project's by key, another project's by full permanent key or row ID (VIBE-352). The first card stays the default for omitted arguments. Future commit-link calls share with its attached cards of the commit's project. Desktop apps use optional `agentName` to show their name and monitor on this card. |

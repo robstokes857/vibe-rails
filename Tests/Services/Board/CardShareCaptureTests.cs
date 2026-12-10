@@ -43,6 +43,25 @@ public sealed class CardShareCaptureTests
         _summaries.Setup(s => s.GetChatSummariesBySessionAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
         return new(_boards.Object, _sessions.Object, _summaries.Object);
     }
+    // VIBE-410: a published card carries the research as it stands, once, in the order it was written.
+    [Fact]
+    public async Task PublishesTheCurrentResearchInPlaceOfTheFirstAutomaticFindings()
+    {
+        var automatic = new BoardCommentRecord("research", "card_test", BoardAuthor.System(BoardResearchText.AutomaticLabel), "## Research\n\nStart in sync.cs.", Now);
+        var comment = new BoardCommentRecord("comment", "card_test", BoardAuthor.User(), "Looks right.", Now.AddMinutes(5));
+        var corrected = new BoardResearchVersion("log_2", BoardAuthor.Agent("Claude", "claude", "session-1"), Now.AddMinutes(10), "Start in board-sync.cs.", "The file was renamed");
+        var detail = new BoardCardDetailRecord(Card(), [automatic, comment], [], [], [], []) { Research = new([corrected], 2) };
+
+        var discussion = (await SetUp(detail).CaptureAsync("project", "card_test", Ct)).Snapshot.Discussion;
+
+        Assert.Equal(new[] { ("You", "Looks right."), ("Claude", "## Research\n\nStart in board-sync.cs.") }, discussion.Select(entry => (entry.Author, entry.Body)));
+        Assert.Equal(Now.AddMinutes(10), discussion[1].CreatedUtc);
+
+        // Removed research is not published, and neither is its first version.
+        var removed = detail with { Research = new([corrected with { Text = null }], 3) };
+        Assert.Equal(new[] { "Looks right." }, (await SetUp(removed).CaptureAsync("project", "card_test", Ct)).Snapshot.Discussion.Select(entry => entry.Body));
+    }
+
     [Fact]
     public async Task CapturesGitHubReferencesWithoutLocalIdentifiers()
     {

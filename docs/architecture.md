@@ -796,7 +796,10 @@ for data limits, vendor provenance, themes/CSP, lifecycle and regression tests.
 
 New human-created cards can run opt-in research in the open root backend. The bounded hosted
 tool loop, local source scope, separate Research comment, stale-result guard and launch coordination
-are documented in [Automatic card research](../VibeRails/Services/Board/Research/README.md).
+are documented in [Automatic card research](../VibeRails/Services/Board/Research/README.md). The
+same document covers research versions (VIBE-410): the launch prompt carries the current research,
+agents keep it current through four Board tools, and every change is an appended Card Log entry
+that Board sync and the data backup keep.
 
 Lane visibility is a local browser preference: `BoardController` stores collapsed lane IDs in
 `viberails.board.collapsedLanes.v1`. Hide lane reduces a column to a 52px restore strip with its

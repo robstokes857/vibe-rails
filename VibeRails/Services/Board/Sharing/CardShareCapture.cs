@@ -79,12 +79,11 @@ public sealed class CardShareCapture(IBoardStore boards, ISessionStore sessions,
             if (checks.Count < 50) break;
             if (evidence.Count > 100000) throw TooLarge();
         }
-        static CardShareEntry Entry(BoardCommentRecord c) => new(c.Author.Label, c.Author.Purpose, c.Body, c.CreatedUtc);
         var snapshot = new CardShareSnapshot(1, card.Key, card.DisplayId, card.Title, card.Description,
             board?.Name ?? "Board", lane?.Name ?? "", card.Type, card.Priority,
             BoardSelection.TryParse(card.Assignee, out var assignee) ? "base:" + assignee!.Cli : null, card.Points, card.Tags,
             card.Blocked, card.Flagged, card.CreatedUtc, card.UpdatedUtc,
-            detail.Comments.Concat(detail.Notes).DistinctBy(c => c.Id).OrderBy(c => c.CreatedUtc).Select(Entry).ToList(),
+            Discussion(detail),
             (await boards.GetCardHistoryAsync(project, card.Id, ct)).Select(c => HistoryEntry(c, card.Key)).ToList(), recordings, commits, files,
             metadata.LinkedCards.Select(c => new CardShareRelated(c.Key, c.DisplayId, c.Title)).ToList(), evidence)
         {
@@ -98,6 +97,21 @@ public sealed class CardShareCapture(IBoardStore boards, ISessionStore sessions,
             throw new BoardValidationException("The card changed while preparing the share. Try again.");
         return new(snapshot, json, Convert.ToHexStringLower(SHA256.HashData(json)));
     }
+    /// <summary>
+    /// Comments and notes in the order they were written. The card's research appears as it stands
+    /// (VIBE-410): the newest version under the name of whoever changed it last, in place of the
+    /// first automatic findings. Removed research is not published.
+    /// </summary>
+    private static List<CardShareEntry> Discussion(BoardCardDetailRecord detail)
+    {
+        var entries = detail.Comments.Concat(detail.Notes).DistinctBy(entry => entry.Id)
+            .Where(entry => !BoardResearchText.IsAutomatic(entry.Author))
+            .Select(entry => new CardShareEntry(entry.Author.Label, entry.Author.Purpose, entry.Body, entry.CreatedUtc)).ToList();
+        if (detail.Research.Latest is { Text: { } findings } latest)
+            entries.Add(new(latest.Author.Label, null, "## Research\n\n" + findings, latest.CreatedUtc));
+        return entries.OrderBy(entry => entry.CreatedUtc).ToList();
+    }
+
     private static CardShareEntry HistoryEntry(BoardCommentRecord entry, string cardKey)
     {
         // Use the existing portable-field projection, including its assignee normalization.

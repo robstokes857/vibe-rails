@@ -112,6 +112,8 @@ public sealed record BoardCardDetailRecord(
     public IReadOnlyList<BoardCodeLink> CodeLinks { get; init; } = [];
     public IReadOnlyList<BoardLinkedCardRecord> LinkedCards { get; init; } = [];
     public BoardHandoff? PreviousWork { get; init; }
+    /// <summary>The newest research version and the number of versions (VIBE-410); the history is read on demand.</summary>
+    public BoardResearchHistory Research { get; init; } = BoardResearchHistory.Empty;
 }
 
 /// <summary>A lightweight, current description of a related card, including its board and lane.</summary>
