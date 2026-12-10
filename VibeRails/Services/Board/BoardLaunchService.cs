@@ -674,7 +674,7 @@ public sealed class BoardLaunchService(
                 detail.Comments.Count(comment => !BoardResearchText.IsAutomatic(comment.Author)), detail.Notes.Count, detail.Sessions.Count),
             orderedColumns.SelectMany(c => laneAutomations[c.Id].Select(a => $"{c.Name} / {a.Name}: {a.Summary}. Output and next action: {a.Output}")).ToList(),
             launchContext,
-            detail?.Research.Latest is { Text: { } research } latest ? new BoardPromptComposer.CardResearch(research, latest.Author.Label, latest.CreatedUtc) : null);
+            BoardPromptComposer.CardResearch.From(detail?.Research));
         string Composed(BoardPromptComposer.LaunchContext launch) =>
             BoardPromptComposer.Compose(card, column?.Name ?? "(no lane)", assigneeLabel, environmentPrompt, launch, intent, workerTask: task, delegatedWorker: delegatedWorker);
         var prompt = Composed(context);

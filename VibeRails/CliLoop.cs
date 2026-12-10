@@ -163,6 +163,7 @@ public static class CliLoop
         var launchProjectPath = jobRun?.ProjectPath;
         var userContext = "";
         var contextIncluded = false;
+        Services.Board.BoardPromptComposer.CardResearch? cardResearch = null;
         if (boardCardKey is not null)
         {
             // A review may run in its explicit checkout. Resolve ownership from the originating
@@ -180,11 +181,14 @@ public static class CliLoop
                 userContext = ContextLevels.Format(await ContextLevels.ResolveForCardAsync(boardStore, contextProjectPath, card.BoardId, card.Type,
                     nudgeEnabled, cancellationToken));
                 contextIncluded = true;
+                // A card Worker starts with the card's research, like every agent that does a card's work (VIBE-410).
+                cardResearch = Services.Board.BoardPromptComposer.CardResearch.From(
+                    await boardStore.GetResearchHistoryAsync(contextProjectPath, card.Id, 1, cancellationToken));
             }
         }
         var promptTemplate = boardCardKey is null
             ? jobRun is null ? workerPrompt : Services.Board.BoardPromptComposer.ComposeStandaloneAutomationPrompt(workerPrompt)
-            : Services.Board.BoardPromptComposer.ComposeAutomationPrompt(boardCardKey, workerPrompt, runPurpose, managedWorkflow, userContext);
+            : Services.Board.BoardPromptComposer.ComposeAutomationPrompt(new(boardCardKey, workerPrompt, runPurpose, managedWorkflow, userContext, cardResearch));
         if (jobRun?.ReviewLaunch is {} routed) promptTemplate += Services.Board.ReviewRoutingService.Prompt(routed.Resolution);
         if (!string.IsNullOrWhiteSpace(promptTemplate))
         {

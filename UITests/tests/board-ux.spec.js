@@ -223,6 +223,50 @@ test('research an agent removed stays visible as one line above its history', as
     await expect(rows.nth(0).locator('.board-diff-line.is-del del')).toHaveText('Start in sync.cs.');
 });
 
+test('research an agent changes or removes while the card is open appears without reopening it', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 950 });
+    const first = { id: 'v1', author: { kind: 'system', label: 'Card research' }, createdAt: '2026-12-10T15:41:00Z', text: 'Old findings.' };
+    const second = { id: 'v2', author: { kind: 'agent', label: 'Claude', cli: 'claude' }, createdAt: '2026-12-10T16:05:00Z',
+        text: 'New findings.', summary: 'Corrected the entry point' };
+    const removal = { id: 'v3', author: { kind: 'agent', label: 'Codex', cli: 'codex' }, createdAt: '2026-12-10T16:30:00Z',
+        text: null, summary: 'No longer applies' };
+    let saved, versions = [first];
+    await openBoard(page, { onCard: card => { saved = card; card.research = { versions: 1, latest: first }; } });
+    await page.route('**/api/v1/board/cards/card_test/research', route => route.fulfill({ json: { state: 'complete', brief: first.text } }));
+    await page.route('**/api/v1/board/cards/card_test/research/versions', route => route.fulfill({ json: { total: versions.length, versions } }));
+    await page.locator('.board-card').click();
+    const editor = page.locator('[data-board-card-editor]');
+    const section = editor.locator('[data-card-research]');
+    const description = editor.locator('[data-board-composer="description"] textarea');
+    await expect(section.locator('.board-comment-body')).toContainText('Old findings.');
+    await expect(section.locator('[data-research-history]')).toBeHidden();
+    await description.fill('Unsaved owner changes');
+
+    // An agent saves a new version over MCP. The editor's own refresh shows it: no reopen, no reload.
+    versions = [first, second];
+    saved.research = { versions: 2, latest: second };
+    await page.evaluate(() => window.app.boardController.refreshSessionActivity());
+    await expect(section.locator('.board-comment-body')).toContainText('New findings.');
+    await expect(section.locator('.board-comment-body')).not.toContainText('Old findings.');
+    await expect(section.locator('.board-comment-author')).toHaveText('Claude');
+    await expect(section.locator('.board-research-summary')).toHaveText('Corrected the entry point');
+    const history = section.locator('[data-research-history]');
+    await expect(history.locator('[data-research-history-label]')).toHaveText('History · 2 changes');
+    await history.locator('> summary').click();
+    await expect(section.locator('.board-research-change')).toHaveCount(2);
+
+    // A removal arrives while History is open: the entry gives way to one line and History is read again.
+    versions = [first, second, removal];
+    saved.research = { versions: 3, latest: removal };
+    await page.evaluate(() => window.app.boardController.refreshSessionActivity());
+    await expect(section.locator('.board-research-removed')).toContainText('Removed by Codex');
+    await expect(section.locator('.board-comment')).toHaveCount(0);
+    await expect(section.locator('.board-research-change')).toHaveCount(3);
+    await expect(section.locator('[data-research-status]')).toHaveText('An agent removed this research. History shows what it said.');
+    // The refresh touches the rails and the Research section only: the owner's draft is still there.
+    await expect(description).toHaveValue('Unsaved owner changes');
+});
+
 for (const width of [1440, 390]) {
     test(`permanent ID copies the saved key at ${width}px`, async ({ page }, testInfo) => {
         await page.setViewportSize({ width, height: 950 });

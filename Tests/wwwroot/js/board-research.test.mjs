@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-    mountCardResearch, researchSectionMarkup, researchStatusText, researchView
+    mountCardResearch, researchSectionMarkup, researchStamp, researchStatusText, researchView
 } from '../../../VibeRails/wwwroot/js/modules/board-research.js';
 
 const turn = () => new Promise(resolve => setImmediate(resolve));
@@ -18,6 +18,20 @@ test('the section draws the current research, an agent\'s removal, or nothing', 
     assert.equal(researchView(research(null, { kind: 'user', label: 'You' }, 2)), '');
     for (const card of [null, {}, { research: null }, { research: {} }, { comments: [{ author: { kind: 'system', label: 'Card research' } }] }])
         assert.equal(researchView(card), '', 'a card without research, whatever its comments say');
+});
+
+test('a card\'s research is identified by its newest version, so an agent\'s change is seen by the open editor', () => {
+    const stamp = card => JSON.stringify(researchStamp(card));
+    const first = research('Findings');
+    assert.equal(stamp(first), stamp(research('Findings')), 'the same version reads the same');
+    // A new version has a new id; a removal is a version too.
+    const edited = { research: { latest: { ...first.research.latest, id: 'v2', text: 'Corrected' }, versions: 2 } };
+    const removed = { research: { latest: { ...first.research.latest, id: 'v3', text: null }, versions: 3 } };
+    assert.notEqual(stamp(edited), stamp(first));
+    assert.notEqual(stamp(removed), stamp(edited));
+    for (const card of [null, {}, { research: null }, { research: {} }])
+        assert.equal(researchStamp(card), null, 'no research');
+    assert.notEqual(stamp(first), stamp({}), 'research that was deleted is a change');
 });
 
 test('the section is visible at once when the card has something to draw, and History starts closed and hidden', () => {

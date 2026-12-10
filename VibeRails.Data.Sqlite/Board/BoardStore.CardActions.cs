@@ -141,6 +141,7 @@ public sealed partial class BoardStore
             await copy.ExecuteNonQueryAsync(cancellationToken);
         }
         await CopyDiscussionAsync(connection, transaction, source.Id, target.Id, Remap, cancellationToken);
+        await MergeResearchAsync(connection, transaction, source, target, cancellationToken);
 
         await using (var copy = connection.CreateCommand())
         {
@@ -193,13 +194,17 @@ public sealed partial class BoardStore
         await using (var read = connection.CreateCommand())
         {
             read.Transaction = transaction;
-            read.CommandText = """
+            // A Board move republishes the card's own Research comment. A merge does not copy the other
+            // card's: its research joins the target's as a version instead (MergeResearchAsync, VIBE-410).
+            read.CommandText = $"""
                 SELECT Id, AuthorKind, AuthorLabel, AuthorCli, SessionId, Body, CreatedUTC, Changes FROM BoardComments m
                 WHERE CardId = $source AND Kind IN ('comment', 'note') AND DiscussionHidden = 0
                   AND NOT EXISTS (SELECT 1 FROM BoardDeletedComments d WHERE d.CommentId = m.Id)
+                  AND ($sameCard OR NOT ({ResearchCommentSql}))
                 ORDER BY CreatedUTC, Id;
                 """;
             read.Parameters.AddWithValue("$source", source);
+            read.Parameters.AddWithValue("$sameCard", source == target);
             await using var reader = await read.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct)) rows.Add(new BoardCommentRecord(reader.GetString(0), source,
                 new BoardAuthor(reader.GetString(1), reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetString(4)),

@@ -43,7 +43,7 @@ public sealed partial class BoardStore
         if (card is null) return null;
         var latest = (await ReadResearchHistoryAsync(connection, transaction, card.Id, 1, cancellationToken)).Latest;
         RequireResearchChange(latest, save);
-        var now = DateTime.UtcNow;
+        var now = NotBefore(DateTime.UtcNow, latest);
         if (save.Text is null && save.Author.Kind == BoardAuthor.UserKind)
             await HideResearchCommentsAsync(connection, transaction, card.Id, save.Author, now, cancellationToken);
         await InsertLogEntryAsync(connection, transaction, card.Id, save.Author, BoardCommentKinds.Change,
@@ -66,6 +66,11 @@ public sealed partial class BoardStore
         if (save.Text is not null && save.Text == latest?.Text)
             throw new BoardValidationException("The research already reads this way; nothing was saved.");
     }
+
+    // Versions are read in the order they were written, by their stored time. A clock that stepped
+    // back, or two saves in one tick, must not file this version at or before the one it replaces.
+    private static DateTime NotBefore(DateTime now, BoardResearchVersion? latest) =>
+        latest is not null && latest.CreatedUtc >= now ? latest.CreatedUtc.AddTicks(1) : now;
 
     /// <summary>The readable History line of a version; the text itself is in <c>Changes</c>.</summary>
     private static string ResearchLogBody(BoardResearchVersion? latest, BoardResearchSave save)
@@ -100,6 +105,26 @@ public sealed partial class BoardStore
                 "Deleted a comment", DeletedCommentChanges(id), now, cancellationToken);
     }
 
+    /// <summary>
+    /// A merge adds the source card's research, as it stood, to the target's: the rule a merge has for
+    /// descriptions. It is one more version by the person who merged, so the target's earlier versions
+    /// and their order stay as they were. Research that was removed on the source is not brought back,
+    /// and the source's own versions stay in its log. The merge does not copy the source's Research
+    /// comments (CopyDiscussionAsync): they would read as the target's own earlier findings.
+    /// </summary>
+    private static async Task MergeResearchAsync(SqliteConnection connection, SqliteTransaction transaction,
+        BoardCardRecord source, BoardCardRecord target, CancellationToken cancellationToken)
+    {
+        var added = (await ReadResearchHistoryAsync(connection, transaction, source.Id, 1, cancellationToken)).Text;
+        if (added is null) return;
+        var latest = (await ReadResearchHistoryAsync(connection, transaction, target.Id, 1, cancellationToken)).Latest;
+        var save = new BoardResearchSave(BoardAuthor.User(), BoardResearchText.Merge(latest?.Text, added, source.DisplayId),
+            "Merged in the research of " + source.DisplayId);
+        if (save.Text == latest?.Text) return;
+        await InsertLogEntryAsync(connection, transaction, target.Id, save.Author, BoardCommentKinds.Change,
+            ResearchLogBody(latest, save), BoardResearchText.ToChanges(save.Text, save.Summary), NotBefore(DateTime.UtcNow, latest), cancellationToken);
+    }
+
     /// <summary>The newest <paramref name="limit"/> versions, oldest first, and how many there are in all.</summary>
     private static async Task<BoardResearchHistory> ReadResearchHistoryAsync(SqliteConnection connection, SqliteTransaction? transaction,
         string cardId, int limit, CancellationToken cancellationToken)
@@ -110,8 +135,11 @@ public sealed partial class BoardStore
         return new(await ReadResearchVersionsAsync(connection, transaction, wanted, cancellationToken), rows.Count);
     }
 
-    // Insertion order, so the last write is the newest whatever the clocks say. Texts are not read
-    // here: a card detail needs one version, however long the history is.
+    // The order they were written in, from values every copy of the row keeps: the time, then the id.
+    // Never rowid. A restored backup has new rowids; moving a card to another board republishes its
+    // Research comment as a new row; an older version's merge copies the other card's in. All three keep
+    // the time the text was written, and insertion order would put first findings after every later correction.
+    // Texts are not read here: a card detail needs one version, however long the history is.
     private static async Task<List<long>> ReadResearchRowsAsync(SqliteConnection connection, SqliteTransaction? transaction,
         string cardId, CancellationToken cancellationToken)
     {
@@ -119,7 +147,7 @@ public sealed partial class BoardStore
         command.Transaction = transaction;
         command.CommandText = $"""
             SELECT m.rowid, m.Kind = 'comment' AND EXISTS (SELECT 1 FROM BoardDeletedComments d WHERE d.CommentId = m.Id)
-            {ResearchVersionRowsSql} ORDER BY m.rowid;
+            {ResearchVersionRowsSql} ORDER BY m.CreatedUTC, m.Id;
             """;
         command.Parameters.AddWithValue("$card", cardId);
         var rows = new List<(long RowId, bool Deleted)>();
@@ -143,7 +171,7 @@ public sealed partial class BoardStore
                     CASE WHEN json_type(m.Changes, '$.research.to.text') = 'text' THEN json_extract(m.Changes, '$.research.to.text') END END,
                 CASE WHEN m.Kind = 'change' THEN
                     CASE WHEN json_type(m.Changes, '$.research.to.summary') = 'text' THEN json_extract(m.Changes, '$.research.to.summary') END END
-            FROM BoardComments m WHERE m.rowid IN (SELECT value FROM json_each($rows)) ORDER BY m.rowid;
+            FROM BoardComments m WHERE m.rowid IN (SELECT value FROM json_each($rows)) ORDER BY m.CreatedUTC, m.Id;
             """;
         command.Parameters.AddWithValue("$rows", "[" + string.Join(',', rows) + "]");
         var versions = new List<BoardResearchVersion>();

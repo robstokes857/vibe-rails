@@ -12,8 +12,10 @@ current version with the controller's ordinary comment renderer, so it has a com
 clamp and session link; its Delete removes the research through `DELETE …/research`, and the
 change summary sits under the header. The controller hands the section a small `host` object
 (the card id, the comment renderer, author and time formatting, the editor's busy state) and
-calls `renderResearch` whenever it reads the card. The section records what it drew in
-`data-research-view`, which the status line reads. Do not bring back a second copy behind a
+calls `renderResearch` whenever it reads the card. `researchStamp(card)` (the newest version's id
+and the version count) is part of `cardActivitySnapshot`, and the editor's refresh copies
+`research` into the cached card, so an agent's change or removal reaches a dialog that is already
+open. The section records what it drew in `data-research-view`, which the status line reads. Do not bring back a second copy behind a
 disclosure, and never insert provider HTML directly.
 `mountCardResearch` returns `{ render, dispose }`; `onFindings` tells the controller to read the
 card again when an attempt saves findings while the editor is open. A card with research shows

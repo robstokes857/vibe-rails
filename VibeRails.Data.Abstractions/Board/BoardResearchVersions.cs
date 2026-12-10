@@ -133,6 +133,26 @@ public static class BoardResearchText
         return string.Concat(current.AsSpan(0, first), replace, current.AsSpan(first + find.Length));
     }
 
+    private const string MergeCut = "\n\n[cut: this card's research is at its limit]";
+    /// <summary>With less room than this for the other card's research, a merge leaves the text as it is.</summary>
+    private const int MinMergedLength = 200;
+
+    /// <summary>
+    /// The research of a card that another card is merged into, by the rule a merge has for
+    /// descriptions: its own text, then the other card's under a heading naming that card. The other
+    /// card's part is cut to the limit; without room for it the text is returned unchanged.
+    /// </summary>
+    public static string Merge(string? current, string added, string fromCard)
+    {
+        if (current is null) return added;
+        var heading = "\n\n## Merged from " + fromCard + "\n\n";
+        var room = MaxLength - current.Length - heading.Length;
+        if (added.Length <= room) return current + heading + added;
+        var kept = room - MergeCut.Length;
+        if (kept < MinMergedLength) return current;
+        return current + heading + added[..(char.IsHighSurrogate(added[kept - 1]) ? kept - 1 : kept)].TrimEnd() + MergeCut;
+    }
+
     /// <summary>The <c>Changes</c> JSON of a version; a null text records a removal.</summary>
     public static string ToChanges(string? text, string? summary)
     {

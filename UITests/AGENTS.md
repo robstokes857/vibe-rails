@@ -111,7 +111,8 @@ under the description, spelling without a button (Alt+Down), and a Variables men
 VIBE-410 cases cover the research History at 1440 and 390px: the current version by its last
 author, one row per change with its counts and summary, a diff with the removed line struck
 through and the changed words marked, research text shown as text and never run, the owner's
-Delete, and the one line an agent's removal leaves.
+Delete, the one line an agent's removal leaves, and an agent's change and removal reaching a
+dialog that is already open, with History read again and the owner's draft kept.
 It starts a temporary static server and never touches the machine's board database.
 
 `board-picker.spec.js` holds a board-switch response and pauses the browser clock to cover

@@ -61,7 +61,7 @@ import { cardSharingSection, bindCardSharing } from './board-card-sharing.js';
 import { requestReviewSection, bindRequestReview, commitApprovalBadge } from './board-card-request-review.js';
 import { cardReviewsSection, bindCardReviews } from './board-card-reviews.js';
 import { contextSectionMarkup, bindCardContext } from './board-card-context.js';
-import { researchSettingsMarkup, mountResearchSettings, researchSectionMarkup, mountCardResearch, researchView } from './board-research.js';
+import { researchSettingsMarkup, mountResearchSettings, researchSectionMarkup, mountCardResearch, researchView, researchStamp } from './board-research.js';
 import { ResearchSection } from './board-research-view.js';
 import { cardDisplayId, cardLabel } from './board-card-label.js';
 import { agentMadeSummary, bindAgentProvenance } from './board-agent-provenance.js';
@@ -130,7 +130,8 @@ function parseCardTags(text) {
 }
 
 function cardActivitySnapshot(card) {
-    return JSON.stringify([card?.comments, card?.notes, card?.sessions, card?.attachments, card?.commits, card?.codeLinks, card?.ghostReason]);
+    return JSON.stringify([card?.comments, card?.notes, card?.sessions, card?.attachments, card?.commits, card?.codeLinks, card?.ghostReason,
+        researchStamp(card)]);
 }
 
 // Outbound activity to the card's tracker. Older responses carry only the Jira list.
@@ -525,6 +526,7 @@ export class BoardController {
                     activeTabId: detail.activeTabId, hasActiveAutomation: detail.hasActiveAutomation,
                     hasActiveDesktopAgent: detail.hasActiveDesktopAgent, desktopAppName: detail.desktopAppName,
                     comments: detail.comments, notes: detail.notes, attachments: detail.attachments, commits: detail.commits, codeLinks: detail.codeLinks,
+                    research: detail.research,
                     jiraDeliveries: detail.jiraDeliveries, jiraIssueUrl: detail.jiraIssueUrl,
                     remoteDeliveries: detail.remoteDeliveries, remoteIssueUrl: detail.remoteIssueUrl, agentSkip: detail.agentSkip });
                 if (changed) this.renderSessionsPanel(editor, card);

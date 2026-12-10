@@ -142,9 +142,10 @@ text struck through on the danger tint, added text on the success tint, and unch
 more than six lines folded to a count. The first entry reads "created" and a removal "removed".
 History is read-only. Never convey added or removed by colour alone: keep the `+` and `−` signs
 and the strike-through. When an agent removes the research, the section keeps one line saying
-who removed it and when, above History; when the owner deletes it, the section hides. The hosted
-Board has no Research section: it keeps the Research comment in its thread and stores every
-later change in its card history.
+who removed it and when, above History; when the owner deletes it, the section hides. A change
+or removal an agent makes while the dialog is open appears at the editor's next refresh, and the
+owner's unsaved fields are left alone. The hosted Board has no Research section: it keeps the
+Research comment in its thread and stores every later change in its card history.
 
 ## Design principles
 

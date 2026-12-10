@@ -1076,8 +1076,9 @@ tools (`get_board_research`, `update_board_research`, `edit_board_research`,
 Board launch grant list and use the same card resolution, author attribution and read-only
 shared-board refusal as the other Board writes. Every write appends a Card Log entry; none edits
 or deletes one, so an agent cannot erase what research said earlier. Research text is untrusted
-card data: the launch prompt carries it in its own nonce-fenced block, sanitized like the
-description and cut to the room the prompt has left, and the dialog renders it escaped. The two
+card data: a working agent's prompt (from the card, a lane or the card's Run) carries it in its
+own nonce-fenced block, sanitized like the description and cut to the room the prompt has left,
+and the dialog renders it escaped. The two
 dashboard routes, `GET /api/v1/board/cards/{card}/research/versions` and
 `DELETE /api/v1/board/cards/{card}/research`, sit under `/api/v1/board` with both credentials and
 server-derived project scope. `AgentCredentialService.Allows` admits neither, so the owner's

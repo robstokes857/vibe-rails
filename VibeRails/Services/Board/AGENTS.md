@@ -9,7 +9,8 @@ Read [the research contract](Research/README.md) before changing eligibility, pr
 file access, cancellation or launch coordination. Enterprise policy injection is not implemented.
 
 A card's research is versioned (VIBE-410). A working agent receives the current version in its
-launch prompt and keeps it current with `edit_board_research` (one passage) or
+launch prompt, whether it was started from the card, by a lane or by the card's Run (a reviewer
+and a manager read the card instead), and keeps it current with `edit_board_research` (one passage) or
 `update_board_research` (the whole text); `get_board_research` and `delete_board_research`
 complete the set, and the card dialog's Research section shows a History of who changed what. Every version is an appended Card Log row: the Research comment, or a
 `change` entry carrying `research`. **Never edit or delete one** (owner requirement): appended
@@ -577,7 +578,8 @@ The card editor's **Move or merge** section can move to any lane in this project
 another project card. Both ends are checked transactionally. Moving keeps identity, attachments,
 sessions and commits; the destination's normal lane Automations still apply. Merge keeps the
 destination fields, appends the source description, copies discussion/files/sessions/commits/links,
-then soft deletes the source and clears its pending lane events. Duplicate sessions/commits/links
+adds the source's research to the destination's as one new version (VIBE-410; never a copied
+Research comment), then soft deletes the source and clears its pending lane events. Duplicate sessions/commits/links
 are deduplicated; attachment IDs are copied and references rewritten. Over-limit merges fail
 before writing. Source rows remain retained. New destructive MCP tools are not exposed.
 

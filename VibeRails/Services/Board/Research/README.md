@@ -137,8 +137,10 @@ MCP, the card shows who changed what and when, and every change is backed up.
 
 **A version is a Card Log row.** The Research comment above is the first one. Every later save or
 removal is a `change` entry whose `Changes` is `{"research":{"to":{"text":…,"summary":…}}}`
-(`BoardResearchText`, `BoardStore.ResearchVersions.cs`); a null `text` is a removal. The newest
-row, by insertion order, is the research as it stands. There is no research table, migration or
+(`BoardResearchText`, `BoardStore.ResearchVersions.cs`); a null `text` is a removal. The version
+written last is the research as it stands. Versions are ordered by values the row itself carries
+(its time, then its id), never by where the row sits in the file, so a restored backup reads the
+same history; and a save is always dated after the version it replaces, whatever the clock says. There is no research table, migration or
 backfill, and a card researched before this feature needs no conversion.
 
 **Nothing is edited in place and nothing is deleted** (owner requirement). The store code for
@@ -152,6 +154,20 @@ each create, update and removal:
   an appended row cannot.
 
 Deleting the card itself still removes its rows, as it does all of the card's content.
+
+Moving a card to another board republishes its discussion there, the Research comment included.
+The copy keeps the time of the original, so it stays the first version and a later correction
+stays current. On viberails.ai, versions saved before a move stay in the copy of the board they
+were written on, as the rest of that card's history does.
+
+Merging a card into another follows the merge's rule for descriptions: the source card's research,
+as it stood, is added to the destination's (`BoardStore.MergeResearchAsync`,
+`BoardResearchText.Merge`). It is one more version by the person who merged: the destination's own
+text, then the source's under a `## Merged from <display ID>` heading, cut to the 20,000-character
+limit with a line saying so. The source's Research comment is not copied into the thread, research
+that was removed on the source is not brought back, and the source's own versions stay in its log.
+A merge made by an older version still copies the Research comment; it then takes its place by its
+time.
 
 | Caller | Effect |
 | --- | --- |
@@ -170,22 +186,32 @@ A Research comment the owner deleted while it was the newest version is gone: th
 way to remove research before this feature. With a later version after it, it stays an earlier
 step of the history.
 
-**What an agent receives.** `BoardLaunchService.ComposePromptAsync` reads the newest version, and
-`BoardPromptComposer.ResearchInsert` adds it to a `work` or worker prompt as its own nonce-fenced
-data block after the card block: sanitized like the description, naming who changed it last, and
-followed by one sentence on checking it and keeping it current. It is inserted last, into the room
-the finished prompt has left, at most 8,000 characters. A longer text is cut with a pointer to
-`get_board_research`; with less than 500 characters of room only that pointer goes in; with no
-room nothing does. Research therefore never makes a launch too long. Manager, code review and
-discussion prompts do not carry it: they read the card. Research comments are not counted in the
-prompt's "Card activity" line.
+**What an agent receives.** Every agent that does a card's work starts with the newest version,
+however it was started:
+
+- from the card (Start work, a delegated worker): `BoardLaunchService.ComposePromptAsync` reads it
+  and `BoardPromptComposer.Compose` places it after the card block;
+- by a lane, by the card's Run, or as a card Worker: `BoardLaunchWorkflow` and `CliLoop` read it and
+  `ComposeAutomationPrompt(AutomationPrompt)` places it before the user's context and the Agent's
+  own instructions.
+
+`BoardPromptComposer.ResearchInsert` builds the block either way: nonce-fenced data, sanitized like
+the description, naming who changed it last, and followed by one sentence on checking it and
+keeping it current. It goes into the room the finished prompt has left, at most 8,000 characters,
+always leaving 2,000 free (`ResearchHeadroom`): placeholders in the Agent's own initial message
+are resolved after the prompt is composed and can make it longer. A longer text is cut with a
+pointer to `get_board_research`; with less than 500 characters of room only that pointer goes in;
+with no room nothing does. Research therefore never makes a launch too long. A manager, a reviewer
+(code review intent, a code review Agent, a lane's review gate) and a discussion do not get it:
+they read the card. Research comments are not counted in the prompt's "Card activity" line.
 
 `get_board_card` prints a Research section (6,000 characters, then a pointer) and leaves Research
 comments out of Comments. The context estimate has a Research row covering both. A public card
 share publishes the current research in place of the first findings.
 
 **Card dialog.** `GET /api/v1/board/cards/{card}` carries `research` (`latest` and `versions`) and
-no Research comment. `GET /api/v1/board/cards/{card}/research/versions` returns the newest 31
+no Research comment. An agent's change reaches a dialog that is already open: the editor's
+ten-second refresh compares the newest version's id and the version count. `GET /api/v1/board/cards/{card}/research/versions` returns the newest 31
 versions for History: 30 changes and the base of the oldest. The
 [frontend guide](../../../wwwroot/AGENTS.md) covers the section and its diff.
 
@@ -213,7 +239,8 @@ cases), `BoardResearchClientTests` (including the logging cases), `BoardRoutesTe
 `LaunchBoardStorageTests` and the `card research consent` cases in
 `UITests/tests/board-ux.spec.js`. Versions (VIBE-410): `BoardResearchVersionsTests` (appended
 rows, the sync upload, the data backup, nothing deleted), `BoardToolTests.Research`,
-`BoardPromptResearchTests`, the research case in `CardShareCaptureTests`,
+`BoardPromptResearchTests`, `BoardResearchLaunchTests` (a real lane entry and card Run), the
+research case in `CardShareCaptureTests`,
 `board-research-history.test.mjs` and the `research history` cases in `board-ux.spec.js`. All use disposable fixtures; none sends project content to a live
 provider.
 

@@ -3,9 +3,16 @@
 Research versions (VIBE-410, `BoardStore.ResearchVersions.cs`) add no schema. A version is a
 BoardComments row: the Research comment automatic research writes (`Kind='comment'`, system author
 `Card research`), or a `change` row whose `Changes` has `research.to` (`text`, `summary`; a null
-text is a removal). `ReadResearchHistoryAsync` lists them in rowid order, so the last write is the
-newest whatever the clocks say; it reads the row ids first and the texts of only the versions
-asked for, because a card detail needs one. A Research comment with a `BoardDeletedComments`
+text is a removal). `ReadResearchHistoryAsync` lists them in the order they were written, from
+values every copy of a row keeps: `CreatedUTC`, then `Id`. Never rowid: a restored data backup has
+new rowids, moving a card to another board republishes its Research comment as a new row, and an
+older version's merge copies the other card's in. All three keep the original time, and insertion
+order would put first findings after every later correction. A merge by this version copies no
+Research comment (`CopyDiscussionAsync`): `MergeResearchAsync` adds the source's current research
+to the target's as one new version by the person who merged, and never brings back research that
+was removed on the source. `SaveResearchVersionAsync` dates a version strictly
+after the one it replaces, so a clock that stepped back cannot reorder or tie them. It reads the
+row ids first and the texts of only the versions asked for, because a card detail needs one. A Research comment with a `BoardDeletedComments`
 tombstone and nothing after it is not a version: that is how research was removed before this
 feature. `SaveResearchVersionAsync` only inserts, through `InsertLogEntryAsync`, so the row is
 queued for sync like any change; a user's removal also writes the `deletedComment` entries that

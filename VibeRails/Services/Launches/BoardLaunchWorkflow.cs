@@ -18,14 +18,18 @@ public sealed class BoardLaunchWorkflow(IBoardStore board, ILaunchStore runs, La
         var preset = request.DefinitionType == "preset" ? await runs.GetPresetAsync(request.DefinitionId, ct) : null;
         var levels = await ContextLevels.ResolveForCardAsync(board, project, card.BoardId, card.Type,
             ContextLevels.NudgeEnabled(Config.LoadFresh(), false), ct);
-        var prompt = preset is null ? null : BoardPromptComposer.ComposeAutomationPrompt(card.Key, preset.InitialPrompt,
-            preset.Purpose, card.WorkflowMode == "agent", ContextLevels.Format(levels));
+        var prompt = preset is null ? null : BoardPromptComposer.ComposeAutomationPrompt(new(card.Key, preset.InitialPrompt,
+            preset.Purpose, card.WorkflowMode == "agent", ContextLevels.Format(levels), await ResearchAsync(project, card, ct)));
         return await launches.EnqueueAsync(request.DefinitionType, request.DefinitionId,
             new(project, project, "manual", "board-manual:" + card.Id + ":" + (request.OccurrenceId ?? Guid.NewGuid().ToString("N")),
                 BoardId: card.BoardId, CardId: card.Id, AuthorizeBoardTools: true, ContextIncluded: true,
                 ComposedPrompt: prompt, SessionOrigin: "automation",
                 Selection: preset is null ? null : $"preset:{preset.Id}:{LlmParser.ToWireName(preset.Cli).ToLowerInvariant()}"), ct, preset?.Revision);
     }
+
+    // The card's research as it stands when the Agent is queued (VIBE-410). The composer decides who gets it.
+    private async Task<BoardPromptComposer.CardResearch?> ResearchAsync(string project, BoardCardRecord card, CancellationToken ct) =>
+        BoardPromptComposer.CardResearch.From(await board.GetResearchHistoryAsync(project, card.Id, 1, ct));
 
     public async Task<BoardLaunchLane?> SaveAsync(string project, string column, BoardLaunchLane lane, CancellationToken ct)
     {
@@ -73,8 +77,9 @@ public sealed class BoardLaunchWorkflow(IBoardStore board, ILaunchStore runs, La
                 LaunchPreset? preset = entry.DefinitionType == "preset" ? await runs.GetPresetAsync(entry.DefinitionId, ct) : null;
                 var levels = await ContextLevels.ResolveForCardAsync(board, entry.ProjectPath, entry.BoardId, card.Type,
                     ContextLevels.NudgeEnabled(Config.LoadFresh(), false), ct);
-                var prompt = preset is null ? null : BoardPromptComposer.ComposeAutomationPrompt(card.Key, preset.InitialPrompt,
-                    entry.Gate == "review" ? "code_review" : preset.Purpose, card.WorkflowMode == "agent", ContextLevels.Format(levels));
+                var prompt = preset is null ? null : BoardPromptComposer.ComposeAutomationPrompt(new(card.Key, preset.InitialPrompt,
+                    entry.Gate == "review" ? "code_review" : preset.Purpose, card.WorkflowMode == "agent", ContextLevels.Format(levels),
+                    await ResearchAsync(entry.ProjectPath, card, ct)));
                 var run = await launches.EnqueueAsync(entry.DefinitionType, entry.DefinitionId,
                     new(entry.ProjectPath, entry.ProjectPath, "board-lane", "board-lane:" + entry.Id,
                         BoardId: entry.BoardId, CardId: entry.CardId, LaneEntryId: entry.Id, AuthorizeBoardTools: true,

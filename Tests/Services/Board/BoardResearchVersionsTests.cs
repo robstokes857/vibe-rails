@@ -85,6 +85,189 @@ public sealed class BoardResearchVersionsTests : IDisposable
         (await store.GetResearchHistoryAsync(root, card.Id, limit, Ct))!;
 
     [Fact]
+    public async Task MovingTheCardToAnotherBoardKeepsItsResearchAsItStands()
+    {
+        var card = await ResearchedCardAsync("Start in src/app.cs.");
+        await service.SaveResearchAsync(root, card.Id, Claude, Passage("src/app.cs", "src/host.cs"), Ct);
+        var other = await store.CreateBoardAsync(root, "Other", Ct);
+        var lane = (await store.GetColumnsAsync(root, Ct, other.Id))[0];
+
+        // The move republishes the discussion on the new board: the Research comment becomes a new, later row.
+        Assert.NotNull(await store.MoveCardAsync(root, card.Id, lane.Id, null, Ct));
+
+        var history = await HistoryAsync(card);
+        Assert.Equal(2, history.Total);
+        Assert.Equal("Start in src/app.cs.", history.Versions[0].Text);
+        Assert.Equal("Start in src/host.cs.", history.Text);
+        Assert.Equal("Claude", history.Latest!.Author.Label);
+        var response = (await service.GetCardAsync(root, card.Id, Ct))!;
+        Assert.Equal("Start in src/host.cs.", response.Research!.Latest.Text);
+        Assert.Empty(response.Comments);
+    }
+
+    [Fact]
+    public async Task MergingACardAddsItsResearchAsItStoodToTheTargets()
+    {
+        var source = await ResearchedCardAsync("Source findings.");
+        // An agent corrected the source's research: the correction is what the merge must carry, not the first findings.
+        await service.SaveResearchAsync(root, source.Id, Codex, Whole("Source findings, corrected."), Ct);
+        var target = await ResearchedCardAsync("Target findings.");
+        var sourceLabel = (await store.FindCardAsync(root, source.Id, Ct))!.DisplayId;
+
+        Assert.NotNull(await store.MergeCardsAsync(root, source.Id, target.Id, Ct));
+
+        // The rule a merge has for descriptions: the target's own text, then the source's under a line naming it.
+        var history = await HistoryAsync(target);
+        Assert.Equal(["Target findings.", $"Target findings.\n\n## Merged from {sourceLabel}\n\nSource findings, corrected."],
+            history.Versions.Select(version => version.Text!).ToArray());
+        Assert.Equal(BoardAuthor.UserKind, history.Latest!.Author.Kind);
+        Assert.Equal("Merged in the research of " + sourceLabel, history.Latest.Summary);
+        // The source's Research comment is not copied into the thread: only the merge's own comment is new.
+        var response = (await service.GetCardAsync(root, target.Id, Ct))!;
+        Assert.Contains("into this card", Assert.Single(response.Comments).Body);
+        Assert.Equal(1, response.CommentCount);
+        // The merged version is an ordinary change entry, so it is queued for Board sync like the others.
+        Assert.Equal(1, await CountAsync(
+            "SELECT COUNT(*) FROM BoardComments WHERE CardId = $card AND Kind = 'change' AND RemoteSeq IS NULL AND instr(Changes, '\"research\"') > 0", target.Id));
+    }
+
+    [Fact]
+    public async Task MergingIntoACardWithoutResearchGivesItTheSourcesAndNeverBringsBackRemovedResearch()
+    {
+        var source = await ResearchedCardAsync("Source findings.");
+        var bare = await CardAsync();
+        Assert.NotNull(await store.MergeCardsAsync(root, source.Id, bare.Id, Ct));
+        var given = await HistoryAsync(bare);
+        Assert.Equal("Source findings.", Assert.Single(given.Versions).Text);
+        Assert.Equal(BoardAuthor.UserKind, given.Latest!.Author.Kind);
+
+        // An agent removed this card's research. Merging the card must not bring the removed text back.
+        var removed = await ResearchedCardAsync("Wrong findings.");
+        await service.RemoveResearchAsync(root, removed.Id, Codex, "It described the old design", Ct);
+        Assert.NotNull(await store.MergeCardsAsync(root, removed.Id, bare.Id, Ct));
+        var after = await HistoryAsync(bare);
+        Assert.Equal(1, after.Total);
+        Assert.Equal("Source findings.", after.Text);
+        Assert.DoesNotContain((await store.GetCardDetailAsync(root, bare.Id, Ct))!.Comments, comment => comment.Body.Contains("Wrong findings."));
+    }
+
+    [Theory]
+    // The target's research leaves this many characters under the 20,000 limit.
+    [InlineData(5_000, true)]
+    [InlineData(600, true)]
+    [InlineData(150, false)]
+    public void AMergeNeverTakesResearchPastItsLimit(int free, bool merged)
+    {
+        var current = new string('t', BoardResearchText.MaxLength - free);
+        var added = string.Join('\n', Enumerable.Range(1, 400).Select(line => $"Source finding {line:000}."));
+
+        var text = BoardResearchText.Merge(current, added, "VIBE-7");
+
+        Assert.True(text.Length <= BoardResearchText.MaxLength, $"{text.Length} characters");
+        Assert.StartsWith(current, text);
+        Assert.Equal(merged, text.Contains("\n\n## Merged from VIBE-7\n\nSource finding 001.", StringComparison.Ordinal));
+        // What did not fit is said, never silently dropped; with no room at all the text is left alone.
+        if (merged) Assert.EndsWith("\n\n[cut: this card's research is at its limit]", text);
+        else Assert.Equal(current, text);
+        Assert.Equal(added, BoardResearchText.Merge(null, added, "VIBE-7"));
+    }
+
+    [Fact]
+    public async Task ASaveIsNeverFiledBeforeTheVersionItReplaces()
+    {
+        var card = await ResearchedCardAsync("Start in src/app.cs.");
+        // The clock was three hours ahead when the findings were written.
+        var ahead = DateTime.UtcNow.AddHours(3).ToString("O", CultureInfo.InvariantCulture);
+        await RowsAsync("UPDATE BoardComments SET CreatedUTC = $at WHERE CardId = $card AND Kind = 'comment' RETURNING 1",
+            reader => reader.GetInt32(0), ("$at", ahead), ("$card", card.Id));
+
+        var second = (await service.SaveResearchAsync(root, card.Id, Claude, Whole("Start in src/host.cs."), Ct))!;
+        var third = (await service.SaveResearchAsync(root, card.Id, Codex, Whole("Start in src/main.cs."), Ct))!;
+
+        // Each save is dated strictly after the version it replaces, so stored times alone give the order.
+        var history = await HistoryAsync(card);
+        Assert.Equal([second.Id, third.Id], history.Versions.Skip(1).Select(version => version.Id).ToArray());
+        Assert.Equal("Start in src/main.cs.", history.Text);
+        Assert.True(second.CreatedUtc > history.Versions[0].CreatedUtc);
+        Assert.True(third.CreatedUtc > second.CreatedUtc);
+    }
+
+    [Fact]
+    public async Task ARestoredBackupReadsTheSameResearchInTheSameOrder()
+    {
+        var card = await ResearchedCardAsync("First findings.");
+        // The clock was ahead when the first findings were written, so the saves below get tied or earlier clock readings.
+        var ahead = DateTime.UtcNow.AddHours(3).ToString("O", CultureInfo.InvariantCulture);
+        await RowsAsync("UPDATE BoardComments SET CreatedUTC = $at WHERE CardId = $card AND Kind = 'comment' RETURNING 1",
+            reader => reader.GetInt32(0), ("$at", ahead), ("$card", card.Id));
+        await service.SaveResearchAsync(root, card.Id, Claude, Whole("Second findings."), Ct);
+        await service.SaveResearchAsync(root, card.Id, Codex, Passage("Second", "Third"), Ct);
+        await service.RemoveResearchAsync(root, card.Id, Codex, "Superseded", Ct);
+        var before = await HistoryAsync(card);
+        Assert.Equal(["First findings.", "Second findings.", "Third findings.", null], before.Versions.Select(version => version.Text).ToArray());
+
+        // A restore writes the exported values into a new file, and nothing promises the order it writes them in.
+        // This one writes the Card Log newest first: the opposite of how the rows were first inserted.
+        var exported = await BackupRowsAsync("Boards", "BoardColumns", "BoardCards", "BoardComments");
+        var log = exported.Where(row => row.Table == "BoardComments").OrderByDescending(row => row.Values.GetProperty("CreatedUTC").GetString(), StringComparer.Ordinal);
+        var restoredDb = $"Data Source={Path.Combine(root, "restored-board.db")};Pooling=False";
+        var restored = new BoardStore(restoredDb, $"Data Source={Path.Combine(root, "restored-state.db")};Pooling=False");
+        Assert.Empty(await restored.GetLocalBoardsAsync(Ct));
+        await RestoreAsync(restoredDb, exported.Where(row => row.Table != "BoardComments").Concat(log));
+
+        var after = (await restored.GetResearchHistoryAsync(root, card.Id, 50, Ct))!;
+        Assert.Equal(before.Versions, after.Versions);
+        Assert.Equal(4, after.Total);
+        // The removal is still the last word: the research stays removed.
+        Assert.Null(after.Text);
+    }
+
+    /// <summary>The values the Board data backup exports for <paramref name="tables"/>, in the order it exports them.</summary>
+    private async Task<List<(string Table, JsonElement Values)>> BackupRowsAsync(params string[] tables)
+    {
+        var rows = new List<(string Table, JsonElement Values)>();
+        await store.ReadDataBackupAsync((item, _) =>
+        {
+            if (item.Json is null) return Task.CompletedTask;
+            using var document = JsonDocument.Parse(item.Json);
+            var table = document.RootElement.GetProperty("table").GetString()!;
+            if (tables.Contains(table)) rows.Add((table, document.RootElement.GetProperty("values").Clone()));
+            return Task.CompletedTask;
+        }, Ct);
+        return rows;
+    }
+
+    /// <summary>Writes exported rows into another database, in the order given.</summary>
+    private async Task RestoreAsync(string connectionString, IEnumerable<(string Table, JsonElement Values)> rows)
+    {
+        await using var db = new SqliteConnection(connectionString);
+        await db.OpenAsync(Ct);
+        await using (var pragma = db.CreateCommand())
+        {
+            pragma.CommandText = "PRAGMA foreign_keys = OFF;";
+            await pragma.ExecuteNonQueryAsync(Ct);
+        }
+        foreach (var (table, values) in rows)
+        {
+            var columns = values.EnumerateObject().ToList();
+            await using var insert = db.CreateCommand();
+            insert.CommandText = $"INSERT INTO \"{table}\" ({string.Join(", ", columns.Select(column => $"\"{column.Name}\""))}) "
+                + $"VALUES ({string.Join(", ", columns.Select((_, index) => "$v" + index))});";
+            for (var index = 0; index < columns.Count; index++)
+                insert.Parameters.AddWithValue("$v" + index, BackupValue(columns[index].Value));
+            await insert.ExecuteNonQueryAsync(Ct);
+        }
+    }
+
+    // Numbers, nulls and texts small enough to be exported inline; anything else fails the test loudly.
+    private static object BackupValue(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.Null => DBNull.Value,
+        JsonValueKind.Number => value.TryGetInt64(out var whole) ? whole : value.GetDouble(),
+        _ => value.GetString()!
+    };
+
+    [Fact]
     public async Task TheAutomaticFindingsAreTheFirstVersionAndLeaveTheDiscussion()
     {
         var card = await ResearchedCardAsync("Start in src/app.cs.");
@@ -365,15 +548,7 @@ public sealed class BoardResearchVersionsTests : IDisposable
         await service.SaveResearchAsync(root, card.Id, Claude, Whole("Third findings."), Ct);
         await service.RemoveResearchAsync(root, card.Id, BoardAuthor.User(), null, Ct);
 
-        var rows = new List<JsonElement>();
-        await store.ReadDataBackupAsync((item, _) =>
-        {
-            if (item.Json is null) return Task.CompletedTask;
-            using var document = JsonDocument.Parse(item.Json);
-            if (document.RootElement.GetProperty("table").GetString() == "BoardComments")
-                rows.Add(document.RootElement.GetProperty("values").Clone());
-            return Task.CompletedTask;
-        }, Ct);
+        var rows = (await BackupRowsAsync("BoardComments")).Select(row => row.Values).ToList();
 
         static string Field(JsonElement row, string name) =>
             row.GetProperty(name).ValueKind == JsonValueKind.String ? row.GetProperty(name).GetString()! : "";

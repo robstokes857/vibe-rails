@@ -51,6 +51,16 @@ export function researchView(card) {
     return latest.author?.kind === 'user' ? '' : 'removed';
 }
 
+/**
+ * What identifies the research a card shows: its newest version and how many there are. A version is
+ * never edited, so a different stamp is the only way the research can have changed. The card editor's
+ * refresh compares it, so an agent's change reaches a dialog that is already open.
+ */
+export function researchStamp(card) {
+    const latest = card?.research?.latest;
+    return latest ? [latest.id, card.research.versions] : null;
+}
+
 /** `view`: what the card already has to draw (researchView), so the section is visible before its status arrives. */
 export const researchSectionMarkup = (view = '') => `<section class="board-block board-research" data-card-research data-research-view="${view === 'findings' || view === 'removed' ? view : ''}"${view ? '' : ' hidden'}>
     <h3 class="board-block-label">Research</h3>
