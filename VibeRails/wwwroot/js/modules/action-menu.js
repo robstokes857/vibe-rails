@@ -35,13 +35,20 @@ export function menuPlacement(anchor, box, view, align = 'end') {
 }
 
 function place({ toggle, panel, align }) {
+    // Measuring lifts the height cap for a moment, which scrolls a capped panel back to its first row.
+    const scrolled = panel.scrollTop;
     panel.style.maxHeight = '';
     const spot = menuPlacement(toggle.getBoundingClientRect(), panel.getBoundingClientRect(),
         { width: window.innerWidth, height: window.innerHeight }, align);
     if (spot.maxHeight !== null) panel.style.maxHeight = `${spot.maxHeight}px`;
     panel.style.top = `${spot.top}px`;
     panel.style.left = `${spot.left}px`;
+    panel.scrollTop = scrolled;
 }
+
+// The panel's own scrolling moves nothing it is placed against. Placing it again on each of those
+// events kept a panel taller than the window at its first row (VIBE-409 review).
+const scrolledBehind = event => open && !open.panel.contains(event.target);
 
 function show(menu) {
     close(false);
@@ -49,6 +56,8 @@ function show(menu) {
     open = menu;
     menu.panel.showPopover();
     menu.toggle.setAttribute('aria-expanded', 'true');
+    // A menu opens at its first row, which takes the focus, wherever it was scrolled when it closed.
+    menu.panel.scrollTop = 0;
     place(menu);
     menu.panel.querySelector('button:not([hidden], :disabled)')?.focus({ preventScroll: true });
 }
@@ -71,7 +80,7 @@ function listen() {
     document.addEventListener('keydown', onKeydown, true);
     // The panel is fixed to the window, so it follows its trigger while anything scrolls or resizes.
     window.addEventListener('resize', () => { if (open) place(open); });
-    window.addEventListener('scroll', () => { if (open) place(open); }, { capture: true, passive: true });
+    window.addEventListener('scroll', event => { if (scrolledBehind(event)) place(open); }, { capture: true, passive: true });
     window.addEventListener('pagehide', () => close(false));
 }
 

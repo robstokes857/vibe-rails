@@ -1742,6 +1742,53 @@ for (const width of [320, 375, 768, 1024, 1280]) test(`Board descriptions share 
     await expect(mirror.locator('[data-prompt-reference="variable"]')).toHaveText('{{date}}');
 });
 
+// VIBE-409 review: placing the panel again on every scroll event, its own included, lifted the height
+// cap for a moment and sent a panel taller than the window back to its first row, so the end of the
+// note (the worktree deletion warning) could not be reached.
+test('a Variables menu taller than the window scrolls to its last note by wheel and by keyboard', async ({ page }) => {
+    const height = 650;
+    await page.setViewportSize({ width: 390, height });
+    await openBoard(page);
+    await page.getByRole('button', { name: 'Create card', exact: true }).click();
+    const editor = page.locator('[data-board-card-editor]');
+    const composer = editor.locator('[data-board-composer="description"]');
+    const openVariables = composer.getByRole('button', { name: 'Variables', exact: true });
+    const variables = composer.getByRole('group', { name: 'Insert a variable', exact: true });
+    const lastNote = variables.locator('.prompt-variable-note li').last();
+    const scroll = () => variables.evaluate(node => ({ top: node.scrollTop, left: node.scrollHeight - node.clientHeight - node.scrollTop }));
+
+    await openVariables.click();
+    await expect(variables.getByRole('button')).toHaveCount(10);
+    const panel = await variables.boundingBox();
+    expect(panel.y + panel.height).toBeLessThanOrEqual(height);
+    expect((await scroll()).left, 'the note starts below what is visible').toBeGreaterThan(40);
+    await expect(lastNote).not.toBeInViewport({ ratio: 1 });
+
+    await page.mouse.move(panel.x + panel.width / 2, panel.y + panel.height / 2);
+    await page.mouse.wheel(0, 3000);
+    await expect.poll(async () => (await scroll()).left).toBeLessThanOrEqual(1);
+    await page.waitForTimeout(250);
+    expect((await scroll()).top, 'the panel stays where it was scrolled').toBeGreaterThan(40);
+    await expect(lastNote).toBeInViewport({ ratio: 1 });
+    await expect(lastNote).toContainText('Branches are kept.');
+
+    // A resize places the panel again without losing the reader's place.
+    await page.setViewportSize({ width: 390, height: height - 20 });
+    await expect.poll(async () => { const box = await variables.boundingBox(); return box.y + box.height; }).toBeLessThanOrEqual(height - 20);
+    expect((await scroll()).top).toBeGreaterThan(40);
+
+    // Keyboard: the menu opens from its top again, and End scrolls it like any scrolling region.
+    await page.keyboard.press('Escape');
+    await expect(variables).toBeHidden();
+    await expect(editor).toBeVisible();
+    await openVariables.click();
+    await expect(variables.getByRole('button').first()).toBeFocused();
+    expect((await scroll()).top).toBe(0);
+    await page.keyboard.press('End');
+    await expect.poll(async () => (await scroll()).left).toBeLessThanOrEqual(1);
+    await expect(lastNote).toBeInViewport({ ratio: 1 });
+});
+
 for (const width of [375, 1280]) test(`draft images are listed in Attachments and survive creation at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 950 });
     const requests = await openBoard(page, { inlineImages: false });

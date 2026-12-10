@@ -844,6 +844,23 @@ for(const width of [320,375,768,1024])test(`editor footer and single scroller at
     expect(panel.y + panel.height).toBeLessThanOrEqual(800);
     expect(await variables.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     if (width <= 375) {
+        // The note does not fit under the rows here. The wheel reaches its last entry and the panel
+        // stays there: its own scroll events no longer place it again from the top (VIBE-409 review).
+        const left = () => variables.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
+        const lastNote = variables.locator('.prompt-variable-note li').last();
+        expect(await left()).toBeGreaterThan(40);
+        await page.mouse.move(panel.x + panel.width / 2, panel.y + panel.height / 2);
+        await page.mouse.wheel(0, 3000);
+        await expect.poll(left).toBeLessThanOrEqual(1);
+        await page.waitForTimeout(250);
+        expect(await variables.evaluate(el => el.scrollTop)).toBeGreaterThan(40);
+        await expect(lastNote).toBeInViewport({ ratio: 1 });
+        // Keyboard: a row has focus, so Home and End scroll the panel like any scrolling region.
+        await page.keyboard.press('Home');
+        await expect.poll(() => variables.evaluate(el => el.scrollTop)).toBe(0);
+        await page.keyboard.press('End');
+        await expect.poll(left).toBeLessThanOrEqual(1);
+        await variables.evaluate(el => { el.scrollTop = 0; });
         const time = variables.getByRole('button', { name: 'Insert {{time}}: Current time', exact: true });
         await time.scrollIntoViewIfNeeded();
         const target = await time.boundingBox();

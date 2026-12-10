@@ -394,9 +394,9 @@ Icon buttons inside page content follow the Buttons standard (4px squares). Afte
 
 Use a native `<select>` for choosing one value from a short, stable list, such as priority or operating system. Keep the selected value visible, provide a persistent label, and preserve keyboard selection behavior.
 
-Use a button-triggered action menu for commands such as “Rename board,” “Duplicate board” and “Archive board.” Commands are not selectable form values. Give the trigger `aria-expanded` and `aria-controls`, close on Escape, and return focus to the trigger. If using ARIA menu roles, implement their arrow-key behavior; otherwise use a simple popover with ordinary buttons.
+Use a button-triggered action menu for commands such as “Rename board,” “Duplicate board” and “Archive board.” Commands are not selectable form values. Give the trigger `aria-expanded` and `aria-controls`, close on Escape, and return focus to the trigger. In a dialog, that Escape closes only the menu, never the dialog under it. If using ARIA menu roles, implement their arrow-key behavior; otherwise use a simple popover with ordinary buttons.
 
-Keep menu surfaces opaque. Align panels to the trigger, flip them near viewport edges and allow labels to wrap. Separate destructive commands and name the affected object before confirmation. Avoid nested menus for ordinary tasks.
+Keep menu surfaces opaque. Align panels to the trigger, flip them near viewport edges and allow labels to wrap. A panel taller than the window scrolls inside itself, by wheel, touch and keyboard, and keeps its place while the page behind it scrolls or the window is resized. Separate destructive commands and name the affected object before confirmation. Avoid nested menus for ordinary tasks.
 
 | Part | Value |
 | --- | --- |

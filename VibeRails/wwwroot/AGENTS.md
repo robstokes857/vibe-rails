@@ -28,8 +28,13 @@ The rules are in DESIGN_SYSTEM.md ("Card identity and cloning", "Card descriptio
 - **More actions.** `action-menu.js` is the app's button-triggered menu: a popover of ordinary
   buttons in the top layer, so the editor's `overflow: hidden` never clips it. Escape closes the
   menu and not the dialog (its listener runs in the capture phase and prevents the default, which
-  `app.js` checks before closing a modal). **Clone card** is its one command today; a shared or
-  tracker card has no menu. Add a card command there, not as a button in the rail.
+  `app.js` checks before closing a modal). A panel taller than the room beside its trigger is
+  capped and scrolls inside itself. `place()` runs again when the page scrolls or the window is
+  resized, lifts that cap to measure and puts the panel's scroll position back; it must never run
+  for the panel's own scroll events, or the panel returns to its first row on every wheel tick
+  and its end cannot be reached (VIBE-409 review). A menu opens at its first row. **Clone card**
+  is its one command today; a shared or tracker card has no menu. Add a card command there, not
+  as a button in the rail.
 - **Rail order.** Maker and ghost recheck (only when they apply), the fields, **Linked cards**,
   Discuss this card, the two switches, then the rest.
 - **Description toolbar.** One row: Code, Attach, **Variables** (`composerMarkup({ variables:

@@ -106,7 +106,8 @@ Description coverage includes shared inline reference highlighting, the one-row 
 Variables menu, caret placement and Undo, plus image thumbnails in the Attachments list and the
 attachment viewer. VIBE-409 cases cover the compact dialog header (IDs with copy buttons, More
 actions with Clone card, Escape closing a menu and not the card), research findings drawn once
-under the description, and spelling without a button (Alt+Down).
+under the description, spelling without a button (Alt+Down), and a Variables menu taller than a
+390×650 window scrolled to its last note by wheel and by keyboard, keeping its place on a resize.
 It starts a temporary static server and never touches the machine's board database.
 
 `board-picker.spec.js` holds a board-switch response and pauses the browser clock to cover
@@ -129,7 +130,8 @@ binding, run and attachment APIs. Tests cover provider drafts, typed references,
 conflicts, navigation guards, staged-upload retries, caret placement, history preservation,
 Action fields, schedules and layouts at 320/375/768/1024px. The Variables menu cases cover
 click/keyboard insertion, selection replacement, undo, saved literal placeholders and the panel
-staying inside the window.
+staying inside the window, scrolling to its last note by wheel and keyboard where it is taller
+than the room (320 and 375px).
 Inline reference tests cover native caret alignment, source preservation, escaping, spelling,
 composition and forced colors. Image tests cover Attachments-list thumbnails for pending files,
 saving/reopening and the owner-specific attachment viewer on desktop and narrow screens.
