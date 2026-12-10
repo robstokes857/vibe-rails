@@ -102,16 +102,34 @@ test('new findings saved while the editor is open ask the owner to read the card
     try {
         let value = { state: 'running' };
         let read = 0;
-        const { root } = section();
+        const { root, status, host } = section();
         const control = mountCardResearch({ apiCall: async () => value }, root, { id: 'c' }, { onFindings: () => read++ });
         await turn();
         assert.equal(read, 0);
+        assert.equal(status.textContent, 'Researching…');
         assert.equal(timers.length, 1, 'a running attempt is polled');
         value = { state: 'complete', brief: 'Findings' };
         await timers.pop()();
         assert.equal(read, 1);
         assert.equal(timers.length, 0, 'a finished attempt is not polled');
+        // The owner has not drawn the new comment yet: the line must not call the findings missing.
+        assert.equal(status.textContent, 'Check these findings against your current working files.');
+        // Once the owner has drawn the discussion, the section speaks for what is in it.
+        control.render();
+        assert.match(status.textContent, /^Research finished, but its findings are no longer among the comments/, 'read again, and the comment was not there');
+        host.firstElementChild = {};
+        control.render();
+        assert.equal(status.textContent, 'Check these findings against your current working files.');
         control.dispose();
+
+        // Nobody to draw them (no owner callback): the line says only what is true now.
+        value = { state: 'running' };
+        const alone = section();
+        mountCardResearch({ apiCall: async () => value }, alone.root, { id: 'c' });
+        await turn();
+        value = { state: 'complete', brief: 'Findings' };
+        await timers.pop()();
+        assert.match(alone.status.textContent, /^Research finished, but its findings are no longer among the comments/);
 
         // Findings that were already saved when the editor opened are part of the card it just read.
         read = 0;

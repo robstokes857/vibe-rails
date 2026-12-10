@@ -89,14 +89,16 @@ export function mountCardResearch(app, root, card, { onFindings = null } = {}) {
     if (!root || !card?.id) return null;
     const abort = new AbortController();
     const status = root.querySelector('[data-research-status]');
-    let timer, last = null, lastBrief;
+    // `arriving`: findings were just saved and the owner is reading the card again to draw them. Until it
+    // has, the line must not say they are missing from the card.
+    let timer, last = null, lastBrief, arriving = false;
     const live = () => !abort.signal.aborted && root.isConnected;
     const shown = () => Boolean(root.querySelector('[data-research-findings]')?.firstElementChild);
     const url = `${base}/cards/${encodeURIComponent(card.id)}/research`;
     function render() {
         if (!last || !live()) return;
         root.hidden = last.state === 'off' && !shown();
-        status.textContent = researchStatusText(last, shown()) + usageText(last);
+        status.textContent = researchStatusText(last, shown() || arriving) + usageText(last);
     }
     async function refresh() {
         clearTimeout(timer);
@@ -106,6 +108,7 @@ export function mountCardResearch(app, root, card, { onFindings = null } = {}) {
             const saved = lastBrief !== undefined && Boolean(value.brief) && value.brief !== lastBrief;
             lastBrief = value.brief ?? null;
             last = value;
+            arriving = saved && Boolean(onFindings);
             render();
             if (saved) onFindings?.();
             // Pending attempts change within seconds; a waiting card changes when its description is saved.
@@ -114,5 +117,7 @@ export function mountCardResearch(app, root, card, { onFindings = null } = {}) {
         } catch { if (live()) { root.hidden = false; status.textContent = 'Could not load research status.'; } }
     }
     void refresh();
-    return { render, dispose: () => { clearTimeout(timer); abort.abort(); } };
+    // The owner renders after it has drawn the discussion, so from then on the section speaks for itself.
+    const drawn = () => { arriving = false; render(); };
+    return { render: drawn, dispose: () => { clearTimeout(timer); abort.abort(); } };
 }
