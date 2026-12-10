@@ -24,6 +24,28 @@ test('plain text keeps every line break and blank line the author typed', () => 
     assert.equal(styleBoardMarkdown(''), '');
 });
 
+test('a run of blank lines is dropped only where a block touches either end of it', () => {
+    assert.equal(styleBoardMarkdown('a\n\n\n\nb'), 'a\n\n\n\nb');
+    assert.equal(styleBoardMarkdown('a\n\n\n\n- b\n\n\n\nc'), 'a<ul><li>b</li></ul>c');
+    assert.equal(styleBoardMarkdown('\n\n# T'), '<h1>T</h1>');
+    assert.equal(styleBoardMarkdown('# T\n\n'), '<h1>T</h1>');
+    assert.equal(styleBoardMarkdown('a\n\n# T\n\nb\n\nc'), 'a<h1>T</h1>b\n\nc');
+});
+
+test('the longest run of blank lines a comment can hold is judged once, not once per line', () => {
+    // VIBE-409 review: every blank line looked for its own nearest neighbours, so a run of n lines cost
+    // n squared. 49,000 of them fit under the 50,000-character comment limit and took over seven seconds.
+    const blanks = '\n'.repeat(49_000);
+    const started = performance.now();
+    assert.equal(styleBoardMarkdown(`before${blanks}after`), `before${blanks}after`);
+    assert.equal(styleBoardMarkdown(`# Title${blanks}after`), '<h1>Title</h1>after');
+    assert.equal(styleBoardMarkdown(`before${blanks}- item`), 'before<ul><li>item</li></ul>');
+    assert.equal(styleBoardMarkdown(blanks), blanks);
+    assert.equal(renderCommentHtml(`before${blanks}after`), `before${blanks}after`);
+    const elapsed = performance.now() - started;
+    assert.ok(elapsed < 2000, `five bodies of 49,000 blank lines took ${Math.round(elapsed)} ms`);
+});
+
 test('a fenced code block alone on its line is a block; inline code alone on a line keeps its breaks', () => {
     const fenced = renderCommentHtml('Before\n\n```js\nconst a = 1;\n```\n\nAfter');
     assert.equal(fenced, 'Before<div class="board-code-wrap"><span class="board-code-lang">js</span><pre class="board-code"><code>const a = 1;</code></pre></div>After');

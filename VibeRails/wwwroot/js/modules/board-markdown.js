@@ -28,18 +28,33 @@ function plainLine(line) {
 
 const isBlank = line => !line.block && line.html === '';
 
-/** The nearest line that is not blank, walking from `index` one `step` at a time. */
-function nearestContent(lines, index, step) {
-    let at = index + step;
-    while (lines[at] && isBlank(lines[at])) at += step;
-    return lines[at];
+/** Where the run of blank lines that starts at `start` ends: the index of the next line that is not blank. */
+function blankRunEnd(lines, start) {
+    let end = start;
+    while (end < lines.length && isBlank(lines[end])) end++;
+    return end;
 }
 
-/** Whether only blank lines separate the line at `index` from a block above or below it. */
-function besideBlock(lines, index) {
-    const above = nearestContent(lines, index, -1);
-    const below = nearestContent(lines, index, 1);
-    return Boolean(above?.block || below?.block);
+/**
+ * The lines without the blank ones that touch a block. Each run of blank lines is judged once, by the
+ * lines at its two ends: a comment may hold tens of thousands of them, and looking for every blank
+ * line's own neighbours took seconds (VIBE-409 review).
+ */
+function withoutBlanksBesideBlocks(lines) {
+    const kept = [];
+    let index = 0;
+    while (index < lines.length) {
+        const end = blankRunEnd(lines, index);
+        if (end === index) {
+            kept.push(lines[index++]);
+            continue;
+        }
+        const besideBlock = lines[index - 1]?.block || lines[end]?.block;
+        // Pushed one at a time: a run can be longer than the arguments a single call may take.
+        if (!besideBlock) for (let at = index; at < end; at++) kept.push(lines[at]);
+        index = end;
+    }
+    return kept;
 }
 
 /** A line break is drawn only between two lines of text. */
@@ -55,7 +70,7 @@ function breakBefore(previous, line) {
  * spacing, so the breaks and blank lines that touch one are dropped. Text keeps every break it had.
  */
 function joinLines(lines) {
-    const kept = lines.filter((line, index) => !isBlank(line) || !besideBlock(lines, index));
+    const kept = withoutBlanksBesideBlocks(lines);
     return kept.map((line, index) => breakBefore(kept[index - 1], line) + line.html).join('');
 }
 
