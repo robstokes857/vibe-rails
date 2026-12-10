@@ -177,8 +177,9 @@ selection through the native field, closes the menu, restores prompt focus and n
 composer so dirty tracking and Agent/Quick Launch status update. Rows are 32px, 44px on touch.
 Keep `PROMPT_VARIABLES` aligned with launch placeholder support and with the hosted Board's
 `board-card-composer.js`; retired step tokens stay absent. Keep the note to facts a row cannot
-carry (when `{{user_message}}` is asked for, the worktree options, and that an expired worktree
-is deleted with its uncommitted files): it replaced three paragraphs nobody read.
+carry (when `{{user_message}}` is asked for, that an expired worktree is deleted with its
+uncommitted files, and the worktree options), one sentence or two each and about 40 words in
+all; `prompt-variable-help.test.mjs` holds that budget. It replaced three paragraphs nobody read.
 Card text is escaped for `{{` before it reaches a launch prompt (`BoardPromptComposer.Sanitize`),
 so a placeholder typed into a card description is sent as written; they resolve in Agent prompts.
 

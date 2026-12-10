@@ -22,20 +22,18 @@ test('every supported placeholder is offered with a few words on what it becomes
 test('the note keeps the facts a row cannot carry, in three short entries', () => {
     assert.deepEqual(PROMPT_VARIABLE_NOTES.map(([lead]) => lead), ['Message', 'Your own', 'Worktree']);
     const [message, own, worktree] = PROMPT_VARIABLE_NOTES.map(noteText);
-    // How {{user_message}} behaves when asked for, supplied, omitted or absent from the prompt.
-    assert.match(message, /asked for when you start a saved Agent by hand, unless you already gave one/);
-    assert.match(message, /Automatic runs leave it empty/);
-    assert.match(message, /Without it, your message goes at the end of the prompt/);
-    assert.match(own, /Rename name to ask for any value at launch/);
-    // Where the checkout goes, the options, and that expiry deletes uncommitted files.
-    assert.match(worktree, /checkout of HEAD in your home folder, kept 7 days/);
-    assert.match(worktree, /\{\{worktree path="\.\.\/my-task" delete_after_days=14\}\}/);
-    assert.match(worktree, /new folder outside the source checkout/);
-    assert.match(worktree, /7 or more, or never/);
-    assert.match(worktree, /deleted with their uncommitted files while Vibe Rails is open, unless a session is running/);
-    assert.match(worktree, /Branches are kept/);
+    // When {{user_message}} is asked for; its row already says what it is.
+    assert.equal(message, 'Asked for when you start an Agent by hand.');
+    assert.equal(own, 'Rename name to ask for any value.');
+    // That expiry deletes uncommitted files comes first, then the two options.
+    assert.match(worktree, /^Kept 7 days, then deleted with its uncommitted files\./);
+    assert.match(worktree, /path="\.\.\/my-task"/);
+    assert.match(worktree, /delete_after_days=14 or never\.$/);
+    // One sentence or two each and about 40 words in all (DESIGN_SYSTEM.md "Card description tools").
+    for (const text of [message, own, worktree])
+        assert.ok(text.split(/[.!?](?:\s|$)/).filter(Boolean).length <= 2, `"${text}" is one sentence or two`);
     const words = PROMPT_VARIABLE_NOTES.map(noteText).join(' ').split(/\s+/).length;
-    assert.ok(words <= 100, `the note stays short (${words} words)`);
+    assert.ok(words <= 40, `the note stays short (${words} words)`);
 });
 
 test('a composer leaves a toolbar slot for the menu only when asked, and its toolbar is one row', () => {

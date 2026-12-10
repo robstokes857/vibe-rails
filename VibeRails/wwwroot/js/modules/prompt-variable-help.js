@@ -18,15 +18,15 @@ export const PROMPT_VARIABLES = [
     ['{{board_card}}', 'Triggering Board card, if any']
 ];
 
-/** What a row cannot say in a few words: a lead-in, then text with code as one-item arrays. */
+/**
+ * What a row cannot say in a few words: a lead-in, then one sentence or two, with code as one-item
+ * arrays. About 40 words in all (VIBE-409); the unit test holds the budget.
+ */
 export const PROMPT_VARIABLE_NOTES = [
-    ['Message', [['{{user_message}}'], ' is asked for when you start a saved Agent by hand, unless you already gave one. ',
-        'Automatic runs leave it empty. Without it, your message goes at the end of the prompt.']],
-    ['Your own', ['Rename ', ['name'], ' to ask for any value at launch.']],
-    ['Worktree', ['A checkout of HEAD in your home folder, kept 7 days. ', ['{{worktree path="../my-task" delete_after_days=14}}'],
-        ' picks a new folder outside the source checkout and how long to keep it (7 or more, or ', ['never'], '). ',
-        'Expired worktrees are deleted with their uncommitted files while Vibe Rails is open, unless a session is running. ',
-        'Branches are kept.']]
+    ['Message', ['Asked for when you start an Agent by hand.']],
+    ['Your own', ['Rename ', ['name'], ' to ask for any value.']],
+    ['Worktree', ['Kept 7 days, then deleted with its uncommitted files. Options: ', ['path="../my-task"'], ', ',
+        ['delete_after_days=14'], ' or ', ['never'], '.']]
 ];
 
 /** The toolbar slot a composer leaves for the menu (card-editor-composer.js `variables: true`). */

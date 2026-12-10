@@ -81,11 +81,11 @@ paragraph and no spelling button.
 **Variables** opens a menu panel under its button. Each row is a button showing the
 placeholder in the monospace accent style beside a few words saying what it becomes; choosing
 one inserts it at the cursor and closes the panel. Under the rows, a note in the informational
-style (13px muted text, an info icon, bold lead-ins, at most three short entries) holds what a
-row cannot say in a few words: when `{{user_message}}` is asked for, that `name` is the
-author's own variable, and the worktree options and their deletion rule. Keep it to those
-facts; do not turn it back into paragraphs. Typing `{{` in the field still offers the same
-placeholders.
+style (13px muted text, an info icon, bold lead-ins, at most three entries of one sentence or
+two, about 40 words in all) holds what a row cannot say in a few words: when `{{user_message}}`
+is asked for, that `name` is the author's own variable, and the worktree's deletion rule and
+options. Keep it to those facts; a detail the launch error already explains stays out, and it
+never grows back into paragraphs. Typing `{{` in the field still offers the same placeholders.
 
 Offline spelling marks words in the field and opens its suggestions from a click or a right-click
 on a marked word, or Alt+Down. It has no button and reserves no row; its status line appears only

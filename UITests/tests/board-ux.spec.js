@@ -1693,8 +1693,8 @@ for (const width of [320, 375, 768, 1024, 1280]) test(`Board descriptions share 
     await expect(openVariables).toHaveAttribute('aria-expanded', 'true');
     await expect(variables.getByRole('button')).toHaveCount(10);
     await expect(variables.locator('[data-prompt-variable="{{user_message}}"]')).toBeVisible();
-    await expect(variables).toContainText('A checkout of HEAD in your home folder, kept 7 days.');
-    await expect(variables).toContainText('deleted with their uncommitted files');
+    await expect(variables).toContainText('Asked for when you start an Agent by hand.');
+    await expect(variables).toContainText('Kept 7 days, then deleted with its uncommitted files.');
     const date = variables.locator('[data-prompt-variable="{{date}}"]');
     expect((await date.boundingBox()).height).toBeGreaterThanOrEqual(width <= 768 ? 44 : 32);
     if (width > 768) expect((await date.boundingBox()).height).toBe(32);
@@ -1770,7 +1770,7 @@ test('a Variables menu taller than the window scrolls to its last note by wheel 
     await page.waitForTimeout(250);
     expect((await scroll()).top, 'the panel stays where it was scrolled').toBeGreaterThan(40);
     await expect(lastNote).toBeInViewport({ ratio: 1 });
-    await expect(lastNote).toContainText('Branches are kept.');
+    await expect(lastNote).toContainText('deleted with its uncommitted files');
 
     // A resize places the panel again without losing the reader's place.
     await page.setViewportSize({ width: 390, height: height - 20 });
