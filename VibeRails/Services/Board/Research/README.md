@@ -17,6 +17,32 @@ time. `IBoardStore` claims each card transactionally across processes. No daemon
 new listener, operating-system registration or alternate runtime database is involved.
 Non-Git projects are supported; their file tools have no committed sources to return.
 
+## When research runs (VIBE-402)
+
+Owner decisions, 2026-12-10: research is automatic. There is no Retry or Cancel button or route.
+
+- **Start.** A qualifying card is researched once its description has at least 20 characters
+  (ignoring surrounding whitespace) and the card has been unchanged for a minute. A shorter one
+  shows "waiting" and starts by itself once it is long enough.
+- **A large change.** More than half of the description the attempt read differs
+  (`BoardResearchChange.IsLarge`: drop the text both share at the start and end, and compare what
+  is left of the longer one with the researched length; any text after an empty description
+  counts). A smaller edit, a title edit, a comment or a lane move keeps a running attempt and its
+  findings. A large change ends it (`stale`), and the card is researched again after another quiet
+  minute. A large change after saved findings or a failed attempt researches it again, too.
+- **Failure.** A failed attempt (unavailable, interrupted, out of budget, or a backend that closed
+  or died mid-run) is tried once more a minute after it ended. After that only a large change
+  starts it again. A provider call is never replayed within an attempt.
+- **Agent work.** Research never holds a launch. Once agent work starts on the card (any linked
+  session: Start work, Chat, a lane Automation or an agent attaching; desktop agent activity; or a
+  lane run that began), nothing new starts: no first attempt, retry or re-research. An attempt
+  already running finishes and saves its findings.
+
+`board-research/3` (additive, no backfill) stores the description an attempt read (`Basis`), its
+try in the round (`Tries`), `EndedUTC`, and `CheckedUTC`, the card edit already judged small so it
+is not judged again every pass. Rows older versions wrote have NULLs there and are never retried
+or researched again. An older version's queued Retry is still honoured.
+
 ## Availability check
 
 Before sending any card or file content, each attempt makes a bodyless, authenticated
@@ -61,9 +87,10 @@ run. Live account changes use `HostedAccountKeys.SameAccount`, and removing acce
 ## Persistence, cancellation and launches
 
 The additive `board-research/1` migration creates settings, current attempts and confirmed token
-usage in `board.db`. Existing tables/data stay in place. A snapshot of the card's input and last
-activity prevents stale results from being applied. A one-second watcher cancels calls when the
-card changes, the owner cancels, permission is disabled or the linked account changes.
+usage in `board.db`. Existing tables/data stay in place. A result is applied only while its claim
+is current and the description has not changed by more than half. A one-second watcher cancels
+calls after such a change, when permission is disabled or when the linked account changes. The
+claim still stores the card snapshot older versions compare.
 `board-research/2` added a nullable creation marker for agent-made cards and a separate
 agent run table for 10.14.15, the only version that researched agent-made cards. The current
 version no longer writes the marker, so 10.14.15 skips agent cards it creates too. It still
@@ -74,20 +101,24 @@ The original description is untouched. The comment follows normal hosted Board a
 its `syncToJira=false` metadata prevents automatic tracker delivery. Research status and controls
 remain local. Sources actually read are listed separately from model-written findings.
 
-The card editor polls only while pending and disposes its requests on close. Cancel and Retry
-affect research only. Crashed attempts expire after five minutes and require an explicit retry;
-an uncertain provider outcome is never automatically replayed. Confirmed token counts are
-recorded idempotently per attempt, including counts returned before cancellation/retry.
+The card editor's Research section shows status only. It polls every two seconds while an attempt
+is queued or running and every five while the card waits for a description, and disposes its
+requests on close. Besides stored states the status reads `queued` (due; reason `retry` or
+`changed` after an earlier attempt), `waiting` and `skipped` (work started first). Crashed
+attempts expire after five minutes and count as a failure. Confirmed token counts are recorded
+idempotently per attempt, including counts returned before a retry.
 Status, candidate enumeration and claims persist cancellation of queued/running attempts that
 lose eligibility, such as a move to a Board with research disabled. Returning to the original
 Board does not silently restart that cancelled attempt.
 
-Direct card launches refuse pending research with an explanation. Lane Automations retain their
-pending entry and enqueue after research reaches a terminal state, including failure/cancellation.
-Manual card Automations also refuse pending research, and execution validates the state again
-in case research was retried after a run was queued.
+Direct card launches, lane Automations and manual card Automations never wait for research.
 Research never moves cards or sets owner-attention flags. Its comment is available to the normal
 card-read / launch-context workflow.
+
+viberails.ai stores each step that reaches the provider (`ConversationTitleUsages`, operation
+`board-card-research`), with a required `BoardResearchSteps` row naming the user and the card's
+permanent key, plus the desktop's `attemptId` (the local run id) and one-based `step`, so a run's
+steps can be tied back to the card's sessions and changes. See the hosted Research.md.
 
 ## Logging
 
@@ -103,8 +134,9 @@ The `X-Api-Key` header is never logged. Stored reasons stay generic (`unavailabl
 in the log only, never in board.db or the hosted comment. Serilog is used directly because the host
 clears MEL providers, so `ILogger` output never reached a file.
 
-Tests: `BoardResearchTests`, `BoardResearchClientTests` (including the logging cases),
-`BoardRoutesTests.Research`, `LaunchBoardStorageTests` and the `card research consent` cases in
+Tests: `BoardResearchTests` (including the VIBE-402 start, change, retry and work-started
+cases), `BoardResearchClientTests` (including the logging cases), `BoardRoutesTests.Research`,
+`LaunchBoardStorageTests` and the `card research consent` cases in
 `UITests/tests/board-ux.spec.js`. All use disposable fixtures; none sends project content to a live
 provider.
 

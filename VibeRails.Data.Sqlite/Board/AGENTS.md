@@ -6,6 +6,11 @@ Only 10.14.15 wrote the marker (1 on new agent-made cards) and researched those 
 cards are no longer researched (VIBE-402): the column is not written, eligibility requires
 `AgentMade = 0`, and agent run rows are only read for status or cancelled as ineligible. Its
 settings trigger still cancels them when any version disables research. No backfill, no cleanup.
+`board-research/3` (VIBE-402, additive) adds nullable `BoardResearchRuns.Basis` (the description
+an attempt read), `Tries`, `EndedUTC` and `CheckedUTC` (the card edit already judged a small
+change). The candidate query and claim apply the start, retry, large-change and work-started rules
+in SQL, except the size of a change, which the claim judges in its transaction. Older rows keep
+NULLs and are never restarted; older versions ignore the columns.
 Consent starts with future human-created cards; claims and
 completion are conditional and cross-process. The usage ledger keeps confirmed counts after
 cancellation/retry. These tables have their own UI polling and are intentionally unstamped;

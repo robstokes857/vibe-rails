@@ -1046,8 +1046,9 @@ see [the component contract](VibeRails/Services/ReviewRequests/README.md).
 
 Board settings explicitly opt in to sending future human-created card details, related-card
 discussion and selected committed text files through viberails.ai to OpenAI, with hosted retention.
-The root-only Board research settings/status/retry/cancel routes require both existing credentials
-and derive project identity server-side. Settings, claims and results stay behind `IBoardStore`.
+The root-only Board research settings and status routes require both existing credentials and
+derive project identity server-side; there are no retry or cancel routes (VIBE-402). Settings,
+claims and results stay behind `IBoardStore`.
 The fixed HTTPS `/api/v1/board-research/step` endpoint receives a header-only Integrations API key;
 the client disables redirects/cookies/retries, bounds responses to 128 KiB and each exchange to
 65 seconds. Account rotation compares recorded account identity; disabling access cancels work.
@@ -1063,8 +1064,9 @@ network polling. The server separately enforces its rollout gate on provider ste
 
 Only five named tools can execute. Card reads and links stay in the card's project; file reads
 use allowlisted ordinary committed Git blobs, never working-tree paths, symlinks or shell text.
-Untrusted tool results cannot grant permissions. Completion atomically checks the card snapshot,
-saves the separate brief/comment and validates links again. Research does not rewrite descriptions,
+Untrusted tool results cannot grant permissions. Completion atomically checks the claim and that
+the description has not changed by more than half, saves the separate brief/comment and validates
+links again. Research does not rewrite descriptions,
 launch commands or set attention flags. See [the component contract](VibeRails/Services/Board/Research/README.md)
 for bounds, retry semantics and tests. No listener or middleware exception is added.
 

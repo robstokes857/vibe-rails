@@ -133,9 +133,8 @@ public sealed class BoardLaunchService(
             return null;
 
         await BoardAccess.RequireWritableAsync(store, projectPath, card.BoardId, cancellationToken);
-
-        if ((await store.GetResearchStatusAsync(projectPath, card.Id, cancellationToken))?.Pending == true)
-            throw new BoardConflictException("This card is being researched. Wait for research to finish, or cancel it in the card's Research section before starting an agent.");
+        // Research never holds a launch (VIBE-402): the linked session ends further research on the card,
+        // and an attempt already running still saves its findings.
 
         if (intent == "work" && card.WorkflowMode == "agent") intent = "manager";
         var isManager = intent == "manager";

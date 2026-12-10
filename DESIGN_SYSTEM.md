@@ -82,10 +82,12 @@ files are sent through viberails.ai to OpenAI and retained by viberails.ai. Rese
 human-created cards, including hosted browser cards after desktop sync; an open desktop is required.
 State that uncommitted files are excluded. Preserve the original description.
 
-Saved cards show a separate **Research** section with plain-language queued, researching,
-completed, cancelled, outdated or failed status. Use the existing status text and secondary
-buttons for **Cancel research** and **Retry research**, with an accessible live status and
-requests disposed when the editor closes. Successful findings are also an ordinary Research
+Saved cards show a separate **Research** section with plain-language status only: waiting for a
+description, queued, researching, completed, outdated or failed. It has no buttons. Research waits
+until the description has at least 20 characters and the card has been unchanged for a minute.
+Starting agent work on the card is never blocked by research and stops any further research on
+that card; an attempt already running still saves its findings. Keep an accessible live status and
+dispose requests when the editor closes. Successful findings are also an ordinary Research
 comment so the same sources are available on the hosted Board and to coding agents.
 
 ## Design principles

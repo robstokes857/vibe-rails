@@ -13,8 +13,11 @@ public sealed record ResearchCall(string Id, string Name, string Arguments);
 public sealed record ResearchResult(string Id, string Output);
 /// <summary>A completed assistant tool turn and its matching local results.</summary>
 public sealed record ResearchTurn(IReadOnlyList<ResearchCall> Calls, IReadOnlyList<ResearchResult> Results);
-/// <summary>The card snapshot and previous tool turns for one stateless provider step.</summary>
-public sealed record ResearchRequest(ResearchCard Card, IReadOnlyList<ResearchTurn> Turns);
+/// <summary>
+/// The card snapshot and previous tool turns for one stateless provider step. The attempt id (the local
+/// run id) and the one-based step let viberails.ai group a run's stored steps under its card (VIBE-402).
+/// </summary>
+public sealed record ResearchRequest(ResearchCard Card, IReadOnlyList<ResearchTurn> Turns, string? AttemptId = null, int? Step = null);
 /// <summary>Either requested tool calls or a final brief, with confirmed usage for this step.</summary>
 public sealed record ResearchResponse(IReadOnlyList<ResearchCall> Calls, string? Brief, int InputTokens, int OutputTokens);
 

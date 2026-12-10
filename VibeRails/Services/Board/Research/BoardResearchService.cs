@@ -3,7 +3,10 @@ using VibeRails.Utils;
 
 namespace VibeRails.Services.Board.Research;
 
-/// <summary>Research runs only in the open root backend. An uncertain provider call is never retried automatically.</summary>
+/// <summary>
+/// Research runs only in the open root backend. The store decides when an attempt is due (VIBE-402): a
+/// failed attempt is tried once more after a minute, but a provider call itself is never replayed.
+/// </summary>
 public sealed class BoardResearchService(IBoardStore store, IBoardResearchClient client, BoardSearchService search,
     BoardResearchLog? log = null)
 {
@@ -35,7 +38,7 @@ public sealed class BoardResearchService(IBoardStore store, IBoardResearchClient
         public void End(string? reason, string? detail = null) { Reason = reason; Detail = detail; }
 
         public string Outcome(bool saved) =>
-            $"[BoardResearch] {Label} ended {(saved ? State : "stale (the card changed, or the attempt was replaced)")}"
+            $"[BoardResearch] {Label} ended {(saved ? State : "stale (the description changed a lot, or the attempt was replaced)")}"
             + (saved && Reason is not null ? $", reason {Reason}" : "") + (Detail is null ? "" : $": {Detail}")
             + $". {Rounds} provider step(s), {InputTokens} input / {OutputTokens} output tokens, "
             + $"{System.Diagnostics.Stopwatch.GetElapsedTime(Started).TotalSeconds:0.0} s.";
@@ -60,9 +63,9 @@ public sealed class BoardResearchService(IBoardStore store, IBoardResearchClient
         }
         catch (OperationCanceledException)
         {
-            attempt.State = ct.IsCancellationRequested ? "cancelled" : "failed";
+            // Failed either way, so an attempt cut short by a closing backend gets the same one retry.
             attempt.End("interrupted", ct.IsCancellationRequested ? "the backend is stopping"
-                : "stopped by the four-minute deadline, a card change, a cancel, disabled research or an account change");
+                : "stopped by the four-minute deadline, a large description change, disabled research or an account change");
         }
         // The stored reason stays generic; the outcome line and the client's request/response lines carry the detail.
         catch (Exception ex) { attempt.End("unavailable", $"{ex.GetType().Name}: {ex.Message}"); }
@@ -88,7 +91,7 @@ public sealed class BoardResearchService(IBoardStore store, IBoardResearchClient
             ct.ThrowIfCancellationRequested();
             if (!await store.IsResearchCurrentAsync(claim, ct)) { attempt.End("card_changed"); return; }
             attempt.Rounds = round + 1;
-            var response = await client.StepAsync(fingerprint, new(card, turns), ct);
+            var response = await client.StepAsync(fingerprint, new(card, turns, claim.RunId, round + 1), ct);
             attempt.InputTokens += response.InputTokens;
             attempt.OutputTokens += response.OutputTokens;
             using (var usageDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(5)))

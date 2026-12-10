@@ -5,12 +5,39 @@ namespace VibeRails.Services.Board;
 
 /// <summary>Local, explicit permission to research future human-created cards on this board.</summary>
 public sealed record BoardResearchSettings(bool Enabled = false, DateTime? EnabledUtc = null);
-/// <summary>Current research attempt; the brief is also saved as an ordinary, syncable comment.</summary>
+/// <summary>
+/// Current research attempt; the brief is also saved as an ordinary, syncable comment. Besides the
+/// stored states, <c>queued</c> means an automatic attempt is due, <c>waiting</c> that the description
+/// is too short and <c>skipped</c> that agent work started before any research.
+/// </summary>
 public sealed record BoardResearchStatus(string State, string? Brief = null, int InputTokens = 0,
     int OutputTokens = 0, string? Reason = null)
 {
-    /// <summary>Whether agent launch should wait for this research attempt.</summary>
+    /// <summary>Whether an attempt is running or will start by itself. Launches never wait for it.</summary>
     public bool Pending => State is "queued" or "running";
+}
+
+/// <summary>Whether a card's description changed enough to research it again (VIBE-402).</summary>
+public static class BoardResearchChange
+{
+    /// <summary>
+    /// True when more than half of <paramref name="researched"/>, the text an attempt read, differs in
+    /// <paramref name="current"/>. The text both share at the start and the end is unchanged; what is
+    /// left of the longer one counts as changed. Any text after an empty description is a change.
+    /// </summary>
+    public static bool IsLarge(string? researched, string? current)
+    {
+        var before = (researched ?? "").Trim();
+        var after = (current ?? "").Trim();
+        if (before.Length == 0) return after.Length > 0;
+        var shortest = Math.Min(before.Length, after.Length);
+        var prefix = 0;
+        while (prefix < shortest && before[prefix] == after[prefix]) prefix++;
+        var suffix = 0;
+        while (suffix < shortest - prefix && before[^(suffix + 1)] == after[^(suffix + 1)]) suffix++;
+        var changed = Math.Max(before.Length, after.Length) - prefix - suffix;
+        return changed * 2 > before.Length;
+    }
 }
 /// <summary>A conditional claim shared by every root backend, without storing credentials.</summary>
 public sealed record BoardResearchClaim(string RunId, BoardCardRecord Card, string Snapshot);
@@ -20,7 +47,10 @@ public sealed record BoardResearchLink(string CardId, string Reason);
 /// <summary>Identifies the exact card state used to research an attempt.</summary>
 public static class BoardResearchSnapshot
 {
-    /// <summary>Reject results after any card activity or move, including edits by older binaries.</summary>
+    /// <summary>
+    /// Stored with each claim. Versions before VIBE-402's change rule rejected a result after any card
+    /// activity; the current version only rejects one after a large description change.
+    /// </summary>
     public static string Of(BoardCardRecord card) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
         string.Join('\0', card.BoardId, card.ColumnId, card.Title, card.Description, card.Type, card.UpdatedUtc.Ticks.ToString()))));
 }
@@ -35,17 +65,15 @@ public partial interface IBoardStore
     Task<BoardResearchSettings?> SaveResearchSettingsAsync(string projectPath, string boardId, bool enabled, CancellationToken ct = default);
     /// <summary>Reads current research state and cumulative confirmed usage for a project-scoped card.</summary>
     Task<BoardResearchStatus?> GetResearchStatusAsync(string projectPath, string cardId, CancellationToken ct = default);
-    /// <summary>Lists a bounded batch of eligible cards that have not been claimed.</summary>
+    /// <summary>Lists a bounded batch of cards an automatic attempt may be due for.</summary>
     Task<IReadOnlyList<string>> GetResearchCandidatesAsync(string projectPath, CancellationToken ct = default);
-    /// <summary>Atomically claims an eligible attempt across root processes.</summary>
+    /// <summary>Atomically claims a due automatic attempt across root processes, or records a small change.</summary>
     Task<BoardResearchClaim?> ClaimResearchAsync(string projectPath, string cardId, CancellationToken ct = default);
-    /// <summary>Checks that the claim, card snapshot and Board consent remain current.</summary>
+    /// <summary>Checks that the claim and Board consent remain current and the description has not changed a lot.</summary>
     Task<bool> IsResearchCurrentAsync(BoardResearchClaim claim, CancellationToken ct = default);
     /// <summary>Records cumulative confirmed usage for an attempt, even if that attempt was cancelled or replaced.</summary>
     Task RecordResearchUsageAsync(BoardResearchClaim claim, int inputTokens, int outputTokens, CancellationToken ct = default);
     /// <summary>Records the outcome; current successful attempts save their brief, comment and valid links atomically.</summary>
     Task<bool> FinishResearchAsync(BoardResearchClaim claim, string state, string? brief, IReadOnlyList<BoardResearchLink> links,
         int inputTokens, int outputTokens, string? reason, CancellationToken ct = default);
-    /// <summary>Invalidates the current attempt and explicitly queues a retry or records cancellation.</summary>
-    Task<bool> SetResearchActionAsync(string projectPath, string cardId, bool retry, CancellationToken ct = default);
 }

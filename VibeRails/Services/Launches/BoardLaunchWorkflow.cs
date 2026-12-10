@@ -15,8 +15,6 @@ public sealed class BoardLaunchWorkflow(IBoardStore board, ILaunchStore runs, La
     {
         var card = await board.FindCardAsync(project, cardId, ct);
         if (card is null) return null;
-        if ((await board.GetResearchStatusAsync(project, card.Id, ct))?.Pending == true)
-            throw new LaunchConflictException("This card is being researched. Wait for research to finish or cancel it before starting work.");
         var preset = request.DefinitionType == "preset" ? await runs.GetPresetAsync(request.DefinitionId, ct) : null;
         var levels = await ContextLevels.ResolveForCardAsync(board, project, card.BoardId, card.Type,
             ContextLevels.NudgeEnabled(Config.LoadFresh(), false), ct);
@@ -70,7 +68,6 @@ public sealed class BoardLaunchWorkflow(IBoardStore board, ILaunchStore runs, La
             if (entries.Any(previous => previous.Current && previous.CardId == entry.CardId && previous.Position < entry.Position && !ReleasesNext(previous))) continue;
             var card = await board.FindCardAsync(entry.ProjectPath, entry.CardId, ct);
             if (card is null || card.ColumnId != entry.ColumnId) continue;
-            if ((await board.GetResearchStatusAsync(entry.ProjectPath, card.Id, ct))?.Pending == true) continue;
             try
             {
                 LaunchPreset? preset = entry.DefinitionType == "preset" ? await runs.GetPresetAsync(entry.DefinitionId, ct) : null;

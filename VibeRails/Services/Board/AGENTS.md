@@ -1,7 +1,9 @@
 # Working on Vibe Board
 
 Automatic research for new human-created cards is opt-in per Board; agent-made cards are never
-researched (VIBE-402). It runs in the open root,
+researched (VIBE-402). It runs in the open root, by itself (no Retry or Cancel): after a
+20-character description and a quiet minute, once more after a failure, again after a change of
+more than half the description, and never after agent work starts. It never holds a launch,
 uses bounded local tools and saves a separate Research comment, never replacing the description.
 Read [the research contract](Research/README.md) before changing eligibility, provider calls,
 file access, cancellation or launch coordination. Enterprise policy injection is not implemented.

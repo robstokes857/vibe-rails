@@ -12,11 +12,9 @@ public static partial class BoardRoutes
             RunAsync(async () => OkOrNotFound(await store.GetResearchSettingsAsync(Project(), boardId, ct), "Board")));
         routes.MapPut("/boards/{boardId}/research", (IBoardStore store, string boardId, BoardResearchSettings settings, CancellationToken ct) =>
             RunAsync(async () => OkOrNotFound(await store.SaveResearchSettingsAsync(Project(), boardId, settings.Enabled, ct), "Board")));
+        // Status only: research has no Retry or Cancel (owner decision, VIBE-402). It starts, retries and
+        // stops by itself, and starting agent work on the card ends further research.
         routes.MapGet("/cards/{card}/research", (IBoardStore store, string card, CancellationToken ct) =>
             RunAsync(async () => OkOrNotFound(await store.GetResearchStatusAsync(Project(), card, ct), "Card")));
-        routes.MapPost("/cards/{card}/research/retry", (IBoardStore store, string card, CancellationToken ct) =>
-            RunAsync(async () => await store.SetResearchActionAsync(Project(), card, true, ct) ? Results.Ok() : NotFound("Card", card)));
-        routes.MapPost("/cards/{card}/research/cancel", (IBoardStore store, string card, CancellationToken ct) =>
-            RunAsync(async () => await store.SetResearchActionAsync(Project(), card, false, ct) ? Results.Ok() : NotFound("Card", card)));
     }
 }

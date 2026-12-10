@@ -22,9 +22,7 @@ public sealed partial class BoardRoutesTests
         foreach (var (method, path, other, body) in new[] {
             (HttpMethod.Get, $"boards/{board.Id}/research", $"boards/{foreignBoard.Id}/research", (object?)null),
             (HttpMethod.Put, $"boards/{board.Id}/research", $"boards/{foreignBoard.Id}/research", new BoardResearchSettings(true)),
-            (HttpMethod.Get, $"cards/{card.Id}/research", $"cards/{foreign.Id}/research", null),
-            (HttpMethod.Post, $"cards/{card.Id}/research/cancel", $"cards/{foreign.Id}/research/cancel", null),
-            (HttpMethod.Post, $"cards/{card.Id}/research/retry", $"cards/{foreign.Id}/research/retry", null) })
+            (HttpMethod.Get, $"cards/{card.Id}/research", $"cards/{foreign.Id}/research", null) })
         {
             foreach (var credentials in new[] { (Session: (string?)null, Tab: (string?)null), ("test-session", null), (null, "test-tab") })
             {
@@ -35,6 +33,12 @@ public sealed partial class BoardRoutesTests
             good.EnsureSuccessStatusCode();
             using var outside = await SendAsync(method, "/api/v1/board/" + other, "test-session", "test-tab", body);
             Assert.Equal(HttpStatusCode.NotFound, outside.StatusCode);
+        }
+        // Research has no Retry or Cancel (VIBE-402): those routes are gone.
+        foreach (var action in new[] { "retry", "cancel" })
+        {
+            using var removed = await SendAsync(HttpMethod.Post, $"/api/v1/board/cards/{card.Id}/research/{action}", "test-session", "test-tab", null);
+            Assert.True(removed.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed, $"{action}: {removed.StatusCode}");
         }
     }
 }

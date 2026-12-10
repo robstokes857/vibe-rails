@@ -20,8 +20,10 @@ public sealed class LaunchBoardStorageTests : IDisposable
         board = new BoardStore($"Data Source={Path.Combine(root, "board.db")};Pooling=False", $"Data Source={Path.Combine(root, "state.db")};Pooling=False");
     }
 
+    private const string ResearchableDescription = "Clean up the variable help text in the card editor.";
+
     [Fact]
-    public async Task PendingResearchDefersLaneWorkWithoutConsumingItsEntry()
+    public async Task ResearchNeverDefersLaneWork_AndAStartedLaneRunEndsResearch()
     {
         var runs = new LaunchStore($"Data Source={Path.Combine(root, "launches.db")};Pooling=False");
         var launches = new LaunchService(runs, Mock.Of<IAutomationScriptService>(), board);
@@ -30,7 +32,7 @@ public sealed class LaunchBoardStorageTests : IDisposable
         var lane = (await board.GetColumnsAsync(root, Ct))[0];
         await board.SaveResearchSettingsAsync(root, lane.BoardId, true, Ct);
         await board.SaveLaunchLaneAsync(root, lane.Id, new([new(preset.Id, "preset")], 0), Ct);
-        var card = await board.CreateCardAsync(root, new(lane.Id, "New card", "", null, "medium", null, [], false), Ct);
+        var card = await board.CreateCardAsync(root, new(lane.Id, "New card", ResearchableDescription, null, "medium", null, [], false), Ct);
         await using (var db = new SqliteConnection($"Data Source={Path.Combine(root, "board.db")};Pooling=False"))
         {
             await db.OpenAsync(Ct);
@@ -38,16 +40,16 @@ public sealed class LaunchBoardStorageTests : IDisposable
             due.CommandText = "UPDATE BoardLaunchEvents SET DueUnixMs = 1;";
             await due.ExecuteNonQueryAsync(Ct);
         }
-        var workflow = new BoardLaunchWorkflow(board, runs, launches, null!);
-        await workflow.TickAsync(Ct);
-        Assert.Null(Assert.Single(await board.GetLaunchEventsAsync(root, card.Id, Ct)).RunId);
-        await board.SetResearchActionAsync(root, card.Id, false, Ct);
-        await workflow.TickAsync(Ct);
+        Assert.True((await board.GetResearchStatusAsync(root, card.Id, Ct))!.Pending);
+        await new BoardLaunchWorkflow(board, runs, launches, null!).TickAsync(Ct);
         Assert.NotNull(Assert.Single(await board.GetLaunchEventsAsync(root, card.Id, Ct)).RunId);
+        // VIBE-402: the lane run is agent work, so this card is no longer researched.
+        Assert.Equal("skipped", (await board.GetResearchStatusAsync(root, card.Id, Ct))!.State);
+        Assert.Empty(await board.GetResearchCandidatesAsync(root, Ct));
     }
 
     [Fact]
-    public async Task PendingResearchBlocksManualEnqueueAndRechecksAtExecution()
+    public async Task ResearchNeverBlocksManualEnqueueOrExecution()
     {
         var runs = new LaunchStore($"Data Source={Path.Combine(root, "launches.db")};Pooling=False");
         var launches = new LaunchService(runs, Mock.Of<IAutomationScriptService>(), board);
@@ -55,17 +57,9 @@ public sealed class LaunchBoardStorageTests : IDisposable
         await board.EnsureDefaultColumnsAsync(root, Ct);
         var lane = (await board.GetColumnsAsync(root, Ct))[0];
         await board.SaveResearchSettingsAsync(root, lane.BoardId, true, Ct);
-        var card = await board.CreateCardAsync(root, new(lane.Id, "New card", "", null, "medium", null, [], false), Ct);
-        var workflow = new BoardLaunchWorkflow(board, runs, launches, null!);
-        var error = await Assert.ThrowsAsync<LaunchConflictException>(() => workflow.EnqueueCardAsync(root, card.Id, new(preset.Id), Ct));
-        Assert.Contains("being researched", error.Message);
-        await board.SetResearchActionAsync(root, card.Id, false, Ct);
-        var run = (await workflow.EnqueueCardAsync(root, card.Id, new(preset.Id), Ct))!;
-        await LaunchBoardValidation.ValidateAsync(board, run, Ct);
-        await board.SetResearchActionAsync(root, card.Id, true, Ct);
-        var blocked = await Assert.ThrowsAsync<LaunchValidationException>(() => LaunchBoardValidation.ValidateAsync(board, run, Ct));
-        Assert.Contains("being researched", blocked.Message);
-        await board.SetResearchActionAsync(root, card.Id, false, Ct);
+        var card = await board.CreateCardAsync(root, new(lane.Id, "New card", ResearchableDescription, null, "medium", null, [], false), Ct);
+        Assert.True((await board.GetResearchStatusAsync(root, card.Id, Ct))!.Pending);
+        var run = (await new BoardLaunchWorkflow(board, runs, launches, null!).EnqueueCardAsync(root, card.Id, new(preset.Id), Ct))!;
         await LaunchBoardValidation.ValidateAsync(board, run, Ct);
     }
 

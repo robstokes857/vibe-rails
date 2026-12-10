@@ -2211,6 +2211,11 @@ public sealed partial class BoardStore : IBoardStore
             SqliteSchema.AdoptStatement(db, transaction, "ALTER TABLE BoardCards ADD COLUMN ResearchAgentEligible INTEGER");
             SqliteSchema.Execute(db, transaction, AgentResearchSchemaSql);
         });
+        // VIBE-402: automatic retries and re-research after a large description change. Additive, no backfill.
+        SqliteMigrationRunner.Apply(connection, "board-research", 3, MigrationKind.Additive, (db, transaction) =>
+        {
+            foreach (var statement in ResearchRoundColumnsSql) SqliteSchema.AdoptStatement(db, transaction, statement);
+        });
         ReconcileDerivedRows(connection);
     }
 
