@@ -20033,7 +20033,123 @@ body.performance-mode .brand-text-sm {
 .board-discussion > [data-board-chat] { width: 100%; white-space: normal; }
 
 .board-card-status { border-top: 1px solid var(--color-border, #30303e); }
-.board-card-modal-dialog .btn-close { filter: none; opacity: 0.85; min-width: 44px; min-height: 44px; }
+
+/* The card editor's header is chrome, not a banner (VIBE-409): one compact row with the name at the
+   component size and Close in the corner. A saved Board card adds its IDs, any badge or link, and More
+   actions between them (board-card-header.js). The AI Agents editor shares the dialog and the row. */
+.board-card-modal-dialog .modal-header {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-3);
+    padding: var(--space-2) var(--space-3) var(--space-2) var(--space-5);
+}
+.board-card-modal-dialog .modal-title {
+    flex: 1 1 12rem;
+    min-width: 0;
+    overflow: hidden;
+    font-size: var(--text-component, 18px);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+/* Close and More actions are full 44px targets at every width, on one line. */
+.board-card-modal-dialog .btn-close {
+    box-sizing: border-box;
+    flex: none;
+    width: 44px;
+    height: 44px;
+    margin: 0;
+    padding: 0;
+    filter: none;
+    opacity: 0.85;
+}
+.board-card-header-actions .vb-menu-toggle { width: 44px; height: 44px; }
+.board-card-header-tools { display: flex; flex: 0 1 auto; align-items: center; gap: var(--space-1) var(--space-3); min-width: 0; }
+.board-card-identifiers { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-4); min-width: 0; }
+.board-card-id { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; color: var(--color-text-muted, #94a3b8); font-size: var(--text-support, 13px); white-space: nowrap; }
+.board-card-id code { user-select: all; }
+.board-card-id-copy.btn { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; min-width: 32px; min-height: 32px; padding: 0; border-radius: var(--radius-control); }
+.board-card-id-copy [data-copy-check],
+.board-card-id-copy[data-copy-state="success"] [data-copy-icon] { display: none; }
+.board-card-id-copy[data-copy-state="success"] [data-copy-check] { display: initial; }
+.board-card-id-copy[data-copy-state="success"] { color: var(--tone-success-fg); }
+.board-card-id-status:not(.visually-hidden) { flex-basis: 100%; color: var(--feedback-error-fg, var(--tone-danger-fg)); white-space: normal; }
+.board-card-header-extras, .board-card-header-actions { display: inline-flex; flex: none; align-items: center; gap: var(--space-2); }
+.board-card-header-extras:empty, .board-card-header-actions:empty { display: none; }
+/* The name needs the room more than the labels do; the copy buttons keep their names. */
+@media (max-width: 1199px) {
+    .board-card-id-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+/* Too narrow for one row: the IDs drop beneath the name, labelled again while both still fit on one
+   line; the menu and Close stay on the first row. */
+@media (max-width: 860px) {
+    .board-card-header-tools { display: contents; }
+    .board-card-modal-dialog .modal-title { order: 1; }
+    .board-card-header-extras { order: 2; }
+    .board-card-header-actions { order: 3; }
+    .board-card-modal-dialog .btn-close { order: 4; }
+    .board-card-identifiers { order: 5; flex-basis: 100%; }
+}
+@media (min-width: 521px) and (max-width: 860px) {
+    .board-card-id-label { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+}
+@media (max-width: 767px), (pointer: coarse) {
+    .board-card-id-copy.btn { width: 44px; min-width: 44px; min-height: 44px; }
+}
+
+/* Action menu (js/modules/action-menu.js): a ghost icon trigger and a menu panel of ordinary buttons.
+   The panel is a popover in the top layer; the script places it against its trigger. */
+.vb-menu { display: inline-flex; flex: none; }
+.vb-menu > .vb-menu-toggle {
+    display: inline-grid;
+    place-items: center;
+    width: var(--control-height);
+    height: var(--control-height);
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--color-text-muted, #94a3b8);
+    cursor: pointer;
+}
+.vb-menu > .vb-menu-toggle:is(:hover, [aria-expanded="true"]) {
+    border-color: var(--control-border);
+    background: var(--color-bg-surface-hover);
+    color: var(--color-text);
+}
+.vb-menu > button:focus-visible, .vb-menu-panel > button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.vb-menu-panel {
+    position: fixed;
+    inset: auto;
+    min-width: 13rem;
+    max-width: calc(100vw - 16px);
+    margin: 0;
+    padding: 5px;
+    /* action-menu.js caps the height to the room beside the trigger; the rest scrolls. */
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--control-border);
+    border-radius: var(--radius-surface);
+    background: var(--color-bg-surface-hover);
+    color: var(--color-text);
+    box-shadow: var(--shadow-menu);
+}
+.vb-menu-panel > button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: var(--control-height);
+    padding: var(--space-2) 10px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--color-text);
+    font: 500 var(--text-control, 14px)/1.4 var(--font-sans);
+    text-align: left;
+    cursor: pointer;
+}
+.vb-menu-panel > button:hover { background: var(--menu-item-hover); }
+.vb-menu-panel > button > :is(i, svg) { flex: none; width: 15px; color: var(--color-text-muted, #94a3b8); text-align: center; }
 .card-editor-switch-row {
     display: flex;
     align-items: center;
@@ -20086,17 +20202,46 @@ body.performance-mode .brand-text-sm {
 .ai-agents-view { display: grid; gap: var(--space-5); min-width: 0; }
 .ai-agents-view .vb-page-header { margin-bottom: 0; }
 .ai-agents-view .vb-page-heading { flex: 1; }
-.prompt-variable-help { display: grid; gap: var(--space-1); margin-top: var(--space-2); }
-.prompt-variable-help .form-text { margin: 0; font-size: var(--text-support); }
-.prompt-variable-buttons { display: flex; flex-wrap: wrap; gap: var(--space-1); }
-.prompt-variable-buttons .btn { min-height: var(--control-height-small, 32px); padding: var(--space-1) var(--space-2); }
-.prompt-variable-help .btn code { padding: 0; background: transparent; font-size: inherit; }
-.prompt-variable-help details p { margin: var(--space-2) 0 0; font-size: inherit; }
-.prompt-variable-help summary { width: fit-content; min-height: var(--control-height-small, 32px); align-content: center; cursor: pointer; }
-.prompt-variable-help summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.prompt-variable-help details code { overflow-wrap: anywhere; }
+/* {{variable}} shortcuts (VIBE-409, prompt-variable-help.js): one Variables button in the composer's
+   toolbar opens a menu of rows (the placeholder, then what it becomes) above a short informational note.
+   Nothing sits under the field. */
+.prompt-variables { display: inline-flex; flex: none; }
+.prompt-variable-glyph { font-family: var(--font-mono); font-weight: 700; letter-spacing: -0.08em; }
+.prompt-variable-menu .vb-menu-panel { width: min(27rem, calc(100vw - 16px)); }
+.prompt-variable-hint { margin: 0; padding: 6px 10px 4px; color: var(--color-text-muted, #94a3b8); font-size: var(--text-support, 13px); }
+.prompt-variable-hint code, .prompt-variable-note code { overflow-wrap: anywhere; }
+.vb-menu-panel > .prompt-variable {
+    display: grid;
+    grid-template-columns: minmax(0, 11.5rem) minmax(0, 1fr);
+    min-height: var(--control-height-small, 32px);
+    padding: 4px 10px;
+    color: var(--color-text-muted, #94a3b8);
+    font-size: var(--text-support, 13px);
+}
+.prompt-variable code { padding: 0; background: transparent; color: var(--color-accent, #14b8a6); font-size: inherit; overflow-wrap: anywhere; }
+/* Informational text: a recessed well with an info icon and bold lead-ins, not paragraphs. */
+.prompt-variable-note {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--space-2);
+    margin: 6px 5px 5px;
+    padding: var(--space-2) 10px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-control);
+    background: var(--color-bg-surface);
+    color: var(--color-text-muted, #94a3b8);
+    font-size: var(--text-support, 13px);
+    line-height: 1.5;
+}
+.prompt-variable-note ul { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.prompt-variable-note strong { color: var(--color-text); font-weight: 600; }
+.prompt-variable-note-icon { margin-top: 3px; color: var(--color-accent, #14b8a6); }
 @media (pointer: coarse), (max-width: 768px) {
-    .prompt-variable-buttons .btn, .prompt-variable-help summary { min-height: 44px; }
+    .vb-menu-panel > .prompt-variable { min-height: 44px; }
+}
+/* A phone has no room for two columns: the placeholder sits above what it becomes. */
+@media (max-width: 420px) {
+    .vb-menu-panel > .prompt-variable { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
 .prompt-reference-field { position: relative; min-width: 0; }
 .prompt-reference-overlay { position: absolute; overflow: hidden; pointer-events: none; }
@@ -20647,11 +20792,11 @@ body.performance-mode .brand-text-sm {
 .board-spelling-overlay { position: absolute; inset: 0; overflow: hidden; pointer-events: none; border-radius: inherit; }
 .board-spelling-mirror { position: absolute; box-sizing: border-box; color: transparent; pointer-events: none; }
 .board-spelling-error { color: transparent; text-decoration: underline wavy var(--color-danger, #ef4444); text-decoration-thickness: 1px; text-underline-offset: 3px; }
-.board-spelling-tools { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; padding: 2px 8px; }
-.board-spelling-check { min-height: var(--control-height-small, 32px); padding: 2px 4px; border: 0; border-radius: var(--radius-control);
-    background: transparent; color: var(--color-text-muted, #94a3b8); font: inherit; font-size: var(--text-support, 13px); text-align: left; }
-.board-spelling-check:hover { color: var(--color-accent, #14b8a6); background: var(--color-bg-surface-hover, #1e1e2a); }
-.board-spelling-check:focus-visible, .board-spelling-popup button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+/* No Check spelling button (VIBE-409): the status line is the only thing under the field, and it takes
+   no room until it has something to say. */
+.board-spelling-tools { padding: 2px 8px; }
+.board-spelling-tools:has(.board-spelling-status:empty) { display: none; }
+.board-spelling-popup button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .board-spelling-status { font-size: var(--text-support, 13px); color: var(--color-text-muted, #94a3b8); }
 .board-spelling-popup { position: fixed; z-index: 1100; overflow-y: auto; padding: 5px; border: 1px solid var(--control-border);
     border-radius: var(--radius-surface); background: var(--color-bg-surface-hover, #1e1e2a); color: var(--color-text, #f8fafc);

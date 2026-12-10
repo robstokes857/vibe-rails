@@ -2,8 +2,44 @@
 
 `board-research.js` mounts the opt-in Board setting and the saved card's Research section.
 It uses the shared request helper, preserves editor drafts and aborts its polling on disposal.
-Source Markdown uses `renderCommentHtml`; never insert provider HTML directly. The desktop
-owns status/cancel/retry; the same final Research comment syncs to the hosted Board.
+The desktop owns the status; the same final Research comment syncs to the hosted Board.
+Findings are shown once (VIBE-409): the section sits directly under the description and
+`BoardController.renderResearchFindings` draws the newest research comment
+(`latestResearchComment`: author kind `system`, label `Card research`) there with the ordinary
+comment renderer, so it has a comment's look, clamp and Delete. `renderCardDiscussion` leaves that
+one entry out of the thread and its count. The comment's own leading "Research" heading is
+dropped under the section label (`researchFindingsBody`). Do not bring back a second copy behind
+a disclosure, and never insert provider HTML directly. `mountCardResearch` returns
+`{ render, dispose }`; `onFindings` tells the controller to read the card again when an attempt
+saves findings while the editor is open. A card with findings shows the section even when its
+board has research switched off.
+
+## Card dialog chrome and description tools (VIBE-409)
+
+The rules are in DESIGN_SYSTEM.md ("Card identity and cloning", "Card description tools").
+
+- **Header.** `board-card-header.js` mounts a saved card's Display ID and Permanent ID (code
+  values with their own copy buttons), a slot for another feature's badge or link
+  (`cardHeaderSlot`: the review-request badge, **Open on Board**) and **More actions** into the
+  dialog header, before Close. `style.css` makes that header one compact row for every dialog
+  that uses `board-card-modal-dialog`, the AI Agents editor included: 8px vertical padding, the
+  name at 18px, Close a 44px target in the corner. Below 860px the IDs wrap beneath the name.
+  `Tests/wwwroot/js/board-card-header.test.mjs` pins the row.
+- **More actions.** `action-menu.js` is the app's button-triggered menu: a popover of ordinary
+  buttons in the top layer, so the editor's `overflow: hidden` never clips it. Escape closes the
+  menu and not the dialog (its listener runs in the capture phase and prevents the default, which
+  `app.js` checks before closing a modal). **Clone card** is its one command today; a shared or
+  tracker card has no menu. Add a card command there, not as a button in the rail.
+- **Rail order.** Maker and ghost recheck (only when they apply), the fields, **Linked cards**,
+  Discuss this card, the two switches, then the rest.
+- **Description toolbar.** One row: Code, Attach, **Variables** (`composerMarkup({ variables:
+  true })`), then the reference hint, which gives way first and is hidden under 560px.
+- **Spelling.** No Check spelling button. Alt+Down checks the field and opens the issue at the
+  caret, or the first one; the status line under a field is hidden while it is empty.
+- **Comment text.** `board-markdown.js` drops the line breaks and blank lines that touch a
+  heading, list, quote, rule or fenced code block: the body is `white-space: pre-wrap`, so they
+  drew as blank lines on top of the block's own margin. Text keeps every break. `board-text.js`
+  parks a fenced code block with its own marker so the Markdown pass can tell it from inline code.
 
 ## Unified AI Agents and shared editor (VIBE-294)
 
@@ -127,12 +163,19 @@ uploads. Provider drafts and editor text are independent of `launch-history.js` 
 close and navigation guards retain unsaved work. Typed references use the shared caret
 popup, including built-ins and existing custom variables; step syntax is rejected.
 Manual template values become a revision-checked run prompt override, never a preset edit.
-`prompt-variable-help.js` also lists the supported launch placeholders below Agent prompts
-and Board card descriptions. Its compact native buttons insert at the caret or replace the
-selection, restore prompt focus and notify the composer so dirty tracking and Agent/Quick
-Launch status update.
-Longer variable/worktree explanations live in a collapsed disclosure; touch targets stay 44px.
-Keep this list aligned with launch placeholder support; retired step tokens stay absent.
+`prompt-variable-help.js` offers the supported launch placeholders from one **Variables**
+button in the composer toolbar of Agent prompts and Board card descriptions (VIBE-409); nothing
+sits under the field. `mountPromptVariables(composer, input, { id })` builds the menu with
+`action-menu.js`: a row per placeholder (the token, then a few words on what it becomes) above a
+short informational note (`PROMPT_VARIABLE_NOTES`). A row inserts at the caret or replaces the
+selection through the native field, closes the menu, restores prompt focus and notifies the
+composer so dirty tracking and Agent/Quick Launch status update. Rows are 32px, 44px on touch.
+Keep `PROMPT_VARIABLES` aligned with launch placeholder support and with the hosted Board's
+`board-card-composer.js`; retired step tokens stay absent. Keep the note to facts a row cannot
+carry (when `{{user_message}}` is asked for, the worktree options, and that an expired worktree
+is deleted with its uncommitted files): it replaced three paragraphs nobody read.
+Card text is escaped for `{{` before it reaches a launch prompt (`BoardPromptComposer.Sanitize`),
+so a placeholder typed into a card description is sent as written; they resolve in Agent prompts.
 
 `launch-lane-editor.js` keeps ordered definition IDs with no continuation-result
 selector. Each run waits for the previous process to finish, regardless of its
@@ -651,10 +694,11 @@ Both editors preserve drafts during discussion/link activity and send only edite
 Both expose **Priority** with Low, Medium, High and Critical choices, preserve a saved priority,
 and use Medium when no priority is supplied. New cards default to Medium.
 
-The saved card's sidebar begins with Display ID, permanent ID and the agent-maker/session block.
+The saved card's Display ID and permanent ID are in the dialog header (VIBE-409). The sidebar
+begins with the agent-maker/session block, shown only for an agent-made card.
 A compact outline **Recheck code** button with a refresh icon appears on its own line only while
-the card has a ghost; refreshing the annotation also updates its visibility. Identity is no longer
-tucked inside Advanced. Recheck calls only that card's authenticated POST `/ghost/recheck`, then refreshes its
+the card has a ghost; refreshing the annotation also updates its visibility. With neither, that
+block takes no room. Recheck calls only that card's authenticated POST `/ghost/recheck`, then refreshes its
 annotation without saving form drafts; stale/unavailable results remain explicit. Link changes
 refresh the same annotation. Advanced retains manual Ghost dismissal. Neither opening the editor
 nor ordinary UI polling runs a landing check. The ghost filter uses `ghost=true|false` across
@@ -1036,7 +1080,9 @@ comment composer's submit sits in a footer **below** the textarea, not in its to
 
 **Do not reintroduce tabs here** — they were tried and rejected.
 
-**Linked cards** sits below the fields in the right rail. Saved cards can link to cards on any
+**Linked cards** sits directly below the fields in the right rail, above Discuss this card
+(VIBE-409). Its "Links save immediately" note shows inside **Link a card**, when it matters.
+Saved cards can link to cards on any
 board in the same project; each relation appears on both cards. The full card response carries
 `linkedCards[]` with current key/title, board and lane names. `board-card-links.js` uses the shared `board-card-search-picker.js`
 search picker (up to 50 matches by key or title), immediate link/unlink calls, and its abortable
@@ -1066,8 +1112,8 @@ mounts/disposes existing bindings without losing drafts or personal words.
 When enabled, the card title, description and comment composer use `board-spelling.js` for offline English
 spelling in browsers and VS Code (whose Electron host disables native checking). It decorates
 the native fields with a transparent, non-interactive mirror, skips Markdown code, URLs,
-identifiers and references, and offers click/right-click, Alt+Down and **Check spelling**
-entry points. Suggestions use native `insertText` for undo; input events preserve dirty tracking,
+identifiers and references, and offers click/right-click and Alt+Down entry points
+(`aria-keyshortcuts` names the key). There is no Check spelling button (VIBE-409). Suggestions use native `insertText` for undo; input events preserve dirty tracking,
 auto-grow and references. Ignore words live for the page session; Add to dictionary stores only
 normalized words under `viberails.board.spelling.words.v1` in this browser/webview profile.
 Storage failures fall back to session ignore with an inline explanation. The lazy bundled
@@ -1078,7 +1124,7 @@ The same binding covers editable foreign cards. Other prose fields (Chat with ag
 context) retain native `spellcheck="true"`; commit SHAs, session IDs and other identifiers stay unchecked.
 Descriptions always open as editable source, with no preview pane or Edit/Preview controls.
 New and saved cards use the Agent prompt's shared reference highlighting, image-only
-attachment previews and compact variable shortcuts. Comments keep their Markdown preview.
+attachment previews and the toolbar's Variables menu. Comments keep their Markdown preview.
 Markdown is always enabled for rendered comments; the retired browser preference is ignored.
 Previous work remains available as a collapsed sidebar section for saved handoffs and file entry
 points. Checks (Code quality and VCA) live inside the sidebar's collapsed Advanced section. The main column flows from

@@ -112,7 +112,10 @@ The original description is untouched. The comment follows normal hosted Board a
 its `syncToJira=false` metadata prevents automatic tracker delivery. Research status and controls
 remain local. Sources actually read are listed separately from model-written findings.
 
-The card editor's Research section shows status only. It polls every two seconds while an attempt
+The card editor's Research section sits directly under the description. It has one status line
+and, once findings are saved, shows them once (VIBE-409): it draws the newest Research comment
+as a comment entry, and the comment thread below leaves that entry out. It has no Retry or
+Cancel. It polls every two seconds while an attempt
 is queued or running and every five while the card waits for a description, and disposes its
 requests on close. Besides stored states the status reads `queued` (due; reason `retry` or
 `changed` after an earlier attempt), `waiting` and `skipped` (work started first). Crashed

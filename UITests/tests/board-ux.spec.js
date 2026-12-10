@@ -8,7 +8,8 @@ const DESCRIPTION = 'Repro screenshot\n![Screenshot.png](attachment:att_image)\n
 for (const width of [1440, 390]) {
     test(`card research consent, automatic status and results preserve drafts at ${width}px`, async ({ page }, testInfo) => {
         await page.setViewportSize({ width, height: 950 });
-        await openBoard(page);
+        let saved;
+        await openBoard(page, { onCard: card => { saved = card; } });
         let enabled = false;
         let research = { state: 'waiting', reason: 'description' };
         let reads = 0;
@@ -43,9 +44,37 @@ for (const width of [1440, 390]) {
         await expect(status).toContainText('unchanged for a minute', { timeout: 8000 }); // a waiting card polls every 5 s
         research = { state: 'running' };
         await expect(status).toHaveText('Researching…');
-        research = { state: 'complete', brief: 'Findings from @src/example.cs:1.\n<script>window.researchXss=1</script>', inputTokens: 200, outputTokens: 40 };
-        await expect(status).toContainText('saved in Comments');
-        await editor.getByText('View findings', { exact: true }).click();
+        // Findings are saved as an ordinary comment by VibeRails. The section draws that comment once
+        // (VIBE-409): no disclosure, no second copy in the thread, no repeated "Research" heading.
+        const brief = '## Findings\n\n**Verified**\n- Findings from @src/example.cs:1.\n- A second finding.\n\n## Starting points\n\nStart with the helper.\n<script>window.researchXss=1</script>';
+        saved.comments.push({ id: 'comment_research', author: { kind: 'system', label: 'Card research' },
+            body: '## Research\n\n' + brief, createdAt: '2026-12-10T15:41:00Z', syncToJira: false });
+        research = { state: 'complete', brief, inputTokens: 200, outputTokens: 40 };
+        const section = editor.locator('[data-card-research]');
+        const findings = section.locator('[data-research-findings] .board-comment');
+        await expect(findings).toHaveCount(1); // the editor reads the card again when new findings are saved
+        await expect(status).toHaveText('Check these findings against your current working files. Used 200 input and 40 output tokens.');
+        await expect(findings.locator('.board-comment-author')).toHaveText('Card research');
+        await expect(section.locator('details')).toHaveCount(0);
+        await expect(findings.locator('h2')).toHaveText(['Findings', 'Starting points']);
+        await expect(findings.locator('.board-file-ref')).toHaveText('@src/example.cs:1');
+        await expect(findings.getByRole('button', { name: 'Delete comment', exact: true })).toBeVisible();
+        await expect(editor.locator('[data-board-comments] .board-comment')).toHaveCount(1);
+        await expect(editor.locator('[data-board-comments]')).not.toContainText('A second finding');
+        await expect(editor.locator('[data-board-count="comments"]')).toHaveText('1');
+        // Headings and lists carry their own spacing: no blank line is drawn between two blocks.
+        const blocks = await findings.locator('.board-comment-body').evaluate(body =>
+            [...body.querySelectorAll('h2, strong, ul')].slice(0, 3).map(node => { const box = node.getBoundingClientRect(); return [box.top, box.bottom]; }));
+        expect(blocks[1][0] - blocks[0][1], 'heading to bold lead-in').toBeLessThan(14);
+        expect(blocks[2][0] - blocks[1][1], 'lead-in to its list').toBeLessThan(14);
+        // The section sits directly under the description: nothing is parked between them, and it is above Attachments.
+        const tops = await editor.evaluate(root => {
+            const box = selector => root.querySelector(selector).getBoundingClientRect();
+            return { composer: box('[data-board-composer="description"]').bottom, research: box('[data-card-research]').top,
+                attachments: box('[data-board-attachments]').top };
+        });
+        expect(tops.research - tops.composer).toBeLessThanOrEqual(24);
+        expect(tops.research).toBeLessThan(tops.attachments);
         await expect(description).toHaveValue('Unsaved owner changes');
         expect(await page.evaluate(() => window.researchXss)).toBeUndefined();
         expect(new Set(methods)).toEqual(new Set(['GET']));
@@ -70,17 +99,32 @@ for (const width of [1440, 390]) {
         });
         await page.locator('.board-card').click();
         const editor = page.locator('[data-board-card-editor]');
-        await expect(editor.locator('#board-card-display-id')).toHaveText('VIBE-123');
-        await editor.getByRole('button', { name: 'Copy display ID', exact: true }).click();
+        // The identity lives in the dialog header (VIBE-409); the side rail no longer repeats it, and a
+        // card with neither a maker nor a ghost has nothing left at the top of the rail.
+        const header = page.locator('#modal-container .modal-header');
+        await expect(header.locator('#board-card-display-id')).toHaveText('VIBE-123');
+        await expect(header.locator('#board-card-permanent-id')).toHaveText('VB-ABCDE-123');
+        await expect(editor.locator('#board-card-display-id, #board-card-permanent-id, [data-board-clone-card]')).toHaveCount(0);
+        await expect(editor.locator('.board-card-identity')).toBeHidden();
+        await expect(header.locator('.modal-title')).toHaveCSS('font-size', '18px');
+        const bar = await header.boundingBox();
+        // One compact row on a wide screen; on a phone the IDs wrap beneath the name, Close stays on the first row.
+        if (width === 1440) expect(bar.height).toBeLessThanOrEqual(64);
+        const [close, title] = await Promise.all([header.locator('.btn-close').boundingBox(), header.locator('.modal-title').boundingBox()]);
+        expect(close.y - bar.y).toBeLessThanOrEqual(10);
+        expect(Math.abs((close.y + close.height / 2) - (title.y + title.height / 2))).toBeLessThanOrEqual(width === 1440 ? 2 : 12);
+        await header.getByRole('button', { name: 'Copy display ID', exact: true }).click();
         await expect.poll(() => page.evaluate(() => window.copiedIds)).toEqual(['VIBE-123']);
-        const copy = editor.getByRole('button', { name: 'Copy permanent ID', exact: true });
-        if (width === 390) await expect(editor.locator('[data-board-clone-card]')).toBeHidden();
+        const copy = header.getByRole('button', { name: 'Copy permanent ID', exact: true });
+        // A shared read-only card has nothing to clone, so it has no More actions menu.
+        if (width === 390) await expect(header.getByRole('button', { name: 'More actions', exact: true })).toHaveCount(0);
+        else await expect(header.getByRole('button', { name: 'More actions', exact: true })).toBeVisible();
         await expect(copy).toBeVisible();
         await copy.focus();
         await copy.press('Enter');
         await expect.poll(() => page.evaluate(() => window.copiedIds)).toEqual(['VIBE-123', 'VB-ABCDE-123']);
         await expect(copy).toHaveAttribute('data-copy-state', 'success');
-        await expect(editor.locator('[data-board-permanent-id-status]')).toHaveText('Permanent ID copied.');
+        await expect(header.locator('[data-board-permanent-id-status]')).toHaveText('Permanent ID copied.');
         const bounds = await copy.boundingBox();
         expect(bounds.x).toBeGreaterThanOrEqual(0);
         expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
@@ -99,10 +143,10 @@ for (const missing of [false, true]) {
         }, missing);
         await openBoard(page);
         await page.locator('.board-card').click();
-        const editor = page.locator('[data-board-card-editor]');
-        const copy = editor.getByRole('button', { name: 'Copy permanent ID', exact: true });
+        const header = page.locator('#modal-container .modal-header');
+        const copy = header.getByRole('button', { name: 'Copy permanent ID', exact: true });
         await copy.click();
-        const status = editor.locator('[data-board-permanent-id-status]');
+        const status = header.locator('[data-board-permanent-id-status]');
         await expect(status).toBeVisible();
         await expect(status).toHaveText('Could not copy. Select the permanent ID and copy it manually.');
         await expect(copy).toBeEnabled();
@@ -134,7 +178,11 @@ for (const width of [1440, 390]) {
         await expect(description).toHaveValue(source.replace('mispelled', 'misspelled'));
         await page.keyboard.press('Control+z');
         await expect(description).toHaveValue(source);
-        await editor.getByRole('button', { name: 'Check spelling: description', exact: true }).click();
+        // No Check spelling button and no row reserved for one (VIBE-409): Alt+Down is the explicit entry point.
+        await expect(editor.getByRole('button', { name: /Check spelling/ })).toHaveCount(0);
+        await expect(description).toHaveAttribute('aria-keyshortcuts', 'Alt+ArrowDown');
+        await expect(editor.locator('[data-board-composer="description"] .board-spelling-tools')).toBeHidden();
+        await openSpelling(description);
         await expect(popup).toBeVisible();
         await page.keyboard.press('Escape');
         await expect(popup).toHaveCount(0);
@@ -190,11 +238,11 @@ test('offline spelling shares ignores, persists personal words and leaves drafts
     const comment = editor.locator('[data-board-composer="comment"] textarea');
     await description.fill('frobnizz quuxword');
     await comment.fill('frobnizz quuxword');
-    await editor.getByRole('button', { name: 'Check spelling: description', exact: true }).click();
+    await openSpelling(description);
     await page.getByRole('button', { name: 'Ignore word', exact: true }).click();
     await expect(editor.locator('[data-board-composer="description"] .board-spelling-error')).toHaveText(['quuxword']);
     await expect(editor.locator('[data-board-composer="comment"] .board-spelling-error')).toHaveText(['quuxword']);
-    await editor.getByRole('button', { name: 'Check spelling: description', exact: true }).click();
+    await openSpelling(description);
     await page.getByRole('button', { name: 'Add to dictionary', exact: true }).click();
     await expect(editor.locator('[data-board-composer] .board-spelling-error')).toHaveCount(0);
     await expect(description).toHaveValue('frobnizz quuxword');
@@ -222,14 +270,14 @@ test('offline spelling recovers from failed assets and works without eval, worke
     const editor = page.locator('[data-board-card-editor]');
     const description = editor.locator('[data-board-composer="description"] textarea');
     await description.fill('mispelled');
-    await expect(editor.locator('[data-board-composer="description"] .board-spelling-status')).toContainText('Spelling unavailable');
+    await expect(editor.locator('[data-board-composer="description"] .board-spelling-status')).toHaveText('Spelling unavailable. Press Alt+Down in the field to retry.');
     fail = false;
-    await editor.getByRole('button', { name: 'Check spelling: description', exact: true }).click();
+    await openSpelling(description);
     await expect(page.getByRole('dialog', { name: 'Spelling suggestions for mispelled', exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
     // Denied local storage must explain that the word is only ignored for this session.
     await page.evaluate(() => { Storage.prototype.setItem = () => { throw new Error('Storage disabled'); }; });
-    await editor.getByRole('button', { name: 'Check spelling: description', exact: true }).click();
+    await openSpelling(description);
     await page.getByRole('button', { name: 'Add to dictionary', exact: true }).click();
     await expect(editor.locator('[data-board-composer="description"] .board-spelling-status')).toContainText('could not be saved');
     await expect(description).toHaveValue('mispelled');
@@ -418,6 +466,12 @@ for (const width of [1440, 390]) {
     });
 }
 
+// Spelling has no button (VIBE-409): Alt+Down in the field checks it and opens the issue at the caret, or the first one.
+async function openSpelling(field, caret = 0) {
+    await field.evaluate((input, at) => { input.focus(); input.setSelectionRange(at, at); }, caret);
+    await field.press('Alt+ArrowDown');
+}
+
 async function expectAnimatedStyle(locator, property) {
     const read = () => locator.evaluate((element, name) => getComputedStyle(element)[name], property);
     const initial = await read();
@@ -441,10 +495,12 @@ for (const width of [1440, 390]) {
         });
         await page.locator('.board-card').click();
         const editor = page.locator('[data-board-card-editor]');
+        // The IDs are in the dialog header (VIBE-409); the top of the rail keeps the maker and the ghost's recheck.
+        const header = page.locator('#modal-container .modal-header');
         const identity = editor.locator('.board-card-identity');
-        await expect(identity.getByText('Permanent ID: VB-NW72V-297')).toBeVisible();
+        await expect(header.locator('#board-card-permanent-id')).toHaveText('VB-NW72V-297');
         await expect(identity.getByText('Made by Claude Opus 5.5')).toBeVisible();
-        await expect(identity.locator('#board-card-display-id')).toHaveText('VIBE-225');
+        await expect(header.locator('#board-card-display-id')).toHaveText('VIBE-225');
         const recheck = identity.locator('[data-board-recheck-ghost]');
         await expect(recheck).toBeHidden();
         expect(checks).toBe(0);
@@ -460,7 +516,7 @@ for (const width of [1440, 390]) {
         await expect(identity.locator('[data-board-ghost-status]')).toHaveAttribute('role', 'status');
         await expect(recheck).toBeHidden();
         await expect(editor.locator('#board-card-title')).toHaveValue('Keep this unsaved title');
-        await expect(identity.locator('#board-card-display-id')).toHaveText('VIBE-225');
+        await expect(header.locator('#board-card-display-id')).toHaveText('VIBE-225');
         expect(checks).toBe(1);
         expect(requests.some(request => request.method === 'PUT')).toBe(false);
         await identity.screenshot({ path: testInfo.outputPath(`card-identity-${width}.png`) });
@@ -1607,8 +1663,10 @@ for (const width of [320, 375, 768, 1024, 1280]) test(`Board descriptions share 
     const editor = page.locator('[data-board-card-editor]');
     const composer = editor.locator('[data-board-composer="description"]');
     const input = composer.locator('textarea');
-    const help = editor.locator('.prompt-variable-help');
-    const variables = help.getByRole('group', { name: 'Insert a prompt variable' });
+    // One toolbar row with a Variables menu; nothing sits under the field (VIBE-409).
+    const toolbar = composer.locator('.board-composer-toolbar');
+    const openVariables = toolbar.getByRole('button', { name: 'Variables', exact: true });
+    const variables = composer.getByRole('group', { name: 'Insert a variable', exact: true });
     await editor.locator('#board-card-title').fill('Shared composer');
     const source = 'Review @src/example.cs with !VIBE-123 and #abcdef0 at {{time}}.\n`@src/plain.cs` <img src=x onerror="window.__injected=true">';
     await input.fill(source);
@@ -1619,12 +1677,37 @@ for (const width of [320, 375, 768, 1024, 1280]) test(`Board descriptions share 
     await expect(composer.locator('[data-board-composer-live]')).toHaveCount(0);
     await expect(composer.locator('.prompt-reference-overlay')).toHaveAttribute('aria-hidden', 'true');
     await expect(input).toHaveAttribute('aria-describedby', 'board-description-variable-help');
+    await expect(editor.locator('#board-description-variable-help')).toContainText('inserts a launch placeholder');
+    await expect(editor.locator('.prompt-variable-help, .prompt-variable-buttons, [data-board-composer="description"] ~ details')).toHaveCount(0);
+    const rows = await toolbar.locator('button').evaluateAll(nodes => nodes.filter(node => node.getClientRects().length).map(node => {
+        const box = node.getBoundingClientRect(); return box.top + box.height / 2; }));
+    expect(rows).toHaveLength(3); // Code, Attach, Variables
+    expect(Math.max(...rows) - Math.min(...rows), 'the toolbar is one row').toBeLessThanOrEqual(1);
+    if (width >= 768) {
+        const hint = await toolbar.locator('.board-composer-hint').boundingBox();
+        expect(Math.abs(hint.y + hint.height / 2 - rows[0]), 'the reference hint shares that row').toBeLessThanOrEqual(2);
+    } else if (width <= 375) await expect(toolbar.locator('.board-composer-hint')).toBeHidden();
+    await expect(openVariables).toHaveAttribute('aria-expanded', 'false');
+    await expect(variables).toBeHidden();
+    await openVariables.click();
+    await expect(openVariables).toHaveAttribute('aria-expanded', 'true');
     await expect(variables.getByRole('button')).toHaveCount(10);
     await expect(variables.locator('[data-prompt-variable="{{user_message}}"]')).toBeVisible();
-    await expect(help.locator('details')).not.toHaveAttribute('open', '');
+    await expect(variables).toContainText('A checkout of HEAD in your home folder, kept 7 days.');
+    await expect(variables).toContainText('deleted with their uncommitted files');
     const date = variables.locator('[data-prompt-variable="{{date}}"]');
-    expect((await date.boundingBox()).height).toBe(width <= 768 ? 44 : 32);
-    expect(await variables.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect((await date.boundingBox()).height).toBeGreaterThanOrEqual(width <= 768 ? 44 : 32);
+    if (width > 768) expect((await date.boundingBox()).height).toBe(32);
+    const panel = await variables.boundingBox();
+    expect(panel.x).toBeGreaterThanOrEqual(0);
+    expect(panel.x + panel.width).toBeLessThanOrEqual(width);
+    expect(panel.y + panel.height).toBeLessThanOrEqual(950);
+    await page.screenshot({ path: testInfo.outputPath(`board-variables-menu-${width}.png`) });
+    // Escape closes the menu, not the card, and gives the button its focus back.
+    await page.keyboard.press('Escape');
+    await expect(variables).toBeHidden();
+    await expect(openVariables).toBeFocused();
+    await expect(editor).toBeVisible();
     expect(await editor.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await input.scrollIntoViewIfNeeded();
     const point = await mirror.locator('[data-prompt-reference="file"]').evaluate(el => {
@@ -1635,18 +1718,21 @@ for (const width of [320, 375, 768, 1024, 1280]) test(`Board descriptions share 
     expect(caret).toBeGreaterThanOrEqual(source.indexOf('@src'));
     expect(caret).toBeLessThanOrEqual(source.indexOf('@src') + 2);
     await input.evaluate(el => el.setSelectionRange(el.value.indexOf('{{time}}'), el.value.indexOf('{{time}}') + 8));
+    await openVariables.click();
     await date.click();
     await expect(input).toBeFocused();
     await expect(input).toHaveValue(source.replace('{{time}}', '{{date}}'));
+    await expect(variables).toBeHidden();
     await input.press('ControlOrMeta+z');
     await expect(input).toHaveValue(source);
+    // Keyboard: Enter opens the menu on its first row; the rows are ordinary buttons.
+    await openVariables.focus();
+    await openVariables.press('Enter');
+    await expect(variables.locator('[data-prompt-variable="{{user_message}}"]')).toBeFocused();
     await date.focus();
     await date.press('Enter');
     await expect(input).toHaveValue(source.replace('{{time}}', '{{date}}'));
     await expect(mirror.locator('[data-prompt-reference="variable"]')).toHaveText('{{date}}');
-    await help.locator('summary').click();
-    await expect(help.getByText('Replace', { exact: false })).toBeVisible();
-    await help.locator('summary').click();
     await input.scrollIntoViewIfNeeded();
     await page.screenshot({ path: testInfo.outputPath(`board-composer-${width}.png`) });
     await editor.locator('[data-board-save-card]').click();
@@ -2077,9 +2163,11 @@ test('display IDs are read-only while permanent IDs remain available', async ({ 
     expect(contextRequests).toBe(1);
     await editor.locator('[data-board-advanced]').scrollIntoViewIfNeeded();
     await page.screenshot({ path: testInfo.outputPath('advanced-section.png') });
-    await expect(editor.locator('#board-card-display-id')).toHaveText('VIBE-7');
-    await expect(editor.locator('input#board-card-display-id')).toHaveCount(0);
-    await expect(editor).toContainText('Permanent ID: VB-ABCDE-42');
+    // Both IDs are read-only code values in the dialog header (VIBE-409).
+    const header = page.locator('#modal-container .modal-header');
+    await expect(header.locator('#board-card-display-id')).toHaveText('VIBE-7');
+    await expect(header.locator('input')).toHaveCount(0);
+    await expect(header.locator('#board-card-permanent-id')).toHaveText('VB-ABCDE-42');
     await editor.locator('#board-card-title').fill('Updated title');
     await editor.locator('[data-board-save-card]').click();
     await expect(editor).toHaveCount(0);
@@ -2501,6 +2589,9 @@ for (const width of [1440, 900, 390]) {
         for (const count of [6, 7, 8]) {
             await expect(page.locator('.board-lane')).toHaveCount(count);
             await expect(page.locator('.board-card')).toHaveCount(0);
+            // The lanes are a fraction of a pixel narrower until the last web fonts arrive. Scrolling to
+            // the end before that leaves the strip one pixel short of its final width (VIBE-409).
+            await page.evaluate(() => document.fonts.ready);
             await canvas.evaluate(element => { element.scrollLeft = element.scrollWidth; });
             const lastLane = await page.locator('.board-lane').last().boundingBox();
             const button = await addLane.boundingBox();
@@ -5326,10 +5417,27 @@ for (const width of [1440, 390]) {
         } });
         await page.locator('.board-card').click();
         const editor = page.locator('[data-board-card-editor]');
-        await editor.locator('.board-card-identity').scrollIntoViewIfNeeded();
-        await page.screenshot({ path: testInfo.outputPath(`card-identity-${width}.png`) });
-        await editor.getByRole('button', { name: 'Clone card', exact: true }).click();
+        // Clone card is a command in the header's More actions menu (VIBE-409), not a button in the rail.
+        const header = page.locator('#modal-container .modal-header');
+        const more = header.getByRole('button', { name: 'More actions', exact: true });
+        await expect(more).toHaveAttribute('aria-expanded', 'false');
+        await expect(editor.getByRole('button', { name: 'Clone card', exact: true })).toHaveCount(0);
+        await more.click();
+        const commands = header.getByRole('group', { name: 'More actions', exact: true });
+        await expect(commands.getByRole('button')).toHaveText(['Clone card']);
+        const menu = await commands.boundingBox();
+        expect(menu.x).toBeGreaterThanOrEqual(0);
+        expect(menu.x + menu.width).toBeLessThanOrEqual(width);
+        await page.screenshot({ path: testInfo.outputPath(`card-header-menu-${width}.png`) });
+        // Escape closes the menu and returns to its button; the card stays open.
+        await page.keyboard.press('Escape');
+        await expect(commands).toBeHidden();
+        await expect(more).toBeFocused();
+        await expect(editor).toHaveAttribute('data-card-id', 'card_test');
+        await more.click();
+        await commands.getByRole('button', { name: 'Clone card', exact: true }).click();
         await expect(editor).toHaveAttribute('data-card-id', '');
+        await expect(header.locator('[data-board-card-header]')).toHaveCount(0);
         await expect(editor.locator('#board-card-title')).toHaveValue('');
         await expect(editor.locator('#board-card-title')).toBeFocused();
         await expect(editor.locator('[data-board-composer="description"] textarea')).toHaveValue('');
@@ -5359,7 +5467,8 @@ test('clone card preserves unsaved edits when its discard dialog is cancelled', 
     await page.locator('.board-card').click();
     const editor = page.locator('[data-board-card-editor]');
     await editor.locator('#board-card-title').fill('Unsaved parent');
-    await editor.getByRole('button', { name: 'Clone card', exact: true }).click();
+    await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    await page.getByRole('button', { name: 'Clone card', exact: true }).click();
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(editor).toHaveAttribute('data-card-id', 'card_test');
     await expect(editor.locator('#board-card-title')).toHaveValue('Unsaved parent');

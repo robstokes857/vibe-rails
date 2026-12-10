@@ -82,9 +82,11 @@ test('card prose asks the browser for spell check and identifiers do not', () =>
     assert.match(composer, /data-board-composer-input[^>]*spellcheck="true"/);
     assert.match(open, /name="sha"[^>]*spellcheck="false"/);
     assert.match(open, /name="displayName"[^>]*spellcheck="false"/);
-    const identity = readFileSync('VibeRails/wwwroot/js/modules/board-ghost.js', 'utf8');
-    assert.doesNotMatch(identity, /<input[^>]*id="board-card-display-id"/);
-    assert.match(identity, /identityRow\('display', 'Display ID'/);
+    // The IDs are read-only code values in the dialog header (VIBE-409), never inputs.
+    const identity = readFileSync('VibeRails/wwwroot/js/modules/board-card-header.js', 'utf8');
+    assert.doesNotMatch(identity, /<input/);
+    assert.match(identity, /\['display', 'Display ID'\], \['permanent', 'Permanent ID'\]/);
+    assert.match(identity, /<code id="board-card-\$\{kind\}-id">/);
     const html = readFileSync(indexPath, 'utf8');
     assert.match(html, /data-board-search[^>]*spellcheck="false"/);
 

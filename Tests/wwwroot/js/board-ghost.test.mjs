@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { BoardController } from '../../../VibeRails/wwwroot/js/modules/board-controller.js';
-import { cardIdentityHtml, ghostSettingHtml, ghostSummary, readGhostField } from '../../../VibeRails/wwwroot/js/modules/board-ghost.js';
+import { cardProvenanceHtml, ghostSettingHtml, ghostSummary, readGhostField } from '../../../VibeRails/wwwroot/js/modules/board-ghost.js';
 
 function card(overrides) {
     return { id: 'card', key: 'VB-1', displayId: 'VIBE-1', title: 'Work', description: '', type: 'task',
@@ -16,24 +16,27 @@ function controller() {
     return instance;
 }
 
-test('saved cards keep their identity and maker but hide recheck without a ghost', () => {
-    assert.equal(cardIdentityHtml(null), '');
-    const html = cardIdentityHtml(card({ agentMade: true, agentMadeBy: 'Codex', key: 'VB-NW72V-297', displayId: 'VIBE-225' }));
-    assert.match(html, /<code id="board-card-display-id">VIBE-225<\/code>/);
-    assert.match(html, /Permanent ID: <code id="board-card-permanent-id">VB-NW72V-297<\/code>/);
+test('the top of the rail keeps the maker, hides recheck without a ghost and no longer repeats the IDs', () => {
+    assert.equal(cardProvenanceHtml(null), '');
+    const html = cardProvenanceHtml(card({ agentMade: true, agentMadeBy: 'Codex', key: 'VB-NW72V-297', displayId: 'VIBE-225' }));
+    // The IDs and Clone card are in the dialog header (VIBE-409, board-card-header.js).
+    assert.doesNotMatch(html, /board-card-display-id|board-card-permanent-id|data-board-clone-card|VB-NW72V-297|VIBE-225/);
     assert.match(html, /data-board-recheck-ghost hidden/);
     assert.match(html, /Made by <strong>Codex<\/strong>/);
-    const human = cardIdentityHtml(card());
+    const human = cardProvenanceHtml(card());
     assert.match(human, /data-board-recheck-ghost hidden/);
     assert.doesNotMatch(human, /data-board-agent-provenance/);
+    // With neither a maker nor a ghost the section takes no room: the board template hides it.
+    const template = readFileSync(path.resolve('VibeRails/wwwroot/index.html'), 'utf8');
+    assert.match(template, /\.board-card-identity:not\(:has\(\.board-agent-provenance, \[data-board-recheck-ghost\]:not\(\[hidden\]\)\)\) \{ display: none; \}/);
 });
 
 test('recheck is visible only for ghost cards and uses a single refresh icon', () => {
     for (const ghostReason of [undefined, null, '']) {
-        assert.match(cardIdentityHtml(card({ ghostReason })), /data-board-recheck-ghost hidden/);
+        assert.match(cardProvenanceHtml(card({ ghostReason })), /data-board-recheck-ghost hidden/);
     }
     for (const ghostReason of ['no-code', 'not-landed']) {
-        const html = cardIdentityHtml(card({ ghostReason }));
+        const html = cardProvenanceHtml(card({ ghostReason }));
         assert.match(html, /data-board-recheck-ghost title=/);
         assert.match(html, /fa-rotate-right/);
         assert.doesNotMatch(html, /fa-ban|board-ghost-buster/);

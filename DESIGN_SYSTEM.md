@@ -44,16 +44,52 @@ Keep the selected colors exact. Orange on `#33251F` has approximately 4.68:1 con
 
 ## Card identity and cloning
 
-Saved cards show Display ID and Permanent ID as compact, selectable code values with
-separate copy icon buttons. Neither is an input. Place a small secondary **Clone card**
-action with a Font Awesome clone icon beside the identity rows; wrap it below only when space requires it. Keep provenance
-below with a small gap, without explanatory copy or a reserved empty status row.
-Copy success uses a check icon for 1.6 seconds and a screen-reader status.
+A saved card's identity lives in the card dialog's header, not in the side rail (VIBE-409).
+The header is one compact row: the card's name on the left at the component size (18px),
+ellipsized; then Display ID and Permanent ID as selectable code values, each with a muted
+label and its own copy icon button; then a **More actions** menu (⋯, see
+[Dropdowns and action menus](#dropdowns-and-action-menus)); then Close in the corner. Neither
+ID is an input. Copy success uses a check icon for 1.6 seconds and a screen-reader status.
+The ID labels give way before the name is squeezed (the copy buttons keep their names). When
+the row is still too narrow the IDs wrap beneath the name; the menu and Close stay on the
+first row. The header has 8px vertical padding: it is chrome, not a banner.
 
-Clone card opens the normal new-card draft on the same board, in its default lane, with
-only the saved assignee and a link to the parent. Other fields and launch options use normal
-new-card defaults. Nothing is created until Create card; leaving a changed parent uses the
-existing unsaved-draft guard. Shared read-only and tracker cards do not offer this action.
+**Clone card**, with a Font Awesome clone icon, is a command in More actions. It opens the
+normal new-card draft on the same board, in its default lane, with only the saved assignee and
+a link to the parent. Other fields and launch options use normal new-card defaults. Nothing is
+created until Create card; leaving a changed parent uses the existing unsaved-draft guard.
+Shared read-only and tracker cards have no Clone card, and no More actions menu when it would
+be empty.
+
+The side rail starts with the card's fields. Provenance (which agent made the card) and the
+ghost's **Recheck code** stay at the top of the rail, shown only when they apply, without a
+reserved empty row.
+
+The hosted card's header already names the card by its Display ID, so it shows the Permanent ID
+beside it and gives each its copy button; its section shortcuts follow, then More actions and
+Close. That row also holds the shortcuts, so below 1100px the IDs leave it and More actions
+offers **Copy display ID** and **Copy permanent ID** instead, confirming the copy beside the
+key. A collaborator, who has nothing to clone, gets the menu for those two commands.
+
+## Card description tools
+
+The description's toolbar is one row: **Code**, **Attach**, **Variables**, and the reference
+hint (`@ file · ! card/session · # commit`) pushed to the right. The hint drops off before the
+buttons wrap. Nothing is reserved under the field: no always-visible button strip, no helper
+paragraph and no spelling button.
+
+**Variables** opens a menu panel under its button. Each row is a button showing the
+placeholder in the monospace accent style beside a few words saying what it becomes; choosing
+one inserts it at the cursor and closes the panel. Under the rows, a note in the informational
+style (13px muted text, an info icon, bold lead-ins, at most three short entries) holds what a
+row cannot say in a few words: when `{{user_message}}` is asked for, that `name` is the
+author's own variable, and the worktree options and their deletion rule. Keep it to those
+facts; do not turn it back into paragraphs. Typing `{{` in the field still offers the same
+placeholders.
+
+Offline spelling marks words in the field and opens its suggestions from a click or a right-click
+on a marked word, or Alt+Down. It has no button and reserves no row; its status line appears only
+while it has something to say.
 
 ## Board search
 
@@ -82,13 +118,21 @@ files are sent through viberails.ai to OpenAI and retained by viberails.ai. Rese
 human-created cards, including hosted browser cards after desktop sync; an open desktop is required.
 State that uncommitted files are excluded. Preserve the original description.
 
-Saved cards show a separate **Research** section with plain-language status only: waiting for a
-description, queued, researching, completed, outdated or failed. It has no buttons. Research waits
-until the description has at least 20 characters and the card has been unchanged for a minute.
-Starting agent work on the card is never blocked by research and stops any further research on
-that card; an attempt already running still saves its findings. Keep an accessible live status and
-dispose requests when the editor closes. Successful findings are also an ordinary Research
-comment so the same sources are available on the hosted Board and to coding agents.
+Saved cards show a **Research** section directly under the description. It has one
+plain-language status line (waiting for a description, queued, researching, completed, outdated or
+failed) and no Retry or Cancel. Research waits until the description has at least 20 characters
+and the card has been unchanged for a minute. Starting agent work on the card is never blocked by
+research and stops any further research on that card; an attempt already running still saves its
+findings. Keep an accessible live status and dispose requests when the editor closes.
+
+Findings are shown once (VIBE-409). They are saved as an ordinary Research comment, so the same
+sources reach the hosted Board and coding agents, and the desktop draws that comment in the
+Research section as a comment entry: the Vibe Rails mark, **Card research**, the time, Delete, and
+the body clamped with **Show more** like any long comment. The comment thread below leaves that
+one entry out and its count does not include it; older Research comments stay in the thread. The
+body starts at the findings: the comment's own leading "Research" heading is not repeated under
+the section label. Never show the findings a second time behind a disclosure. The hosted Board
+has no Research section and keeps the comment in its thread.
 
 ## Design principles
 
@@ -396,7 +440,14 @@ controls, a two-row question field, and one short optional-question hint. Place 
 **Needs your attention** and **Blocked** switches below discussion, separated from
 it and from each other by quiet horizontal rules. These switches are draft fields;
 the nearby guidance states that **Save** applies them. Keep the sidebar's top inset
-compact and avoid stacking an extra bottom margin on the Display ID section above Type.
+compact. The rail's order is the card's fields, **Linked cards**, discussion, the two
+switches, then the remaining sections: a card's links are part of what the card is, so they
+sit with its fields, not below the launch controls.
+
+Rail sections that explain a feature say it in one or two short sentences and leave the
+rest to the moment it matters. **Request review** opens with one sentence on what a request
+is, puts the reviewer and session limits in their fields' own hints, and keeps the full
+account of what leaves the computer for the confirmation that **Send…** shows.
 
 Board cards and AI Agent definitions share the desktop card-editor shell and controls:
 wide main content, narrow settings sidebar, a divider, one shared scroller and a separate
@@ -420,12 +471,11 @@ Preview/Write/Edit mode switch is needed. Choosing a card inserts that card dire
 key so display-ID changes do not break the reference. Exact card-ID searches may also
 show explicitly labelled session choices after the card. Hosted text fields preserve
 these readable references unchanged; the hosted editor has no typed picker.
-Agent prompts and Board card descriptions
-list supported `{{...}}` variables as compact secondary buttons below the input.
-Use 32px desktop buttons, 4px gaps and one short hint; keep 44px touch targets.
-Put longer variable and worktree explanations in a collapsed help disclosure.
-Clicking or keyboard-activating a variable inserts it at the cursor (replacing any
-selection) and returns focus to the prompt. The buttons wrap on narrow screens.
+Agent prompts and Board card descriptions offer the supported `{{...}}` variables from a
+**Variables** button in the field's toolbar (see [Card description tools](#card-description-tools)),
+not from a strip of buttons under the input. Choosing a variable inserts it at the cursor
+(replacing any selection), closes the panel and returns focus to the prompt. Rows are 32px
+tall on desktop and 44px on touch.
 On a hosted board, owners can set the assignee and launch options before creation or save changes
 on an existing card. Beside the description, **Rewrite with ChatGPT** opens a modal with a plain-text
 preview, optional revision instructions and **Try again**. The owner can use the draft as the
@@ -458,11 +508,14 @@ reference autocomplete. A non-interactive overlay marks misspellings with a wavy
 marked word, right-click it, or press Alt+Down at the word to open suggestions.
 Use the ordinary opaque action-popover surface and keyboard-focusable buttons for
 replacements, **Ignore word** (this session), and **Add to dictionary** (this browser
-profile). Escape returns focus to the field. An unobtrusive **Check spelling** action
-also opens the first issue, giving keyboard and touch users an explicit entry point.
+profile). Escape returns focus to the field. There is no **Check spelling** button and
+no row reserved for one (VIBE-409): Alt+Down in the field checks it and opens the issue at
+the cursor, or the first one, and the field advertises that shortcut to assistive
+technology (`aria-keyshortcuts`). Touch users tap a marked word.
 Skip code, URLs, email addresses and file/card references. Spelling never blocks saving
 and never sends draft text to a service; explain dictionary-load or storage failures
-beside the spelling action and allow retry.
+in a status line under the field, which takes no space while it is empty, and allow retry
+with Alt+Down.
 
 Base-LLM option editors place a **Make Default For LLM** `btn-link` action with a
 padlock icon below YOLO. It saves model, speed, effort, start mode and YOLO for that

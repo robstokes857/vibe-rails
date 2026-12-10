@@ -11,6 +11,7 @@
 // Every string from the server is escaped before it reaches markup.
 import { escapeHtml, confirmDialog } from './utils.js';
 import { cardDisplayId, shortCardKey } from './board-card-label.js';
+import { cardHeaderSlot } from './board-card-header.js';
 
 const API = '/api/v1/review-requests';
 export const REVIEWER_LIMIT = 10;
@@ -171,24 +172,24 @@ export function previewHtml(preview) {
 
 function sessionsHtml(card) {
     const sessions = pickableSessions(card);
-    if (!sessions.length) return '<p class="board-side-empty mb-0">No sessions are linked to this card. A request can still be created from the staged changes alone.</p>';
+    if (!sessions.length) return '<p class="board-side-empty mb-0">None linked to this card. The staged changes are enough.</p>';
     return sessions.map((session, index) => `<label class="form-check-label d-block text-break">
         <input type="checkbox" class="form-check-input me-1" data-card-review-session value="${escapeHtml(session.id)}"${index < SESSION_LIMIT ? ' checked' : ''}>
         ${escapeHtml(session.displayName || session.id)}${session.cli ? ` <span class="board-side-sub">· ${escapeHtml(session.cli)}</span>` : ''}${session.active ? ' <span class="board-side-sub">· still running: uploads after it ends</span>' : ''}
-    </label>`).join('') + `<p class="board-side-empty mb-0">Up to ${SESSION_LIMIT} sessions. Each uploads to your viberails.ai account only after Send, and only after it ends.</p>`;
+    </label>`).join('') + `<p class="board-side-empty mb-0">Up to ${SESSION_LIMIT}. A session uploads after Send, once it has ended.</p>`;
 }
 
 export function requestReviewSection(saved) {
     if (!saved) return '<section class="board-side-section"><h3 class="board-side-label">Request review</h3><p class="board-side-empty">Save the card to request a review of the staged changes.</p></section>';
     return `<section class="board-side-section"><details data-card-review-request>
         <summary class="board-side-label"><i class="fa-solid fa-user-check" aria-hidden="true"></i> Request review</summary>
-        <p class="board-side-empty mt-2">Ask named people to review the staged changes, and the sessions that produced them, before you commit. They read on viberails.ai and approve by signing the staged tree on their own computer; that approval is the vibe-signature line Git Guard applies at commit. Any change to the staged content after that needs a new approval.</p>
+        <p class="board-side-empty mt-2">Reviewers read your staged changes on viberails.ai and sign off; Git Guard adds their approval when you commit. Staging anything else afterwards needs a new approval.</p>
         <div data-card-review-preview><p class="board-side-empty">Reading the staged changes…</p></div>
         <label class="board-editor-label">Reviewers <textarea class="form-control form-control-sm" rows="2" spellcheck="false" data-card-review-reviewers placeholder="name@example.com, one per line or comma-separated"></textarea></label>
-        <p class="board-side-empty mb-0">Up to ${REVIEWER_LIMIT} people. Each signs in to viberails.ai with that verified email address; nobody is notified or looked up.</p>
+        <p class="board-side-empty mb-0">Up to ${REVIEWER_LIMIT}. Each signs in to viberails.ai with that email address. Nobody is notified.</p>
         <fieldset class="mt-2" data-card-review-sessions-wrap><legend class="board-editor-label">Sessions to include</legend><div data-card-review-sessions></div></fieldset>
         <label class="board-editor-label mt-2">Note for the reviewers (optional) <textarea class="form-control form-control-sm" rows="2" maxlength="${NOTE_LIMIT}" data-card-review-note placeholder="What changed and what to look at"></textarea></label>
-        <p class="board-side-empty mt-2" data-card-review-disclosure>Creating a request keeps it on this computer. Send, below, is what transfers it: the files above with their text, the tree and base ids, the note and the reviewers to viberails.ai, readable only by the listed reviewers for one month, and each included session's terminal output, prompts and saved code changes after it ends.</p>
+        <p class="board-side-empty mt-2" data-card-review-disclosure>Create keeps the request on this computer. Nothing leaves until you press Send…, which first shows exactly what will be sent and who can read it.</p>
         <div class="d-flex flex-wrap gap-2 mt-2">
             <button type="button" class="btn btn-sm btn-outline-primary" data-review-action="create">Create request</button>
             <button type="button" class="btn btn-sm btn-outline-secondary" data-review-action="reload">Reload</button>
@@ -275,10 +276,13 @@ export function bindRequestReview(editor, card, { app, hasDraft = () => false, o
         bar.querySelector('[data-board-review-status]')?.remove();
         const html = reviewStatusBadge(requests, card);
         if (!html) return;
-        const close = bar.querySelector('.btn-close');
         const span = document.createElement('span');
         span.innerHTML = html;
         const badge = span.firstElementChild;
+        // A saved card's header has a place for this, between its IDs and More actions (VIBE-409).
+        const slot = cardHeaderSlot(bar);
+        if (slot) { slot.prepend(badge); return; }
+        const close = bar.querySelector('.btn-close');
         badge.classList.add('ms-auto', 'me-2');
         if (close) close.before(badge); else bar.appendChild(badge);
     }

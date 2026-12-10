@@ -4,24 +4,17 @@
 // on the default branch). Recheck code verifies one card; Advanced offers explicit dismissal.
 // Opening an editor never triggers a check. Nothing in the browser ever sets a ghost.
 import { escapeHtml } from './utils.js';
-import { cardDisplayId } from './board-card-label.js';
 import { agentProvenanceHtml } from './board-agent-provenance.js';
 
-/** Saved identity stays visible above the card's sidebar fields. */
-export function cardIdentityHtml(card) {
+/**
+ * The top of the saved card's side rail: who made the card and, on a ghost, Recheck code. The IDs and
+ * Clone card moved to the dialog header (VIBE-409, board-card-header.js); a card with neither a maker
+ * nor a ghost shows nothing here, without a reserved row (the board template hides the empty section).
+ */
+export function cardProvenanceHtml(card) {
     if (!card?.id) return '';
     const summary = ghostSummary(card);
-    return `<section class="board-card-identity" aria-label="Card identity and code status">
-        <div class="board-card-identity-header">
-            <div class="board-card-identifiers">
-                ${identityRow('display', 'Display ID', cardDisplayId(card))}
-                ${identityRow('permanent', 'Permanent ID', card.key)}
-            </div>
-            <button type="button" class="btn btn-sm btn-secondary" data-board-clone-card>
-                <i class="fa-regular fa-clone" aria-hidden="true"></i>
-                Clone card
-            </button>
-        </div>
+    return `<section class="board-card-identity" aria-label="Card maker and code status">
         <div class="board-card-identity-actions">
             ${agentProvenanceHtml(card)}
             <button type="button" class="btn btn-sm btn-outline-secondary board-ghost-recheck" data-board-recheck-ghost${summary ? '' : ' hidden'} title="Recheck this card's code landing" aria-label="Recheck this card's code landing">
@@ -31,65 +24,6 @@ export function cardIdentityHtml(card) {
         </div>
         <p class="board-editor-muted board-ghost-status" data-board-ghost-status role="status">${escapeHtml(summary)}</p>
     </section>`;
-}
-
-function identityRow(kind, label, value) {
-    return `<div class="board-editor-muted board-permanent-id">
-        <span>${label}: <code id="board-card-${kind}-id">${escapeHtml(value)}</code></span>
-        <button type="button" class="btn btn-sm btn-outline-secondary board-permanent-id-copy" data-board-copy-${kind}-id title="Copy ${kind} ID" aria-label="Copy ${kind} ID">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g data-copy-icon><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></g><path data-copy-check d="m5 12 4 4L19 6"/></svg>
-        </button>
-        <span class="visually-hidden" data-board-${kind}-id-status role="status"></span>
-    </div>`;
-}
-
-/** Both identity values copy independently and dispose with the editor. */
-export function bindPermanentIdCopy(editor, card) {
-    const dispose = ['display', 'permanent'].map(kind => bindIdentityCopy(editor, card, kind));
-    return () => dispose.forEach(callback => callback());
-}
-
-function bindIdentityCopy(editor, card, kind) {
-    const button = editor.querySelector(`[data-board-copy-${kind}-id]`);
-    const status = editor.querySelector(`[data-board-${kind}-id-status]`);
-    if (!button || !status || !card?.key) return () => {};
-    const label = kind === 'display' ? 'Display ID' : 'Permanent ID';
-    let timer;
-    let disposed = false;
-    const current = () => !disposed && editor.isConnected !== false;
-    const reset = () => {
-        delete button.dataset.copyState;
-        button.title = `Copy ${kind} ID`;
-        status.textContent = '';
-        status.classList.add('visually-hidden');
-    };
-    const copy = async () => {
-        if (button.disabled || !current()) return;
-        clearTimeout(timer);
-        reset();
-        button.disabled = true;
-        try {
-            const saved = editor._boardCard || card;
-            await navigator.clipboard.writeText(kind === 'display' ? cardDisplayId(saved) : saved.key);
-            if (!current()) return;
-            button.dataset.copyState = 'success';
-            button.title = 'Copied';
-            status.textContent = `${label} copied.`;
-            timer = setTimeout(reset, 1600);
-        } catch {
-            if (!current()) return;
-            status.classList.remove('visually-hidden');
-            status.textContent = `Could not copy. Select the ${kind} ID and copy it manually.`;
-        } finally {
-            if (current()) button.disabled = false;
-        }
-    };
-    button.addEventListener('click', copy);
-    return () => {
-        disposed = true;
-        clearTimeout(timer);
-        button.removeEventListener('click', copy);
-    };
 }
 
 /** One readable sentence for a tooltip, accessible name or the editor note; empty without a ghost. */

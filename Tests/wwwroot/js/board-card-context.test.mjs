@@ -141,10 +141,13 @@ test('reloading the editing card re-measures its context', async () => {
     assert.equal(refreshed, 1);
 });
 
-test('identity is above the fields while Advanced holds agent context and History', () => {
+test('the maker is above the fields, linked cards follow them, and Advanced holds agent context and History', () => {
     const source = readFileSync(controllerPath, 'utf8');
     const open = source.slice(source.indexOf('async openCardEditor'), source.indexOf('bindCardEditor(editor, card)'));
-    assert.match(open, /\$\{cardIdentityHtml\(card\)\}[\s\S]*board-side-fields/);
+    assert.match(open, /\$\{cardProvenanceHtml\(card\)\}[\s\S]*board-side-fields/);
+    // Linked cards sit with the fields, above the discussion and the two switches (VIBE-409).
+    assert.match(open, /board-side-fields[\s\S]*\$\{renderCardLinksSection\(card\)\}[\s\S]*board-discussion[\s\S]*board-card-status/);
+    assert.equal((open.match(/renderCardLinksSection\(/g) || []).length, 1);
     assert.match(open, /<summary class="board-side-label">Advanced<\/summary>[\s\S]*\$\{contextSectionMarkup\(\)\}\$\{historySection\(\)\}/);
     assert.doesNotMatch(open, /Card settings/);
     assert.equal((open.match(/contextSectionMarkup\(/g) || []).length, 1);

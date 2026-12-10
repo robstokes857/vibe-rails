@@ -1,15 +1,21 @@
 import { escapeHtml } from './utils.js';
 import { wrapSelectionAsCode } from './board-text.js';
 import { bindBoardSpelling } from './board-spelling.js';
+import { promptVariablesSlot } from './prompt-variable-help.js';
 
-/** Shared native input. Owners provide references and attachment persistence; nothing renders beneath the field. */
+/**
+ * Shared native input. Owners provide references and attachment persistence; nothing renders beneath
+ * the field. The toolbar is one row (VIBE-409): Code, Attach, the Variables menu for a field whose
+ * text becomes a launch prompt (`variables`; the owner mounts it), and the reference hint at the right.
+ */
 export function composerMarkup({
     name,
     value = '',
     placeholder = '',
     disabled = false,
     submitLabel = '',
-    label = name
+    label = name,
+    variables = false
 }) {
     const off = disabled ? ' disabled' : '';
     return `
@@ -23,6 +29,7 @@ export function composerMarkup({
                     title="Attach a file (or paste an image)"${off}>
                     <i class="fa-solid fa-paperclip" aria-hidden="true"></i><span>Attach</span>
                 </button>
+                ${variables ? promptVariablesSlot() : ''}
                 <span class="board-composer-hint">@ file · ! card/session · # commit</span>
             </div>
                 <textarea class="form-control board-composer-input" data-board-composer-input aria-label="${escapeHtml(label)}"

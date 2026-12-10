@@ -54,7 +54,12 @@ const MIRROR_STYLES = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fon
     'lineHeight', 'letterSpacing', 'wordSpacing', 'textTransform', 'textIndent',
     'textAlign', 'direction', 'tabSize', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft'];
 
-/** Native field + decoration only: the overlay never receives focus or edits text. */
+/**
+ * Native field + decoration only: the overlay never receives focus or edits text. There is no
+ * Check spelling button (VIBE-409): a marked word opens its suggestions on a click or a right-click,
+ * and Alt+Down checks the field and opens the issue at the caret, or the first one. The status line
+ * under the field takes no room while it has nothing to say.
+ */
 function mountBoardSpelling(input) {
     if (!input || input.disabled || input.readOnly) return () => {};
     const doc = input.ownerDocument;
@@ -62,6 +67,7 @@ function mountBoardSpelling(input) {
     const { signal } = lifetime;
     const originalSpellcheck = input.getAttribute('spellcheck');
     const originalDescribedBy = input.getAttribute('aria-describedby');
+    const originalShortcuts = input.getAttribute('aria-keyshortcuts');
     const shell = doc.createElement('div');
     shell.className = 'board-spelling';
     input.before(shell);
@@ -75,20 +81,14 @@ function mountBoardSpelling(input) {
     shell.append(overlay);
     const tools = doc.createElement('div');
     tools.className = 'board-spelling-tools';
-    const button = doc.createElement('button');
-    button.type = 'button';
-    button.className = 'board-spelling-check';
-    button.textContent = 'Check spelling';
-    button.setAttribute('aria-label', `Check spelling: ${input.getAttribute('aria-label') || input.labels?.[0]?.textContent?.trim() || input.closest('[data-board-composer]')?.dataset.boardComposer || 'text'}`);
-    button.setAttribute('aria-haspopup', 'dialog');
-    button.setAttribute('aria-expanded', 'false');
     const status = doc.createElement('span');
     status.className = 'board-spelling-status';
     status.id = `board-spelling-status-${++nextId}`;
     status.setAttribute('role', 'status');
-    tools.append(button, status);
+    tools.append(status);
     shell.after(tools);
     input.setAttribute('aria-describedby', [originalDescribedBy, status.id].filter(Boolean).join(' '));
+    input.setAttribute('aria-keyshortcuts', [originalShortcuts, 'Alt+ArrowDown'].filter(Boolean).join(' '));
     // Avoid a second set of native/browser suggestions on top of the local checker.
     input.spellcheck = false;
     let disposed = false, composing = false, generation = 0, timer, issues = [], checkedText = null;
@@ -98,8 +98,6 @@ function mountBoardSpelling(input) {
         popup?.remove();
         popup = null;
         selected = null;
-        button.setAttribute('aria-expanded', 'false');
-        button.removeAttribute('aria-controls');
         if (restoreFocus && input.isConnected) input.focus({ preventScroll: true });
     }
 
@@ -156,7 +154,7 @@ function mountBoardSpelling(input) {
                 : 'No spelling issues found.';
             return issues;
         } catch {
-            if (!disposed && version === generation) status.textContent = 'Spelling unavailable. Use Check spelling to retry.';
+            if (!disposed && version === generation) status.textContent = 'Spelling unavailable. Press Alt+Down in the field to retry.';
             return [];
         }
     }
@@ -249,8 +247,6 @@ function mountBoardSpelling(input) {
         addAction('Add to dictionary', () => acceptWord(true));
         // Keep the popover inside the card modal's focus boundary and stacking context.
         (input.closest('.modal') || shell).append(popup);
-        button.setAttribute('aria-expanded', 'true');
-        button.setAttribute('aria-controls', popup.id);
         positionPopup(issue);
         popup.querySelector('button')?.focus({ preventScroll: true });
     }
@@ -296,11 +292,12 @@ function mountBoardSpelling(input) {
         if (event.altKey && event.key === 'ArrowDown' && !composing) {
             event.preventDefault();
             event.stopImmediatePropagation();
-            if (input.value === checkedText) open(atCaret() || issues[0]);
+            // Already checked with something to show: open it. Otherwise check now, which also says
+            // "No spelling issues found." or retries a dictionary that failed to load.
+            if (input.value === checkedText && issues.length) open(atCaret() || issues[0]);
             else void check(true).then(found => open(found.find(issue => issue.start <= input.selectionStart && issue.end >= input.selectionStart) || found[0]));
         }
     }, { signal, capture: true });
-    button.addEventListener('click', () => void check(true).then(found => open(found[0])), { signal });
     doc.addEventListener('keydown', event => {
         if (!popup) return;
         if (event.key === 'Escape') {
@@ -344,6 +341,8 @@ function mountBoardSpelling(input) {
         else input.setAttribute('spellcheck', originalSpellcheck);
         if (originalDescribedBy === null) input.removeAttribute('aria-describedby');
         else input.setAttribute('aria-describedby', originalDescribedBy);
+        if (originalShortcuts === null) input.removeAttribute('aria-keyshortcuts');
+        else input.setAttribute('aria-keyshortcuts', originalShortcuts);
         shell.before(input);
         shell.remove();
         tools.remove();

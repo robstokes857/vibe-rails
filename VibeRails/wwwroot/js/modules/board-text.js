@@ -27,7 +27,10 @@ import { styleBoardMarkdown } from './board-markdown.js';
 // Sentinels park every generated fragment until parsing is complete, so no
 // transform can rewrite generated attributes or code. U+0000 cannot collide:
 // control characters are stripped from the input first and tokens cannot cross it.
+// A fenced code block is parked as F, not B: board-markdown.js treats one that stands
+// alone on its line as a block, so the line breaks around it are not drawn as blank lines.
 const BLOCK_OPEN = '\u0000B';
+const FENCE_OPEN = '\u0000F';
 const BLOCK_CLOSE = '\u0000';
 
 const FENCE_RE = /```([a-zA-Z0-9_+#.-]*)[ \t]*\r?\n?([\s\S]*?)```/g;
@@ -89,11 +92,11 @@ export function renderCommentHtml(text, { attachments = [], sessions = [], commi
 
     // 2. Park generated markup. No returned fragment is parsed a second time.
     const fragments = [];
-    const park = html => {
+    const park = (html, open = BLOCK_OPEN) => {
         const index = fragments.push(html) - 1;
-        return `${BLOCK_OPEN}${index}${BLOCK_CLOSE}`;
+        return `${open}${index}${BLOCK_CLOSE}`;
     };
-    work = work.replace(FENCE_RE, (_match, lang, body) => park(renderCodeBlock({ lang, body })));
+    work = work.replace(FENCE_RE, (_match, lang, body) => park(renderCodeBlock({ lang, body }), FENCE_OPEN));
 
     // 3. Only source text is tokenized; generated attributes never enter a regex.
     work = work.replace(INLINE_TOKEN_RE, (match, ...args) => {
@@ -144,7 +147,7 @@ export function renderCommentHtml(text, { attachments = [], sessions = [], commi
     if (markdown) work = styleBoardMarkdown(work);
 
     // 4. Reinsert once, after all transforms. Fragments never contain sentinels.
-    work = work.replace(/\u0000B(\d+)\u0000/g, (_match, index) => fragments[Number(index)]);
+    work = work.replace(/\u0000[BF](\d+)\u0000/g, (_match, index) => fragments[Number(index)]);
 
     return work;
 }

@@ -50,7 +50,12 @@ try {
     check(document.querySelectorAll('.board-spelling-error').length === 1, 'Reference was checked as prose');
     check(document.querySelector('.board-spelling-error').textContent === 'mispelled', 'Wrong spelling marker');
     check(getComputedStyle(document.querySelector('.board-spelling-overlay')).pointerEvents === 'none', 'Overlay intercepts editing');
-    document.querySelector('.board-spelling-check').click();
+    // No Check spelling button (VIBE-409): Alt+Down in the field opens the issue at the caret.
+    check(!document.querySelector('.board-spelling-check'), 'Spelling still shows a Check spelling button');
+    check(input.getAttribute('aria-keyshortcuts') === 'Alt+ArrowDown', 'The field does not name its spelling shortcut');
+    input.focus();
+    input.setSelectionRange(10, 10);
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true, cancelable: true }));
     await until(() => document.querySelector('.board-spelling-popup'));
     const replacement = [...document.querySelectorAll('.board-spelling-popup button')].find(button => button.textContent === 'misspelled');
     check(replacement, 'Dictionary did not suggest the correction');

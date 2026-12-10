@@ -658,14 +658,25 @@ test('prompt help inserts every supported variable and saves literal placeholder
     await page.locator('.vb-page-actions').getByRole('button', { name: 'Create agent', exact: true }).click();
     const editor = page.locator('[data-launch-editor]');
     const prompt = editor.getByLabel('Initial prompt (optional)', { exact: true });
-    const variables = editor.getByRole('group', { name: 'Insert a prompt variable' });
+    // The placeholders open from the toolbar's Variables button (VIBE-409); nothing sits under the prompt.
+    const openVariables = editor.getByRole('button', { name: 'Variables', exact: true });
+    const variables = editor.getByRole('group', { name: 'Insert a variable', exact: true });
     const tokens = ['{{user_message}}', '{{name}}', '{{name default="…"}}', '{{datetime}}', '{{date}}', '{{time}}',
         '{{git_branch}}', '{{env_name}}', '{{worktree}}', '{{board_card}}'];
-    await expect(variables.getByRole('button')).toHaveText(tokens);
+    await expect(variables).toBeHidden();
+    await expect(editor.locator('.prompt-variable-help, .prompt-variable-buttons')).toHaveCount(0);
+    await openVariables.click();
+    await expect(variables.locator('[data-prompt-variable] code')).toHaveText(tokens);
+    await expect(variables).toContainText('Insert at the cursor, or type {{ in the text.');
+    await page.keyboard.press('Escape');
+    await expect(variables).toBeHidden();
+    await expect(editor).toBeVisible();
     await expect(prompt).toHaveAttribute('aria-describedby', 'launch-prompt-variable-help');
     await editor.getByLabel('Name', { exact: true }).fill('Variable examples');
     for (const token of tokens) {
+        await openVariables.click();
         await variables.getByRole('button', { name: `Insert ${token}:`, exact: false }).click();
+        await expect(variables).toBeHidden();
         await expect(prompt).toBeFocused();
         await expect(prompt).toHaveValue(tokens.slice(0, tokens.indexOf(token) + 1).join(''));
     }
@@ -687,7 +698,12 @@ test('variable shortcuts preserve the caret, replace selections, support undo an
     await page.getByRole('button', { name: 'Quick', exact: true }).click();
     const editor = page.locator('[data-launch-editor]');
     const prompt = editor.getByLabel('Initial prompt (optional)', { exact: true });
+    const openVariables = editor.getByRole('button', { name: 'Variables', exact: true });
     const time = editor.getByRole('button', { name: 'Insert {{time}}: Current time', exact: true });
+    // Keyboard: Enter opens the menu on its first row; the rows are ordinary buttons.
+    await openVariables.focus();
+    await openVariables.press('Enter');
+    await expect(editor.getByRole('button', { name: /^Insert \{\{user_message\}\}/ })).toBeFocused();
     await time.focus();
     await time.press('Enter');
     await expect(prompt).toHaveValue('{{time}}');
@@ -699,12 +715,14 @@ test('variable shortcuts preserve the caret, replace selections, support undo an
     await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
     await prompt.fill('Before selected after');
     await prompt.evaluate(input => input.setSelectionRange(7, 7));
+    await openVariables.click();
     await time.click();
     await expect(prompt).toHaveValue('Before {{time}}selected after');
     expect(await prompt.evaluate(input => input.selectionStart)).toBe(15);
     await prompt.press('ControlOrMeta+z');
     await expect(prompt).toHaveValue('Before selected after');
     await prompt.evaluate(input => input.setSelectionRange(7, 15));
+    await openVariables.click();
     const branch = editor.getByRole('button', { name: 'Insert {{git_branch}}: Current Git branch', exact: true });
     await branch.focus();
     await branch.press('Space');
@@ -809,17 +827,24 @@ for(const width of [320,375,768,1024])test(`editor footer and single scroller at
     const close=await page.getByRole('button',{name:'Close dialog',exact:true}).boundingBox();
     expect(close.width).toBeGreaterThanOrEqual(44);expect(close.height).toBeGreaterThanOrEqual(44);
     expect(await editor.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBeTruthy();
-    const variables = editor.getByRole('group', { name: 'Insert a prompt variable' });
+    await page.screenshot({path:testInfo.outputPath(`editor-${width}.png`)});
+    // The Variables menu stays inside the window at every width and scrolls where it is taller than the room.
+    await editor.getByRole('button', { name: 'Variables', exact: true }).click();
+    const variables = editor.getByRole('group', { name: 'Insert a variable', exact: true });
     await expect(variables).toBeVisible();
+    const panel = await variables.boundingBox();
+    expect(panel.x).toBeGreaterThanOrEqual(0);
+    expect(panel.x + panel.width).toBeLessThanOrEqual(width);
+    expect(panel.y).toBeGreaterThanOrEqual(0);
+    expect(panel.y + panel.height).toBeLessThanOrEqual(800);
     expect(await variables.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     if (width <= 375) {
         const time = variables.getByRole('button', { name: 'Insert {{time}}: Current time', exact: true });
+        await time.scrollIntoViewIfNeeded();
         const target = await time.boundingBox();
         expect(target.width).toBeGreaterThanOrEqual(44);
         expect(target.height).toBeGreaterThanOrEqual(44);
     }
-    await page.screenshot({path:testInfo.outputPath(`editor-${width}.png`)});
-    await variables.scrollIntoViewIfNeeded();
     await page.screenshot({path:testInfo.outputPath(`variables-${width}.png`)});
     await variables.getByRole('button', { name: 'Insert {{time}}: Current time', exact: true }).click();
     await expect(editor.getByLabel('Initial prompt (optional)', { exact: true })).toHaveValue('{{time}}');
@@ -1018,7 +1043,7 @@ test('Create script saves a script and schedule without an action type or purpos
     expect(state.actions[0]).toMatchObject({kind:'script',check:null,script:{path:'scripts/test.py',runtime:0}});
     expect(state.bindings[0]).toMatchObject({definitionType:'action',trigger:{kind:0,scheduleKind:2,localTime:'08:30'}});
     expect(await editor.locator('[data-definition-launch-options]').count()).toBe(0);
-    await expect(editor.getByRole('group', { name: 'Insert a prompt variable' })).toHaveCount(0);
+    await expect(editor.getByRole('button', { name: 'Variables', exact: true })).toHaveCount(0);
 });
 
 test('history polling preserves expanded configuration, evidence and focused controls',async({page},testInfo)=>{

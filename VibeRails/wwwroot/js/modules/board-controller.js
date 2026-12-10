@@ -61,15 +61,16 @@ import { cardSharingSection, bindCardSharing } from './board-card-sharing.js';
 import { requestReviewSection, bindRequestReview, commitApprovalBadge } from './board-card-request-review.js';
 import { cardReviewsSection, bindCardReviews } from './board-card-reviews.js';
 import { contextSectionMarkup, bindCardContext } from './board-card-context.js';
-import { researchSettingsMarkup, mountResearchSettings, researchSectionMarkup, mountCardResearch } from './board-research.js';
+import { researchSettingsMarkup, mountResearchSettings, researchSectionMarkup, mountCardResearch, latestResearchComment, researchFindingsBody } from './board-research.js';
 import { cardDisplayId, cardLabel } from './board-card-label.js';
 import { agentMadeSummary, bindAgentProvenance } from './board-agent-provenance.js';
-import { bindPermanentIdCopy, cardIdentityHtml, ghostKeyHtml, ghostSettingHtml, ghostSummary, readGhostField } from './board-ghost.js';
+import { cardProvenanceHtml, ghostKeyHtml, ghostSettingHtml, ghostSummary, readGhostField } from './board-ghost.js';
+import { cardHeaderSlot, mountCardHeader } from './board-card-header.js';
 import { boardTextOptions, renderCommentHtml, toPlainPreview } from './board-text.js';
 import { historySection, mountHistory } from './board-history.js';
 import { bindBoardReferences, canonicalSessionId } from './board-references.js';
 import { bindPromptReferenceHighlights } from './prompt-reference-highlights.js';
-import { promptVariableHelp, bindPromptVariableHelp } from './prompt-variable-help.js';
+import { mountPromptVariables } from './prompt-variable-help.js';
 import { bindBoardSpelling } from './board-spelling.js';
 import { createBoardImagePreviews } from './board-image-previews.js';
 import { openDiffModal } from './diff-modal.js';
@@ -1825,11 +1826,11 @@ export class BoardController {
                         ${this.composerMarkup({
                             name: 'description',
                             value: card?.description || '',
-                            placeholder: 'Context, repro steps, links. Use Code for a snippet.'
+                            placeholder: 'Context, repro steps, links. Use Code for a snippet.',
+                            variables: true
                         })}
-                        ${promptVariableHelp({ id: 'board-description-variable-help' })}
                     </section>
-                    ${card ? researchSectionMarkup() : '<p class="board-editor-muted">Automatic research follows Board settings and adds findings to Comments after the card is saved.</p>'}
+                    ${card ? researchSectionMarkup(Boolean(latestResearchComment(card))) : '<p class="board-editor-muted">Automatic research follows Board settings; its findings appear here once the card is saved.</p>'}
 
 `,
                     attachments: attachmentSection(card?.attachments?.length || 0),
@@ -1856,7 +1857,7 @@ export class BoardController {
                     </section>
 `,
                     sidebar: `
-                    ${cardIdentityHtml(card)}
+                    ${cardProvenanceHtml(card)}
                     <div class="board-side-fields">
                         <div>
                             <label class="board-editor-label" for="board-card-type">Type</label>
@@ -1922,6 +1923,8 @@ export class BoardController {
                         <div data-board-worker-launch-options data-board-launch-options></div>
                     </div>
 
+                    ${renderCardLinksSection(card)}
+
                     ${card ? `<section class="board-side-section board-discussion" aria-labelledby="board-discussion-title">
                         <h3 class="board-discussion-title" id="board-discussion-title">Discuss this card</h3>
                         <div>
@@ -1958,7 +1961,6 @@ export class BoardController {
 
                     <div data-board-previous-work>${previousWorkHtml(card)}</div>
                     ${card ? cardOrganizeSection() : ''}
-                    ${renderCardLinksSection(card)}
                     ${codeLinksSection(card)}
 
                     <section class="board-side-section">
@@ -2056,15 +2058,6 @@ export class BoardController {
 
         const editor = container?.querySelector('[data-board-card-editor]');
         if (!editor) return;
-        if (outsideBoard && card) {
-            const link = document.createElement('button');
-            link.type = 'button';
-            link.className = 'btn btn-sm btn-link ms-auto me-2';
-            link.dataset.boardOpenBoard = '';
-            link.textContent = 'Open on Board';
-            link.addEventListener('click', () => this.openCardBoard(editor));
-            container.querySelector('.modal-header .btn-close')?.before(link);
-        }
         const draft = cloneFrom ? {
             id: null, boardId: cloneFrom.boardId, assignee: cloneFrom.assignee || '',
             attachments: [], pendingAttachments: [], linkedCards: [{
@@ -2075,7 +2068,32 @@ export class BoardController {
             }]
         } : null;
         this.bindCardEditor(editor, card || draft);
+        if (outsideBoard && card) this.addOpenOnBoardLink(editor);
         if (outsideBoard) this.bindSessionActivity();
+    }
+
+    // The dialog header carries a saved card's IDs and More actions (VIBE-409); a draft has neither.
+    mountCardHeader(editor, card) {
+        const board = this.boardById(card.boardId);
+        const cloneable = !(card.shared || board?.shared || boardTracker(board) || cardTracker(card));
+        return mountCardHeader(editor.closest('.modal-content')?.querySelector('.modal-header'), card, {
+            getCard: () => editor._boardCard || card,
+            onClone: cloneable ? () => void this.cloneCard(editor) : null
+        });
+    }
+
+    // Opened over another view, the card offers a way to its Board beside the header's other tools.
+    addOpenOnBoardLink(editor) {
+        const header = editor.closest('.modal-content')?.querySelector('.modal-header');
+        const link = document.createElement('button');
+        link.type = 'button';
+        link.className = 'btn btn-sm btn-link';
+        link.dataset.boardOpenBoard = '';
+        link.textContent = 'Open on Board';
+        link.addEventListener('click', () => this.openCardBoard(editor));
+        const slot = cardHeaderSlot(header);
+        if (slot) slot.append(link);
+        else header?.querySelector('.btn-close')?.before(link);
     }
 
     openCardBoard(editor) {
@@ -2181,7 +2199,7 @@ export class BoardController {
         const cardContext = bindCardContext(editor, card);
         editor._boardContext = cardContext;
         this.cardContextDispose = cardContext ? () => cardContext.dispose() : null;
-        this.composerDisposers.push(mountCardResearch(this.app, editor.querySelector('[data-card-research]'), card));
+        this.mountResearch(editor, card);
         editor.querySelector('[data-board-add-files]')?.addEventListener('click', () => editor.querySelector('[data-board-files]')?.click());
         editor.querySelector('[data-board-files]')?.addEventListener('change', event => {
             const files = Array.from(event.target.files || []);
@@ -2228,12 +2246,7 @@ export class BoardController {
         bindAgentProvenance(editor.querySelector('[data-board-agent-provenance]'),
             (sessionId, seekToUtc) => this.openSessionReplay({ id: sessionId }, { seekToUtc }));
         editor.querySelector('[data-board-recheck-ghost]')?.addEventListener('click', () => void this.recheckCardGhost(editor));
-        this.composerDisposers.push(bindPermanentIdCopy(editor, card));
-        const cloneButton = editor.querySelector('[data-board-clone-card]');
-        if (cloneButton) {
-            cloneButton.hidden = Boolean(card.shared || this.boardById(card.boardId)?.shared || boardTracker(this.boardById(card.boardId)) || cardTracker(card));
-            cloneButton.addEventListener('click', () => void this.cloneCard(editor));
-        }
+        this.composerDisposers.push(this.mountCardHeader(editor, card));
         this.cardAutomations = bindCardAutomations(editor, card, {
             app: this.app,
             onQueued: () => void this.refreshSessionActivity(),
@@ -2435,7 +2448,7 @@ export class BoardController {
         if (isDescription) {
             const input = composer.querySelector('[data-board-composer-input]');
             input.setAttribute('aria-describedby', 'board-description-variable-help');
-            this.composerDisposers.push(bindPromptVariableHelp(composer.parentElement, input));
+            this.composerDisposers.push(mountPromptVariables(composer, input, { id: 'board-description-variable-help' }));
         }
         this.composerDisposers.push(bindCardComposer(composer, {
             onSubmit,
@@ -2501,6 +2514,44 @@ export class BoardController {
     // Comments
     // ============================================
 
+    // The Research section's status line. Its findings are a comment, so renderCardDiscussion draws them.
+    mountResearch(editor, card) {
+        const research = mountCardResearch(this.app, editor.querySelector('[data-card-research]'), card, {
+            onFindings: () => void this.refreshCardDiscussion(editor)
+        });
+        editor._boardResearch = research;
+        if (!research) return;
+        this.composerDisposers.push(() => research.dispose());
+        research.render();
+    }
+
+    // New findings were saved while the editor was open: read the card's discussion again.
+    async refreshCardDiscussion(editor) {
+        try {
+            const card = await this.reloadEditingCard(editor);
+            if (card && editor.isConnected !== false) this.renderCardDiscussion(editor, card);
+        } catch { /* The ten-second activity poll reads the card again. */ }
+    }
+
+    // Research findings are shown once (VIBE-409): the newest research comment is drawn in the
+    // Research section, with a comment's own look and actions, and the thread leaves it out.
+    renderResearchFindings(editor, entry, textOptions) {
+        const host = editor.querySelector('[data-research-findings]');
+        if (!host) return;
+        host.innerHTML = entry ? this.cardLogCommentHtml({ ...entry, body: researchFindingsBody(entry.body) }, textOptions) : '';
+        if (entry) host.closest('[data-card-research]').hidden = false;
+        editor._boardDiscussionImages?.hydrate(host);
+        this.bindCommentDeletes(editor, host);
+        this.applyCommentClamps(host);
+        editor._boardResearch?.render();
+    }
+
+    bindCommentDeletes(editor, host) {
+        host.querySelectorAll('[data-board-delete-comment]').forEach(button => {
+            button.addEventListener('click', () => this.deleteComment(editor, button.dataset.boardDeleteComment));
+        });
+    }
+
     // Legacy note rows join the shared comment stream.
     // History has an explicit settings request and never enters this response.
     renderCardDiscussion(editor, card) {
@@ -2508,6 +2559,8 @@ export class BoardController {
         if (!host) return;
         // Markdown, attachments, session and commit labels are shared with the comment composer.
         const textOptions = boardTextOptions(card);
+        const research = editor.querySelector('[data-research-findings]') ? latestResearchComment(card) : null;
+        this.renderResearchFindings(editor, research, textOptions);
         const deliveryStatus = editor.querySelector('[data-board-remote-delivery-status]');
         if (deliveryStatus) {
             const tracker = cardTracker(card);
@@ -2519,6 +2572,7 @@ export class BoardController {
                 + (pending ? `<p class="board-editor-muted">${pending} ${label} update${pending === 1 ? '' : 's'} waiting for delivery.</p>` : '');
         }
         const comments = [...new Map([...(card?.comments || []), ...(card?.notes || [])].map(entry => [entry.id, entry])).values()]
+            .filter(entry => entry.id !== research?.id)
             .sort((a, b) => Number(b.isAttention === true) - Number(a.isAttention === true)
                 || String(a.createdAt).localeCompare(String(b.createdAt)) || String(a.id).localeCompare(String(b.id)));
         this.updateSectionCount(editor, 'comments', comments.length);
@@ -2530,9 +2584,7 @@ export class BoardController {
             ? visible.map(entry => this.cardLogCommentHtml(entry, textOptions, tracker)).join('')
             : `<p class="board-editor-muted">${comments.length ? 'No comments match this filter.' : 'No comments yet.'}</p>`;
         editor._boardDiscussionImages?.hydrate(host);
-        host.querySelectorAll('[data-board-delete-comment]').forEach(button => {
-            button.addEventListener('click', () => this.deleteComment(editor, button.dataset.boardDeleteComment));
-        });
+        this.bindCommentDeletes(editor, host);
 
         editor.querySelectorAll('[data-board-comment-jump]').forEach(button => {
             button.addEventListener('click', event => {
@@ -2549,7 +2601,11 @@ export class BoardController {
         // it later. The frame callback is a second pass for the case where the
         // dialog genuinely has no layout yet; it is a refinement, not the mechanism.
         this.applyCommentClamps(host);
-        requestAnimationFrame(() => this.applyCommentClamps(host));
+        requestAnimationFrame(() => {
+            this.applyCommentClamps(host);
+            const findings = editor.querySelector('[data-research-findings]');
+            if (findings) this.applyCommentClamps(findings);
+        });
     }
 
     // Human and agent entries share the same discussion.

@@ -4608,26 +4608,16 @@
                     [data-board-card-editor] .board-editor-main { grid-column: 1; border-right: 0; }
                     [data-board-card-editor] .board-editor-side { grid-column: 2; }
                 }
+                /* The top of the rail: who made the card and, on a ghost, Recheck code. The IDs and
+                   Clone card live in the dialog header (VIBE-409, style.css); without a maker or a
+                   ghost this section takes no room at all. */
                 .board-card-identity {
                     margin-bottom: 0;
                     padding-bottom: 0.5rem;
                     border-bottom: 1px solid var(--border-color, #3b3b3b);
                 }
-                .board-card-identity-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-1) var(--space-2); }
-                .board-card-identifiers { display: contents; }
-                .board-card-identifiers .board-permanent-id:last-child { grid-column: 1 / -1; }
-                [data-board-clone-card] { grid-column: 2; grid-row: 1; }
-                .board-permanent-id { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin: 0; }
-                .board-permanent-id > span:first-child { min-width: 0; overflow-wrap: anywhere; }
-                .board-permanent-id-copy.btn { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; min-width: 32px; min-height: 32px; padding: 0; border-radius: var(--radius-control); }
-                .board-permanent-id-copy [data-copy-check],
-                .board-permanent-id-copy[data-copy-state="success"] [data-copy-icon] { display: none; }
-                .board-permanent-id-copy[data-copy-state="success"] [data-copy-check] { display: initial; }
-                .board-permanent-id-copy[data-copy-state="success"] { color: var(--tone-success-fg); }
-                @media (max-width: 767px), (pointer: coarse) {
-                    .board-permanent-id-copy.btn { width: 44px; min-width: 44px; min-height: 44px; }
-                }
-                .board-card-identity-actions { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); margin-top: var(--space-2); }
+                .board-card-identity:not(:has(.board-agent-provenance, [data-board-recheck-ghost]:not([hidden]))) { display: none; }
+                .board-card-identity-actions { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); }
                 .board-card-identity-actions .board-agent-provenance { min-width: 0; overflow-wrap: anywhere; }
                 .board-ghost-recheck { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.75rem; }
                 .board-ghost-recheck[hidden] { display: none; }
@@ -4637,11 +4627,6 @@
                 .board-ghost-status:empty { display: none; }
 
                 /* Commits / sessions rail -------------------------------- */
-                .board-card-modal-dialog .modal-title {
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                    white-space: nowrap;
-                }
                 .board-attachment-list, .board-notes-list {
                     min-width: 0;
                     margin-bottom: 0.5rem;
@@ -5195,11 +5180,13 @@
                     box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.18);
                 }
 
+                /* One row (VIBE-409): the buttons, then the reference hint pushed right. The hint
+                   gives way first and is gone on a phone; the buttons never wrap. */
                 .board-composer-toolbar {
                     display: flex;
-                    flex-wrap: wrap;
                     align-items: center;
                     gap: 0.35rem;
+                    min-width: 0;
                     padding: 0.3rem 0.4rem;
                     border-bottom: 1px solid var(--color-border, #334155);
                 }
@@ -5230,11 +5217,18 @@
                 }
 
                 .board-composer-hint {
-                    flex: 1 1 100%;
-                    order: 2;
+                    flex: 0 1 auto;
+                    min-width: 0;
+                    margin-left: auto;
+                    padding-left: 0.5rem;
+                    overflow: hidden;
                     color: var(--color-text-muted, #94a3b8);
                     font-size: 0.7rem;
-                    margin-left: 0.15rem;
+                    text-overflow: ellipsis;
+                    white-space: nowrap;
+                }
+                @media (max-width: 560px) {
+                    .board-composer-hint { display: none; }
                 }
 
                 .board-composer-footer {
@@ -5442,10 +5436,20 @@
                 }
 
                 .board-composer-btn[aria-pressed="true"] { color: var(--color-primary); background: var(--color-bg-elevated); }
-                .board-comment-body :is(h1,h2,h3,h4,h5,h6) { font-size: 1.12em; margin: .6em 0 .3em; font-weight: 700; }
-                .board-comment-body :is(ul,ol) { white-space: normal; padding-left: 1.5em; }
+                /* Blocks space themselves (board-markdown.js drops the line breaks that touch one). */
+                .board-comment-body :is(h1,h2,h3,h4,h5,h6) { font-size: 1.12em; margin: .85em 0 .3em; font-weight: 700; line-height: 1.35; }
+                .board-comment-body :is(ul,ol) { white-space: normal; margin: .2em 0 .55em; padding-left: 1.5em; }
                 .board-comment-body li { white-space: pre-wrap; }
-                .board-comment-body blockquote { border-left: 3px solid var(--color-primary); padding-left: .7em; color: var(--color-text-secondary); }
+                .board-comment-body li + li { margin-top: .15em; }
+                .board-comment-body blockquote { margin: .4em 0; border-left: 3px solid var(--color-primary); padding-left: .7em; color: var(--color-text-secondary); }
+                .board-comment-body hr { margin: .7em 0; }
+                .board-comment-body > :first-child { margin-top: 0; }
+                .board-comment-body > :last-child { margin-bottom: 0; }
+
+                /* Research (VIBE-409): one status line, then the findings as the comment they are. */
+                .board-research [data-research-status] { margin: 0; }
+                .board-research [data-research-status]:empty { display: none; }
+                .board-research-findings:not(:empty) { margin-top: 0.6rem; }
                 .board-text-reference { display: inline; border: 1px solid var(--color-border); border-radius: 4px; padding: 0 .3em; background: var(--color-bg-elevated); color: var(--color-primary); font: inherit; overflow-wrap: anywhere; }
 
                 img.board-image {

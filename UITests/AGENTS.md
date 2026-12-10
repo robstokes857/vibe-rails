@@ -102,8 +102,11 @@ npx playwright test --config playwright.board.config.js
 
 Uses the real frontend with mocked board APIs to verify compact board controls, description
 image rendering/editing/upload/deletion, save/reopen, running-agent controls, and desktop/narrow layouts.
-Description coverage includes shared inline reference highlighting, compact variable shortcuts,
-caret placement and Undo, plus image thumbnails in the Attachments list and the attachment viewer.
+Description coverage includes shared inline reference highlighting, the one-row toolbar and its
+Variables menu, caret placement and Undo, plus image thumbnails in the Attachments list and the
+attachment viewer. VIBE-409 cases cover the compact dialog header (IDs with copy buttons, More
+actions with Clone card, Escape closing a menu and not the card), research findings drawn once
+under the description, and spelling without a button (Alt+Down).
 It starts a temporary static server and never touches the machine's board database.
 
 `board-picker.spec.js` holds a board-switch response and pauses the browser clock to cover
@@ -124,8 +127,9 @@ Run `node UITests/node_modules/@playwright/test/cli.js test --config UITests/pla
 from the repository root. The production frontend uses intercepted typed definition,
 binding, run and attachment APIs. Tests cover provider drafts, typed references, revision
 conflicts, navigation guards, staged-upload retries, caret placement, history preservation,
-Action fields, schedules and layouts at 320/375/768/1024px. Prompt-variable shortcuts cover
-click/keyboard insertion, selection replacement, undo and saved literal placeholders.
+Action fields, schedules and layouts at 320/375/768/1024px. The Variables menu cases cover
+click/keyboard insertion, selection replacement, undo, saved literal placeholders and the panel
+staying inside the window.
 Inline reference tests cover native caret alignment, source preservation, escaping, spelling,
 composition and forced colors. Image tests cover Attachments-list thumbnails for pending files,
 saving/reopening and the owner-specific attachment viewer on desktop and narrow screens.

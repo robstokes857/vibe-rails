@@ -16,8 +16,8 @@ export function renderCardLinksSection(card) {
                 placeholder="Search all local boards" maxlength="300" autocomplete="off" data-board-link-search>
             <p class="board-editor-muted" data-board-link-status role="status" aria-live="polite"></p>
             <div class="board-side-list" data-board-link-results></div>
+            <p class="board-editor-muted mt-2">${card?.id ? 'Links save immediately and appear on both cards.' : 'Links will be saved when you create this card.'}</p>
         </details>
-        <p class="board-editor-muted mt-2">${card?.id ? 'Links save immediately and appear on both cards.' : 'Links will be saved when you create this card.'}</p>
     </section>`;
 }
 
