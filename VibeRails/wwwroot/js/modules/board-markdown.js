@@ -26,6 +26,28 @@ function plainLine(line) {
     return { html: inline(line), block: false };
 }
 
+const isBlank = line => !line.block && line.html === '';
+
+/** The nearest line that is not blank, walking from `index` one `step` at a time. */
+function nearestContent(lines, index, step) {
+    let at = index + step;
+    while (lines[at] && isBlank(lines[at])) at += step;
+    return lines[at];
+}
+
+/** Whether only blank lines separate the line at `index` from a block above or below it. */
+function besideBlock(lines, index) {
+    const above = nearestContent(lines, index, -1);
+    const below = nearestContent(lines, index, 1);
+    return Boolean(above?.block || below?.block);
+}
+
+/** A line break is drawn only between two lines of text. */
+function breakBefore(previous, line) {
+    if (!previous || previous.block || line.block) return '';
+    return '\n';
+}
+
 /**
  * The rendered body keeps the author's line breaks (`white-space: pre-wrap`), so a break beside a
  * heading, list, quote, rule or code block drew as a blank line on top of that block's own margin:
@@ -33,15 +55,8 @@ function plainLine(line) {
  * spacing, so the breaks and blank lines that touch one are dropped. Text keeps every break it had.
  */
 function joinLines(lines) {
-    const blank = line => !line.block && line.html === '';
-    const kept = lines.filter((line, index) => {
-        if (!blank(line)) return true;
-        let before = index - 1, after = index + 1;
-        while (before >= 0 && blank(lines[before])) before--;
-        while (after < lines.length && blank(lines[after])) after++;
-        return !(lines[before]?.block || lines[after]?.block);
-    });
-    return kept.map((line, index) => (index && !line.block && !kept[index - 1].block ? '\n' : '') + line.html).join('');
+    const kept = lines.filter((line, index) => !isBlank(line) || !besideBlock(lines, index));
+    return kept.map((line, index) => breakBefore(kept[index - 1], line) + line.html).join('');
 }
 
 export function styleBoardMarkdown(escaped) {
