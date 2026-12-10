@@ -441,6 +441,8 @@ test('scope refresh excludes launch choices while preserving saved Board selecti
 
 for (const surface of ['catalog', 'dropdown']) {
     for (const type of ['preset', 'action']) {
+        // A saved Action runs from the catalog: the Play menu lists Agents and Quick Launches only.
+        if (surface === 'dropdown' && type === 'action') continue;
         test(`${surface} Run starts a native ${type} without opening the editor`, async ({ page }) => {
             const state = await setup(page);
             state.presets.push({ id: 'agent', name: 'Test agent', cli: 'codex', initialPrompt: 'Work', enabled: true, revision: 1 });
@@ -450,7 +452,10 @@ for (const surface of ['catalog', 'dropdown']) {
             const id = type === 'preset' ? 'agent' : 'script';
             if (surface === 'dropdown') {
                 await page.getByRole('button', { name: 'Launch an agent or automation', exact: true }).click();
-                await page.locator(`[data-launch-id="${id}"]`).click();
+                const row = page.locator(`[data-launch-id="${id}"]`);
+                await expect(row).toBeVisible();
+                await expect(page.locator('[data-launch-id="script"]')).toHaveCount(0);
+                await row.click();
             } else {
                 await page.locator(`[data-agent-run="${id}"]`).click();
             }
