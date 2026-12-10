@@ -203,26 +203,38 @@ public sealed partial class BoardStore
             """;
         cmd.Parameters.AddWithValue("$id", card.Id);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
-        return await reader.ReadAsync(ct) ? ResearchStatusOf(reader, card.Description) : new("off");
+        if (!await reader.ReadAsync(ct)) return new("off");
+        var row = ResearchRow.Read(reader);
+        return row.State is null ? UnstartedResearchStatus(row) : NextResearchStatus(row, StoredResearchStatus(row), card.Description);
     }
 
-    // Stored states as they are, plus what happens next: 'queued' while an automatic attempt is due
-    // (reason 'retry' or 'changed' after an earlier one), 'waiting' for a description, 'skipped' when
-    // work started first.
-    private static BoardResearchStatus ResearchStatusOf(SqliteDataReader r, string description)
+    /// <summary>The columns <see cref="GetResearchStatusAsync"/> reads, in order.</summary>
+    private sealed record ResearchRow(string? State, string? Brief, int Input, int Output, string? Reason, string? Started,
+        string? Basis, int? Tries, bool Eligible, bool Described, bool Working)
     {
-        var state = r.IsDBNull(0) ? null : r.GetString(0);
-        int input = r.GetInt32(2), output = r.GetInt32(3);
-        bool eligible = r.GetBoolean(8), described = r.GetBoolean(9), working = r.GetBoolean(10);
-        if (state is null)
-            return !eligible ? new("off") : working ? new("skipped") : described ? new("queued") : new("waiting", Reason: "description");
-        var expired = state == "running" && ParseDb(r.GetString(5)) < DateTime.UtcNow - ResearchExpiry;
-        var stored = new BoardResearchStatus(expired ? "failed" : state, r.IsDBNull(1) ? null : r.GetString(1), input, output,
-            expired ? "interrupted" : r.IsDBNull(4) ? null : r.GetString(4));
-        var basis = r.IsDBNull(6) ? null : r.GetString(6);
-        if (!eligible || working || !described || basis is null || stored.State is "running" or "queued" or "cancelled") return stored;
-        if (stored.State == "failed" && !r.IsDBNull(7) && r.GetInt32(7) == 1) return stored with { State = "queued", Brief = null, Reason = "retry" };
-        return BoardResearchChange.IsLarge(basis, description) ? stored with { State = "queued", Brief = null, Reason = "changed" } : stored;
+        public static ResearchRow Read(SqliteDataReader r) => new(Text(r, 0), Text(r, 1), r.GetInt32(2), r.GetInt32(3),
+            Text(r, 4), Text(r, 5), Text(r, 6), r.IsDBNull(7) ? null : r.GetInt32(7), r.GetBoolean(8), r.GetBoolean(9), r.GetBoolean(10));
+
+        private static string? Text(SqliteDataReader r, int column) => r.IsDBNull(column) ? null : r.GetString(column);
+    }
+
+    // No attempt yet: off, 'skipped' when agent work started first, 'waiting' for a description, or due.
+    private static BoardResearchStatus UnstartedResearchStatus(ResearchRow row) =>
+        !row.Eligible ? new("off") : row.Working ? new("skipped") : row.Described ? new("queued") : new("waiting", Reason: "description");
+
+    // The stored attempt, with one whose backend died while it ran read as failed.
+    private static BoardResearchStatus StoredResearchStatus(ResearchRow row) =>
+        row.State == "running" && ParseDb(row.Started!) < DateTime.UtcNow - ResearchExpiry
+            ? new("failed", row.Brief, row.Input, row.Output, "interrupted")
+            : new(row.State!, row.Brief, row.Input, row.Output, row.Reason);
+
+    // 'queued' when another automatic attempt is due after an ended one: the retry, or a large change.
+    private static BoardResearchStatus NextResearchStatus(ResearchRow row, BoardResearchStatus stored, string description)
+    {
+        var automatic = row.Eligible && row.Described && !row.Working && row.Basis is not null;
+        if (!automatic || stored.State is not ("complete" or "failed" or "stale")) return stored;
+        if (stored.State == "failed" && row.Tries == 1) return stored with { State = "queued", Brief = null, Reason = "retry" };
+        return BoardResearchChange.IsLarge(row.Basis, description) ? stored with { State = "queued", Brief = null, Reason = "changed" } : stored;
     }
 
     /// <inheritdoc />
@@ -276,33 +288,40 @@ public sealed partial class BoardStore
         if (card is null) return null;
         await ReconcileResearchAsync(db, tx, projectPath, card.Id, ct);
         var due = await ReadDueResearchAsync(db, tx, card.Id, ct);
-        // A new round for a new card, an older version's Retry or a large change; otherwise the one retry.
-        int? tries = due is null ? null
-            : due.State is null or "queued" || (due.Basis is not null && BoardResearchChange.IsLarge(due.Basis, card.Description)) ? 1
-            : due.Retry ? 2 : null;
+        var tries = due is null ? null : ResearchTry(due, card.Description);
         if (due is null || tries is null)
         {
-            // A small change since the last attempt read the card: judged once, until the next edit.
-            if (due is not null)
-                await ResearchExecuteAsync(db, tx, "UPDATE BoardResearchRuns SET CheckedUTC = $checked WHERE CardId = $id AND RunId = $run;",
-                    ct, ("$checked", due.CardUpdated), ("$id", card.Id), ("$run", due.RunId));
+            if (due is not null) await RecordSmallChangeAsync(db, tx, card.Id, due, ct);
             await tx.CommitAsync(ct);
             return null;
         }
         var claim = new BoardResearchClaim(NewId("research"), card, BoardResearchSnapshot.Of(card));
-        // Conditional on the row this transaction judged, so two roots never claim the same attempt.
-        var wrote = await ResearchExecuteAsync(db, tx, """
+        var wrote = await WriteResearchClaimAsync(db, tx, claim, tries.Value, due.RunId, ct);
+        await tx.CommitAsync(ct);
+        return wrote == 1 ? claim : null;
+    }
+
+    // Try 1 of a new round for a new card, an older version's Retry or a large change; else the one retry, or none.
+    private static int? ResearchTry(DueResearch due, string description) =>
+        due.State is null or "queued" || (due.Basis is not null && BoardResearchChange.IsLarge(due.Basis, description)) ? 1
+        : due.Retry ? 2 : null;
+
+    // A small change since the last attempt read the card: judged once, until the next edit.
+    private static Task<int> RecordSmallChangeAsync(SqliteConnection db, SqliteTransaction tx, string cardId, DueResearch due, CancellationToken ct) =>
+        ResearchExecuteAsync(db, tx, "UPDATE BoardResearchRuns SET CheckedUTC = $checked WHERE CardId = $id AND RunId = $run;",
+            ct, ("$checked", due.CardUpdated), ("$id", cardId), ("$run", due.RunId));
+
+    // Conditional on the row the claim transaction judged, so two roots never claim the same attempt.
+    private static Task<int> WriteResearchClaimAsync(SqliteConnection db, SqliteTransaction tx, BoardResearchClaim claim, int tries,
+        string? seenRunId, CancellationToken ct) => ResearchExecuteAsync(db, tx, """
             INSERT INTO BoardResearchRuns (CardId, RunId, State, Snapshot, StartedUTC, Basis, Tries)
             VALUES ($id, $run, 'running', $snapshot, $now, $basis, $tries)
             ON CONFLICT(CardId) DO UPDATE SET RunId = excluded.RunId, State = 'running', Snapshot = excluded.Snapshot,
                 StartedUTC = excluded.StartedUTC, Brief = NULL, Reason = NULL, Basis = excluded.Basis,
                 Tries = excluded.Tries, EndedUTC = NULL, CheckedUTC = NULL
             WHERE BoardResearchRuns.RunId = $seen;
-            """, ct, ("$id", card.Id), ("$run", claim.RunId), ("$snapshot", claim.Snapshot), ("$now", ToDb(DateTime.UtcNow)),
-            ("$basis", card.Description), ("$tries", tries), ("$seen", due.RunId));
-        await tx.CommitAsync(ct);
-        return wrote == 1 ? claim : null;
-    }
+            """, ct, ("$id", claim.Card.Id), ("$run", claim.RunId), ("$snapshot", claim.Snapshot), ("$now", ToDb(DateTime.UtcNow)),
+            ("$basis", claim.Card.Description), ("$tries", tries), ("$seen", seenRunId));
 
     private static async Task<bool> ResearchCurrentAsync(SqliteConnection db, SqliteTransaction? tx, BoardResearchClaim claim, CancellationToken ct)
     {
