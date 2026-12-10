@@ -209,7 +209,9 @@ they read the card. Research comments are not counted in the prompt's "Card acti
 
 `get_board_card` prints a Research section (6,000 characters, then a pointer) and leaves Research
 comments out of Comments; `get_board_notes` and `GET …/notes` leave them out too. The context estimate has a Research row covering both. A public card
-share publishes the current research in place of the first findings.
+share publishes the current research in place of the first findings, and its history names each
+research change without the text ([sharing](../Sharing/README.md)): every version stays in the
+owner's own copies, never on a public page.
 
 **Card dialog.** `GET /api/v1/board/cards/{card}` carries `research` (`latest` and `versions`) and
 no Research comment. An agent's change reaches a dialog that is already open: the editor's

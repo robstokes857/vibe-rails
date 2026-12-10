@@ -62,6 +62,38 @@ public sealed class CardShareCaptureTests
         Assert.Equal(new[] { "Looks right." }, (await SetUp(removed).CaptureAsync("project", "card_test", Ct)).Snapshot.Discussion.Select(entry => entry.Body));
     }
 
+    // A public page says that the research changed, never what an earlier or removed version said.
+    [Fact]
+    public async Task HistoryNamesEachResearchChangeWithoutPublishingItsText()
+    {
+        var claude = BoardAuthor.Agent("Claude", "claude", "session-1");
+        BoardCommentRecord Change(string id, string body, string? text, string summary, int minute) =>
+            new(id, "card_test", claude, body, Now.AddMinutes(minute), BoardCommentKinds.Change, BoardResearchText.ToChanges(text, summary));
+        var history = new[]
+        {
+            Change("log_1", "Research saved: First findings", "EARLIER_VERSION names an internal host.", "First findings", 1),
+            Change("log_2", "Research updated: Dropped the host", "Start in board-sync.cs.", "Dropped the host", 2),
+            Change("log_3", "Research removed: No longer applies", null, "No longer applies", 3),
+            new BoardCommentRecord("log_4", "card_test", BoardAuthor.User(), "Changed the title", Now.AddMinutes(4), BoardCommentKinds.Change,
+                """{"title":{"from":"Old title","to":"New title"}}""")
+        };
+        var detail = new BoardCardDetailRecord(Card(), [], [], [], [], [])
+            { Research = new([new("log_3", claude, Now.AddMinutes(3), null, "No longer applies")], 3) };
+        var capture = SetUp(detail);
+        _boards.Setup(b => b.GetCardHistoryAsync("project", "card_test", It.IsAny<CancellationToken>())).ReturnsAsync(history);
+
+        var document = await capture.CaptureAsync("project", "card_test", Ct);
+
+        Assert.Equal(new[] { "Changed: research\n\nResearch updated: First findings", "Changed: research\n\nResearch updated: Dropped the host",
+                "Changed: research\n\nResearch removed: No longer applies" },
+            document.Snapshot.History.Take(3).Select(entry => entry.Body));
+        // Other fields keep their published values: only research text is held back.
+        Assert.Contains("New title", document.Snapshot.History[3].Body);
+        var json = System.Text.Encoding.UTF8.GetString(document.Json);
+        Assert.DoesNotContain("EARLIER_VERSION", json);
+        Assert.DoesNotContain("board-sync.cs", json);
+    }
+
     [Fact]
     public async Task CapturesGitHubReferencesWithoutLocalIdentifiers()
     {

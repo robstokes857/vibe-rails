@@ -50,7 +50,11 @@ imply a checkout or saved diff; they are never fetched by the capture service.
 `CardShareCapture` reads through IBoardStore, ISessionStore and IChatSummaryStore. It includes
 full discussion/history, saved handoff/review/check evidence, attached bytes, stored commit
 before/after content and session summaries. The discussion carries the card's research as it
-stands (VIBE-410), in place of its first Research comment; removed research is not published. Repository references remain inert text, and related
+stands (VIBE-410), in place of its first Research comment; removed research is not published.
+History names each research change ("Research updated: <summary>", "Research removed: <summary>")
+and never carries a version's text, so a public page cannot show an earlier version or research
+that was removed. Other fields keep
+their published before/after values. Repository references remain inert text, and related
 cards expose labels only. It never reads arbitrary paths or fresh checkout contents. It rejects
 concurrent card changes/deletion and complete publications above the 64 MiB transfer bound.
 No data is silently truncated to fit ordinary Board-sync limits; Jira and local-only boards

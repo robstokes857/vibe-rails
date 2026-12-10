@@ -1084,6 +1084,9 @@ dashboard routes, `GET /api/v1/board/cards/{card}/research/versions` and
 server-derived project scope. `AgentCredentialService.Allows` admits neither, so the owner's
 removal, which also hides the Research comments, is not reachable with tool credentials. The
 version text also leaves the machine through Board sync, as the Research comment already did.
+A public card share is narrower: it publishes the research as it stands once, in the discussion,
+and its history names each research change without the text, so a shared page never carries an
+earlier version or research that was removed (`CardShareCapture.HistoryEntry`).
 
 ### Automatic conversation titles (VIBE-149)
 

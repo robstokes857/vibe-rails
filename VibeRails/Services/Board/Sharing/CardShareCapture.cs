@@ -122,6 +122,14 @@ public sealed class CardShareCapture(IBoardStore boards, ISessionStore sessions,
         {
             foreach (var field in changes.EnumerateObject())
             {
+                // A research version's text is published once, as the research stands, in the discussion
+                // (VIBE-410). Its history entry says what happened and why, so a public page never
+                // carries an earlier version or research that was removed.
+                if (field.NameEquals(BoardResearchText.ChangeField))
+                {
+                    body += "\n\n" + ResearchLine(field.Value);
+                    continue;
+                }
                 body += "\n\n" + field.Name;
                 foreach (var value in field.Value.EnumerateObject())
                     body += "\n" + value.Name + ": " + (value.Value.ValueKind == JsonValueKind.String
@@ -130,6 +138,16 @@ public sealed class CardShareCapture(IBoardStore boards, ISessionStore sessions,
         }
         return new(entry.Author.Label, entry.Author.Purpose, body, entry.CreatedUtc);
     }
+    // "Research updated: <summary>" or "Research removed: <summary>", from a version's change entry.
+    private static string ResearchLine(JsonElement research)
+    {
+        var to = research.ValueKind == JsonValueKind.Object && research.TryGetProperty("to", out var value) ? value : default;
+        string? Text(string name) =>
+            to.ValueKind == JsonValueKind.Object && to.TryGetProperty(name, out var item) && item.ValueKind == JsonValueKind.String ? item.GetString() : null;
+        var line = Text("text") is null ? "Research removed" : "Research updated";
+        return Text("summary") is { Length: > 0 } summary ? line + ": " + summary : line;
+    }
+
     private static BoardValidationException TooLarge() => new("The complete card exceeds the 64 MiB sharing transfer limit. No partial card was published.");
 }
 
