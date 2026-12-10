@@ -4,10 +4,15 @@ using VibeRails.Services.Git;
 
 namespace VibeRails.Services.Board.Research;
 
-/// <summary>Allowlisted tools for a single card. Files are immutable HEAD blobs, never symlink targets.</summary>
+/// <summary>
+/// Allowlisted, read-only tools for a single card. Files are immutable HEAD blobs inside the card's
+/// project directory, never working-tree files or symlink targets. Hidden and secret-looking files are
+/// listed but never read (owner decision, VIBE-402). Nothing writes files or changes permissions.
+/// </summary>
 public sealed class BoardResearchTools(IBoardStore store, BoardSearchService search, BoardResearchClaim claim)
 {
-    private readonly Dictionary<string, string> files = new(StringComparer.Ordinal);
+    // Every committed regular file under the project directory: its blob and whether its content may be read.
+    private readonly Dictionary<string, (string Oid, bool Readable)> files = new(StringComparer.Ordinal);
     private readonly HashSet<string> sources = new(StringComparer.Ordinal);
     private readonly Dictionary<string, BoardResearchLink> links = new(StringComparer.Ordinal);
     private bool listed;
@@ -92,18 +97,34 @@ public sealed class BoardResearchTools(IBoardStore store, BoardSearchService sea
         return $"Link to {card.Key} proposed; it will save with a current research result.";
     }
 
-    internal static bool AllowedPath(string path) => path.Length <= 500 && !Path.IsPathRooted(path)
+    // Names that usually hold passwords, keys or tokens, matched in any path part. Deliberately broad:
+    // a source file such as PasswordHasher.cs is listed but not read too.
+    private static readonly string[] SecretNameParts =
+        ["secret", "credential", "password", "passwd", "privatekey", "private_key", "private-key", "apikey", "api_key", "api-key"];
+    private static readonly HashSet<string> SecretNames = new(StringComparer.OrdinalIgnoreCase)
+        { "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "htpasswd", "shadow", "netrc", "pgpass", "keystore" };
+
+    /// <summary>
+    /// Whether a committed file's content may be read: a relative path with an allowlisted text
+    /// extension, no hidden part (a file or directory starting with a dot) and no secret-looking name.
+    /// </summary>
+    internal static bool AllowedPath(string path) => ListablePath(path)
+        && path.Split('/').All(part => !part.StartsWith('.') && !SecretName(part)) && Extensions.Contains(Path.GetExtension(path));
+
+    private static bool SecretName(string part) => SecretNames.Contains(Path.GetFileNameWithoutExtension(part))
+        || SecretNameParts.Any(name => part.Contains(name, StringComparison.OrdinalIgnoreCase));
+
+    private static bool ListablePath(string path) => path.Length is > 0 and <= 500 && !Path.IsPathRooted(path)
         && !path.Contains('\\') && !path.Contains(':') && !path.Any(char.IsControl)
-        && path.Split('/').All(p => p.Length > 0 && !p.StartsWith('.')
-            && !p.Contains("secret", StringComparison.OrdinalIgnoreCase)
-            && !p.Contains("credential", StringComparison.OrdinalIgnoreCase)
-            && !p.Contains("privatekey", StringComparison.OrdinalIgnoreCase)) && Extensions.Contains(Path.GetExtension(path));
+        && path.Split('/').All(part => part.Length > 0 && part is not ("." or ".."));
 
     private async Task ListFilesAsync(CancellationToken ct)
     {
         if (listed) return;
         listed = true;
-        var result = await GitCli.RunAsync(claim.Card.ProjectPath, ["ls-tree", "-r", "-z", "--full-tree", "HEAD"], ct,
+        // No --full-tree: `git -C <project> ls-tree` lists only the project directory, with paths
+        // relative to it, even when the project is a subdirectory of a larger repository.
+        var result = await GitCli.RunAsync(claim.Card.ProjectPath, ["ls-tree", "-r", "-z", "HEAD"], ct,
             TimeSpan.FromSeconds(10), maxOutputChars: 4_000_000);
         if (!result.Succeeded || result.StdOut.Length >= 4_000_000) return;
         foreach (var entry in result.StdOut.Split('\0', StringSplitOptions.RemoveEmptyEntries).Take(50_000))
@@ -113,8 +134,8 @@ public sealed class BoardResearchTools(IBoardStore store, BoardSearchService sea
             var header = entry[..tab].Split(' ');
             var path = entry[(tab + 1)..];
             if (header.Length == 3 && header[0] is "100644" or "100755" && header[1] == "blob"
-                && header[2].Length is 40 or 64 && header[2].All(char.IsAsciiHexDigit) && AllowedPath(path))
-                files.TryAdd(path, header[2]);
+                && header[2].Length is 40 or 64 && header[2].All(char.IsAsciiHexDigit) && ListablePath(path))
+                files.TryAdd(path, (header[2], AllowedPath(path)));
         }
     }
 
@@ -128,14 +149,19 @@ public sealed class BoardResearchTools(IBoardStore store, BoardSearchService sea
     private async Task<string> FindFilesAsync(string query, bool content, CancellationToken ct)
     {
         await ListFilesAsync(ct);
-        var result = new StringBuilder("Committed HEAD text files (uncommitted changes are not included):\n");
+        var result = new StringBuilder("Committed HEAD files in this project (uncommitted changes are not included):\n");
         var matches = 0;
         var scanned = 0;
         foreach (var file in files.OrderBy(f => f.Key, StringComparer.Ordinal))
         {
             ct.ThrowIfCancellationRequested();
-            if (file.Key.Contains(query, StringComparison.OrdinalIgnoreCase)) { result.AppendLine("@" + file.Key); matches++; }
-            else if (content && scanned++ < 200 && await BlobAsync(file.Value, ct) is { } text)
+            if (file.Key.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                result.AppendLine("@" + file.Key + (file.Value.Readable ? "" : " (listed only: hidden, secret-looking or not text; cannot be read)"));
+                matches++;
+            }
+            // A content search reads files, so it only ever opens readable ones.
+            else if (content && file.Value.Readable && scanned++ < 200 && await BlobAsync(file.Value.Oid, ct) is { } text)
             {
                 var lines = text.Split('\n');
                 var index = Array.FindIndex(lines, l => l.Contains(query, StringComparison.OrdinalIgnoreCase));
@@ -151,7 +177,9 @@ public sealed class BoardResearchTools(IBoardStore store, BoardSearchService sea
     {
         if (!AllowedPath(path) || startLine is < 1 or > 100_000) return "File or line is not allowed.";
         await ListFilesAsync(ct);
-        if (!files.TryGetValue(path, out var oid) || await BlobAsync(oid, ct) is not { } text) return "Committed text file unavailable or too large.";
+        if (!files.TryGetValue(path, out var file) || !file.Readable || await BlobAsync(file.Oid, ct) is not { } text)
+            return "Committed text file unavailable or too large.";
+        var oid = file.Oid;
         var lines = text.Split('\n');
         if (startLine > lines.Length) return "Line is past the end of the file.";
         sources.Add($"@{path}:{startLine} (HEAD blob {oid[..12]})");

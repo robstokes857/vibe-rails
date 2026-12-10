@@ -68,15 +68,26 @@ with token counts. The desktop executes only these tools:
 | --- | --- |
 | `search_cards` | BERT + keyword search, eight hits, same project; live card text replaces stale indexed text |
 | `read_card` | Current description and up to three recent comments, same project |
-| `find_files` | Path or literal-content search of committed text files; content scan at most 200 files |
-| `read_file` | Up to 100 numbered lines from an allowlisted committed text blob |
+| `find_files` | Path search of committed files in the project directory, or literal-content search of readable ones; content scan at most 200 files |
+| `read_file` | Up to 100 numbered lines from a readable committed text blob |
 | `link_card` | Propose a same-project relationship only after reading the target; save with the brief |
 
-File tools use a bounded `git ls-tree HEAD` snapshot and `git cat-file blob` through `GitCli` /
-`GitCommandRunner`. Only ordinary blob modes and a text extension allowlist qualify. Hidden paths,
-obvious secret/credential filenames, symlinks and submodules are excluded. Working-tree edits
-and untracked files are not sent. This is not a guarantee that committed source
-contains no secrets; the permission disclosure applies to selected source content.
+Every tool is read-only: nothing writes files, changes permissions or runs a shell, and card tools
+stay in the card's project. File tools use a bounded `git -C <project> ls-tree -r HEAD` snapshot and
+`git cat-file blob` through `GitCli` / `GitCommandRunner`. Without `--full-tree` the listing is
+limited to the project directory, with paths relative to it, even when the project is a
+subdirectory of a larger repository. Only ordinary blob modes qualify; symlinks and submodules
+are skipped. Working-tree edits and untracked files are never sent.
+
+Owner rule (VIBE-402): hidden and secret-looking files may be listed but never read. A file is
+readable only when no path part starts with a dot (`.env`, `.ssh/…`, `.config/…`), no part looks
+like a secret (contains secret, credential, password, passwd, private key or API key spellings, or
+is named like `id_rsa`, `htpasswd`, `shadow`, `netrc`, `pgpass`, `keystore`), and its extension is
+on the text allowlist (so `.pem`, `.key`, `.pfx`, `.json`, `.yml` and extensionless files are never
+read). `find_files` lists other files with "listed only … cannot be read", its content search opens
+readable files only, and `read_file` refuses the rest. The name rule is deliberately broad: a
+source file such as `PasswordHasher.cs` is listed but not read. This is not a guarantee that
+committed source contains no secrets; the permission disclosure applies to selected source content.
 
 Each run has four minutes, at most six tool rounds / sixteen calls and 4,000 characters per result.
 The final request can only finish the brief. Provider exchanges have a 65-second local deadline,

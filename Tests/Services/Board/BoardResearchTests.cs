@@ -507,6 +507,65 @@ public sealed class BoardResearchTests : IDisposable
         Assert.Contains("not allowed", await tool.ExecuteAsync(new("shell", "exec", "{\"cmd\":\"calc\"}"), Ct));
     }
 
+    [Fact]
+    public async Task HiddenAndSecretLookingFilesAreListedButNeverRead()
+    {
+        var card = await CardAsync();
+        string[] guarded = [".env", ".config/notes.md", "passwords.txt", "docs/api_key.md", "deploy/Password/reset.ps1", "keys/id_rsa", "notes.json"];
+        await CommitAsync(root, ["source.cs", .. guarded], "PRIVATE_SECRET");
+        var tool = new BoardResearchTools(store, null!, (await store.ClaimResearchAsync(root, card.Id, Ct))!);
+
+        foreach (var path in guarded)
+        {
+            var listed = await tool.ExecuteAsync(new("list-" + path, "find_files", $"{{\"query\":\"{path}\",\"content\":false}}"), Ct);
+            Assert.Contains($"@{path} (listed only", listed);
+            Assert.False(BoardResearchTools.AllowedPath(path), path);
+            var read = await tool.ExecuteAsync(new("read-" + path, "read_file", $"{{\"path\":\"{path}\",\"startLine\":1}}"), Ct);
+            Assert.DoesNotContain("PRIVATE_SECRET", read);
+        }
+        var readable = await tool.ExecuteAsync(new("list-source", "find_files", "{\"query\":\"source.cs\",\"content\":false}"), Ct);
+        Assert.Contains("@source.cs\n", readable.Replace("\r\n", "\n"));
+        // A content search reads files, so it opens only readable ones.
+        var searched = await tool.ExecuteAsync(new("scan", "find_files", "{\"query\":\"PRIVATE_SECRET\",\"content\":true}"), Ct);
+        Assert.Contains("@source.cs:1", searched);
+        Assert.DoesNotContain(guarded, path => searched.Contains("@" + path));
+        Assert.Empty(tool.Sources.Where(source => guarded.Any(source.Contains)));
+    }
+
+    [Fact]
+    public async Task FileToolsStayInsideTheProjectDirectoryOfALargerRepository()
+    {
+        await CommitAsync(root, ["outside.cs", "app/inside.cs"], "code");
+        var app = Path.Combine(root, "app");
+        await store.EnsureDefaultColumnsAsync(app, Ct);
+        await store.SaveResearchSettingsAsync(app, (await store.GetBoardsAsync(app, Ct))[0].Id, true, Ct);
+        var card = await store.CreateCardAsync(app, new(null, "Research me", Request, null, "medium", null, [], false), Ct);
+        await SettleAsync(card.Id);
+        var tool = new BoardResearchTools(store, null!, (await store.ClaimResearchAsync(app, card.Id, Ct))!);
+
+        var listed = await tool.ExecuteAsync(new("list", "find_files", "{\"query\":\".cs\",\"content\":false}"), Ct);
+        Assert.Contains("@inside.cs", listed);
+        Assert.DoesNotContain("outside", listed);
+        Assert.Contains("1: code", await tool.ExecuteAsync(new("in", "read_file", "{\"path\":\"inside.cs\",\"startLine\":1}"), Ct));
+        foreach (var path in new[] { "outside.cs", "../outside.cs", "app/inside.cs" })
+            Assert.DoesNotContain("1: code", await tool.ExecuteAsync(new("out-" + path, "read_file", $"{{\"path\":\"{path}\",\"startLine\":1}}"), Ct));
+    }
+
+    /// <summary>Commits each file, holding <paramref name="text"/>, to a new repository at <paramref name="repository"/>.</summary>
+    private async Task CommitAsync(string repository, IReadOnlyList<string> paths, string text)
+    {
+        foreach (var args in new[] { new[] { "init" }, ["config", "user.name", "Test"], ["config", "user.email", "test@example.invalid"] })
+            Assert.True((await GitCli.RunAsync(repository, args, Ct, TimeSpan.FromSeconds(10))).Succeeded);
+        foreach (var path in paths)
+        {
+            var full = Path.Combine(repository, path.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            await File.WriteAllTextAsync(full, text + "\n", Ct);
+        }
+        Assert.True((await GitCli.RunAsync(repository, ["add", "--", .. paths], Ct, TimeSpan.FromSeconds(10))).Succeeded);
+        Assert.True((await GitCli.RunAsync(repository, ["-c", "core.hooksPath=", "commit", "-m", "fixture"], Ct, TimeSpan.FromSeconds(10))).Succeeded);
+    }
+
     private sealed class ScriptedClient(Func<ResearchRequest, CancellationToken, Task<ResearchResponse>> next) : IBoardResearchClient
     {
         public int Count { get; private set; }
