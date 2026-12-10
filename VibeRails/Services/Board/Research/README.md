@@ -164,7 +164,9 @@ Merging a card into another follows the merge's rule for descriptions: the sourc
 as it stood, is added to the destination's (`BoardStore.MergeResearchAsync`,
 `BoardResearchText.Merge`). It is one more version by the person who merged: the destination's own
 text, then the source's under a `## Merged from <display ID>` heading, cut to the 20,000-character
-limit with a line saying so. The source's Research comment is not copied into the thread, research
+limit with a line saying so. Attachment references in the source's text are rewritten to the
+copies the merge made, as in its description and comments. The source's Research comment is not
+copied into the thread, research
 that was removed on the source is not brought back, and the source's own versions stay in its log.
 A merge made by an older version still copies the Research comment; it then takes its place by its
 time.
@@ -206,7 +208,7 @@ with no room nothing does. Research therefore never makes a launch too long. A m
 they read the card. Research comments are not counted in the prompt's "Card activity" line.
 
 `get_board_card` prints a Research section (6,000 characters, then a pointer) and leaves Research
-comments out of Comments. The context estimate has a Research row covering both. A public card
+comments out of Comments; `get_board_notes` and `GET …/notes` leave them out too. The context estimate has a Research row covering both. A public card
 share publishes the current research in place of the first findings.
 
 **Card dialog.** `GET /api/v1/board/cards/{card}` carries `research` (`latest` and `versions`) and

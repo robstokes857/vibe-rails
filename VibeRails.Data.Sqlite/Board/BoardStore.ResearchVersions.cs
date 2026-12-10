@@ -113,17 +113,22 @@ public sealed partial class BoardStore
     /// comments (CopyDiscussionAsync): they would read as the target's own earlier findings.
     /// </summary>
     private static async Task MergeResearchAsync(SqliteConnection connection, SqliteTransaction transaction,
-        BoardCardRecord source, BoardCardRecord target, CancellationToken cancellationToken)
+        ResearchMerge merge, CancellationToken cancellationToken)
     {
-        var added = (await ReadResearchHistoryAsync(connection, transaction, source.Id, 1, cancellationToken)).Text;
-        if (added is null) return;
-        var latest = (await ReadResearchHistoryAsync(connection, transaction, target.Id, 1, cancellationToken)).Latest;
-        var save = new BoardResearchSave(BoardAuthor.User(), BoardResearchText.Merge(latest?.Text, added, source.DisplayId),
-            "Merged in the research of " + source.DisplayId);
-        if (save.Text == latest?.Text) return;
-        await InsertLogEntryAsync(connection, transaction, target.Id, save.Author, BoardCommentKinds.Change,
+        var found = (await ReadResearchHistoryAsync(connection, transaction, merge.Source.Id, 1, cancellationToken)).Text;
+        if (found is null) return;
+        var latest = (await ReadResearchHistoryAsync(connection, transaction, merge.Target.Id, 1, cancellationToken)).Latest;
+        // Research is drawn like a comment, so it can show an attached image. The merge gave the source's
+        // files new ids on the target: its research must name those, as its description and comments do.
+        var text = BoardResearchText.Merge(latest?.Text, merge.MapText(found), merge.Source.DisplayId);
+        if (text == latest?.Text) return;
+        var save = new BoardResearchSave(BoardAuthor.User(), text, "Merged in the research of " + merge.Source.DisplayId);
+        await InsertLogEntryAsync(connection, transaction, merge.Target.Id, save.Author, BoardCommentKinds.Change,
             ResearchLogBody(latest, save), BoardResearchText.ToChanges(save.Text, save.Summary), NotBefore(DateTime.UtcNow, latest), cancellationToken);
     }
+
+    /// <summary>The two cards of a merge and how the merge rewrites the source's text for the target (its attachment ids).</summary>
+    private sealed record ResearchMerge(BoardCardRecord Source, BoardCardRecord Target, Func<string, string> MapText);
 
     /// <summary>The newest <paramref name="limit"/> versions, oldest first, and how many there are in all.</summary>
     private static async Task<BoardResearchHistory> ReadResearchHistoryAsync(SqliteConnection connection, SqliteTransaction? transaction,

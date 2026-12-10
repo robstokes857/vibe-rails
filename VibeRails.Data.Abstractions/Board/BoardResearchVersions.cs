@@ -144,13 +144,21 @@ public static class BoardResearchText
     /// </summary>
     public static string Merge(string? current, string added, string fromCard)
     {
-        if (current is null) return added;
+        // A card without research takes the other card's. Its attachment references were rewritten for
+        // this card, so even that text is held to the limit.
+        if (current is null) return Fitted(added, MaxLength);
         var heading = "\n\n## Merged from " + fromCard + "\n\n";
         var room = MaxLength - current.Length - heading.Length;
-        if (added.Length <= room) return current + heading + added;
+        var noRoom = added.Length > room && room < MinMergedLength + MergeCut.Length;
+        return noRoom ? current : current + heading + Fitted(added, room);
+    }
+
+    // The text whole when it fits; otherwise its start and a line saying it was cut.
+    private static string Fitted(string text, int room)
+    {
+        if (text.Length <= room) return text;
         var kept = room - MergeCut.Length;
-        if (kept < MinMergedLength) return current;
-        return current + heading + added[..(char.IsHighSurrogate(added[kept - 1]) ? kept - 1 : kept)].TrimEnd() + MergeCut;
+        return text[..(char.IsHighSurrogate(text[kept - 1]) ? kept - 1 : kept)].TrimEnd() + MergeCut;
     }
 
     /// <summary>The <c>Changes</c> JSON of a version; a null text records a removal.</summary>

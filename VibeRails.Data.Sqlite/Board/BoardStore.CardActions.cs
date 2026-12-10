@@ -141,7 +141,7 @@ public sealed partial class BoardStore
             await copy.ExecuteNonQueryAsync(cancellationToken);
         }
         await CopyDiscussionAsync(connection, transaction, source.Id, target.Id, Remap, cancellationToken);
-        await MergeResearchAsync(connection, transaction, source, target, cancellationToken);
+        await MergeResearchAsync(connection, transaction, new(source, target, Remap), cancellationToken);
 
         await using (var copy = connection.CreateCommand())
         {

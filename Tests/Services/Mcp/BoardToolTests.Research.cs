@@ -107,6 +107,11 @@ public sealed partial class BoardToolTests
         // The Research comment is not listed as discussion; the real comment is.
         Assert.Contains("Comments (1):", read);
         Assert.Contains("A human-readable checkpoint.", read);
+        // The whole-discussion read agrees: one comment, and no findings an agent may since have corrected.
+        var discussion = await _tool.GetBoardNotes(card.Key, cancellationToken: Ct);
+        Assert.StartsWith($"Comments on {card.Key} (1):", discussion);
+        Assert.Contains("A human-readable checkpoint.", discussion);
+        Assert.DoesNotContain("Start in sync.cs.", discussion);
 
         // An agent's correction replaces what the card read shows; the first version is not repeated.
         await _tool.UpdateBoardResearch("The entry point moved", "Start in board-sync.cs.", card.Key, Ct);

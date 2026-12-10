@@ -9,8 +9,8 @@ new rowids, moving a card to another board republishes its Research comment as a
 older version's merge copies the other card's in. All three keep the original time, and insertion
 order would put first findings after every later correction. A merge by this version copies no
 Research comment (`CopyDiscussionAsync`): `MergeResearchAsync` adds the source's current research
-to the target's as one new version by the person who merged, and never brings back research that
-was removed on the source. `SaveResearchVersionAsync` dates a version strictly
+to the target's as one new version by the person who merged, with its attachment references
+rewritten by the merge's own remap, and never brings back research that was removed on the source. `SaveResearchVersionAsync` dates a version strictly
 after the one it replaces, so a clock that stepped back cannot reorder or tie them. It reads the
 row ids first and the texts of only the versions asked for, because a card detail needs one. A Research comment with a `BoardDeletedComments`
 tombstone and nothing after it is not a version: that is how research was removed before this

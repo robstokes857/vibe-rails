@@ -131,6 +131,30 @@ public sealed class BoardResearchVersionsTests : IDisposable
             "SELECT COUNT(*) FROM BoardComments WHERE CardId = $card AND Kind = 'change' AND RemoteSeq IS NULL AND instr(Changes, '\"research\"') > 0", target.Id));
     }
 
+    [Theory]
+    // With and without research of its own, the destination must end up naming the copied file.
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MergedResearchNamesTheAttachmentsAsTheyWereCopiedToTheTarget(bool targetHasResearch)
+    {
+        var source = await CardAsync();
+        var file = (await store.AddAttachmentContentAsync(root, source.Id, "trace.png", "image/png", [1, 2, 3], Ct))!;
+        await service.SaveResearchAsync(root, source.Id, Claude, Whole($"The failing request:\n\n![trace](attachment:{file.Id})"), Ct);
+        var target = targetHasResearch ? await ResearchedCardAsync("Target findings.") : await CardAsync();
+
+        Assert.NotNull(await store.MergeCardsAsync(root, source.Id, target.Id, Ct));
+
+        // The merge copied the file under a new id. The research must name that one, as the description and comments do.
+        var copied = Assert.Single((await store.GetCardDetailAsync(root, target.Id, Ct))!.Attachments);
+        Assert.NotEqual(file.Id, copied.Id);
+        var research = (await HistoryAsync(target)).Text!;
+        Assert.EndsWith($"The failing request:\n\n![trace](attachment:{copied.Id})", research);
+        Assert.DoesNotContain(file.Id, research);
+        // The dialog reads images through the card's own attachments: the old id is not this card's, the new one is.
+        Assert.Null(await store.GetAttachmentContentAsync(root, target.Id, file.Id, Ct));
+        Assert.NotNull(await store.GetAttachmentContentAsync(root, target.Id, copied.Id, Ct));
+    }
+
     [Fact]
     public async Task MergingIntoACardWithoutResearchGivesItTheSourcesAndNeverBringsBackRemovedResearch()
     {
@@ -170,6 +194,10 @@ public sealed class BoardResearchVersionsTests : IDisposable
         if (merged) Assert.EndsWith("\n\n[cut: this card's research is at its limit]", text);
         else Assert.Equal(current, text);
         Assert.Equal(added, BoardResearchText.Merge(null, added, "VIBE-7"));
+        // A card without research is held to the limit too: rewritten attachment ids can make the text longer.
+        var tooLong = BoardResearchText.Merge(null, new string('s', BoardResearchText.MaxLength + 40), "VIBE-7");
+        Assert.Equal(BoardResearchText.MaxLength, tooLong.Length);
+        Assert.EndsWith("\n\n[cut: this card's research is at its limit]", tooLong);
     }
 
     [Fact]

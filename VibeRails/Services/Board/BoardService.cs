@@ -567,7 +567,9 @@ public sealed partial class BoardService(
         if (existing is null)
             return null;
         var notes = await store.GetNotesAsync(projectPath, existing.Id, cancellationToken);
-        return notes.Select(ToDto).ToList();
+        // The whole discussion, which a Research comment is not (VIBE-410): it is a version of the card's
+        // research, and listing it here would hand an agent the first findings after they were corrected.
+        return notes.Where(note => !BoardResearchText.IsAutomatic(note.Author)).Select(ToDto).ToList();
     }
 
     public async Task<BoardAttachmentDto?> AddAttachmentAsync(string projectPath, string idOrKey, AddBoardAttachmentRequest request, CancellationToken cancellationToken = default)
