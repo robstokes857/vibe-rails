@@ -386,6 +386,17 @@ Validate with `playwright.page-headers.config.js` (includes `design-system.spec.
 the relevant feature harnesses; these use static frontend files and intercepted APIs.
 The shared heading band places Quality's title, scan status and actions above the map.
 
+## Seasonal logo (VB-GLCQD-486)
+
+`js/modules/seasonal-logo.js` swaps the `src` of every `img[data-brand-logo]` (the nav brand
+button and the Git Guard focus bar) for the holiday file in `assets/img/seasonal/`, by the
+browser's local date, and picks again after local midnight and when the page becomes visible.
+`app.js` installs it before the app starts. Dates and rules are in `assets/img/LOGOS.md`; a new
+year's New Year's logo needs its year in `NEW_YEAR_LOGO_YEARS`. Give a new full-colour mascot in
+`index.html` or a template `data-brand-logo` and it switches too. Board avatars and fallbacks
+(`board-brand.js`, the system author in `board-controller.js`) keep the normal logo: they are
+icon-sized, and Board changes start in VibeRails-Front. Tests: `Tests/wwwroot/js/seasonal-logo.test.mjs`.
+
 ## Page headings (VIBE-70)
 
 Rules, Quality, Vibe AI, MCP and Settings use `vb-page-header`, `vb-page-heading` and

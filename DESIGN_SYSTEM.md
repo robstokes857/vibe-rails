@@ -733,7 +733,7 @@ These patterns belong to the public home page and the header. Task screens do no
 
 | Pattern | Rule |
 | --- | --- |
-| Mascot | The green llama (`wwwroot/assets/img/logo.png`, 256px; `logo.svg` for larger sizes). Full color; never recolor or outline it. The one exception is the one-colour mascot glyph, only where a single colour is required (see [Iconography](#iconography)). On holidays a seasonal version from `wwwroot/assets/img/seasonal/` takes its place; `wwwroot/assets/img/LOGOS.md` lists the files, the dates and how to choose. Its greens are not interface colors |
+| Mascot | The green llama (`wwwroot/assets/img/logo.png`, 256px; `logo.svg` for larger sizes). Full color; never recolor or outline it. The one exception is the one-colour mascot glyph, only where a single colour is required (see [Iconography](#iconography)). On holidays a seasonal version from `wwwroot/assets/img/seasonal/` takes its place wherever the page draws it (headers, lockups and other marks on the page), by the viewer's local date; favicons, app and notification icons, page metadata and Board avatars keep the normal llama. `wwwroot/assets/img/LOGOS.md` lists the files, the dates and how to choose. Its greens are not interface colors |
 | Wordmark | "Vibe Rails" in the Wordmark style, 0.75rem right of the mascot |
 | Hero | `h1` "Vibe Rails" at the Marketing hero size in `--brand-gradient` with its shine; the Hero lead below; a Kicker introducing the install cards; soft violet and teal glows behind |
 | Section opener | An Eyebrow ("Works with your stack") above a Section heading |

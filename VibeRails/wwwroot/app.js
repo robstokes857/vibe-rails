@@ -32,6 +32,7 @@ import { setupVSCodeReviewBridge } from './js/modules/vscode-review-bridge.js';
 import { UiVisibility } from './js/modules/ui-visibility.js';
 import { setBoardSpellingEnabled } from './js/modules/board-spelling.js';
 import { showAppToast } from './js/modules/toast-service.js';
+import { applySeasonalLogo, installSeasonalLogo } from './js/modules/seasonal-logo.js';
 import { getLlmName, getProjectNameFromPath, formatRelativeTime, getCliBrand, escapeHtml } from './js/modules/utils.js';
 
 export class VibeControlApp {
@@ -379,6 +380,7 @@ export class VibeControlApp {
                 document.head.appendChild(style);
             }
         });
+        applySeasonalLogo(fragment);
         return fragment;
     }
 
@@ -1804,4 +1806,5 @@ export class VibeControlApp {
 
 // Initialize the app — DOM is already ready when this module is executed
 // (dynamic import via `await import()` in index.html resolves after DOMContentLoaded)
+installSeasonalLogo();
 window.app = new VibeControlApp();
