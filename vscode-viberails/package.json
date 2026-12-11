@@ -59,8 +59,8 @@
         "command": "viberails.open",
         "title": "VibeRails: Open Dashboard",
         "icon": {
-          "light": "media/vs-logo.png",
-          "dark": "media/vs-logo.png"
+          "light": "media/viberails-light.svg",
+          "dark": "media/viberails-dark.svg"
         }
       },
       {
@@ -148,7 +148,7 @@
         {
           "id": "viberails",
           "title": "VibeRails",
-          "icon": "$(play)"
+          "icon": "media/viberails-activitybar.svg"
         }
       ]
     },

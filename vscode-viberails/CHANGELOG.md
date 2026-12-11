@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The Activity Bar shows a branded VibeRails play icon (the alpaca with a play triangle for a face) instead of the generic play icon, and the editor title bar's **Open Dashboard** button uses one-colour light and dark versions of the alpaca instead of the full-colour PNG. The Marketplace icon is unchanged.
 - Development and extension-host baselines now use Node.js 24 LTS, VS Code 1.125+, and TypeScript 7.
 - Backend shutdown now asks the backend to stop over HTTP (`POST /api/v1/shutdown`) before closing stdin and, only as a last resort, killing the process tree.
 - Bootstrap token fetches retry up to three times only on `ECONNREFUSED`. Timeouts, connection resets, and HTTP responses are never retried because the one-time code may already be spent; an expired or reused code now reports a clear message.
