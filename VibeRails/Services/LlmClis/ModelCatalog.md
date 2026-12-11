@@ -1,4 +1,4 @@
-# Remote model names
+# Remote model names and Codex speeds
 
 `ModelCatalogClient` reads the public, versioned catalog from the fixed HTTPS
 endpoint `https://viberails.ai/public/api/v1/models`. No user account, credentials,
@@ -22,8 +22,17 @@ coalesce UI reads for one minute. Updates preserve the user's current selection.
 An empty managed list intentionally offers only Default; saved names absent from
 the list stay selectable as custom values. No background polling is added.
 
-This is a names-only contract. Model-specific speed/effort rules, new option
-vocabularies and fixed pseudo-CLI model pins still require a code release. Valid
+Codex entries may include `speeds`, an array of distinct `fast` and/or `ultrafast`
+values. An empty array leaves only Default. A missing field retains bundled
+behavior. Unknown tiers or speeds on any other CLI invalidate the whole snapshot.
+The same data drives the Board, Agents, Quick Launches, saved environments and
+the launch validator. A picker read updates the current process immediately.
+Cold launches and stdio MCP can read the saved catalog without a network call,
+checking for a newer revision at most once every five seconds during use.
+Sync checks the catalog when applying a web assignment with a speed.
+
+Model-specific effort rules, new speed names and fixed pseudo-CLI model pins
+still require a code release. Valid
 new model IDs already pass `BaseLlmOptionsBuilder` as discrete argv without a
 catalog-membership check, including IDs received from a newer hosted Board.
 Unsupported portable options keep the existing sync validation behavior. No

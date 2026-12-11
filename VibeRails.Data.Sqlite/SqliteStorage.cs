@@ -88,6 +88,17 @@ public static class SqliteStorage
         return services;
     }
 
+    /// <summary>Read shared metadata from a launch or stdio process without creating or migrating state.</summary>
+    public static string? ReadGlobalCacheValue(string stateDatabasePath, string key)
+    {
+        if (!File.Exists(stateDatabasePath)) return null;
+        using var connection = SqliteConnectionFactory.Open(ConnectionString(stateDatabasePath), readOnly: true);
+        using var command = connection.CreateCommand();
+        command.CommandText = SqlStrings.SelectGlobalCacheByKey;
+        command.Parameters.AddWithValue("$key", key);
+        return command.ExecuteScalar() as string;
+    }
+
     /// <summary>Fresh global launch definitions, in one normal path for every configuration.</summary>
     public static VibeRails.Launches.ILaunchStore CreateLaunchStore(string stateDatabasePath) =>
         new LaunchStore(ConnectionString(new SqliteStoragePaths(stateDatabasePath).LaunchDatabasePath));

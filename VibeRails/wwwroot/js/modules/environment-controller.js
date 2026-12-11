@@ -459,7 +459,6 @@ export class EnvironmentController {
         const effortSelect = environmentField(root, 'codex-effort');
         const maxOption = effortSelect?.querySelector('option[value="max"]');
         const speedSelect = environmentField(root, 'codex-speed');
-        const ultrafastOption = speedSelect?.querySelector('option[value="ultrafast"]');
         if (!modelSelect || !effortSelect || !maxOption) return;
 
         const syncOptionsForModel = () => {
@@ -470,11 +469,12 @@ export class EnvironmentController {
             }
             effortSelect.value = this.normalizeCodexEffort(model, effortSelect.value);
 
-            if (ultrafastOption) {
-                ultrafastOption.disabled = !this.codexModelSupportsUltrafast(model);
-                if (ultrafastOption.disabled && speedSelect.value === 'ultrafast') {
-                    speedSelect.value = '';
+            if (speedSelect) {
+                for (const tier of ['fast', 'ultrafast']) {
+                    const option = speedSelect.querySelector(`option[value="${tier}"]`);
+                    if (option) option.disabled = !codexModelSupportsSpeed(model, tier);
                 }
+                if (!codexModelSupportsSpeed(model, speedSelect.value)) speedSelect.value = '';
             }
         };
 
@@ -565,13 +565,9 @@ export class EnvironmentController {
         return (model || '').trim();
     }
 
-    codexModelSupportsUltrafast(model) {
-        return codexModelSupportsSpeed(model, 'ultrafast');
-    }
-
     codexServiceTier(settings) {
-        if (settings.ultrafastMode && this.codexModelSupportsUltrafast(settings.model)) return 'ultrafast';
-        return settings.fastMode ? 'fast' : '';
+        if (settings.ultrafastMode && codexModelSupportsSpeed(settings.model, 'ultrafast')) return 'ultrafast';
+        return settings.fastMode && codexModelSupportsSpeed(settings.model, 'fast') ? 'fast' : '';
     }
 
     codexModelSupportsMaxEffort(model) {
@@ -1107,8 +1103,8 @@ export class EnvironmentController {
                 prompt: initialMessage,
                 model,
                 effort: this.normalizeCodexEffort(model, environmentField(root, 'codex-effort').value),
-                fastMode: environmentField(root, 'codex-speed').value === 'fast',
-                ultrafastMode: this.codexModelSupportsUltrafast(model)
+                fastMode: codexModelSupportsSpeed(model, 'fast') && environmentField(root, 'codex-speed').value === 'fast',
+                ultrafastMode: codexModelSupportsSpeed(model, 'ultrafast')
                     && environmentField(root, 'codex-speed').value === 'ultrafast',
                 additionalArgs: environmentField(root, 'codex-additional-args')?.value ?? ''
             };
@@ -1232,8 +1228,8 @@ export class EnvironmentController {
                     <label class="form-label" for="codex-speed">Speed</label>
                     <select class="form-select" id="codex-speed" aria-describedby="codex-speed-help">
                         <option value="" ${codexSpeed === '' ? 'selected' : ''}>Default</option>
-                        <option value="fast" ${codexSpeed === 'fast' ? 'selected' : ''}>Fast (/fast)</option>
-                        <option value="ultrafast" ${codexSpeed === 'ultrafast' ? 'selected' : ''} ${this.codexModelSupportsUltrafast(codexModel) ? '' : 'disabled'}>Ultrafast (/ultrafast)</option>
+                        <option value="fast" ${codexSpeed === 'fast' ? 'selected' : ''} ${codexModelSupportsSpeed(codexModel, 'fast') ? '' : 'disabled'}>Fast (/fast)</option>
+                        <option value="ultrafast" ${codexSpeed === 'ultrafast' ? 'selected' : ''} ${codexModelSupportsSpeed(codexModel, 'ultrafast') ? '' : 'disabled'}>Ultrafast (/ultrafast)</option>
                     </select>
                     <small id="codex-speed-help" class="form-text text-muted">Faster modes use more of your usage allowance. Ultrafast requires a supported model and an eligible account.</small>
                 </div>

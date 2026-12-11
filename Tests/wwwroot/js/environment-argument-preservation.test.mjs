@@ -49,14 +49,14 @@ test('Codex keeps unknown config keys and features, quoted values included', () 
 
 test('Codex flags that have controls are not duplicated into Additional Arguments', () => {
     const controller = createController();
-    const settings = controller.mergeCodexSettingsFromCustomArgs({},
+    const settings = controller.mergeCodexSettingsFromCustomArgs({ model: 'gpt-6-astra' },
         '--yolo --no-alt-screen -c service_tier=fast --enable fast_mode -c features.fast_mode=false');
     assert.equal(settings.additionalArgs, undefined);
     assert.equal(settings.yolo, true);
     assert.equal(settings.noAltScreen, true);
     assert.equal(settings.fastMode, true);
     assert.equal(controller.buildCodexCustomArgs(settings),
-        '--dangerously-bypass-approvals-and-sandbox --no-alt-screen -c service_tier=fast -c features.fast_mode=true');
+        '--model gpt-6-astra --dangerously-bypass-approvals-and-sandbox --no-alt-screen -c service_tier=fast -c features.fast_mode=true');
 });
 
 
@@ -90,6 +90,10 @@ test('Codex speed overrides replace copied settings and the last tier wins', () 
 
 test('Codex refuses to emit Ultrafast for unsupported models and preserves unmanaged tiers', () => {
     const controller = createController();
+    for (const model of ['', 'custom-model']) {
+        assert.doesNotMatch(controller.buildCodexCustomArgs({ model, fastMode: true }), /service_tier|fast_mode/);
+        assert.match(controller.buildCliSettingsHtml('codex', { model, fastMode: true }), /value="fast"\s+disabled/);
+    }
     for (const model of ['', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'custom-model']) {
         assert.doesNotMatch(controller.buildCodexCustomArgs({ model, ultrafastMode: true }), /service_tier|fast_mode/);
         assert.match(controller.buildCliSettingsHtml('codex', { model, ultrafastMode: true }), /value="ultrafast"\s+disabled/);

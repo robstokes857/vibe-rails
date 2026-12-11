@@ -145,10 +145,21 @@ export function mountEnvironmentEditor(controller, host, {
         context: 'environment-provider', placeholder: null, selectedValue: initialCli, includeGroups: false
     });
     renderSettings(initialCli, cliSettings);
+    const savedModel = get('codex-model');
+    const savedSpeed = get('codex-speed');
+    let speedEdited = false;
+    const markSpeedEdit = () => { speedEdited = true; };
+    savedModel?.addEventListener('change', markSpeedEdit);
+    savedSpeed?.addEventListener('change', markSpeedEdit);
     refreshLlmModelCatalog(app).then(changed => {
         if (!changed || disposed) return;
         const model = host.querySelector('select[id$="-model"]');
         if (model) model.innerHTML = renderLlmModelOptions(currentCli, model.value);
+        if (currentCli === 'codex' && model) {
+            if (!speedEdited && model === savedModel && savedSpeed)
+                savedSpeed.value = controller.codexServiceTier(cliSettings || {});
+            model.dispatchEvent(new Event('change'));
+        }
     });
     cliSelect.addEventListener('change', () => {
         if (savedEnvironment) return;

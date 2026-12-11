@@ -90,9 +90,12 @@ public sealed class BoardAgentOptionsTool
         }
         builder.Append("\nCodex model / speed catalog (shared with the UI):\n");
         foreach (var model in CodexModelCapabilities.Models)
-            builder.Append("- ").Append(model).Append(": default, ")
-                .AppendJoin(", ", new[] { "fast", "ultrafast" }.Where(speed => CodexModelCapabilities.SupportsSpeed(model, speed)))
-                .Append("; effort: default, ").AppendJoin(", ", CodexModelCapabilities.Efforts(model)).Append('\n');
+        {
+            builder.Append("- ").Append(model).Append(": default");
+            foreach (var speed in new[] { "fast", "ultrafast" })
+                if (CodexModelCapabilities.SupportsSpeed(model, speed)) builder.Append(", ").Append(speed);
+            builder.Append("; effort: default, ").AppendJoin(", ", CodexModelCapabilities.Efforts(model)).Append('\n');
+        }
         builder.Append("\nAgent workflow delegation: use a key from the enabled agents above to launch a separate worker session with ")
             .Append("start_board_agent(card=..., intent=\"worker\", selection=\"<enabled picker key>\", task=\"<bounded assignment and expected output>\"). ")
             .Append("Omit selection to use the saved Assignee as the default worker. Do not update the card's assignment to delegate; ")
@@ -101,7 +104,7 @@ public sealed class BoardAgentOptionsTool
             .Append("\nSaved-assignment setup: baseLlmOptions fields: model, effort, mode, yolo, speed. Omitted/default options inherit CLI configuration. ")
             .Append("For other selectable models use the provider's model ID; fixed-model agents do not accept a different model. ")
             .Append("YOLO is optional and defaults to false. For Codex speed options, use the tiers listed for each model above.\n")
-            .Append("Example: update_board_card(card=..., assignee=\"base:codex\", baseLlmOptions={\"model\":\"gpt-6-astra\",\"effort\":\"xhigh\",\"speed\":\"ultrafast\"}). ")
+            .Append("Example: update_board_card(card=..., assignee=\"base:codex\", baseLlmOptions={\"effort\":\"xhigh\"}). ")
             .Append("On a Manual card, start_board_agent(card=...) starts the saved Assignee with its saved choices. ")
             .Append("Agent cards keep separate managerSelection and managerBaseLlmOptions for their manager. Passing baseLlmOptions replaces the whole options object; ")
             .Append("omitting it preserves options for an unchanged assignee. clearBaseLlmOptions=true removes all card overrides. ")

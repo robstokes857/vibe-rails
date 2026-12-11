@@ -15,8 +15,11 @@ function codexCapability(model) {
     return Object.hasOwn(codexCapabilities, key) ? codexCapabilities[key] : null;
 }
 
+let catalogSpeeds = new Map();
+
 export function codexModelSupportsSpeed(model, speed) {
-    return codexCapability(model)?.speeds.includes(speed) || false;
+    const speeds = catalogSpeeds.get(String(model || '').trim()) ?? codexCapability(model)?.speeds;
+    return speeds?.includes(speed) || false;
 }
 
 export function codexModelSupportsEffort(model, effort) {
@@ -163,12 +166,19 @@ let catalogRevision = 0;
 let refreshAfter = 0;
 let pendingCatalog;
 
-/** Apply only a complete, validated names-only snapshot. Empty lists deliberately leave Default. */
+function validSpeeds(cli, speeds) {
+    return cli === 'codex' && Array.isArray(speeds) && speeds.length <= 2 &&
+        speeds.every(tier => tier === 'fast' || tier === 'ultrafast') &&
+        new Set(speeds).size === speeds.length;
+}
+
+/** Replace names and speed rules together. Empty speed lists deliberately leave only Default. */
 export function applyRemoteModelCatalog(snapshot) {
     if (snapshot?.version !== 1 || !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 1 ||
         !Array.isArray(snapshot.models) || snapshot.models.length > 500) return false;
     const next = Object.fromEntries(Object.entries(bundledModels).map(([cli, pairs]) => [cli, [pairs[0]]]));
     const seen = new Set();
+    const speeds = new Map();
     for (const item of snapshot.models) {
         if (!item || !Object.hasOwn(next, item.cli) || typeof item.value !== 'string' || item.value.length > 200 ||
             item.value !== item.value.trim() || !/^[A-Za-z0-9][A-Za-z0-9._/: ()\-]*(\[1m\])?$/.test(item.value) ||
@@ -177,10 +187,15 @@ export function applyRemoteModelCatalog(snapshot) {
         const key = item.cli + '\n' + item.value;
         if (seen.has(key)) return false;
         seen.add(key);
+        if (item.speeds != null) {
+            if (!validSpeeds(item.cli, item.speeds)) return false;
+            speeds.set(item.value, [...item.speeds]);
+        }
         next[item.cli].push([item.value, item.label]);
     }
     if (snapshot.revision < catalogRevision) return false;
     catalogRevision = snapshot.revision;
+    catalogSpeeds = speeds;
     LLM_MODEL_OPTIONS = Object.freeze(next);
     return true;
 }

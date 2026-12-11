@@ -991,9 +991,11 @@ board's standing orders, and waits on the `await_board_events` long poll instead
 card. See the
 [AI board manager contract](../VibeRails/Services/Board/ARCHITECTURE.md#ai-board-manager-vibe-52-follow-up-vibe-204).
 Base Codex cards persist an optional Speed choice (Default/Fast/Ultrafast) in their existing
-`BaseLlmOptions` JSON. `llm-model-catalog.js` and `CodexModelCapabilities` define supported
-model/tier pairs; `BaseLlmOptionsBuilder` validates them and emits session-only service-tier
-arguments. Default inherits CLI settings. See the model maintenance checklist in
+`BaseLlmOptions` JSON. The [model catalog](../VibeRails/Services/LlmClis/ModelCatalog.md)
+supplies each model's supported speeds to `llm-model-catalog.js` and `CodexModelCapabilities`.
+Both fall back to bundled rules for older catalogs. `BaseLlmOptionsBuilder` validates
+the pair and emits session-only service-tier arguments. Default inherits CLI settings.
+See the model maintenance checklist in
 `vibe-books/custom_envs/CLI_OPTIONS.md` when adding models or speed tiers.
 Board MCP create/update uses the same typed assignment and `BaseLlmOptions` validation as
 the UI. `list_board_agent_options` and `start_board_agent` call the existing authenticated

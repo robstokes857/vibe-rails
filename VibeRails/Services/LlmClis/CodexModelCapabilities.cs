@@ -1,21 +1,68 @@
 using System.Text.Json;
+using VibeRails.Data.Sqlite;
+using VibeRails.Utils;
 
 namespace VibeRails.Services.LlmClis;
 
+// A picker refresh updates launch validation immediately. A cold launch or a separate stdio
+// process can read the same validated snapshot without making a network call.
+internal sealed class CodexSpeedCatalog(Func<string?> readCache, TimeProvider clock)
+{
+    private readonly object sync = new();
+    private IReadOnlyDictionary<string, string[]?>? models;
+    private int revision;
+    private DateTimeOffset nextRead;
+
+    internal void Apply(ModelCatalogSnapshot snapshot)
+    {
+        lock (sync)
+        {
+            if (snapshot.Revision < revision) return;
+            models = snapshot.Models.Where(m => m.Cli == "codex")
+                .ToDictionary(m => m.Value, m => m.Speeds?.ToArray(), StringComparer.Ordinal);
+            revision = snapshot.Revision;
+            nextRead = clock.GetUtcNow().AddSeconds(5);
+        }
+    }
+
+    internal IReadOnlyDictionary<string, string[]?>? Current()
+    {
+        lock (sync)
+        {
+            var now = clock.GetUtcNow();
+            if (now < nextRead) return models;
+            nextRead = now.AddSeconds(5);
+            try
+            {
+                if (ModelCatalogClient.ReadCached(readCache(), now)?.Snapshot is { } snapshot && snapshot.Revision > revision)
+                    Apply(snapshot);
+            }
+            catch (Exception) { /* Unavailable cache: keep the last good rules or the embedded fallback. */ }
+            return models;
+        }
+    }
+}
+
 // The browser imports the same JSON that is embedded here for AOT and stdio launches.
-// Model, speed and effort metadata verified against Codex CLI 0.164.0, 2026-10-25.
-// GPT-6.1 Terra: refreshed Codex model cache and official speed docs, 2026-10-26.
 internal static class CodexModelCapabilities
 {
     private sealed record Capability(string[] Speeds, string[] Efforts);
     private static readonly IReadOnlyDictionary<string, Capability> Catalog = Load();
+    internal static readonly CodexSpeedCatalog LaunchSpeeds = new(
+        () => SqliteStorage.ReadGlobalCacheValue(PathConstants.GetStateFilePath(), ModelCatalogClient.CacheKey), TimeProvider.System);
 
-    public static IEnumerable<string> Models => Catalog.Keys;
+    public static IEnumerable<string> Models => LaunchSpeeds.Current()?.Keys ?? Catalog.Keys;
 
-    public static bool SupportsSpeed(string? model, string speed) =>
-        Catalog.TryGetValue(model?.Trim() ?? "", out var capability) && capability.Speeds.Contains(speed);
+    public static bool SupportsSpeed(string? model, string speed, CodexSpeedCatalog? speeds = null)
+    {
+        if (speed is not ("fast" or "ultrafast") || string.IsNullOrWhiteSpace(model)) return false;
+        var key = model.Trim();
+        var tiers = (speeds ?? LaunchSpeeds).Current()?.GetValueOrDefault(key) ?? Catalog.GetValueOrDefault(key)?.Speeds;
+        return tiers?.Contains(speed) == true;
+    }
 
-    public static IEnumerable<string> Efforts(string model) => Catalog[model].Efforts;
+    public static IEnumerable<string> Efforts(string model) => Catalog.GetValueOrDefault(model)?.Efforts ??
+        new[] { "minimal", "low", "medium", "high", "xhigh", "max", "ultra" }.Where(e => NormalizeEffort(model, e) == e);
 
     public static string NormalizeEffort(string? model, string effort)
     {

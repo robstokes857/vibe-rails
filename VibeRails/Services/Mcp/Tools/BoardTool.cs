@@ -538,7 +538,7 @@ public sealed partial class BoardTool(
         }
     }
 
-    [McpServerTool, Description("Update fields on a kanban card, including its saved agent assignment and launch settings. Use assignee=base:codex with baseLlmOptions={model: gpt-6-astra, effort: xhigh, speed: ultrafast} for Astra Ultrafast. Only arguments you pass change; baseLlmOptions replaces the whole options object. This does not change a running agent; start_board_agent uses the saved assignment for new work. Use descriptionAppend to append text.")]
+    [McpServerTool, Description("Update fields on a kanban card, including its saved agent assignment and launch settings. Use list_board_agent_options for the available Codex model and speed combinations. Only arguments you pass change; baseLlmOptions replaces the whole options object. This does not change a running agent; start_board_agent uses the saved assignment for new work. Use descriptionAppend to append text.")]
     public async Task<string> UpdateBoardCard(
         [Description(CardArgumentHelp)] string card,
         [Description("New title.")] string? title = null,
@@ -554,7 +554,7 @@ public sealed partial class BoardTool(
         CancellationToken cancellationToken = default,
         McpServer? server = null,
         [Description("LLM picker key from list_board_agent_options, e.g. base:codex, or a bare provider name such as claude. Empty string clears the assignment; omitted preserves it. Changing the assignee copies the new base CLI's saved defaults unless you supply options or clearBaseLlmOptions.")] string? assignee = null,
-        [Description("Replaces all saved base CLI options: model, effort, mode, yolo, speed. speed is default, fast or ultrafast (model dependent); Astra supports ultrafast. Omitted preserves options for the same assignee. Saved environments use their own settings and reject base overrides.")] BaseLlmOptions? baseLlmOptions = null,
+        [Description("Replaces all saved base CLI options: model, effort, mode, yolo, speed. Speed is default, fast or ultrafast, depending on the Codex model. Omitted preserves options for the same assignee. Saved environments use their own settings and reject base overrides.")] BaseLlmOptions? baseLlmOptions = null,
         [Description("Clear the saved base CLI options. Cannot be combined with baseLlmOptions.")] bool clearBaseLlmOptions = false,
         [Description("manual | agent. Omitted preserves the card's workflow.")] string? workflowMode = null,
         [Description("Manager picker key. Empty clears it when switching to manual, or hands an Agent card to the board manager while the AI board manager is on and the board has one; omitted preserves it. Changing manager copies the new base CLI's saved defaults unless options or clearManagerBaseLlmOptions are supplied.")] string? managerSelection = null,

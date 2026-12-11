@@ -1,10 +1,12 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.Caching.Memory;
 using VibeRails.DTOs;
 
 namespace VibeRails.Services.LlmClis;
 
-public sealed record ModelName(string Cli, string Value, string Label);
+public sealed record ModelName(string Cli, string Value, string Label,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Speeds = null);
 public sealed record ModelCatalogSnapshot(int Version, int Revision, ModelName[] Models);
 public sealed record CachedModelCatalog(ModelCatalogSnapshot? Snapshot, DateTimeOffset RefreshAfter);
 
@@ -14,6 +16,7 @@ public sealed class ModelCatalogClient(IHttpClientFactory clients, IServiceScope
     public const string ClientName = "model-catalog";
     public const string Endpoint = "https://viberails.ai/public/api/v1/models";
     public const string CacheKey = "llm-model-catalog:v1";
+    internal CodexSpeedCatalog LaunchSpeeds { get; init; } = CodexModelCapabilities.LaunchSpeeds;
     private readonly object sync = new();
     private Task<ModelCatalogSnapshot?>? refresh;
     private CachedModelCatalog? last;
@@ -37,15 +40,9 @@ public sealed class ModelCatalogClient(IHttpClientFactory clients, IServiceScope
         CachedModelCatalog? saved = last;
         try
         {
-            var json = await global.GetAsync(CacheKey);
-            if (json is { Length: <= 1048576 })
-            {
-                var stored = JsonSerializer.Deserialize(json, AppJsonSerializerContext.Default.CachedModelCatalog);
-                // Reject malformed or implausibly future-dated cache entries without erasing the last good copy.
-                if (stored is not null && (stored.Snapshot is null || Valid(stored.Snapshot)) &&
-                    stored.RefreshAfter <= clock.GetUtcNow().AddHours(1) &&
-                    (saved?.Snapshot is null || stored.Snapshot?.Revision >= saved.Snapshot.Revision)) saved = stored;
-            }
+            var stored = ReadCached(await global.GetAsync(CacheKey), clock.GetUtcNow());
+            if (stored is not null && (saved?.Snapshot is null || stored.Snapshot?.Revision >= saved.Snapshot.Revision))
+                saved = stored;
         }
         catch (Exception) { /* A cache failure cannot prevent opening a picker. */ }
 
@@ -66,14 +63,28 @@ public sealed class ModelCatalogClient(IHttpClientFactory clients, IServiceScope
             catch (Exception) { /* Keep the in-memory copy when persistence is temporarily unavailable. */ }
         }
         last = saved;
+        if (saved.Snapshot is not null) LaunchSpeeds.Apply(saved.Snapshot);
         memory.Set(CacheKey, saved, TimeSpan.FromMinutes(1));
         return saved.Snapshot;
     }
+
+    internal static CachedModelCatalog? ReadCached(string? json, DateTimeOffset now)
+    {
+        if (json is not { Length: <= 1048576 }) return null;
+        var stored = JsonSerializer.Deserialize(json, AppJsonSerializerContext.Default.CachedModelCatalog);
+        return stored is not null && (stored.Snapshot is null || Valid(stored.Snapshot)) &&
+            stored.RefreshAfter <= now.AddHours(1) ? stored : null;
+    }
+
+    private static bool ValidSpeeds(string cli, string[]? speeds) =>
+        speeds is null || cli == "codex" && speeds.Length <= 2 &&
+        speeds.All(s => s is "fast" or "ultrafast") && speeds.Distinct().Count() == speeds.Length;
 
     public static bool Valid(ModelCatalogSnapshot? value) => value is { Version: 1, Revision: > 0, Models.Length: <= 500 } &&
         value.Models.All(m => m is not null && CliNames.Contains(m.Cli) &&
             m.Value is { Length: > 0 and <= 200 } && m.Value == m.Value.Trim() && BaseLlmOptionsBuilder.IsValidModelName(m.Value) &&
             (m.Cli == "claude" || !m.Value.EndsWith("[1m]", StringComparison.Ordinal)) &&
+            ValidSpeeds(m.Cli, m.Speeds) &&
             m.Label is { Length: > 0 and <= 200 } && m.Label == m.Label.Trim() && !m.Label.Any(char.IsControl)) &&
         value.Models.Select(m => (m.Cli, m.Value)).Distinct().Count() == value.Models.Length;
 

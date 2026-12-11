@@ -486,7 +486,8 @@ model = ""gpt-5.6-terra""
     [InlineData("gpt-6-sol", false, "")]
     [InlineData("gpt-6-sol", true, "fast")]
     [InlineData("", false, "")]
-    public async Task SaveSettings_RestrictsUltrafastToSupportedModels_AndRoundTrips(string model, bool fast, string expectedTier)
+    [InlineData("unlisted-model", true, "")]
+    public async Task SaveSettings_RestrictsSpeedToSupportedModels_AndRoundTrips(string model, bool fast, string expectedTier)
     {
         _mockFileService.SetFileExists(true);
         _mockFileService.SetFileContent("features.fast_mode = false\n[features]\nunrelated = true\n");

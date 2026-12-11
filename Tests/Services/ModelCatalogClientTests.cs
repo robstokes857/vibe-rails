@@ -44,13 +44,15 @@ public sealed class ModelCatalogClientTests
         using var memory = new MemoryCache(new MemoryCacheOptions());
         using var handler = new Handler();
         var clock = new Clock();
-        var service = new ModelCatalogClient(handler, services.GetRequiredService<IServiceScopeFactory>(), memory, clock);
+        var service = new ModelCatalogClient(handler, services.GetRequiredService<IServiceScopeFactory>(), memory, clock)
+            { LaunchSpeeds = new(() => stored, clock) };
         Assert.Equal("gpt-67", Assert.Single((await service.GetAsync())!.Models).Value);
         await service.GetAsync();
         global.Verify(g => g.GetAsync(ModelCatalogClient.CacheKey), Times.Once);
         Assert.Equal(1, handler.Calls);
         memory.Remove(ModelCatalogClient.CacheKey);
-        var restarted = new ModelCatalogClient(handler, services.GetRequiredService<IServiceScopeFactory>(), memory, clock);
+        var restarted = new ModelCatalogClient(handler, services.GetRequiredService<IServiceScopeFactory>(), memory, clock)
+            { LaunchSpeeds = new(() => stored, clock) };
         await restarted.GetAsync();
         Assert.Equal(1, handler.Calls);
         clock.Now += TimeSpan.FromHours(1);
@@ -62,6 +64,42 @@ public sealed class ModelCatalogClientTests
         handler.Status = HttpStatusCode.OK; handler.Body = "{\"version\":999,\"revision\":2,\"models\":[]}";
         Assert.Equal(1, (await restarted.GetAsync())!.Revision);
         Assert.Equal(3, handler.Calls);
+    }
+
+    [Fact]
+    public async Task Managed_speeds_override_bundled_values_and_survive_a_cold_launch_and_bad_refresh()
+    {
+        string? stored = null;
+        var global = new Mock<IGlobalCache>();
+        global.Setup(g => g.GetAsync(ModelCatalogClient.CacheKey)).ReturnsAsync(() => stored);
+        global.Setup(g => g.SetAsync(ModelCatalogClient.CacheKey, It.IsAny<string>()))
+            .Callback<string, string>((_, json) => stored = json).Returns(Task.CompletedTask);
+        using var services = new ServiceCollection().AddSingleton(global.Object).BuildServiceProvider();
+        using var memory = new MemoryCache(new MemoryCacheOptions());
+        var clock = new Clock();
+        using var handler = new Handler { Body = """
+            {"version":1,"revision":3,"models":[
+              {"cli":"codex","value":"gpt-67","label":"New","speeds":["ultrafast"]},
+              {"cli":"codex","value":"gpt-6-astra","label":"Astra","speeds":[]},
+              {"cli":"codex","value":"gpt-6-luna","label":"Luna"}]}
+            """ };
+        var service = new ModelCatalogClient(handler, services.GetRequiredService<IServiceScopeFactory>(), memory, clock)
+            { LaunchSpeeds = new(() => stored, clock) };
+        await service.GetAsync(TestContext.Current.CancellationToken);
+        var cold = new CodexSpeedCatalog(() => stored, clock);
+        foreach (var rules in new[] { service.LaunchSpeeds, cold })
+        {
+            Assert.True(CodexModelCapabilities.SupportsSpeed("gpt-67", "ultrafast", rules));
+            Assert.False(CodexModelCapabilities.SupportsSpeed("gpt-67", "fast", rules));
+            Assert.False(CodexModelCapabilities.SupportsSpeed("gpt-6-astra", "ultrafast", rules));
+            Assert.True(CodexModelCapabilities.SupportsSpeed("gpt-6-luna", "fast", rules));
+        }
+        handler.Body = """{"version":1,"revision":4,"models":[{"cli":"codex","value":"gpt-67","label":"New","speeds":["turbo"]}]}""";
+        clock.Now += TimeSpan.FromHours(1);
+        Assert.Equal(3, (await service.GetAsync(TestContext.Current.CancellationToken))!.Revision);
+        Assert.True(CodexModelCapabilities.SupportsSpeed("gpt-67", "ultrafast", service.LaunchSpeeds));
+        Assert.False(ModelCatalogClient.Valid(new(1, 4, [new("codex", "x", "X", ["fast", "fast"])])));
+        Assert.False(ModelCatalogClient.Valid(new(1, 4, [new("claude", "x", "X", ["fast"])])));
     }
 
     [Fact]

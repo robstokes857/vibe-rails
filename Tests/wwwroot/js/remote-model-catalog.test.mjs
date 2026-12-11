@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyRemoteModelCatalog, renderLlmModelOptions, refreshLlmModelCatalog, codexModelSupportsSpeed } from '../../../VibeRails/wwwroot/js/modules/llm-model-catalog.js';
+import { EnvironmentController } from '../../../VibeRails/wwwroot/js/modules/environment-controller.js';
+import { normalizeBoardLaunchOptions } from '../../../VibeRails/wwwroot/js/modules/board-launch-options.js';
 
 test('remote names replace pinned lists, preserve saved custom choices and escape labels', () => {
     assert.equal(applyRemoteModelCatalog({ version: 1, revision: 2, models: [
@@ -31,4 +33,20 @@ test('concurrent UI refreshes share one authenticated local read', async () => {
     await refreshLlmModelCatalog(app);
     assert.equal(calls, 1);
     assert.match(renderLlmModelOptions('codex'), /gpt-68/);
+});
+
+test('catalog tiers replace bundled rules in launch options and saved environments', () => {
+    const next = { cli: 'codex', value: 'gpt-68', label: 'Next', speeds: ['ultrafast'] };
+    assert.equal(applyRemoteModelCatalog({ version: 1, revision: 5, models: [
+        next, { ...next, value: 'gpt-6-astra', speeds: [] }, { ...next, value: 'gpt-6-luna' }
+    ] }), true);
+    const controller = new EnvironmentController({ escapeHtml: value => String(value) });
+    assert.equal(controller.buildCodexCustomArgs({ model: 'gpt-68', fastMode: true }), '--model gpt-68');
+    assert.match(controller.buildCodexCustomArgs({ model: 'gpt-68', ultrafastMode: true }), /service_tier=ultrafast/);
+    assert.equal(normalizeBoardLaunchOptions('base:codex', { model: 'gpt-6-astra', speed: 'fast' }).speed, '');
+    assert.equal(normalizeBoardLaunchOptions('base:codex', { model: 'gpt-6-luna', effort: 'ultra' }).effort, 'max');
+    for (const bad of [{ speeds: 'fast' }, { speeds: ['fast', 'fast'] }, { speeds: ['turbo'] }, { cli: 'claude' }])
+        assert.equal(applyRemoteModelCatalog({ version: 1, revision: 6, models: [{ ...next, ...bad }] }), false);
+    assert.equal(codexModelSupportsSpeed('gpt-68', 'ultrafast'), true);
+    assert.equal(codexModelSupportsSpeed('gpt-6-astra', 'ultrafast'), false);
 });

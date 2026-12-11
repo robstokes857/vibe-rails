@@ -18,12 +18,16 @@ public sealed class SqliteStorageRegistrationTests
         try
         {
             var path = Path.Combine(directory, "state.db");
+            Assert.Null(SqliteStorage.ReadGlobalCacheValue(path, "test-key"));
+            Assert.False(File.Exists(path));
             var services = new ServiceCollection();
             services.AddSqliteStateStorage(_ => new SqliteStoragePaths(path));
             using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
             using var first = provider.CreateScope();
             using var second = provider.CreateScope();
             var repository = first.ServiceProvider.GetRequiredService<IRepository>();
+            await repository.SetGlobalCacheValueAsync("test-key", "test-value", TestContext.Current.CancellationToken);
+            Assert.Equal("test-value", SqliteStorage.ReadGlobalCacheValue(path, "test-key"));
             Assert.Same(repository, first.ServiceProvider.GetRequiredService<ISessionStore>());
             Assert.Same(repository, first.ServiceProvider.GetRequiredService<ISessionArchiveReader>());
             Assert.Same(repository, first.ServiceProvider.GetRequiredService<IUserInputStore>());

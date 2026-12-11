@@ -72,7 +72,8 @@ public sealed partial class BoardSyncService(
     BoardSyncActivityCache activityCache,
     TimeProvider? timeProvider = null,
     IAccountEntitlements? entitlements = null,
-    BoardSyncProPause? proPause = null) : IBoardSyncService
+    BoardSyncProPause? proPause = null,
+    ModelCatalogClient? modelCatalog = null) : IBoardSyncService
 {
     public const string FeatureName = "board-sync";
 
@@ -728,6 +729,11 @@ public sealed partial class BoardSyncService(
     private async Task<bool> ApplyAsync(BoardSyncLinkRecord link, IReadOnlyList<BoardColumnRecord> columns, BoardSyncPulledEntryWire entry, CancellationToken cancellationToken)
     {
         ValidatePulledEntryContent(entry, link.Imported);
+        // Web assignments can arrive before the first local picker opens. Use the same bounded
+        // refresh and last-good catalog before normalizing a speed on creation or reassignment.
+        if (modelCatalog is not null && BoardSyncWire.FieldTo(entry.Changes, BoardSyncWire.FieldLaunchOptions)
+                is { ValueKind: JsonValueKind.Object } options && options.TryGetProperty("speed", out _))
+            await modelCatalog.GetAsync(cancellationToken);
         var author = ToAuthor(entry.Author);
         var stamp = new BoardSyncStamp(entry.Id, entry.Seq, entry.CreatedUtc, entry.Body, entry.Changes?.GetRawText(), link.BoardId);
         bool applied;

@@ -34,6 +34,8 @@ export async function loadBoardLaunchDefaults(app, selection, { signal } = {}) {
     if (!cli) return null;
     const options = await app.apiCall(`/api/v1/llm-picker/defaults/${encodeURIComponent(cli)}`, 'GET', null,
         { showLoading: false, preferErrorResponseMessage: true, signal });
+    if (cli === 'codex' && options?.speed && !codexModelSupportsSpeed(options.model, options.speed))
+        await refreshLlmModelCatalog(app);
     return normalizeBoardLaunchOptions(selection, options);
 }
 
@@ -74,7 +76,7 @@ export function renderBoardLaunchOptions(selection, options = {}, { idPrefix = '
         : `<select class="form-select form-select-sm" data-board-launch-model aria-label="Model">${renderLlmModelOptions(cli, values.model)}</select>`;
     return `<div class="board-launch-options mt-2" data-board-launch-options>
         <label class="form-label">Model</label>${modelHtml}
-        ${cli === 'codex' ? `<label class="form-label mt-2">Speed</label><select class="form-select form-select-sm" data-board-launch-speed aria-label="Speed">
+        ${cli === 'codex' ? `<label class="form-label mt-2">Speed</label><select class="form-select form-select-sm" data-board-launch-speed data-saved-speed="${escapeHtml(options?.speed || '')}" aria-label="Speed">
             <option value="" ${!values.speed ? 'selected' : ''}>Default</option>
             ${['fast', 'ultrafast'].map(speed => `<option value="${speed}" ${values.speed === speed ? 'selected' : ''} ${codexModelSupportsSpeed(values.model, speed) ? '' : 'disabled'}>${speed === 'fast' ? 'Fast' : 'Ultrafast'}</option>`).join('')}
         </select>` : ''}
@@ -127,14 +129,22 @@ export function bindBoardLaunchOptions(container, selection, { app, useDefaults 
     const abort = new AbortController();
     let disposed = false;
     let edited = false;
+    let speedEdited = false;
     const alive = () => !disposed && container.isConnected !== false;
     refreshLlmModelCatalog(app).then(changed => {
         if (!changed || !alive() || !model) return;
         // Preserve the current draft, including a choice made while the request was in flight.
         model.innerHTML = renderLlmModelOptions(cli, model.value);
+        // An unbundled model's saved tier can only be recognized once the catalog arrives.
+        if (!speedEdited && speed && codexModelSupportsSpeed(model.value, speed.dataset?.savedSpeed))
+            speed.value = speed.dataset.savedSpeed;
         synchronize();
     });
-    const markEdited = () => { edited = true; abort.abort(); };
+    const markEdited = event => {
+        if (event.target === model || event.target === speed) speedEdited = true;
+        edited = true;
+        abort.abort();
+    };
     const endpoint = `/api/v1/llm-picker/defaults/${encodeURIComponent(cli || '')}`;
     const saveDefault = async () => {
         if (!alive() || button.disabled) return;
