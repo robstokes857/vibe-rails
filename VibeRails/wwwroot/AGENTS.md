@@ -496,7 +496,7 @@ survive), **Manage account on viberails.ai** (`https://viberails.ai/Account`) an
 account**, which opens the same modal. Escape and an outside click close it; Escape returns focus
 to the chip. Signed-in controls never use `data-account-nav` or `data-action="remote-account"`,
 which tests count for the signed-out prompt. Below 1500px the chip caps the email and shows only
-the organization icon; below 1120px only the avatar. There is no footer status: `.app-footer` is
+the organization icon; at 1040px and below only the avatar. There is no footer status: `.app-footer` is
 hidden on every view.
 
 **Managed-account placeholder.** Nothing supplies an organization yet. When settings carry a

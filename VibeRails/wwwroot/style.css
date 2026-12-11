@@ -632,7 +632,7 @@ code {
     }
 }
 
-@media (max-width: 1120px) and (min-width: 993px) {
+@media (max-width: 1040px) and (min-width: 993px) {
     .app-subnav-link span,
     .nav-exit-btn-sm span {
         display: none;
@@ -11109,7 +11109,7 @@ kbd:not(.ch-search-kbd) {
 }
 
 /* Labels fold with the rest of the top bar; the avatar (and the organization icon) stay. */
-@media (max-width: 1120px) {
+@media (max-width: 1040px) {
     .app-account-chip .app-account-chip-label {
         display: none;
     }
