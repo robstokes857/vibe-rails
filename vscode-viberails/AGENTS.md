@@ -272,9 +272,11 @@ for the before/after comparison; it is loaded only as test code in that syntheti
 
 ### Dependency overrides
 
-The `minimatch` `^11.0.8` and `glob` `^14.0.6` overrides keep the dev-only tooling on patched versions. The overrides originally addressed GHSA-g3hv-75wg-m249 (Dependabot #47): `@vscode/vsce` and `mocha` still declare `minimatch ^10`, as does the `glob` 13 they share. glob 14 is the first glob line built on minimatch 11, so the two move together. VIBE-387 raises the minimum versions for GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4, GHSA-hqmv-qgp3-jx75 and GHSA-qxr8-q827-836c (Dependabot #50–52).
+The `minimatch` `^11.0.8` and `glob` `^14.0.6` overrides keep the dev-only tooling on patched versions. The overrides originally addressed GHSA-g3hv-75wg-m249 (Dependabot #47): `@vscode/vsce` and `mocha` still declare `minimatch ^10`, and `mocha` declares `glob` 13. glob 14 is the first glob line built on minimatch 11, so the two move together. VIBE-387 raises the minimum versions for GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4, GHSA-hqmv-qgp3-jx75 and GHSA-qxr8-q827-836c (Dependabot #50–52).
 
 vsce matches `.vscodeignore` with minimatch, and the per-target `!bin/<target>/**` re-include goes through the same negation path. The original `win32-x64` VSIX comparison with and without the overrides was byte-identical apart from `package.json`; recheck package contents when updating them. The test runner adds files with `mocha.addFile`, so it never calls minimatch. Drop both overrides once the installed `@vscode/vsce` and `mocha` dependency ranges allow patched minimatch 11 and glob 14 versions without them.
+
+`@vscode/vsce` 4 no longer installs cheerio, which pulled in `css-what` 6 (GHSA-4x64-245j-54h4, Dependabot #55); the fix is in `css-what` 8.1.0, an ESM-only major release that `cheerio-select` 2.1.0 (`css-what ^6`) does not allow, so an override was not the safer route. vsce 4 also lists files with tinyglobby instead of glob. A `win32-x64` VSIX packaged with 3.9.2 and 4.1.1 was byte-identical apart from `package.json`.
 
 ## Agent Management
 
