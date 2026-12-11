@@ -17,8 +17,22 @@ function codexCapability(model) {
 
 let catalogSpeeds = new Map();
 
+// Match an exact catalog ID first. Saved variants must not regain bundled
+// speeds just by changing case. Ambiguous variants get Default only.
+function managedSpeeds(id) {
+    if (catalogSpeeds.has(id)) return catalogSpeeds.get(id);
+    const key = id.toLowerCase();
+    let match;
+    for (const [name, tiers] of catalogSpeeds) {
+        if (!tiers || name.toLowerCase() !== key) continue;
+        if (match) return [];
+        match = tiers;
+    }
+    return match;
+}
+
 export function codexModelSupportsSpeed(model, speed) {
-    const speeds = catalogSpeeds.get(String(model || '').trim()) ?? codexCapability(model)?.speeds;
+    const speeds = managedSpeeds(String(model || '').trim()) ?? codexCapability(model)?.speeds;
     return speeds?.includes(speed) || false;
 }
 
@@ -172,6 +186,15 @@ function validSpeeds(cli, speeds) {
         new Set(speeds).size === speeds.length;
 }
 
+function validModel(item) {
+    if (!item || !Object.hasOwn(bundledModels, item.cli)) return false;
+    const { cli, value, label, speeds } = item;
+    if (typeof value !== 'string' || value.length > 200 || value !== value.trim() ||
+        !/^[A-Za-z0-9][A-Za-z0-9._/: ()\-]*(\[1m\])?$/.test(value) || (cli !== 'claude' && value.endsWith('[1m]'))) return false;
+    if (typeof label !== 'string' || !label.trim() || label.length > 200 || /[\u0000-\u001f\u007f-\u009f]/.test(label)) return false;
+    return speeds == null || validSpeeds(cli, speeds);
+}
+
 /** Replace names and speed rules together. Empty speed lists deliberately leave only Default. */
 export function applyRemoteModelCatalog(snapshot) {
     if (snapshot?.version !== 1 || !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 1 ||
@@ -180,17 +203,11 @@ export function applyRemoteModelCatalog(snapshot) {
     const seen = new Set();
     const speeds = new Map();
     for (const item of snapshot.models) {
-        if (!item || !Object.hasOwn(next, item.cli) || typeof item.value !== 'string' || item.value.length > 200 ||
-            item.value !== item.value.trim() || !/^[A-Za-z0-9][A-Za-z0-9._/: ()\-]*(\[1m\])?$/.test(item.value) ||
-            (item.cli !== 'claude' && item.value.endsWith('[1m]')) || typeof item.label !== 'string' ||
-            !item.label.trim() || item.label.length > 200 || /[\u0000-\u001f\u007f-\u009f]/.test(item.label)) return false;
+        if (!validModel(item)) return false;
         const key = item.cli + '\n' + item.value;
         if (seen.has(key)) return false;
         seen.add(key);
-        if (item.speeds != null) {
-            if (!validSpeeds(item.cli, item.speeds)) return false;
-            speeds.set(item.value, [...item.speeds]);
-        }
+        if (item.cli === 'codex') speeds.set(item.value, item.speeds?.slice() ?? null);
         next[item.cli].push([item.value, item.label]);
     }
     if (snapshot.revision < catalogRevision) return false;

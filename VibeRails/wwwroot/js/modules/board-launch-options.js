@@ -8,6 +8,21 @@ const pinnedModels = Object.freeze({
 const openCodeClis = ['opencode', 'glm-5.2', 'glm-5.3', 'glm-5.4', 'deepseek-v4-pro', 'kimi-k3'];
 const pendingDefaults = new WeakMap();
 
+function trackOptions(container, ready) {
+    const root = container.querySelector('[data-board-launch-options]') || container;
+    const pending = ready.finally(() => {
+        if (pendingDefaults.get(root) === pending) pendingDefaults.delete(root);
+    });
+    pendingDefaults.set(root, pending);
+}
+
+// Resolve saved tiers before the card editor records its worker and manager baselines.
+export function prepareSavedCardSpeeds(app, card) {
+    if ((card.assignee === 'base:codex' && card.baseLlmOptions?.speed) ||
+        (card.managerSelection === 'base:codex' && card.managerBaseLlmOptions?.speed))
+        return refreshLlmModelCatalog(app);
+}
+
 /** Wait for the current editors, including a selection changed during an earlier request. */
 export function waitForBoardLaunchDefaults(root) {
     const pending = [...(root?.querySelectorAll?.('[data-board-launch-options]') || [])]
@@ -34,8 +49,7 @@ export async function loadBoardLaunchDefaults(app, selection, { signal } = {}) {
     if (!cli) return null;
     const options = await app.apiCall(`/api/v1/llm-picker/defaults/${encodeURIComponent(cli)}`, 'GET', null,
         { showLoading: false, preferErrorResponseMessage: true, signal });
-    if (cli === 'codex' && options?.speed && !codexModelSupportsSpeed(options.model, options.speed))
-        await refreshLlmModelCatalog(app);
+    if (cli === 'codex' && options?.speed) await refreshLlmModelCatalog(app);
     return normalizeBoardLaunchOptions(selection, options);
 }
 
@@ -131,7 +145,7 @@ export function bindBoardLaunchOptions(container, selection, { app, useDefaults 
     let edited = false;
     let speedEdited = false;
     const alive = () => !disposed && container.isConnected !== false;
-    refreshLlmModelCatalog(app).then(changed => {
+    const catalogReady = refreshLlmModelCatalog(app).then(changed => {
         if (!changed || !alive() || !model) return;
         // Preserve the current draft, including a choice made while the request was in flight.
         model.innerHTML = renderLlmModelOptions(cli, model.value);
@@ -151,6 +165,8 @@ export function bindBoardLaunchOptions(container, selection, { app, useDefaults 
         edited = true;
         button.disabled = true;
         try {
+            if (speed) await catalogReady;
+            if (!alive()) return;
             await app.apiCall(endpoint, 'PUT', readBoardLaunchOptions(container, selection), { showLoading: false, preferErrorResponseMessage: true });
             if (alive()) app.showToast('LLM defaults', 'Default options saved for this LLM.', 'success');
         } catch (error) {
@@ -162,7 +178,6 @@ export function bindBoardLaunchOptions(container, selection, { app, useDefaults 
         container.addEventListener('change', markEdited);
         button?.addEventListener('click', saveDefault);
         if (useDefaults) {
-            const optionsRoot = container.querySelector('[data-board-launch-options]') || container;
             const loading = loadBoardLaunchDefaults(app, selection, { signal: abort.signal })
                 .then(values => {
                     if (!alive() || edited) return;
@@ -179,11 +194,11 @@ export function bindBoardLaunchOptions(container, selection, { app, useDefaults 
                 .catch(error => {
                     if (alive() && !edited && error?.name !== 'AbortError')
                         app.showToast('LLM defaults', error?.message || 'Default options could not be loaded.', 'error');
-                })
-                .finally(() => {
-                    if (pendingDefaults.get(optionsRoot) === loading) pendingDefaults.delete(optionsRoot);
                 });
-            pendingDefaults.set(optionsRoot, loading);
+            trackOptions(container, loading);
+        } else if (speed?.dataset?.savedSpeed) {
+            // Agents, Quick Launches and Board settings share this save barrier.
+            trackOptions(container, catalogReady);
         }
     }
     return () => {

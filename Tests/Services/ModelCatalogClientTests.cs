@@ -92,6 +92,8 @@ public sealed class ModelCatalogClientTests
             Assert.True(CodexModelCapabilities.SupportsSpeed("gpt-67", "ultrafast", rules));
             Assert.False(CodexModelCapabilities.SupportsSpeed("gpt-67", "fast", rules));
             Assert.False(CodexModelCapabilities.SupportsSpeed("gpt-6-astra", "ultrafast", rules));
+            Assert.False(CodexModelCapabilities.SupportsSpeed("GPT-6-ASTRA", "ultrafast", rules));
+            Assert.True(CodexModelCapabilities.SupportsSpeed("GPT-67", "ultrafast", rules));
             Assert.True(CodexModelCapabilities.SupportsSpeed("gpt-6-luna", "fast", rules));
         }
         handler.Body = """{"version":1,"revision":4,"models":[{"cli":"codex","value":"gpt-67","label":"New","speeds":["turbo"]}]}""";

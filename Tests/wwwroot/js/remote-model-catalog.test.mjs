@@ -49,4 +49,12 @@ test('catalog tiers replace bundled rules in launch options and saved environmen
         assert.equal(applyRemoteModelCatalog({ version: 1, revision: 6, models: [{ ...next, ...bad }] }), false);
     assert.equal(codexModelSupportsSpeed('gpt-68', 'ultrafast'), true);
     assert.equal(codexModelSupportsSpeed('gpt-6-astra', 'ultrafast'), false);
+    assert.equal(codexModelSupportsSpeed('GPT-6-ASTRA', 'ultrafast'), false);
+    assert.equal(codexModelSupportsSpeed('GPT-68', 'ultrafast'), true);
+    assert.equal(applyRemoteModelCatalog({ version: 1, revision: 6, models: [
+        next, { ...next, value: 'GPT-68', speeds: ['fast'] }
+    ] }), true);
+    assert.equal(codexModelSupportsSpeed('gpt-68', 'ultrafast'), true);
+    assert.equal(codexModelSupportsSpeed('GPT-68', 'fast'), true);
+    assert.equal(codexModelSupportsSpeed('Gpt-68', 'fast'), false);
 });

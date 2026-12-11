@@ -388,6 +388,26 @@ for (const width of [375, 1024]) test(`project scope is searchable, retained and
     await expect.poll(() => state.presets[0]?.projectPaths).toEqual([]);
 });
 
+test('saving an existing Codex Agent waits for its managed speed', async ({ page }) => {
+    const state = await setup(page);
+    state.presets.push({ id: 'existing', name: 'Existing', cli: 'codex', initialPrompt: 'Review', enabled: true,
+        revision: 1, options: { base: { model: 'gpt-67', speed: 'fast' } } });
+    let release;
+    await page.route('**/api/v1/llm-picker/models', async route => {
+        await new Promise(resolve => { release = resolve; });
+        await route.fulfill({ json: { version: 1, revision: 2, models: [
+            { cli: 'codex', value: 'gpt-67', label: 'New model', speeds: ['fast'] }
+        ] } });
+    });
+    await page.getByRole('button', { name: 'Manage all projects', exact: true }).click();
+    await page.getByRole('button', { name: 'Existing', exact: true }).click();
+    await expect.poll(() => Boolean(release)).toBe(true);
+    await page.locator('[data-launch-editor] [data-launch-save]').click();
+    release();
+    await expect.poll(() => state.presets[0].revision).toBe(2);
+    expect(state.presets[0].options.base).toMatchObject({ model: 'gpt-67', speed: 'fast' });
+});
+
 test('missing projects and stale saves keep the selected scope', async ({ page }) => {
     const state = await setup(page);
     state.presets.push({ id:'missing', name:'Missing project', cli:'codex', initialPrompt:'Work', enabled:true, revision:1, projectPaths:['C:\\UNAVAILABLE'] });

@@ -41,6 +41,23 @@ internal sealed class CodexSpeedCatalog(Func<string?> readCache, TimeProvider cl
             return models;
         }
     }
+
+    // Exact IDs win. A saved case variant must not bypass an explicit restriction
+    // via the case-insensitive bundled table. Ambiguous aliases get Default only.
+    internal string[]? ForModel(string id)
+    {
+        var entries = Current();
+        if (entries is null) return null;
+        if (entries.TryGetValue(id, out var exact)) return exact;
+        string[]? match = null;
+        foreach (var (model, tiers) in entries)
+        {
+            if (tiers is null || !model.Equals(id, StringComparison.OrdinalIgnoreCase)) continue;
+            if (match is not null) return [];
+            match = tiers;
+        }
+        return match;
+    }
 }
 
 // The browser imports the same JSON that is embedded here for AOT and stdio launches.
@@ -57,7 +74,7 @@ internal static class CodexModelCapabilities
     {
         if (speed is not ("fast" or "ultrafast") || string.IsNullOrWhiteSpace(model)) return false;
         var key = model.Trim();
-        var tiers = (speeds ?? LaunchSpeeds).Current()?.GetValueOrDefault(key) ?? Catalog.GetValueOrDefault(key)?.Speeds;
+        var tiers = (speeds ?? LaunchSpeeds).ForModel(key) ?? Catalog.GetValueOrDefault(key)?.Speeds;
         return tiers?.Contains(speed) == true;
     }
 

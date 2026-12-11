@@ -178,6 +178,9 @@ function saveHarness({ fail = false, defaults = codexDefaults, loadDefaults } = 
     const app = {
         async apiCall(url, method, body) {
             calls.push({ url, method, body });
+            if (url === '/api/v1/llm-picker/models') return { version: 1, revision: 1, models: [
+                { cli: 'codex', value: codexDefaults.model, label: 'Astra', speeds: ['ultrafast'] }
+            ] };
             if (method === 'GET') return loadDefaults ? loadDefaults() : defaults;
             if (fail) throw new Error('offline');
             return { id: 'card-1', assignee: body.assignee || null, baseLlmOptions: body.baseLlmOptions ?? null };
@@ -200,12 +203,19 @@ test('choosing a base CLI saves its defaults with the assignee and resyncs the b
     await h.controller.assignCardFromFace(h.controller.state.cards[0], 'base:Codex');
     assert.deepEqual(h.calls, [
         { url: '/api/v1/llm-picker/defaults/codex', method: 'GET', body: null },
+        { url: '/api/v1/llm-picker/models', method: 'GET', body: null },
         { url: '/api/v1/board/cards/card-1', method: 'PUT', body: { assignee: 'base:codex', baseLlmOptions: codexDefaults } }
     ]);
     assert.equal(h.controller.state.cards[0].assignee, 'base:codex');
     assert.deepEqual(h.controller.state.cards[0].baseLlmOptions, codexDefaults);
     assert.deepEqual(h.toasts, [['Board', 'VIBE-145 assigned to Codex.', 'success']]);
     assert.deepEqual(h.counts(), { rendered: 1, snapshots: 1 });
+});
+
+test('assigning a card excludes a bundled speed removed from the catalog', async () => {
+    const h = saveHarness({ defaults: { ...codexDefaults, speed: 'fast' } });
+    await h.controller.assignCardFromFace(h.controller.state.cards[0], 'base:codex');
+    assert.deepEqual(h.calls.at(-1).body.baseLlmOptions, { ...codexDefaults, speed: '' });
 });
 
 test('Unassign sends an empty assignee and the same selection sends nothing', async () => {

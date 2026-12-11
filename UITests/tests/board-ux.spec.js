@@ -3922,6 +3922,32 @@ for (const width of [1440, 390]) {
     });
 }
 
+test('returning a saved Codex speed to Default sends only the changed assignment', async ({ page }) => {
+    const options = { model: 'gpt-67', speed: 'fast' };
+    const requests = await openBoard(page, { assignee: 'base:codex', onCard: card => {
+        Object.assign(card, { workflowMode: 'agent', managerSelection: 'base:codex',
+            baseLlmOptions: options, managerBaseLlmOptions: options });
+    } });
+    let release;
+    await page.route('**/api/v1/llm-picker/models', async route => {
+        await new Promise(resolve => { release = resolve; });
+        await route.fulfill({ json: { version: 1, revision: 2, models: [
+            { cli: 'codex', value: 'gpt-67', label: 'New model', speeds: ['fast'] }
+        ] } });
+    });
+    await page.getByText('Description images', { exact: true }).click();
+    await expect.poll(() => Boolean(release)).toBe(true);
+    release();
+    const speed = page.locator('[data-board-worker-launch-options] [data-board-launch-speed]');
+    await expect(speed).toHaveValue('fast');
+    await expect(page.locator('[data-board-manager-launch-options] [data-board-launch-speed]')).toHaveValue('fast');
+    await speed.selectOption('');
+    await page.locator('[data-board-save-card]').click();
+    const edit = () => requests.find(r => r.method === 'PUT' && r.path.endsWith('/card_test'))?.body;
+    await expect.poll(() => edit()?.baseLlmOptions?.speed).toBe('');
+    expect(edit()).not.toHaveProperty('managerBaseLlmOptions');
+});
+
 test('a late LLM default cannot overwrite a draft or a different selection', async ({ page }) => {
     await openBoard(page, { assignee: 'base:codex' });
     let release;

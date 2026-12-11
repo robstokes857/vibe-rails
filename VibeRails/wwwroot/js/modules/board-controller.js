@@ -76,7 +76,7 @@ import { bindBoardSpelling } from './board-spelling.js';
 import { createBoardImagePreviews } from './board-image-previews.js';
 import { openDiffModal } from './diff-modal.js';
 import * as SessionDebug from './session-viewer.js';
-import { renderBoardLaunchOptions, readBoardLaunchOptions, bindBoardLaunchOptions, waitForBoardLaunchDefaults, loadBoardLaunchDefaults } from './board-launch-options.js';
+import { renderBoardLaunchOptions, readBoardLaunchOptions, bindBoardLaunchOptions, waitForBoardLaunchDefaults, loadBoardLaunchDefaults, prepareSavedCardSpeeds } from './board-launch-options.js';
 import { openBoardAttachment, disposeBoardAttachmentPreview } from './board-attachments.js';
 
 import { CARD_TYPES } from './board-card-types.js';
@@ -1788,6 +1788,7 @@ export class BoardController {
                     BoardApi.getBoardCardAsync(cardId, { signal: abort.signal }),
                     overlay ? BoardApi.getBoardsAsync({ signal: abort.signal }) : null
                 ]);
+                await prepareSavedCardSpeeds(this.app, detail);
                 if (abort.signal.aborted || generation !== this._openCardGeneration) return;
                 card = detail;
                 // The terminal stays mounted. Load the editor's lane/board context without

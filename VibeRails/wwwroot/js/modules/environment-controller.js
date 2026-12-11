@@ -1,6 +1,6 @@
 import { mountEnvironmentEditor, environmentField } from './environment-editor.js';
 import { parseCliArguments } from './cli-arguments.js';
-import { codexModelSupportsSpeed, codexModelSupportsEffort, normalizeCodexModelEffort, normalizeLlmModel, renderLlmModelOptions } from './llm-model-catalog.js';
+import { codexModelSupportsSpeed, codexModelSupportsEffort, normalizeCodexModelEffort, normalizeLlmModel, renderLlmModelOptions, refreshLlmModelCatalog } from './llm-model-catalog.js';
 import { isConfirmDialogOpen } from './utils.js';
 import { hasStartingMessage } from './launch-kind.js';
 import {
@@ -97,6 +97,7 @@ export class EnvironmentController {
         }
         if (cliLower === 'codex') {
             this.mergeCodexSettingsFromCustomArgs(cliSettings, env.customArgs || '');
+            if (cliSettings.fastMode || cliSettings.ultrafastMode) await refreshLlmModelCatalog(this.app);
         }
         if (cliLower === 'claude' && env.customPrompt) {
             cliSettings.initialMessage = env.customPrompt;
