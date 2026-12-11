@@ -3,7 +3,7 @@ const options = signal => ({ signal, showLoading: false, preferErrorResponseMess
 
 export const researchSettingsMarkup = () => `<section class="mt-3 mb-3" data-research-settings>
     <h3 class="board-editor-label">Card research</h3>
-    <p class="board-editor-muted" id="board-research-disclosure">Research sends selected card details, related-card discussion and committed text files through viberails.ai to OpenAI. viberails.ai retains these exchanges. Uncommitted files are excluded. Applies to new cards you create, including cards created on viberails.ai after sync, while this desktop is open. A card is researched once its description has at least 20 characters and it has been unchanged for a minute, and again if the description later changes by more than half. Starting agent work on a card ends its research. Cards made by agents are not researched. Your original description stays unchanged.</p>
+    <p class="board-editor-muted" id="board-research-disclosure">Research sends selected card details, related-card discussion and committed text files through viberails.ai to OpenAI. viberails.ai retains these exchanges. Uncommitted files are excluded. Applies to new cards you create, cards created on viberails.ai after sync and items pulled from Jira or Azure DevOps, while this desktop is open. A card is researched once its description has at least 20 characters and it has been unchanged for a minute, and again if the description later changes by more than half. Starting agent work on a card ends its research. Cards made by agents are not researched. Your original description stays unchanged, and findings are not posted to Jira or Azure DevOps.</p>
     <div class="form-check form-switch"><input class="form-check-input me-2" type="checkbox" id="board-research-enabled" aria-describedby="board-research-disclosure" disabled>
     <label class="form-check-label" for="board-research-enabled">Automatically research new cards</label></div>
     <p class="board-editor-muted" role="status" aria-live="polite" data-research-message>Loading research settings…</p>
@@ -17,7 +17,8 @@ export function mountResearchSettings(app, root, board) {
     let enabled = false;
     const live = () => !abort.signal.aborted && root.isConnected;
     const url = `${base}/boards/${encodeURIComponent(board.id)}/research`;
-    const writable = !board.shared && !board.isJiraBoard && !board.remoteProvider;
+    // Jira and Azure DevOps boards research their pulled items too; only a read-only shared copy cannot.
+    const writable = !board.shared;
     app.apiCall(url, 'GET', null, options(abort.signal)).then(value => {
         if (!live()) return;
         enabled = toggle.checked = !!value.enabled;

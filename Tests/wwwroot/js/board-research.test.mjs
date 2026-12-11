@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-    mountCardResearch, researchSectionMarkup, researchStamp, researchStatusText, researchView
+    mountCardResearch, mountResearchSettings, researchSectionMarkup, researchSettingsMarkup, researchStamp, researchStatusText, researchView
 } from '../../../VibeRails/wwwroot/js/modules/board-research.js';
 
 const turn = () => new Promise(resolve => setImmediate(resolve));
@@ -76,6 +76,35 @@ test('research an agent saved reads as findings even where automatic research ne
     assert.equal(researchStatusText({ state: 'running' }, 'findings'), 'Researching…');
     assert.equal(researchStatusText({ state: 'failed' }, 'findings'), 'Research did not finish. Your card is unchanged.');
     assert.match(researchStatusText({ state: 'stale' }, 'findings'), /findings were not saved/);
+});
+
+function settings() {
+    const toggle = { checked: false, disabled: true, addEventListener() {} };
+    const message = { textContent: '' };
+    const root = { isConnected: true, querySelector: selector => selector === 'input' ? toggle : selector === '[data-research-message]' ? message : null };
+    return { root, toggle, message };
+}
+
+// Owner decision, 2026-12-11: items pulled from Jira or Azure DevOps are researched like typed cards.
+test('Jira and Azure DevOps boards can switch research on; a read-only shared copy cannot', async () => {
+    const disclosure = researchSettingsMarkup();
+    assert.match(disclosure, /items pulled from Jira or Azure DevOps/);
+    assert.match(disclosure, /findings are not posted to Jira or Azure DevOps/);
+    const app = { apiCall: async () => ({ enabled: true }) };
+    for (const board of [{ id: 'local' }, { id: 'jira', isJiraBoard: true, remoteProvider: 'jira' }, { id: 'ado', remoteProvider: 'ado' }]) {
+        const { root, toggle, message } = settings();
+        const dispose = mountResearchSettings(app, root, board);
+        await turn();
+        assert.equal(toggle.disabled, false, board.id);
+        assert.equal(toggle.checked, true, board.id);
+        assert.equal(message.textContent, 'Requires a linked viberails.ai account.', board.id);
+        dispose();
+    }
+    const shared = settings();
+    mountResearchSettings(app, shared.root, { id: 'shared', shared: true });
+    await turn();
+    assert.equal(shared.toggle.disabled, true);
+    assert.equal(shared.message.textContent, 'Research is available on your local boards.');
 });
 
 function section(view = '') {

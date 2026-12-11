@@ -7,8 +7,17 @@ account and an open root backend are required. Enterprise instructions are a lat
 
 Only human-created cards newer than the latest enable time qualify. Agent-made cards never do
 (owner decision, VIBE-402, 2026-12-09): an agent that makes a card has usually done the research
-already, or does it then. Old cards, tracker boards and imported shared boards do not qualify
-either. Hosted browser creation carries the additive `researchEligible: { to: true }`
+already, or does it then. Old cards and imported shared boards do not qualify either.
+
+Items pulled from Jira or Azure DevOps do qualify (owner decision, 2026-12-11): a pull creates a
+human-made card (`AgentMade = 0`) on the dedicated tracker board, and research follows that board's
+own switch. A board a Connect creates starts with research off, so its first pull is never
+researched; once the switch is on, only items pulled after that are. A board that became the
+dedicated board itself (`CanTakeOverBoardAsync`) keeps its setting, so with research on, its first
+pull is researched one card at a time. Moving an import to another board follows that board's
+switch, like any card. The findings stay local: the Research comment carries `syncToJira=false`,
+which both tracker delivery triggers honour, and a research version is a `change` row, which
+neither queues. Hosted browser creation carries the additive `researchEligible: { to: true }`
 creation-log field; after ordinary sync the desktop treats it like a new local human card. Hosted
 MCP creation does not carry it. The marker never enables research without the local Board setting.
 

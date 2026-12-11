@@ -53,6 +53,7 @@ public sealed partial class BoardStore
     private static string ResearchRunTable(bool agentMade) => agentMade ? "BoardAgentResearchRuns" : "BoardResearchRuns";
 
     // Human-created cards only. An agent that makes a card has usually done the research already.
+    // Jira and Azure DevOps imports count as new cards on their board (owner decision, 2026-12-11).
     private const string ResearchEligibleSql = """
         c.DeletedUTC IS NULL AND c.AgentMade = 0
         AND s.Enabled = 1 AND c.CreatedUTC >= s.EnabledUTC
@@ -60,8 +61,6 @@ public sealed partial class BoardStore
             (SELECT 1 FROM BoardComments m WHERE m.CardId = c.Id AND m.Kind = 'created'
                 AND json_valid(m.Changes) AND json_extract(m.Changes, '$.researchEligible.to') = 1))
         AND NOT EXISTS (SELECT 1 FROM BoardSharedOrigins o WHERE o.BoardId = k.BoardId)
-        AND NOT EXISTS (SELECT 1 FROM BoardJiraConnections j WHERE j.BoardId = k.BoardId)
-        AND NOT EXISTS (SELECT 1 FROM BoardAdoConnections a WHERE a.BoardId = k.BoardId)
         """;
 
     // When an automatic attempt starts (owner decisions, VIBE-402, 2026-12-10). There is no Retry or

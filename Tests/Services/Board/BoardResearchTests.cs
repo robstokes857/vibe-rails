@@ -108,6 +108,50 @@ public sealed class BoardResearchTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// Items pulled from Jira or Azure DevOps are new cards on their board (owner decision, 2026-12-11):
+    /// researched like a typed card once research is on there, while items pulled before that stay old
+    /// cards. The findings stay local: the Research comment is never queued for the tracker.
+    /// </summary>
+    [Fact]
+    public async Task JiraAndAzureDevOpsImportsAreResearched_AndTheFindingsAreNotSentToTheTracker()
+    {
+        var jiraBoard = await store.CreateBoardAsync(root, "Jira", Ct);
+        var adoBoard = await store.CreateBoardAsync(root, "Azure DevOps", Ct);
+        await store.SaveJiraConnectionAsync(new BoardJiraConnectionRecord("jira_aaaaaaaaaaaa", root, jiraBoard.Id,
+            "https://acme.atlassian.net", "ada@example.com", true, "saved", null, "project = PROJ", true,
+            null, null, null, null, null), Ct);
+        await store.SaveAdoConnectionAsync(new BoardAdoConnectionRecord("ado_aaaaaaaaaaaa", root, adoBoard.Id,
+            "contoso", "Web", "Web Team", "Stories", null, "https://dev.azure.com/contoso/Web/_boards/board/t/Web%20Team/Stories",
+            null, null, null, null, null, true, BoardAdoAuthStatus.Saved, true, null, null, false, null, null, null), Ct);
+        var jiraLane = (await store.GetColumnsAsync(root, Ct, jiraBoard.Id))[0].Id;
+        var adoLane = (await store.GetColumnsAsync(root, Ct, adoBoard.Id))[0].Id;
+        NewBoardCard Pulled(string lane, string title) => new(lane, title, Request, null, "medium", null, [], false);
+        BoardJiraLinkRecord Issue(int number) =>
+            new("", "jira_aaaaaaaaaaaa", (100 + number).ToString(System.Globalization.CultureInfo.InvariantCulture), $"PROJ-{number}", null, DateTime.UtcNow, DateTime.UtcNow);
+
+        var earlier = (await store.CreateJiraCardAsync(root, Pulled(jiraLane, "Pulled before research"), Issue(1), Ct))!;
+        await store.SaveResearchSettingsAsync(root, jiraBoard.Id, true, Ct);
+        await store.SaveResearchSettingsAsync(root, adoBoard.Id, true, Ct);
+        var jira = (await store.CreateJiraCardAsync(root, Pulled(jiraLane, "From Jira"), Issue(2), Ct))!;
+        var ado = (await store.CreateAdoCardAsync(root, Pulled(adoLane, "From Azure DevOps"),
+            new("", "ado_aaaaaaaaaaaa", 42, 1, DateTime.UtcNow, null, DateTime.UtcNow), Ct))!;
+        foreach (var card in new[] { earlier, jira, ado }) await SettleAsync(card.Id);
+
+        Assert.Equal([jira.Id, ado.Id], await store.GetResearchCandidatesAsync(root, Ct));
+        Assert.Equal("off", (await store.GetResearchStatusAsync(root, earlier.Id, Ct))!.State);
+        foreach (var card in new[] { jira, ado })
+        {
+            var claim = (await store.ClaimResearchAsync(root, card.Id, Ct))!;
+            Assert.True(await store.FinishResearchAsync(claim, "complete", "Findings for " + card.Title, [], 10, 2, null, Ct));
+            Assert.Contains((await store.GetCardDetailAsync(root, card.Id, Ct))!.Comments, c => c.Body.Contains("Findings for " + card.Title));
+            await store.AddCommentAsync(root, card.Id, BoardAuthor.User(), "Posted to " + card.Title, Ct);
+        }
+        // Only the person's comments are queued for each tracker; the findings never are.
+        Assert.Equal("You: Posted to From Jira", Assert.Single(await store.GetPendingJiraDeliveriesAsync(Ct)).Body);
+        Assert.Equal("You: Posted to From Azure DevOps", Assert.Single(await store.GetPendingAdoDeliveriesAsync(Ct)).Body);
+    }
+
     [Fact]
     public async Task CompletionPreservesDescriptionAndAtomicallySavesCommentUsageAndValidLinks()
     {

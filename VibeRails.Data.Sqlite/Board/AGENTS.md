@@ -31,7 +31,8 @@ an attempt read), `Tries`, `EndedUTC` and `CheckedUTC` (the card edit already ju
 change). The candidate query and claim apply the start, retry, large-change and work-started rules
 in SQL, except the size of a change, which the claim judges in its transaction. Older rows keep
 NULLs and are never restarted; older versions ignore the columns.
-Consent starts with future human-created cards; claims and
+Consent starts with future human-created cards, Jira and Azure DevOps imports included (no
+tracker-board exclusion since 2026-12-11; no schema change); claims and
 completion are conditional and cross-process. The usage ledger keeps confirmed counts after
 cancellation/retry. These tables have their own UI polling and are intentionally unstamped;
 successful results also write an ordinary stamped comment. See
