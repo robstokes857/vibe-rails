@@ -636,12 +636,14 @@ serialization or tool discovery into the Native AOT path.
   The prefix is the project's, fixed by its first card (`BoardProjectKeys`, see
   [ARCHITECTURE.md](ARCHITECTURE.md#identity-ownership-and-state)) and never rewritten; existing
   projects keep `VB`. Since VB-51 a new card stores its key once, at creation, in
-  `BoardCards.CardKey`: `{PREFIX}-{5 crypto-random [A-Z0-9]}-{Number}`, upper-case, immutable and
+  `BoardCards.CardKey`: `{PREFIX}-{10 crypto-random [A-Z0-9]}-{Number}` by default, upper-case, immutable and
   unique in `board.db`, so the same key can name the card on viberails.ai. A NULL `CardKey` is a
   card an older binary created; its key is still computed from the prefix and `Number`. Lookups
   try the stored key (case-insensitive), then prefix + number (so `VB-12` still finds
   `VB-7K2QZ-12`), then the id. Never build a key from a literal `'VB-'` in SQL or JS — use
-  `card.key`/`Key`.
+  `card.key`/`Key`. Readers retain 5–10-character middles and legacy keys independently of
+  generation. The local environment flag `VIBERAILS_USE_LEGACY_CARD_KEYS=true` restores
+  five-character generation for new cards only; restart processes after changing it.
 - A card's board comes from its lane. Names are display values and can be duplicated. Prefer IDs
   for mutations; when resolving names, reject ambiguity. Current lane resolution still needs F5.
 - Keep number allocation, lane renumbering, card writes, attachment membership,

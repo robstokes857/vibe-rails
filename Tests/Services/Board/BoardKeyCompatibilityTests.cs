@@ -39,12 +39,12 @@ public sealed class BoardKeyCompatibilityTests
         => Assert.Equal(expected, BoardKeys.TryParseStored(key, out _));
 
     [Fact]
-    public void GenerationStillUsesFive_AndLegacyLookupBehaviorSurvives()
+    public void GenerationUsesTen_AndLegacyLookupBehaviorSurvives()
     {
         for (var n = 1; n <= 100; n++)
         {
             var key = BoardKeys.NewStoredKey("VB", n);
-            Assert.Equal(5, key.Split('-')[1].Length);
+            Assert.Equal(10, key.Split('-')[1].Length);
             Assert.True(BoardKeys.TryParseStored(key, out var parsed));
             Assert.Equal(key, parsed);
         }

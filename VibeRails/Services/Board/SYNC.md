@@ -527,7 +527,7 @@ an older binary created while the board was published (older binaries write no C
 otherwise never leave the queue, and neither would their comments. The check only reads when
 nothing needs a baseline.
 
-New cards have immutable `{PREFIX}-{5 random A-Z0-9}-{N}` keys; legacy keys stay unchanged.
+New cards have immutable `{PREFIX}-{10 random A-Z0-9}-{N}` keys by default; legacy keys stay unchanged.
 Full keys are case-insensitive on input. Short forms resolve only when unambiguous, using the
 stored key's number rather than an imported card's local sequence number. Unique indexes and
 identity checks reject collisions.
@@ -624,10 +624,18 @@ or reclaim previous versions. No schema migration or historical data conversion 
 
 Readers accept 5–10 ASCII letters/digits in the random middle section. New extended keys
 remain limited to 32 characters total by storage. Existing five-character and legacy
-PREFIX-N parsing runs first and is retained. Both generators still produce exactly five
-random characters; enabling longer generation is a separate rollout after compatibility
-validation. Keys are never truncated, renamed or reissued by the reader. Optional bounded
+PREFIX-N parsing runs first and is retained. New keys have ten cryptographically random
+uppercase letters/digits by default. The local environment flag
+`VIBERAILS_USE_LEGACY_CARD_KEYS=true` restores five-character generation for new cards only;
+restart desktop processes after changing their environment. Generation lengths and the
+rollback flag are independent of the reader bounds. Keys are never truncated, renamed
+or reissued by the reader. Optional bounded
 diagnostics report extension use without key input and cannot interrupt validation/sync.
+
+Short-key lookup and display-ID reservation also accept all 5–10 middle lengths,
+including deleted-key receipts. These SQL predicates retain the legacy branch and use
+reader bounds independently of generation. Ship this fix with ten-character generation;
+earlier compatibility releases could read full keys but still assumed five characters here.
 
 ## Clone parent links
 

@@ -322,10 +322,13 @@ public static class BoardKeys
     public const int MinPrefixLength = 2;
     public const int MaxPrefixLength = 4;
 
-    /// <summary>Length of the random middle part of a stored key (<c>VB-A7K2P-53</c>).</summary>
-    public const int RandomPartLength = 5;
+    /// <summary>Default random middle length for newly generated keys.</summary>
+    public const int RandomPartLength = 10;
+    /// <summary>Local rollback flag: true generates five-character middles for new keys only.</summary>
+    public const string LegacyGenerationEnvironmentVariable = "VIBERAILS_USE_LEGACY_CARD_KEYS";
+    private const int LegacyGenerationLength = 5;
 
-    // Reader bounds stay independent of the generator's future length.
+    // Reader bounds stay independent of generation and its rollback flag.
     public const int LegacyRandomPartLength = 5;
     public const int MaxStoredKeyLength = 32;
     public const int MaxRandomPartLength = 10;
@@ -337,14 +340,20 @@ public static class BoardKeys
         prefix + "-" + number.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// A new card's immutable key: <c>PREFIX-RRRRR-n</c>, where the middle part is five
+    /// A new card's immutable key: <c>PREFIX-RRRRRRRRRR-n</c>, where the middle part is ten
     /// cryptographically random upper-case letters or digits. The number stays the project's
     /// sequence, so <c>PREFIX-n</c> still finds the card; the random part keeps keys minted on
-    /// different machines (a synced board, VB-51) from ever naming two cards.
+    /// different machines (a synced board, VB-51) from colliding. The local rollback flag
+    /// restores five-character generation without changing existing keys or readers.
     /// </summary>
-    public static string NewStoredKey(string prefix, int number) =>
-        prefix + "-" + new string(System.Security.Cryptography.RandomNumberGenerator.GetItems<char>(RandomPartAlphabet, RandomPartLength))
-        + "-" + number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    public static string NewStoredKey(string prefix, int number)
+    {
+        var useLegacy = bool.TryParse(Environment.GetEnvironmentVariable(LegacyGenerationEnvironmentVariable), out var enabled)
+            && enabled;
+        var length = useLegacy ? LegacyGenerationLength : RandomPartLength;
+        return prefix + "-" + new string(System.Security.Cryptography.RandomNumberGenerator.GetItems<char>(RandomPartAlphabet, length))
+            + "-" + number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
 
     /// <summary>
     /// True when <paramref name="value"/> is a stored key, <c>PREFIX-RRRRR-n</c>, in any case.
@@ -352,8 +361,8 @@ public static class BoardKeys
     /// </summary>
     public static bool TryParseStored(string? value, out string key)
     {
-        // Preserve the old reader exactly, including case/whitespace handling. Generation
-        // remains RandomPartLength (five); extension support is a separate rollout.
+        // Preserve the old reader exactly, including case/whitespace handling, independently
+        // of generation and its rollback flag.
         if (TryParseLegacyStored(value, out key)) return true;
         var trimmed = value?.Trim();
         if (string.IsNullOrEmpty(trimmed) || trimmed.Length > MaxStoredKeyLength) return false;

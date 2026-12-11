@@ -14,6 +14,6 @@ internal static partial class BoardKeyText
     [return: NotNullIfNotNull(nameof(text))]
     public static string? Short(string? text) => text is null ? null : StoredKey().Replace(text, "$1-$2");
 
-    [GeneratedRegex(@"\b([A-Za-z][A-Za-z0-9]{0,7})-[A-Z0-9]{5}-(\d+)\b")]
+    [GeneratedRegex(@"\b([A-Za-z][A-Za-z0-9]{0,7})-[A-Z0-9]{5,10}-(\d+)\b")]
     private static partial Regex StoredKey();
 }

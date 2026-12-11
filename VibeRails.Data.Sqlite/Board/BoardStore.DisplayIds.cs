@@ -14,12 +14,21 @@ public sealed partial class BoardStore
     /// Binds <c>$prefix</c>, <c>$number</c> and <c>$short</c>; needs <see cref="CardPrefixJoinSql"/>.
     /// Card lookup and display-label reservation share it, so a label can never claim a name a key answers to.
     /// </summary>
-    private const string ShortKeyMatchSql = $"""
+    private static readonly string ShortKeyMatchSql = $"""
         ((c.CardKey IS NULL AND c.Number = $number AND ($prefix = '{BoardKeys.LegacyPrefix}' OR $prefix = {CardPrefixSql}))
           OR c.CardKey = $short
           OR c.CardKey GLOB ($prefix || '-?????-' || $number)
-          OR ($prefix = '{BoardKeys.LegacyPrefix}' AND c.CardKey GLOB ({CardPrefixSql} || '-?????-' || $number)))
+          OR ($prefix = '{BoardKeys.LegacyPrefix}' AND c.CardKey GLOB ({CardPrefixSql} || '-?????-' || $number))
+          OR (length(c.CardKey) <= {BoardKeys.MaxStoredKeyLength} AND
+            ({ExtendedShortKeyMatchSql("$prefix")}
+              OR ($prefix = '{BoardKeys.LegacyPrefix}' AND ({ExtendedShortKeyMatchSql(CardPrefixSql)})))))
         """;
+
+    // Keep the original five-character predicates above. Extended matching uses reader bounds,
+    // never the generation length, and exactly ASCII letters/digits (not an unbounded wildcard).
+    private static string ExtendedShortKeyMatchSql(string prefixSql) => string.Join(" OR ",
+        Enumerable.Range(BoardKeys.LegacyRandomPartLength + 1, BoardKeys.MaxRandomPartLength - BoardKeys.LegacyRandomPartLength)
+            .Select(length => $"c.CardKey GLOB ({prefixSql} || '-{string.Concat(Enumerable.Repeat("[A-Z0-9]", length))}-' || $number)"));
 
     /// <summary>
     /// A card already answering to a label. <see cref="Reserved"/> is true when it answers through its

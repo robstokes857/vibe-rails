@@ -28,8 +28,40 @@ public sealed partial class BoardCardLogTests : IDisposable
 
     private CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    [GeneratedRegex(@"^[A-Z]{2,4}-[A-Z0-9]{5}-\d+$")]
+    [GeneratedRegex(@"^[A-Z]{2,4}-[A-Z0-9]{10}-\d+$")]
     private static partial Regex StoredKeyShape();
+
+    [Theory]
+    [InlineData(5)]
+    [InlineData(6)]
+    [InlineData(7)]
+    [InlineData(8)]
+    [InlineData(9)]
+    [InlineData(10)]
+    public async Task StoredKeys_KeepShortLookupsAndReserveLabelsAfterDeletion(int length)
+    {
+        await _store.EnsureDefaultColumnsAsync(_project, Ct);
+        var prefix = await _store.EnsureProjectKeyPrefixAsync(_project, Ct);
+        var key = $"{prefix}-{new string('A', length)}-42";
+        var card = (await _store.CreateSyncedCardAsync(_project, "card_000000000042", key,
+            NewCard("Synced") with { DisplayId = "VISIBLE-42" }, BoardAuthor.User(),
+            new("log_extended_key", 1, DateTime.UtcNow), Ct))!;
+        var other = await _store.CreateCardAsync(_project, NewCard("Other"), Ct);
+        foreach (var shortKey in new[] { $"{prefix}-42", "VB-42" })
+        {
+            Assert.Equal(card.Id, (await _store.FindCardAsync(_project, shortKey.ToLowerInvariant(), Ct))?.Id);
+            await Assert.ThrowsAsync<BoardConflictException>(() =>
+                _store.UpdateCardAsync(_project, other.Id, new(DisplayId: shortKey), Ct));
+        }
+        Assert.Null(await _store.FindCardAsync(_project, "OTHER-42", Ct));
+        Assert.True(await _store.DeleteCardAsync(_project, card.Id, Ct));
+        foreach (var shortKey in new[] { $"{prefix}-42", "VB-42" })
+        {
+            Assert.Null(await _store.FindCardAsync(_project, shortKey, Ct));
+            await Assert.ThrowsAsync<BoardConflictException>(() =>
+                _store.UpdateCardAsync(_project, other.Id, new(DisplayId: shortKey), Ct));
+        }
+    }
 
     [Fact]
     public async Task NewCard_StoresAnUpperCaseRandomKey_ThatEveryFormFinds()

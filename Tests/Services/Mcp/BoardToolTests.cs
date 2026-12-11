@@ -195,7 +195,7 @@ public sealed partial class BoardToolTests : IDisposable
     {
         await _tool.CreateBoardCard("Fix the race", cancellationToken: Ct);
         var key = (await _store.FindCardAsync(_project, "PROJ-1", Ct))!.Key;
-        Assert.Matches(@"^PROJ-[A-Z0-9]{5}-1$", key);
+        Assert.Matches(@"^PROJ-[A-Z0-9]{10}-1$", key);
 
         foreach (var form in new[] { key, key.ToLowerInvariant(), "PROJ-1" })
             Assert.StartsWith(key + ": Fix the race\n", await _tool.GetBoardCard(form, cancellationToken: Ct));

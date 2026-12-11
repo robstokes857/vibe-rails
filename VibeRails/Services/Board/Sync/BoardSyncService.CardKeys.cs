@@ -13,8 +13,7 @@ public sealed partial class BoardSyncService
         try
         {
             featureLog.Write(FeatureName, "key-compatibility",
-                "Received extended card keys; validating 5-10 random characters and the 32-character storage limit. "
-                + "New cards still use five random characters.");
+                "Received extended card keys; validating 5-10 random characters and the 32-character storage limit.");
         }
         catch (Exception)
         {

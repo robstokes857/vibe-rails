@@ -39,7 +39,7 @@ public sealed partial class BoardSyncServiceTests
         Assert.Equal(length > 5 ? 1 : 0, log.CompatibilityCalls);
         Assert.DoesNotContain(key, string.Join(" ", log.Messages));
         var next = await Card();
-        Assert.Equal(5, next.Key.Split('-')[1].Length);
+        Assert.Equal(10, next.Key.Split('-')[1].Length);
     }
 
     private sealed class KeyCompatibilityLog(bool fail) : IFeatureLog
