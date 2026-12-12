@@ -10,19 +10,27 @@ internal sealed class CodexSpeedCatalog(Func<string?> readCache, TimeProvider cl
 {
     private readonly object sync = new();
     private IReadOnlyDictionary<string, string[]?>? models;
-    private int revision;
+    private ModelCatalogSnapshot? current;
     private DateTimeOffset nextRead;
 
     internal void Apply(ModelCatalogSnapshot snapshot)
     {
         lock (sync)
         {
-            if (snapshot.Revision < revision) return;
+            if (snapshot.Revision < current?.Revision) return;
             models = snapshot.Models.Where(m => m.Cli == "codex")
                 .ToDictionary(m => m.Value, m => m.Speeds?.ToArray(), StringComparer.Ordinal);
-            revision = snapshot.Revision;
+            current = snapshot;
             nextRead = clock.GetUtcNow().AddSeconds(5);
         }
+    }
+
+    // Launch validation can learn about a newer revision from another process while the
+    // picker still has its one-minute memory entry. Return the names and rules together.
+    internal ModelCatalogSnapshot? Newest(ModelCatalogSnapshot? candidate)
+    {
+        lock (sync)
+            return current?.Revision > (candidate?.Revision ?? 0) ? current : candidate;
     }
 
     internal IReadOnlyDictionary<string, string[]?>? Current()
@@ -34,7 +42,7 @@ internal sealed class CodexSpeedCatalog(Func<string?> readCache, TimeProvider cl
             nextRead = now.AddSeconds(5);
             try
             {
-                if (ModelCatalogClient.ReadCached(readCache(), now)?.Snapshot is { } snapshot && snapshot.Revision > revision)
+                if (ModelCatalogClient.ReadCached(readCache(), now)?.Snapshot is { } snapshot && snapshot.Revision > (current?.Revision ?? 0))
                     Apply(snapshot);
             }
             catch (Exception) { /* Unavailable cache: keep the last good rules or the embedded fallback. */ }
@@ -50,10 +58,12 @@ internal sealed class CodexSpeedCatalog(Func<string?> readCache, TimeProvider cl
         if (entries is null) return null;
         if (entries.TryGetValue(id, out var exact)) return exact;
         string[]? match = null;
+        var found = false;
         foreach (var (model, tiers) in entries)
         {
-            if (tiers is null || !model.Equals(id, StringComparison.OrdinalIgnoreCase)) continue;
-            if (match is not null) return [];
+            if (!model.Equals(id, StringComparison.OrdinalIgnoreCase)) continue;
+            if (found) return [];
+            found = true; // A model inheriting bundled defaults still counts as a match.
             match = tiers;
         }
         return match;

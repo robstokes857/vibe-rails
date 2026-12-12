@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using VibeRails.Services.Environments;
 using VibeRails.Services.Terminal;
+using VibeRails.Utils;
 
 namespace VibeRails.Services.Board;
 
@@ -346,11 +347,11 @@ public static class BoardPromptComposer
             builder.Append('\n');
         }
         var descriptionCap = DescriptionBudget(environmentPrompt, userContext.Length);
-        var description = Sanitize(card.Description, descriptionCap);
+        var description = SanitizeCapped(card.Description, descriptionCap, out var descriptionTruncated);
         if (description.Length > 0)
         {
             builder.Append(description);
-            if (card.Description.Trim().Length > descriptionCap)
+            if (descriptionTruncated)
                 builder.Append("\n[description truncated — read the full card with get_board_card]");
             builder.Append('\n');
         }
@@ -616,16 +617,33 @@ public static class BoardPromptComposer
     /// a <c>{{token}}</c>, drops control characters other than newline/tab plus the bidi override
     /// characters. Per-launch nonce-tagged markers delimit card data independently of its text.
     /// </summary>
-    internal static string Sanitize(string? value, int maxChars)
+    internal static string Sanitize(string? value, int maxChars) => SanitizeCapped(value, maxChars, out _);
+
+    private static string SanitizeCapped(string? value, int maxChars, out bool truncated)
     {
         var text = StripControls((value ?? string.Empty).Replace("\r\n", "\n").Replace('\r', '\n'), keepNewlines: true).Trim();
-        if (text.Length > maxChars)
-            text = text[..maxChars].TrimEnd();
-        text = text.Replace("{{", "{ {").Replace("}}", "} }");
-        return text;
+        // Limiting the input bounds the work. The spaces inserted below count toward the
+        // actual prompt budget too, so report a cut even when the original text fitted.
+        var literal = SeparateBraces(TextTruncation.Truncate(text, maxChars));
+        truncated = text.Length > maxChars || literal.Length > maxChars;
+        return TextTruncation.Truncate(literal, maxChars).TrimEnd();
     }
 
-    /// <summary>Single-line board fields: everything <see cref="Sanitize"/> does, with newlines and tabs collapsed to spaces.</summary>
+    private static string SeparateBraces(string text)
+    {
+        if (!text.Contains("{{", StringComparison.Ordinal) && !text.Contains("}}", StringComparison.Ordinal))
+            return text;
+        // Separate every adjacent pair, including overlapping pairs in template examples.
+        var literal = new StringBuilder(text.Length);
+        foreach (var c in text)
+        {
+            if (c is '{' or '}' && literal.Length > 0 && literal[^1] == c)
+                literal.Append(' ');
+            literal.Append(c);
+        }
+        return literal.ToString();
+    }
+
     /// <summary>A lane name plus its on-entry Automations, each sanitized like any other board text.</summary>
     private static string LaneLabel(LaunchContext context, string name, int index)
     {
@@ -636,6 +654,7 @@ public static class BoardPromptComposer
         return $"{label} (on entry: {string.Join(", ", automations.Select(automation => "\"" + SanitizeLine(automation, 60) + "\""))})";
     }
 
+    /// <summary>Single-line board fields: everything <see cref="Sanitize"/> does, with newlines and tabs collapsed to spaces.</summary>
     internal static string SanitizeLine(string? value, int maxChars)
     {
         var text = StripControls(value ?? string.Empty, keepNewlines: false);

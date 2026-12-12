@@ -89,7 +89,13 @@ public sealed partial class BoardRoutesTests
         }
         Assert.Equal("Private findings.", (await store.GetResearchHistoryAsync(_project + "-foreign", foreign.Id, 1, ct))!.Text);
 
-        using (var removed = await SendAsync(HttpMethod.Delete, $"/api/v1/board/cards/{card.Id}/research", "test-session", "test-tab"))
+        var delete = $"/api/v1/board/cards/{card.Id}/research?expectedLatestId=";
+        using (var stale = await SendAsync(HttpMethod.Delete, delete + history.GetProperty("versions")[0].GetProperty("id").GetString(), "test-session", "test-tab"))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+            Assert.Equal("Start in board-sync.cs.", (await store.GetResearchHistoryAsync(_project, card.Id, 1, ct))!.Text);
+        }
+        using (var removed = await SendAsync(HttpMethod.Delete, delete + latest.GetProperty("id").GetString(), "test-session", "test-tab"))
         {
             removed.EnsureSuccessStatusCode();
             using var json = JsonDocument.Parse(await removed.Content.ReadAsStringAsync(ct));

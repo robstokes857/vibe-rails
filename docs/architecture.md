@@ -287,12 +287,16 @@ again gets current output (there is no Regenerate; the handoff is edited by hand
 navigation and the handoff limit of 20,000 characters (`SessionResumeService.MaxResumeSummaryChars`).
 `GET /summary` and its cache remain for the launch-time fallback and card sharing.
 Terminal start returns HTTP 400 for oversized edited, cached or newly generated summaries.
-The fallback checks fresh text before caching it.
+The fallback checks fresh text before caching it and returns HTTP 404 for a missing source
+session. A handoff with text or Board references replaces the initial prompt. The discarded
+template is never resolved, so its placeholders cannot create a worktree.
 
 At terminal launch, `SessionResumeService.GetBoardContextAsync` reads the source session's
 current cards again. `CommandService` reserves space for their references and guidance, App,
 Project and Board context, and any notice before fitting up to 18,000 characters of the handoff
-within the 30,000-character prompt. On Windows the 32,000-character limit applies to both
+within the 30,000-character prompt. A handoff beginning with a dash gets a heading in the launch
+copy when the CLI uses a named prompt option and no context precedes it.
+On Windows the 32,000-character limit applies to both
 the PowerShell command and the native command line. Native serialization can double backslashes
 before a quote or at the end of a quoted argument. If the fixed parts cannot fit, the launch
 fails. Titles, labels and local references stay out of the

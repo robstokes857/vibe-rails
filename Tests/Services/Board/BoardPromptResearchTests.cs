@@ -92,6 +92,30 @@ public sealed class BoardPromptResearchTests
     }
 
     [Fact]
+    public async Task RunsOfBracesInResearchRemainLiteralWhenTheLaunchTemplateIsResolved()
+    {
+        var prompt = Compose(Context("Example template: {{{step:old}}} and {{{{worktree}}}}."));
+        var resolved = await new PromptPlaceholderService().ResolveAsync(prompt,
+            new PromptPlaceholderContext("project", null, null), TestContext.Current.CancellationToken);
+
+        Assert.Equal(prompt, resolved);
+        Assert.DoesNotContain("{{", prompt);
+        Assert.DoesNotContain("}}", prompt);
+    }
+
+    [Fact]
+    public void LiteralBracesCountTowardThePromptBudgetWithoutSplittingUnicode()
+    {
+        var cap = BoardPromptComposer.DescriptionBudget(null);
+        var card = Card(new string('{', cap));
+        var prompt = Compose(Context("Findings."), card: card);
+        Assert.Contains("[description truncated", prompt);
+        Assert.InRange(BoardPromptComposer.Measure(prompt, card, null, []).DescriptionChars, 1, cap);
+        Assert.Equal("{ {", BoardPromptComposer.Sanitize("{{😀", 4));
+        Assert.Equal("hi", BoardPromptComposer.Sanitize("hi😀", 3));
+    }
+
+    [Fact]
     public void LongResearchIsCutWithAPointerToAllOfIt()
     {
         var research = string.Join('\n', Enumerable.Range(1, 500).Select(line => $"Finding {line:0000} about the token refresh path."));

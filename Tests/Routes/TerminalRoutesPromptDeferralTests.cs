@@ -56,11 +56,34 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
                     It.IsAny<string>(), false, null, new SessionHandoff(recap, "source", "\nBoard: VB-ABCDE-1 {{step:inert}}"), false)).ReturnsAsync(true);
             var client = SharedClient;
             using var response = await client.PostAsJsonAsync(new Uri(new Uri(app.Urls.First()), "/api/v1/terminal/start"),
-                new StartTerminalRequest(Cli: "Claude", ResumeSessionId: "source", ResumeSummary: editedRecap), TestContext.Current.CancellationToken);
+                new StartTerminalRequest(Cli: "Claude", ResumeSessionId: "source", ResumeSummary: editedRecap,
+                    InitialPrompt: Prompt), TestContext.Current.CancellationToken);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             terminal.VerifyAll();
             resume.Verify(s => s.GetBoardContextAsync("source", It.IsAny<CancellationToken>()), Times.Once);
             resume.Verify(s => s.GetResumeSummaryAsync("source", It.IsAny<CancellationToken>()), editedRecap is null ? Times.Once() : Times.Never());
+            Assert.Empty(placeholders.Invocations);
+        }
+        finally { await StopAsync(app); }
+    }
+
+    [Fact]
+    public async Task MissingResumeSourceReturnsNotFoundBeforeLaunching()
+    {
+        var (app, terminal, placeholders) = await StartAppAsync();
+        try
+        {
+            var resume = Mock.Get(app.Services.GetRequiredService<ISessionResumeService>());
+            resume.Setup(s => s.GetResumeSummaryAsync("missing", It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new KeyNotFoundException("internal detail"));
+            var ct = TestContext.Current.CancellationToken;
+            using var response = await SharedClient.PostAsJsonAsync(new Uri(new Uri(app.Urls.First()), "/api/v1/terminal/start"),
+                new StartTerminalRequest(Cli: "Claude", ResumeSessionId: "missing", InitialPrompt: Prompt), ct);
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            var body = await response.Content.ReadAsStringAsync(ct);
+            Assert.Contains("Source session not found", body);
+            Assert.DoesNotContain("internal detail", body);
+            Assert.DoesNotContain(terminal.Invocations, i => i.Method.Name == nameof(ITerminalSessionService.StartSessionAsync));
             Assert.Empty(placeholders.Invocations);
         }
         finally { await StopAsync(app); }

@@ -72,6 +72,20 @@ public sealed class RemoteTerminalRegistrationProPlanTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task AccessDisabledWhileCheckingThePlanPreventsRegistration()
+    {
+        var entitlements = new FakeAccountEntitlements();
+        var relay = new Mock<IRemoteStateService>(MockBehavior.Strict);
+        using var state = new TerminalStateService(Mock.Of<IRepository>(), Mock.Of<IGitService>(), relay.Object,
+            Mock.Of<ITerminalIoObserverService>(), entitlements: entitlements, isRemoteEnabled: () => entitlements.Reads == 0);
+
+        await state.RegisterRemoteSessionAsync(Session, "codex", "/project", null);
+
+        Assert.Equal(1, entitlements.Reads);
+        relay.VerifyNoOtherCalls();
+    }
+
+    [Fact]
     public async Task ASessionIsOfferedToTheRelayOnlyWhileThePlanAllowsRemoteTerminals()
     {
         var entitlements = new FakeAccountEntitlements();
@@ -95,7 +109,8 @@ public sealed class RemoteTerminalRegistrationProPlanTests : IAsyncDisposable
         new(new HttpClient(), new ConfigurationBuilder().Build(), entitlements);
 
     private static TerminalStateService State(IRemoteStateService remote, FakeAccountEntitlements entitlements) =>
-        new(Mock.Of<IRepository>(), Mock.Of<IGitService>(), remote, Mock.Of<ITerminalIoObserverService>(), entitlements: entitlements);
+        new(Mock.Of<IRepository>(), Mock.Of<IGitService>(), remote, Mock.Of<ITerminalIoObserverService>(),
+            entitlements: entitlements, isRemoteEnabled: () => true);
 
     private async Task StartRelayAsync(int status, bool header, string body)
     {

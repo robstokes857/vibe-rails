@@ -29,8 +29,9 @@ public sealed partial class BoardStore
     public async Task<BoardResearchHistory?> GetResearchHistoryAsync(string projectPath, string cardId, int limit, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenAsync(cancellationToken);
-        var card = await ReadCardAsync(connection, null, NormalizeProjectPath(projectPath), cardId, cancellationToken);
-        return card is null ? null : await ReadResearchHistoryAsync(connection, null, card.Id, limit, cancellationToken);
+        await using var snapshot = connection.BeginTransaction(deferred: true);
+        var card = await ReadCardAsync(connection, snapshot, NormalizeProjectPath(projectPath), cardId, cancellationToken);
+        return card is null ? null : await ReadResearchHistoryAsync(connection, snapshot, card.Id, limit, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -59,7 +60,7 @@ public sealed partial class BoardStore
     {
         if (save.Text?.Length > BoardResearchText.MaxLength)
             throw new BoardValidationException($"Research is limited to {BoardResearchText.MaxLength:N0} characters.");
-        if (save.ExpectedLatestId is { } expected && expected != latest?.Id)
+        if (save.ExpectedLatestId != latest?.Id)
             throw new BoardConflictException("The research changed while you were editing it. Read it again, then repeat your change.");
         if (save.Text is null && latest?.Text is null)
             throw new BoardValidationException("This card has no research to remove.");
@@ -122,7 +123,7 @@ public sealed partial class BoardStore
         // files new ids on the target: its research must name those, as its description and comments do.
         var text = BoardResearchText.Merge(latest?.Text, merge.MapText(found), merge.Source.DisplayId);
         if (text == latest?.Text) return;
-        var save = new BoardResearchSave(BoardAuthor.User(), text, "Merged in the research of " + merge.Source.DisplayId);
+        var save = new BoardResearchSave(BoardAuthor.User(), text, "Merged in the research of " + merge.Source.DisplayId, latest?.Id);
         await InsertLogEntryAsync(connection, transaction, merge.Target.Id, save.Author, BoardCommentKinds.Change,
             ResearchLogBody(latest, save), BoardResearchText.ToChanges(save.Text, save.Summary), NotBefore(DateTime.UtcNow, latest), cancellationToken);
     }
@@ -134,10 +135,14 @@ public sealed partial class BoardStore
     private static async Task<BoardResearchHistory> ReadResearchHistoryAsync(SqliteConnection connection, SqliteTransaction? transaction,
         string cardId, int limit, CancellationToken cancellationToken)
     {
+        // The rowids below are valid only within one snapshot. A concurrent card deletion
+        // can otherwise free a rowid for a comment from an unrelated card between queries.
+        await using var snapshot = transaction is null ? connection.BeginTransaction(deferred: true) : null;
+        transaction ??= snapshot;
         var rows = await ReadResearchRowsAsync(connection, transaction, cardId, cancellationToken);
         if (rows.Count == 0) return BoardResearchHistory.Empty;
         var wanted = rows.Skip(Math.Max(0, rows.Count - Math.Max(1, limit))).ToList();
-        return new(await ReadResearchVersionsAsync(connection, transaction, wanted, cancellationToken), rows.Count);
+        return new(await ReadResearchVersionsAsync(connection, transaction, cardId, wanted, cancellationToken), rows.Count);
     }
 
     // The order they were written in, from values every copy of the row keeps: the time, then the id.
@@ -165,7 +170,7 @@ public sealed partial class BoardStore
     }
 
     private static async Task<IReadOnlyList<BoardResearchVersion>> ReadResearchVersionsAsync(SqliteConnection connection, SqliteTransaction? transaction,
-        IReadOnlyList<long> rows, CancellationToken cancellationToken)
+        string cardId, IReadOnlyList<long> rows, CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
@@ -176,8 +181,9 @@ public sealed partial class BoardStore
                     CASE WHEN json_type(m.Changes, '$.research.to.text') = 'text' THEN json_extract(m.Changes, '$.research.to.text') END END,
                 CASE WHEN m.Kind = 'change' THEN
                     CASE WHEN json_type(m.Changes, '$.research.to.summary') = 'text' THEN json_extract(m.Changes, '$.research.to.summary') END END
-            FROM BoardComments m WHERE m.rowid IN (SELECT value FROM json_each($rows)) ORDER BY m.CreatedUTC, m.Id;
+            FROM BoardComments m WHERE m.CardId = $card AND m.rowid IN (SELECT value FROM json_each($rows)) ORDER BY m.CreatedUTC, m.Id;
             """;
+        command.Parameters.AddWithValue("$card", cardId);
         command.Parameters.AddWithValue("$rows", "[" + string.Join(',', rows) + "]");
         var versions = new List<BoardResearchVersion>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);

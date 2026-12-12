@@ -294,7 +294,10 @@ public sealed partial class BoardStore
             await tx.CommitAsync(ct);
             return null;
         }
-        var claim = new BoardResearchClaim(NewId("research"), card, BoardResearchSnapshot.Of(card));
+        var claim = new BoardResearchClaim(NewId("research"), card, BoardResearchSnapshot.Of(card))
+        {
+            ExpectedLatestId = (await ReadResearchHistoryAsync(db, tx, card.Id, 1, ct)).Latest?.Id
+        };
         var wrote = await WriteResearchClaimAsync(db, tx, claim, tries.Value, due.RunId, ct);
         await tx.CommitAsync(ct);
         return wrote == 1 ? claim : null;
@@ -322,26 +325,30 @@ public sealed partial class BoardStore
             """, ct, ("$id", claim.Card.Id), ("$run", claim.RunId), ("$snapshot", claim.Snapshot), ("$now", ToDb(DateTime.UtcNow)),
             ("$basis", claim.Card.Description), ("$tries", tries), ("$seen", seenRunId));
 
-    private static async Task<bool> ResearchCurrentAsync(SqliteConnection db, SqliteTransaction? tx, BoardResearchClaim claim, CancellationToken ct)
+    private static async Task<string?> ResearchStaleReasonAsync(SqliteConnection db, SqliteTransaction? tx, BoardResearchClaim claim, CancellationToken ct)
     {
         var card = await ReadCardAsync(db, tx, NormalizeProjectPath(claim.Card.ProjectPath), claim.Card.Id, ct);
         // A typo fix, title edit, comment or lane move keeps the attempt; a large description change ends it.
         if (card is null || BoardResearchChange.IsLarge(claim.Card.Description, card.Description)
-            || !await ResearchEligibleAsync(db, tx, card.Id, ct)) return false;
+            || !await ResearchEligibleAsync(db, tx, card.Id, ct)) return "card_changed";
         await using var cmd = db.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = "SELECT 1 FROM BoardResearchRuns WHERE CardId = $id AND RunId = $run AND State = 'running' AND StartedUTC > $cutoff";
         cmd.Parameters.AddWithValue("$id", card.Id);
         cmd.Parameters.AddWithValue("$run", claim.RunId);
         cmd.Parameters.AddWithValue("$cutoff", ToDb(DateTime.UtcNow - ResearchExpiry));
-        return await cmd.ExecuteScalarAsync(ct) is not null;
+        if (await cmd.ExecuteScalarAsync(ct) is null) return "card_changed";
+        // An agent may have corrected the findings or the owner may have removed them while
+        // the provider was working. Check again inside the transaction that publishes the result.
+        var latest = (await ReadResearchHistoryAsync(db, tx, card.Id, 1, ct)).Latest;
+        return latest?.Id == claim.ExpectedLatestId ? null : "research_changed";
     }
 
     /// <inheritdoc />
     public async Task<bool> IsResearchCurrentAsync(BoardResearchClaim claim, CancellationToken ct = default)
     {
         await using var db = await OpenAsync(ct);
-        return await ResearchCurrentAsync(db, null, claim, ct);
+        return await ResearchStaleReasonAsync(db, null, claim, ct) is null;
     }
 
     /// <inheritdoc />
@@ -370,15 +377,15 @@ public sealed partial class BoardStore
             throw new BoardValidationException("Invalid research result.");
         await using var db = await OpenAsync(ct);
         await using var tx = db.BeginTransaction();
-        var current = await ResearchCurrentAsync(db, tx, claim, ct);
+        var staleReason = await ResearchStaleReasonAsync(db, tx, claim, ct);
         await WriteResearchUsageAsync(db, tx, claim, inputTokens, outputTokens, ct);
-        if (!current) { state = "stale"; brief = null; reason = "card_changed"; }
+        if (staleReason is not null) { state = "stale"; brief = null; reason = staleReason; }
         var updated = await ResearchExecuteAsync(db, tx, """
             UPDATE BoardResearchRuns SET State = $state, Brief = $brief, Reason = $reason, EndedUTC = $now
             WHERE CardId = $id AND RunId = $run AND State = 'running';
             """, ct, ("$state", state), ("$brief", brief), ("$reason", reason), ("$now", ToDb(DateTime.UtcNow)),
             ("$id", claim.Card.Id), ("$run", claim.RunId));
-        if (updated == 1 && current && state == "complete" && !string.IsNullOrWhiteSpace(brief))
+        if (updated == 1 && state == "complete" && !string.IsNullOrWhiteSpace(brief))
         {
             var targets = new List<string>();
             foreach (var link in links)
@@ -395,7 +402,7 @@ public sealed partial class BoardStore
             await TouchCardAsync(db, tx, claim.Card.Id, ct);
         }
         await tx.CommitAsync(ct);
-        return updated == 1 && current;
+        return updated == 1 && staleReason is null;
     }
 
     // Eligibility can disappear through a cross-board move, tracker connection or an older writer.

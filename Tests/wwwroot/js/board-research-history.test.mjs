@@ -17,6 +17,14 @@ test('a line diff keeps what is unchanged and puts a removed line before its rep
     assert.deepEqual(diffStats(diffLines('a\nb\nc', 'a\nB\nc\nd')), { added: 2, removed: 1 });
 });
 
+test('normalizing provider line endings does not inflate the number of changed lines', () => {
+    const before = 'kept\r\nold\r\nalso kept\rlast';
+    const after = 'kept\nnew\nalso kept\nlast';
+    assert.equal(types(diffLines(before, after)), 's:kept|d:old|a:new|s:also kept|s:last');
+    const [row] = historyRows([version('v1', before), version('v2', after)]);
+    assert.deepEqual([row.added, row.removed], [1, 1]);
+});
+
 test('missing text is empty: a first version is all added and a removal all removed', () => {
     assert.equal(types(diffLines(null, 'one\ntwo')), 'a:one|a:two');
     assert.equal(types(diffLines('one\ntwo', null)), 'd:one|d:two');
@@ -92,6 +100,16 @@ test('when the API holds back older versions, the first one it sent is only the 
     const html = historyHtml(rows, 9, format);
     assert.match(html, /Showing the newest 2 of 9 changes\./);
     assert.doesNotMatch(historyHtml(historyRows([version('v1', 'a')]), 1, format), /Showing the newest/);
+});
+
+test('exactly 31 versions still use the first as the base for the newest 30 changes', () => {
+    const versions = Array.from({ length: 31 }, (_, i) => version('v' + i, 'line ' + i));
+    const rows = historyRows(versions);
+    assert.equal(rows.length, 30);
+    assert.equal(rows.at(-1).version.id, 'v1');
+    assert.equal(rows.at(-1).kind, 'changed');
+    assert.match(diffHtml(rows.at(-1).diff()), /line <mark>0<\/mark>/);
+    assert.match(historyHtml(rows, 31, format), /Showing the newest 30 of 31 changes/);
 });
 
 test('a history row names who, when, how much and why, and leaves its diff for when it is opened', () => {

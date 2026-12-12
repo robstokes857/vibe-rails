@@ -48,14 +48,17 @@ public class TerminalStateService : ITerminalStateService, IDisposable
         lock (s_stateLock)
             open = [.. s_remoteConnections.Values];
         foreach (var connection in open)
-        {
-            try { connection.EndRemoteAccess(); }
-            catch (Exception ex)
-            {
-                Log.Warning("[Remote] Could not close a relay connection after remote access ended ({ExceptionType})", ex.GetType().Name);
-            }
-        }
+            EndRemoteConnection(connection);
         return open.Length;
+    }
+
+    private static void EndRemoteConnection(IRemoteTerminalConnection connection)
+    {
+        try { connection.EndRemoteAccess(); }
+        catch (Exception ex)
+        {
+            Log.Warning("[Remote] Could not close a relay connection after remote access ended ({ExceptionType})", ex.GetType().Name);
+        }
     }
 
     /// <summary>
@@ -170,7 +173,7 @@ public class TerminalStateService : ITerminalStateService, IDisposable
     internal async Task RegisterRemoteSessionAsync(string sessionId, string cli, string workDir, string? envName,
         string? consoleHost = null)
     {
-        if (await RemoteTerminalsAllowedAsync(CancellationToken.None))
+        if (await RemoteTerminalsAllowedAsync(CancellationToken.None) && RemoteConfig.SafeIsRemoteEnabled(_isRemoteEnabled))
             await _remoteStateService.RegisterTerminalAsync(sessionId, cli, workDir, envName, consoleHost: consoleHost);
     }
 
@@ -306,6 +309,11 @@ public class TerminalStateService : ITerminalStateService, IDisposable
         {
             s_remoteConnections[sessionId] = connection;
         }
+
+        // A settings change before insertion missed this connection. From here on the
+        // process-wide subscriber sees it. Never read settings or close a socket under the lock.
+        if (!RemoteConfig.SafeIsRemoteEnabled(_isRemoteEnabled))
+            EndRemoteConnection(connection);
     }
 
     /// <inheritdoc />
@@ -320,7 +328,8 @@ public class TerminalStateService : ITerminalStateService, IDisposable
         // Never registers anything that was not registered at creation (Job sessions, sessions
         // started without remote), and stops once remote access or its PIN has been turned off,
         // or the account's plan is known not to include remote terminals.
-        if (registration is null || !_isRemoteEnabled() || !await RemoteTerminalsAllowedAsync(ct))
+        if (registration is null || !RemoteConfig.SafeIsRemoteEnabled(_isRemoteEnabled)
+            || !await RemoteTerminalsAllowedAsync(ct) || !RemoteConfig.SafeIsRemoteEnabled(_isRemoteEnabled))
             return false;
 
         // With the console host it was first registered with: the relay replaces the whole row,
@@ -449,7 +458,7 @@ public class TerminalStateService : ITerminalStateService, IDisposable
         // remote access is fully configured INCLUDING a PIN. (Deregistration in
         // CompleteSessionAsync follows the registration, so cleanup still runs if the PIN was
         // cleared mid-session.)
-        return _isRemoteEnabled();
+        return RemoteConfig.SafeIsRemoteEnabled(_isRemoteEnabled);
     }
 
     private void StartIdleMonitor(string sessionId)

@@ -394,6 +394,15 @@ public sealed class BoardResearchVersionsTests : IDisposable
     }
 
     [Fact]
+    public async Task MultilineEditsMatchAutomaticFindingsWithWindowsLineEndings()
+    {
+        var card = await ResearchedCardAsync("First line\r\nSecond line\r\nLast line");
+        var saved = await service.SaveResearchAsync(root, card.Id, Claude,
+            Passage("First line\nSecond line", "Updated\r\nfindings"), Ct);
+        Assert.Equal("Updated\nfindings\nLast line", saved!.Text);
+    }
+
+    [Fact]
     public async Task APassageThatOccursTwiceIsRefused()
     {
         var card = await ResearchedCardAsync("a.cs and again a.cs");
@@ -487,6 +496,20 @@ public sealed class BoardResearchVersionsTests : IDisposable
         var history = await HistoryAsync(card);
         Assert.Equal(new string?[] { "Old findings.", "New findings." }, history.Versions.Select(version => version.Text));
         Assert.Equal("New findings.", history.Text);
+    }
+
+    [Fact]
+    public async Task ConcurrentFirstEditsCannotSilentlyReplaceEachOther()
+    {
+        var card = await CardAsync();
+        var stale = new BoardResearchSave(Codex, "Concurrent findings.", "First save");
+        await service.SaveResearchAsync(root, card.Id, Claude, Whole("First findings."), Ct);
+
+        await Assert.ThrowsAsync<BoardConflictException>(() => store.SaveResearchVersionAsync(root, card.Id, stale, Ct));
+
+        var history = await HistoryAsync(card);
+        Assert.Equal(1, history.Total);
+        Assert.Equal("First findings.", history.Text);
     }
 
     [Fact]

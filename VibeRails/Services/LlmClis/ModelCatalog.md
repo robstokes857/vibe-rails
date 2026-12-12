@@ -25,10 +25,14 @@ the list stay selectable as custom values. No background polling is added.
 Codex entries may include `speeds`, an array of distinct `fast` and/or `ultrafast`
 values. An empty array leaves only Default. A missing field retains bundled
 behavior. Unknown tiers or speeds on any other CLI invalidate the whole snapshot.
+An exact model ID wins. A case-insensitive match must be unique, including entries without
+explicit tiers. Ambiguous spellings offer only Default.
 The same data drives the Board, Agents, Quick Launches, saved environments and
 the launch validator. A picker read updates the current process immediately.
 Cold launches and stdio MCP can read the saved catalog without a network call,
 checking for a newer revision at most once every five seconds during use.
+When launch validation has seen a newer revision, the picker uses that snapshot even while
+its previous memory entry is still fresh.
 Sync checks the catalog when applying a web assignment with a speed.
 
 Model-specific effort rules, new speed names and fixed pseudo-CLI model pins

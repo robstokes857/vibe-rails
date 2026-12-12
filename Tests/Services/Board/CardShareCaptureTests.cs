@@ -37,12 +37,31 @@ public sealed class CardShareCaptureTests
         _boards.Setup(b => b.GetSyncActivityAsync("project", "board", "card_test", It.IsAny<CancellationToken>()))
             .ReturnsAsync(new BoardSyncActivityRecord(detail.Sessions.Take(201).ToList(), detail.Commits.Take(201).ToList(), attachments ?? [], []));
         _boards.Setup(b => b.GetCardDetailAsync("project", "card_test", It.IsAny<CancellationToken>())).ReturnsAsync(detail);
+        _boards.Setup(b => b.GetResearchHistoryAsync("project", "card_test", 1, It.IsAny<CancellationToken>())).ReturnsAsync(detail.Research);
         _boards.Setup(b => b.GetCardHistoryAsync("project", "card_test", It.IsAny<CancellationToken>())).ReturnsAsync([]);
         _boards.Setup(b => b.GetReviewsAsync("project", "card_test", It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
         _boards.Setup(b => b.GetChecksAsync("project", "card_test", It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
         _summaries.Setup(s => s.GetChatSummariesBySessionAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
         return new(_boards.Object, _sessions.Object, _summaries.Object);
     }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Revised findings")]
+    public async Task RefusesStaleResearchEvenWhenTheCardTimestampIsUnchanged(string? replacement)
+    {
+        var first = new BoardResearchVersion("log_1", BoardAuthor.User(), Now, "Superseded findings");
+        var detail = new BoardCardDetailRecord(Card(), [], [], [], [], []) { Research = new([first], 1) };
+        var capture = SetUp(detail);
+        var latest = first with { Id = "log_2", Text = replacement, CreatedUtc = Now.AddMinutes(1) };
+        _boards.Setup(b => b.GetResearchHistoryAsync("project", "card_test", 1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BoardResearchHistory([latest], 2));
+
+        var error = await Assert.ThrowsAsync<BoardValidationException>(() => capture.CaptureAsync("project", "card_test", Ct));
+
+        Assert.Contains("changed", error.Message);
+    }
+
     // VIBE-410: a published card carries the research as it stands, once, in the order it was written.
     [Fact]
     public async Task PublishesTheCurrentResearchInPlaceOfTheFirstAutomaticFindings()

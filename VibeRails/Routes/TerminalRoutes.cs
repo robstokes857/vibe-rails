@@ -123,12 +123,13 @@ public static class TerminalRoutes
                 return Results.BadRequest(new ErrorResponse($"Unknown CLI type: {request.Cli}"));
             }
 
-            BaseLlmOptions? baseOptions;
+            string[] extraArgs;
             try
             {
                 if ((!string.IsNullOrEmpty(request.EnvironmentName) || request.EnvironmentId.HasValue) && request.BaseLlmOptions is not null)
                     return Results.BadRequest(new ErrorResponse("Base LLM options cannot override a saved environment."));
-                baseOptions = BaseLlmOptionsBuilder.Normalize(llm, request.BaseLlmOptions);
+                // BuildArguments also validates against the current model catalog.
+                extraArgs = BaseLlmOptionsBuilder.BuildArguments(llm, request.BaseLlmOptions);
             }
             catch (ArgumentException ex)
             {
@@ -147,7 +148,6 @@ public static class TerminalRoutes
             if (!string.IsNullOrEmpty(request.EnvironmentName) || request.EnvironmentId.HasValue)
                 return Results.Json(new ErrorResponse("Custom environments are retired. Choose a launch preset."), statusCode: 410);
 
-            string[]? extraArgs = BaseLlmOptionsBuilder.BuildArguments(llm, baseOptions);
             int? environmentId = null;
 
             // Resume summary: prefer the user-edited text from the modal,
@@ -159,6 +159,10 @@ public static class TerminalRoutes
                     summary = await sessionResumeService.GetResumeSummaryAsync(request.ResumeSessionId, cancellationToken);
                 SessionResumeService.ValidateSummaryLength(summary);
             }
+            catch (KeyNotFoundException)
+            {
+                return Results.NotFound(new ErrorResponse("Source session not found."));
+            }
             catch (RemoteSummaryException ex)
             {
                 return Results.Json(new ErrorResponse(ex.Message), statusCode: ex.StatusCode);
@@ -168,23 +172,23 @@ public static class TerminalRoutes
                 return Results.BadRequest(new ErrorResponse(ex.Message));
             }
 
-            var requestedPrompt = request.InitialPrompt;
-
-            // Resolve supported substitutions once, after the session owns the terminal slot.
-            Func<Task<ResolvedPrompt>>? resolveInitialPrompt = string.IsNullOrWhiteSpace(requestedPrompt)
-                ? null
-                : () => promptPlaceholders.ResolveLaunchAsync(
-                    requestedPrompt,
-                    new PromptPlaceholderContext(workDir, environmentId, request.EnvironmentName),
-                    cancellationToken);
-
             // Start the terminal session with the LLM CLI
             try
             {
                 var cards = string.IsNullOrEmpty(request.ResumeSessionId) ? ""
                     : await sessionResumeService.GetBoardContextAsync(request.ResumeSessionId, cancellationToken);
-                var handoff = summary.Length == 0 && cards.Length == 0 ? null
+                var handoff = string.IsNullOrWhiteSpace(summary) && cards.Length == 0 ? null
                     : new SessionHandoff(summary, request.ResumeSessionId, cards);
+
+                // A handoff replaces the initial prompt. Resolving a discarded template could
+                // create a worktree and launch in it even though the prompt was never sent.
+                var requestedPrompt = request.InitialPrompt;
+                Func<Task<ResolvedPrompt>>? resolveInitialPrompt = handoff is not null || string.IsNullOrWhiteSpace(requestedPrompt)
+                    ? null
+                    : () => promptPlaceholders.ResolveLaunchAsync(
+                        requestedPrompt,
+                        new PromptPlaceholderContext(workDir, environmentId, request.EnvironmentName),
+                        cancellationToken);
 
                 if (app.Services.GetService<ProcessRole>() is { IsTerminalTabChild: true }
                     && context.Request.Headers["X-VibeRails-Tool-Session"].FirstOrDefault() is { } toolSession

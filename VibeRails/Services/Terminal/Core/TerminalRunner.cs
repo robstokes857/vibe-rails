@@ -132,7 +132,7 @@ public class TerminalRunner
         // Plain shell sessions are shared remotely like any other session when remote is
         // enabled. A remote viewer of an agent session can already Ctrl+C out of the prompt
         // into the underlying shell, so a dedicated shell tab is no more sensitive to share.
-        var shouldEnableRemote = ShouldEnableRemote(keepLocal, isNativeCli);
+        var shouldEnableRemote = jobRunId is null && ShouldEnableRemote(keepLocal, isNativeCli);
         // Both flows pass the env's (already placeholder-resolved) CustomPrompt as
         // initialPrompt — the web flow via TerminalRoutes, the spawned-vb flow via
         // CliLoop → RunCliWithWebAsync — so the recorded seq-1 text and the prompt
@@ -330,10 +330,12 @@ public class TerminalRunner
 
                 if (remoteConn.IsConnected)
                 {
+                    activeRemoteConn = remoteConn;
+                    _stateService.TrackRemoteConnection(sessionId, remoteConn);
+                    remoteConn.DropIfKeyChanged();
                     AttachRemoteViewer(terminal, remoteConn, sessionId, sessionTitle,
                         onRemoteTakeoverAuthorized, static () => RemoteConfig.IsEnabled,
                         RemoteConfig.VerifyPin, RemotePinLockout.Shared);
-                    activeRemoteConn = remoteConn;
                 }
                 else
                 {
@@ -346,11 +348,6 @@ public class TerminalRunner
             // Direct-spawn sessions already ARE the CLI — there is no shell to type into.
             if (!spawnCliDirectly && !spawnInteractiveMac && !string.IsNullOrWhiteSpace(preparedSession.Command))
                 await terminal.SendCommandAsync(preparedSession.Command, ct);
-
-            if (activeRemoteConn != null)
-            {
-                _stateService.TrackRemoteConnection(sessionId, activeRemoteConn);
-            }
 
             // Both native and tab launches come through here. Quick Launches and ordinary
             // interactive terminals stay open; only a snapshotted Agent owns an idle deadline, and a
@@ -477,6 +474,9 @@ public class TerminalRunner
         // handler waits for the gate. A password the previous viewer sent is then neither
         // charged nor checked, and one checked while its viewer left does not unlock the next.
         var viewerEpoch = 0;
+        // Disconnect cannot wait for the async gate. Serialize just the identity change and
+        // the verified unlock, never password checks, settings reads or network operations.
+        var viewerIdentity = new Lock();
         var remoteTakeoverNotified = false;
         var lockPromptSent = false;
         var remoteOutputConsumer = new RemoteOutputConsumer(
@@ -538,8 +538,11 @@ public class TerminalRunner
         // The handlers that follow reset the rest of the viewer state under the gate (VIBE-316).
         void ForgetViewer()
         {
-            Interlocked.Increment(ref viewerEpoch);
-            System.Threading.Volatile.Write(ref remoteViewerAuthorized, RemoteViewerLock.Locked);
+            lock (viewerIdentity)
+            {
+                Volatile.Write(ref remoteViewerAuthorized, RemoteViewerLock.Locked);
+                Interlocked.Increment(ref viewerEpoch);
+            }
         }
 
         // Single authorization gate for every remote-triggered handler.
@@ -552,10 +555,12 @@ public class TerminalRunner
         // dropped, never acted on.
         bool IsRemoteViewerAuthorized(out bool remoteAccessEnabled)
         {
-            remoteAccessEnabled = isRemoteAccessEnabled();
+            remoteAccessEnabled = RemoteConfig.SafeIsRemoteEnabled(isRemoteAccessEnabled);
             var state = RemoteViewerLock.Current(
                 System.Threading.Volatile.Read(ref remoteViewerAuthorized), remoteAccessEnabled);
-            System.Threading.Volatile.Write(ref remoteViewerAuthorized, state);
+            // Never write an observed unlock back over a concurrent disconnect.
+            if (state == RemoteViewerLock.Locked)
+                Volatile.Write(ref remoteViewerAuthorized, RemoteViewerLock.Locked);
             return state == RemoteViewerLock.Unlocked;
         }
 
@@ -567,7 +572,9 @@ public class TerminalRunner
             {
                 // A frame from a viewer that has gone since finds the viewer locked by
                 // ForgetViewer, so it is never typed; a password from it is never checked.
-                if (!IsRemoteViewerAuthorized(out var remoteAccessEnabled))
+                var authorized = IsRemoteViewerAuthorized(out var remoteAccessEnabled);
+                if (epoch != Volatile.Read(ref viewerEpoch)) return;
+                if (!authorized)
                 {
                     // Remote access off, or no PIN: there is nothing to verify. Stay
                     // locked, and do not charge the frame to the password budget.
@@ -579,19 +586,17 @@ public class TerminalRunner
 
                     if (TerminalControlProtocol.IsPinResponseFrame(bytes))
                     {
-                        var (check, lockedFor) = CheckRemotePassword(bytes, verifyPin, pinLockout,
-                            fromGoneViewer: epoch != System.Threading.Volatile.Read(ref viewerEpoch));
+                        var (check, lockedFor) = CheckRemotePassword(bytes, verifyPin, pinLockout);
+                        if (epoch != Volatile.Read(ref viewerEpoch)) return;
                         var verified = check == RemotePasswordCheck.Verified;
 
                         if (verified)
                         {
-                            System.Threading.Volatile.Write(ref remoteViewerAuthorized, 1);
-                            // The viewer went while the password was checked: the next one
-                            // has not entered it.
-                            if (epoch != System.Threading.Volatile.Read(ref viewerEpoch))
+                            if (!RemoteConfig.SafeIsRemoteEnabled(isRemoteAccessEnabled)) return;
+                            lock (viewerIdentity)
                             {
-                                System.Threading.Volatile.Write(ref remoteViewerAuthorized, RemoteViewerLock.Locked);
-                                return;
+                                if (epoch != viewerEpoch) return;
+                                Volatile.Write(ref remoteViewerAuthorized, 1);
                             }
                             lockPromptSent = false;
                             Log.Information("[PIN] Remote PIN verified successfully");
@@ -923,17 +928,12 @@ public class TerminalRunner
     /// <summary>
     /// Charges the machine-wide budget, then checks the password (VIBE-316). LockedOut: the budget
     /// was already spent and nothing was checked, or this was the last guess and it was wrong;
-    /// <c>LockedFor</c> says how long remote unlocking stays locked. A password sent by a viewer
-    /// that has gone since (<paramref name="fromGoneViewer"/>) is neither charged nor checked.
+    /// <c>LockedFor</c> says how long remote unlocking stays locked. The caller drops frames
+    /// queued by a departed viewer before calling this method.
     /// </summary>
     private static (RemotePasswordCheck Check, TimeSpan LockedFor) CheckRemotePassword(
-        byte[] frame, Func<string, bool> verifyPin, RemotePinLockout pinLockout, bool fromGoneViewer)
+        byte[] frame, Func<string, bool> verifyPin, RemotePinLockout pinLockout)
     {
-        if (fromGoneViewer)
-        {
-            Log.Information("[PIN] Dropped a password sent by a remote viewer that has since gone");
-            return (RemotePasswordCheck.Wrong, TimeSpan.Zero);
-        }
         var guess = pinLockout.TryBeginGuess();
         if (!guess.Allowed)
             return (RemotePasswordCheck.LockedOut, guess.LockedFor);
@@ -1191,7 +1191,7 @@ public class TerminalRunner
         // settings-save time. Otherwise clearing the PIN (DELETE /settings/pin leaves
         // RemoteAccess on) would keep serving remote sessions with remoteViewerAuthorized == 1,
         // i.e. no lock screen at all.
-        return RemoteConfig.IsEnabled;
+        return RemoteConfig.SafeIsRemoteEnabled(static () => RemoteConfig.IsEnabled);
     }
 
     /// <summary>

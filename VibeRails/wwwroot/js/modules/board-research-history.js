@@ -12,8 +12,11 @@ const CONTEXT = 2;
 const MAX_CELLS = 1_500_000;
 /** Two changed lines are compared word by word when at least this share of their words is common. */
 const SIMILAR = 0.3;
+/** The API sends one extra version as the base of the oldest change (BoardService.ResearchHistoryLimit). */
+const HISTORY_LIMIT = 30;
 
-const linesOf = text => text ? String(text).split('\n') : [];
+// Automatic findings may use CRLF. Edits normalize line endings in BoardResearchText.
+const linesOf = text => text ? String(text).split(/\r\n?|\n/) : [];
 const entry = (type, text) => ({ type, text });
 const unchanged = items => items.map(text => entry('same', text));
 const removedThenAdded = (a, b) => [...a.map(text => entry('del', text)), ...b.map(text => entry('add', text))];
@@ -70,15 +73,17 @@ function commonStart(a, b) {
 
 const reversed = items => [...items].reverse();
 
-/** A line diff of two texts as `[{ type: 'same' | 'del' | 'add', text }]`. Missing text is empty. */
-export function diffLines(before, after) {
+function lineChanges(before, after) {
     const a = linesOf(before), b = linesOf(after);
     const start = commonStart(a, b);
     const restA = a.slice(start), restB = b.slice(start);
     const end = commonStart(reversed(restA), reversed(restB));
     const middle = sequenceDiff(restA.slice(0, restA.length - end), restB.slice(0, restB.length - end));
-    return markWords([...unchanged(a.slice(0, start)), ...middle, ...unchanged(restA.slice(restA.length - end))]);
+    return [...unchanged(a.slice(0, start)), ...middle, ...unchanged(restA.slice(restA.length - end))];
 }
+
+/** A line diff with the changed words marked. Missing text is empty. */
+export const diffLines = (before, after) => markWords(lineChanges(before, after));
 
 // Consecutive entries of one type, as `{ type, items }`.
 function runsOf(ops) {
@@ -173,8 +178,9 @@ function changeKind(before, after, first) {
 // One version beside the text it replaced.
 function historyRow(version, previous, first) {
     const before = previous?.text ?? null, after = version.text ?? null;
-    const ops = diffLines(before, after);
-    return { version, kind: changeKind(before, after, first), ops, ...diffStats(ops) };
+    const lines = lineChanges(before, after);
+    // The summary needs only line counts. Compare words once the reader opens this change.
+    return { version, kind: changeKind(before, after, first), ...diffStats(lines), diff: () => markWords(lines) };
 }
 
 /**
@@ -182,9 +188,11 @@ function historyRow(version, previous, first) {
  * fewer than `total`, its first version is only the base the oldest listed change is compared with.
  */
 export function historyRows(versions, total = versions.length) {
-    const rows = versions.map((version, index) => historyRow(version, versions[index - 1], index === 0));
-    const listed = versions.length < total ? rows.slice(1) : rows;
-    return listed.reverse();
+    const start = Math.max(versions.length < total ? 1 : 0, versions.length - HISTORY_LIMIT);
+    const rows = [];
+    for (let i = versions.length - 1; i >= start; i--)
+        rows.push(historyRow(versions[i], versions[i - 1], i === 0));
+    return rows;
 }
 
 function statsHtml(row) {

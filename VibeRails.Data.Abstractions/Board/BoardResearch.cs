@@ -40,7 +40,11 @@ public static class BoardResearchChange
     }
 }
 /// <summary>A conditional claim shared by every root backend, without storing credentials.</summary>
-public sealed record BoardResearchClaim(string RunId, BoardCardRecord Card, string Snapshot);
+public sealed record BoardResearchClaim(string RunId, BoardCardRecord Card, string Snapshot)
+{
+    /// <summary>The version current at claim time, or null if no research had been saved.</summary>
+    public string? ExpectedLatestId { get; init; }
+}
 /// <summary>A proposed relationship, validated again inside the completion transaction.</summary>
 public sealed record BoardResearchLink(string CardId, string Reason);
 
@@ -69,7 +73,7 @@ public partial interface IBoardStore
     Task<IReadOnlyList<string>> GetResearchCandidatesAsync(string projectPath, CancellationToken ct = default);
     /// <summary>Atomically claims a due automatic attempt across root processes, or records a small change.</summary>
     Task<BoardResearchClaim?> ClaimResearchAsync(string projectPath, string cardId, CancellationToken ct = default);
-    /// <summary>Checks that the claim and Board consent remain current and the description has not changed a lot.</summary>
+    /// <summary>Checks the claim, Board consent, description and current research version.</summary>
     Task<bool> IsResearchCurrentAsync(BoardResearchClaim claim, CancellationToken ct = default);
     /// <summary>Records cumulative confirmed usage for an attempt, even if that attempt was cancelled or replaced.</summary>
     Task RecordResearchUsageAsync(BoardResearchClaim claim, int inputTokens, int outputTokens, CancellationToken ct = default);

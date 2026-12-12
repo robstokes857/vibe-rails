@@ -304,7 +304,7 @@ public sealed class RemoteTerminalConnectionTests : IAsyncDisposable
         ParserConfigs.SetApiKey("synthetic-relay-key");
         var tracked = new Moq.Mock<IRemoteTerminalConnection>();
         using var state = new TerminalStateService(Moq.Mock.Of<VibeRails.DB.IRepository>(), Moq.Mock.Of<VibeRails.Services.IGitService>(),
-            Moq.Mock.Of<IRemoteStateService>(), Moq.Mock.Of<ITerminalIoObserverService>());
+            Moq.Mock.Of<IRemoteStateService>(), Moq.Mock.Of<ITerminalIoObserverService>(), isRemoteEnabled: () => true);
         var session = Guid.NewGuid().ToString("D");
         state.TrackRemoteConnection(session, tracked.Object);
         try
@@ -338,6 +338,103 @@ public sealed class RemoteTerminalConnectionTests : IAsyncDisposable
         Assert.False(connection.IsConnected);
         Assert.Equal(1, _relay.Handshakes);
         Assert.Equal(0, _relay.RedirectTargetHits);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DisabledRemoteAccessPreventsTheFirstHandshake(bool readFails)
+    {
+        await StartRelayAsync(registered: true);
+        await using var connection = new RemoteTerminalConnection(_ => Task.FromResult(true), new RemoteRelayBackoff(), _safetyDirectory)
+        {
+            IsRemoteEnabled = () => readFails ? throw new IOException() : false
+        };
+        await connection.ConnectAsync(SessionId, Ct);
+
+        Assert.False(connection.IsConnected);
+        Assert.Equal(0, _relay.SafetyChecks);
+        Assert.Equal(0, _relay.Handshakes);
+    }
+
+    [Fact]
+    public async Task EndingAccessBeforeStartupPreventsEvenTheSafetyLookup()
+    {
+        await StartRelayAsync(registered: true);
+        await using var connection = new RemoteTerminalConnection(null, new RemoteRelayBackoff(), _safetyDirectory);
+        connection.EndRemoteAccess();
+        await connection.ConnectAsync(SessionId, Ct);
+        Assert.False(connection.IsConnected);
+        Assert.Equal(0, _relay.SafetyChecks);
+        Assert.Equal(0, _relay.Handshakes);
+    }
+
+    [Fact]
+    public async Task DisablingAccessDuringTheSafetyLookupPreventsTheUpgrade()
+    {
+        await StartRelayAsync(registered: true);
+        await using var connection = new RemoteTerminalConnection(null, new RemoteRelayBackoff(), _safetyDirectory)
+        {
+            IsRemoteEnabled = () => _relay.SafetyChecks == 0
+        };
+        await connection.ConnectAsync(SessionId, Ct);
+
+        Assert.False(connection.IsConnected);
+        Assert.Equal(1, _relay.SafetyChecks);
+        Assert.Equal(0, _relay.Handshakes);
+    }
+
+    [Fact]
+    public async Task AKeyChangeBeforeTrackingDropsTheOldAccountsSocket()
+    {
+        await StartRelayAsync(registered: true);
+        _relay.Accounts["other-account"] = 2;
+        await using var connection = new RemoteTerminalConnection(null, new RemoteRelayBackoff(), _safetyDirectory);
+        await connection.ConnectAsync(SessionId, Ct);
+        Assert.True(connection.IsConnected);
+        ParserConfigs.SetApiKey("other-account");
+        connection.DropIfKeyChanged();
+        Assert.False(connection.IsConnected);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TrackingAfterRemoteAccessWasDisabledEndsTheMissedConnection(bool readFails)
+    {
+        var tracked = new Moq.Mock<IRemoteTerminalConnection>();
+        using var state = new TerminalStateService(Moq.Mock.Of<VibeRails.DB.IRepository>(), Moq.Mock.Of<VibeRails.Services.IGitService>(),
+            Moq.Mock.Of<IRemoteStateService>(), Moq.Mock.Of<ITerminalIoObserverService>(),
+            isRemoteEnabled: () => readFails ? throw new IOException() : false);
+        var session = Guid.NewGuid().ToString("D");
+        try
+        {
+            state.TrackRemoteConnection(session, tracked.Object);
+            tracked.Verify(c => c.EndRemoteAccess(), Moq.Times.Once);
+        }
+        finally { await state.CompleteSessionAsync(session, 0); }
+    }
+
+    [Fact]
+    public async Task ImmediateShutdownNotifiesExactlyOnceForEveryOpenedSocket()
+    {
+        await StartRelayAsync(registered: true);
+        // ConnectAsync can return before the supervisor starts. End and dispose without
+        // yielding the caller's thread or waiting for a first frame.
+        for (var i = 0; i < 10; i++)
+        {
+            var disconnected = 0;
+            await using (var connection = new RemoteTerminalConnection(_ => Task.FromResult(true), new RemoteRelayBackoff(), _safetyDirectory))
+            {
+                connection.OnDisconnected += () => Interlocked.Increment(ref disconnected);
+                await connection.ConnectAsync(SessionId, Ct);
+                Assert.True(connection.IsConnected);
+                connection.EndRemoteAccess();
+                connection.EndRemoteAccess();
+            }
+            Assert.Equal(1, Volatile.Read(ref disconnected));
+        }
+        Assert.Equal(10, _relay.Handshakes);
     }
 
     [Fact]
@@ -414,7 +511,7 @@ public sealed class RemoteTerminalConnectionTests : IAsyncDisposable
         var originalRemote = ParserConfigs.GetRemoteAccess();
         var tracked = new Moq.Mock<IRemoteTerminalConnection>();
         using var state = new TerminalStateService(Moq.Mock.Of<VibeRails.DB.IRepository>(), Moq.Mock.Of<VibeRails.Services.IGitService>(),
-            Moq.Mock.Of<IRemoteStateService>(), Moq.Mock.Of<ITerminalIoObserverService>());
+            Moq.Mock.Of<IRemoteStateService>(), Moq.Mock.Of<ITerminalIoObserverService>(), isRemoteEnabled: () => true);
         var session = Guid.NewGuid().ToString("D");
         state.TrackRemoteConnection(session, tracked.Object);
         try
@@ -469,6 +566,7 @@ public sealed class RemoteTerminalConnectionTests : IAsyncDisposable
         private WebSocket? _current;
         private TaskCompletionSource? _release;
         private int _handshakes;
+        private int _safetyChecks;
 
         public volatile bool Registered;
         /// <summary>The keys the relay accepts and the hosted account each belongs to (VIBE-88).</summary>
@@ -483,6 +581,7 @@ public sealed class RemoteTerminalConnectionTests : IAsyncDisposable
         public WebSocketCloseStatus CloseStatus = WebSocketCloseStatus.EndpointUnavailable;
         public string CloseReason = "restart";
         public int Handshakes => Volatile.Read(ref _handshakes);
+        public int SafetyChecks => Volatile.Read(ref _safetyChecks);
         public string Url => _app!.Urls.First();
 
         public async Task StartAsync(CancellationToken ct)
@@ -493,11 +592,14 @@ public sealed class RemoteTerminalConnectionTests : IAsyncDisposable
             _app = builder.Build();
             _app.UseWebSockets();
             _app.MapGet("/api/v1/terminal/remote-access", (HttpContext context) =>
-                Accounts.TryGetValue(context.Request.Headers["X-Api-Key"].ToString(), out var account)
+            {
+                Interlocked.Increment(ref _safetyChecks);
+                return Accounts.TryGetValue(context.Request.Headers["X-Api-Key"].ToString(), out var account)
                     ? Results.Text($$"""
                         {"accountId":{{account}},"generation":"0","remoteWork":{"state":"enabled","unlockUtc":null},"uploadsBlocked":false}
                         """, "application/json")
-                    : Results.Json(new { error = "Access denied.", code = "api_key_revoked" }, statusCode: StatusCodes.Status401Unauthorized));
+                    : Results.Json(new { error = "Access denied.", code = "api_key_revoked" }, statusCode: StatusCodes.Status401Unauthorized);
+            });
             _app.Map("/elsewhere", context =>
             {
                 if (!string.IsNullOrEmpty(context.Request.Headers["X-Api-Key"].ToString()))

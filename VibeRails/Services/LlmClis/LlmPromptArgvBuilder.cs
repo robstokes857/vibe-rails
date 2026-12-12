@@ -44,8 +44,10 @@ internal static class LlmPromptArgvBuilder
     /// </summary>
     internal static void ValidatePrompt(LLM llm, string prompt)
     {
-        if (llm is not (LLM.Claude or LLM.Codex or LLM.Grok46)
-            && prompt.TrimStart().StartsWith('-'))
+        if (LooksLikeOption(llm, prompt))
             throw new ArgumentException("The initial message cannot start with '-' for this CLI.");
     }
+
+    internal static bool LooksLikeOption(LLM llm, string prompt) =>
+        llm is not (LLM.Claude or LLM.Codex or LLM.Grok46) && prompt.TrimStart().StartsWith('-');
 }

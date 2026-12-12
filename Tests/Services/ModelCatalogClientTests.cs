@@ -105,6 +105,47 @@ public sealed class ModelCatalogClientTests
     }
 
     [Fact]
+    public void Case_variants_with_and_without_managed_tiers_still_make_an_alias_ambiguous()
+    {
+        var rules = new CodexSpeedCatalog(() => null, new Clock());
+        var withTiers = new ModelName("codex", "GPT-67", "Fast", ["fast"]);
+        var withoutTiers = new ModelName("codex", "gpt-67", "Default");
+        foreach (var models in new[] { new[] { withTiers, withoutTiers }, new[] { withoutTiers, withTiers } })
+        {
+            rules.Apply(new(1, 1, models));
+            Assert.True(CodexModelCapabilities.SupportsSpeed("GPT-67", "fast", rules));
+            Assert.False(CodexModelCapabilities.SupportsSpeed("gpt-67", "fast", rules));
+            Assert.False(CodexModelCapabilities.SupportsSpeed("Gpt-67", "fast", rules));
+        }
+    }
+
+    [Fact]
+    public async Task A_newer_catalog_seen_at_launch_also_wins_over_the_picker_memory_cache()
+    {
+        string? stored = null;
+        var clock = new Clock();
+        var global = new Mock<IGlobalCache>();
+        global.Setup(g => g.GetAsync(ModelCatalogClient.CacheKey)).ReturnsAsync(() => stored);
+        global.Setup(g => g.SetAsync(ModelCatalogClient.CacheKey, It.IsAny<string>()))
+            .Callback<string, string>((_, json) => stored = json).Returns(Task.CompletedTask);
+        using var services = new ServiceCollection().AddSingleton(global.Object).BuildServiceProvider();
+        using var memory = new MemoryCache(new MemoryCacheOptions());
+        using var handler = new Handler();
+        var service = new ModelCatalogClient(handler, services.GetRequiredService<IServiceScopeFactory>(), memory, clock)
+            { LaunchSpeeds = new(() => stored, clock) };
+        var ct = TestContext.Current.CancellationToken;
+        Assert.Equal(1, (await service.GetAsync(ct))!.Revision);
+        // Another backend publishes revision 2 during the picker's one-minute cache period.
+        stored = System.Text.Json.JsonSerializer.Serialize(new CachedModelCatalog(
+            new(1, 2, [new("codex", "gpt-67", "New", ["fast"])]), clock.Now.AddHours(1)),
+            VibeRails.DTOs.AppJsonSerializerContext.Default.CachedModelCatalog);
+        clock.Now += TimeSpan.FromSeconds(6);
+        Assert.True(CodexModelCapabilities.SupportsSpeed("gpt-67", "fast", service.LaunchSpeeds));
+        Assert.Equal(2, (await service.GetAsync(ct))!.Revision);
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Fact]
     public async Task Concurrent_callers_share_one_request_and_bad_initial_data_returns_fallback()
     {
         using var handler = new Handler { Pause = new(TaskCreationOptions.RunContinuationsAsynchronously), Body = "{}" };
@@ -112,7 +153,9 @@ public sealed class ModelCatalogClientTests
         global.Setup(g => g.SetAsync(It.IsAny<string>(), It.IsAny<string>())).Returns(Task.CompletedTask);
         using var services = new ServiceCollection().AddSingleton(global.Object).BuildServiceProvider();
         using var memory = new MemoryCache(new MemoryCacheOptions());
-        var service = new ModelCatalogClient(handler, services.GetRequiredService<IServiceScopeFactory>(), memory, new Clock());
+        var clock = new Clock();
+        var service = new ModelCatalogClient(handler, services.GetRequiredService<IServiceScopeFactory>(), memory, clock)
+            { LaunchSpeeds = new(() => null, clock) };
         using var cts = new CancellationTokenSource();
         var cancelled = service.GetAsync(cts.Token);
         var waiting = service.GetAsync();

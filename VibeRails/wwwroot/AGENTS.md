@@ -9,8 +9,10 @@ one-line summary; `versions`: how many there are), and never as a comment (VIBE-
 `researchView(card)` says what to draw: `findings`, `removed` (an agent removed it) or nothing
 (none, or the owner deleted it). `board-research-view.js` (`ResearchSection`) draws it: the
 current version with the controller's ordinary comment renderer, so it has a comment's look,
-clamp and session link; its Delete removes the research through `DELETE …/research`, and the
-change summary sits under the header. The controller hands the section a small `host` object
+clamp and session link. Delete sends `DELETE …/research?expectedLatestId=…` with the displayed
+version and reloads the discussion on a conflict. The section hides after an owner removal,
+even when the previous automatic run still reports complete. The change summary sits under
+the header. The controller hands the section a small `host` object
 (the card id, the comment renderer, author and time formatting, the editor's busy state) and
 calls `renderResearch` whenever it reads the card. `researchStamp(card)` (the newest version's id
 and the version count) is part of `cardActivitySnapshot`, and the editor's refresh copies
@@ -23,7 +25,8 @@ the section even when its board has research switched off.
 
 **History** appears under the entry once there are two versions. It is a closed `<details>` whose
 label counts the changes; `ResearchSection` reads `GET …/research/versions` when it is first
-opened, and again after the research changes. `board-research-history.js` is pure: `historyRows` pairs each version with the
+opened, again after the version or count changes, and on reopening after a failed read.
+`board-research-history.js` lists up to 30 changes. `historyRows` pairs each version with the
 one before it (newest first; when the API held older versions back, its first is only a base),
 `diffLines` is a line diff that marks the changed words of an edited line, `foldUnchanged` folds
 long unchanged runs, and `historyHtml` / `diffHtml` build escaped markup. A row's diff is built

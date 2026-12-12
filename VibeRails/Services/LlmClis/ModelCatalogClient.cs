@@ -27,7 +27,7 @@ public sealed class ModelCatalogClient(IHttpClientFactory clients, IServiceScope
         lock (sync)
         {
             if (memory.TryGetValue<CachedModelCatalog>(CacheKey, out var cached) && cached is not null && clock.GetUtcNow() < cached.RefreshAfter)
-                return Task.FromResult(cached.Snapshot);
+                return Task.FromResult(LaunchSpeeds.Newest(cached.Snapshot));
             if (refresh is null || refresh.IsCompleted) refresh = RefreshAsync();
             return refresh.WaitAsync(ct);
         }
@@ -55,17 +55,19 @@ public sealed class ModelCatalogClient(IHttpClientFactory clients, IServiceScope
                 using var response = await client.GetAsync(Endpoint);
                 response.EnsureSuccessStatusCode();
                 next = JsonSerializer.Deserialize(await response.Content.ReadAsByteArrayAsync(), AppJsonSerializerContext.Default.ModelCatalogSnapshot);
-                if (!Valid(next) || (saved?.Snapshot is { } old && next!.Revision < old.Revision)) next = null;
+                if (!Valid(next)) next = null;
             }
             catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException) { }
-            saved = new(next ?? saved?.Snapshot, clock.GetUtcNow() + (next is null ? TimeSpan.FromMinutes(5) : TimeSpan.FromHours(1)));
+            var previous = LaunchSpeeds.Newest(saved?.Snapshot);
+            if (next?.Revision < previous?.Revision) next = null;
+            saved = new(next ?? previous, clock.GetUtcNow() + (next is null ? TimeSpan.FromMinutes(5) : TimeSpan.FromHours(1)));
             try { await global.SetAsync(CacheKey, JsonSerializer.Serialize(saved, AppJsonSerializerContext.Default.CachedModelCatalog)); }
             catch (Exception) { /* Keep the in-memory copy when persistence is temporarily unavailable. */ }
         }
         last = saved;
         if (saved.Snapshot is not null) LaunchSpeeds.Apply(saved.Snapshot);
         memory.Set(CacheKey, saved, TimeSpan.FromMinutes(1));
-        return saved.Snapshot;
+        return LaunchSpeeds.Newest(saved.Snapshot);
     }
 
     internal static CachedModelCatalog? ReadCached(string? json, DateTimeOffset now)

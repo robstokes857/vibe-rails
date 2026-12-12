@@ -49,6 +49,8 @@ public sealed class CardSharePublisherTests : IDisposable
         var recordings = new[] { new BoardSessionRecord(_session.ToString("D"), "card_test", null, "base:codex", "codex", "Implementation", "launch", now) };
         _boards.Setup(b => b.GetCardDetailAsync("project", "card_test", It.IsAny<CancellationToken>()))
             .ReturnsAsync(new BoardCardDetailRecord(_card, [], recordings, [], [], []));
+        _boards.Setup(b => b.GetResearchHistoryAsync("project", "card_test", 1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(BoardResearchHistory.Empty);
         _boards.Setup(b => b.GetSyncActivityAsync("project", "board", "card_test", It.IsAny<CancellationToken>()))
             .ReturnsAsync(new BoardSyncActivityRecord(recordings, [], [], []));
         _boards.Setup(b => b.GetCardHistoryAsync("project", "card_test", It.IsAny<CancellationToken>())).ReturnsAsync([]);

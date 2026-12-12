@@ -207,6 +207,41 @@ public sealed class BoardResearchTests : IDisposable
     }
 
     [Fact]
+    public async Task AutomaticFindingsCannotSupersedeResearchAnAgentSavedDuringTheAttempt()
+    {
+        var card = await CardAsync();
+        var claim = (await store.ClaimResearchAsync(root, card.Id, Ct))!;
+        var agent = BoardAuthor.Agent("Codex", "codex", "session-codex");
+        var saved = await store.SaveResearchVersionAsync(root, card.Id, new(agent, "Verified findings", "Checked the code", null), Ct);
+
+        Assert.False(await store.IsResearchCurrentAsync(claim, Ct));
+        Assert.False(await store.FinishResearchAsync(claim, "complete", "Late result", [], 10, 2, null, Ct));
+        Assert.Equal(saved, (await store.GetResearchHistoryAsync(root, card.Id, 1, Ct))!.Latest);
+        var status = (await store.GetResearchStatusAsync(root, card.Id, Ct))!;
+        Assert.Equal(("stale", "research_changed", 10, 2), (status.State, status.Reason, status.InputTokens, status.OutputTokens));
+        Assert.Null(status.Brief);
+        Assert.Empty(await store.GetResearchCandidatesAsync(root, Ct));
+    }
+
+    [Fact]
+    public async Task AutomaticRefreshCannotBringBackResearchTheOwnerJustDeleted()
+    {
+        var card = await CardAsync();
+        var first = (await store.ClaimResearchAsync(root, card.Id, Ct))!;
+        Assert.True(await store.FinishResearchAsync(first, "complete", "First brief", [], 10, 2, null, Ct));
+        await EditAsync(card.Id, "Rewrite the export so it streams rows instead of buffering");
+        var second = (await store.ClaimResearchAsync(root, card.Id, Ct))!;
+        var id = (await store.GetResearchHistoryAsync(root, card.Id, 1, Ct))!.Latest!.Id;
+        var removed = await store.SaveResearchVersionAsync(root, card.Id, new(BoardAuthor.User(), null, null, id), Ct);
+
+        Assert.False(await store.FinishResearchAsync(second, "complete", "Restored without permission", [], 10, 2, null, Ct));
+        var history = (await store.GetResearchHistoryAsync(root, card.Id, 1, Ct))!;
+        Assert.Equal(removed, history.Latest);
+        Assert.Null(history.Text);
+        Assert.Equal(2, history.Total);
+    }
+
+    [Fact]
     public async Task SmallEditsDuringResearchKeepTheAttempt()
     {
         var card = await CardAsync();

@@ -88,6 +88,44 @@ for (const width of [1440, 390]) {
     });
 }
 
+test('research retries History and refreshes a stale deletion without changing drafts', async ({ page }) => {
+    let saved;
+    await openBoard(page, { onCard: card => { saved = card; } });
+    const version = (id, text) => ({ id, text, author: { kind: 'agent', label: 'Codex' }, createdAt: '2026-12-10T15:41:00Z' });
+    const versions = [version('v1', 'First'), version('v2', 'Second')];
+    saved.research = { versions: 2, latest: versions[1] };
+    let reads = 0;
+    const deletes = [];
+    await page.route('**/api/v1/board/cards/card_test/research/versions', route => {
+        if (!reads++) return route.fulfill({ status: 503, json: { error: 'Try again' } });
+        return route.fulfill({ json: { versions, total: versions.length } });
+    });
+    await page.route(url => url.pathname === '/api/v1/board/cards/card_test/research', route => {
+        if (route.request().method() !== 'DELETE') return route.fulfill({ json: { state: 'off' } });
+        deletes.push(new URL(route.request().url()).searchParams.get('expectedLatestId'));
+        versions.push(version('v3', 'Third'));
+        saved.research = { versions: 3, latest: versions[2] };
+        return route.fulfill({ status: 409, json: { error: 'The research changed.' } });
+    });
+    await page.locator('.board-card').click();
+    const editor = page.locator('[data-board-card-editor]');
+    const description = editor.locator('[data-board-composer="description"] textarea');
+    await description.fill('Still editing');
+    const history = editor.locator('[data-research-history]');
+    const toggle = history.locator('> summary');
+    await toggle.click();
+    await expect(history.getByRole('alert')).toBeVisible();
+    await toggle.click();
+    await toggle.click();
+    await expect(history.locator('.board-research-change')).toHaveCount(2);
+    await editor.getByRole('button', { name: 'Delete research', exact: true }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(editor.locator('[data-research-findings]')).toContainText('Third');
+    await expect(history.locator('.board-research-change')).toHaveCount(3);
+    await expect(description).toHaveValue('Still editing');
+    expect(deletes).toEqual(['v2']);
+});
+
 // VIBE-410: agents keep a card's research current, and the owner sees who changed what and when.
 for (const width of [1440, 390]) {
     test(`research history lists each change with what was removed and added at ${width}px`, async ({ page }, testInfo) => {
@@ -105,9 +143,10 @@ for (const width of [1440, 390]) {
         ];
         saved.research = { versions: 3, latest: versions[2] };
         const calls = [];
-        await page.route('**/api/v1/board/cards/card_test/research', route => {
+        await page.route(url => url.pathname === '/api/v1/board/cards/card_test/research', route => {
             calls.push(route.request().method());
-            if (route.request().method() !== 'DELETE') return route.fulfill({ json: { state: 'off' } });
+            if (route.request().method() !== 'DELETE') return route.fulfill({ json: width === 1440 ? { state: 'complete', brief: first } : { state: 'off' } });
+            expect(new URL(route.request().url()).searchParams.get('expectedLatestId')).toBe('v3');
             const removed = { id: 'v4', author: { kind: 'user', label: 'You' }, createdAt: '2026-12-10T18:00:00Z', text: null };
             versions.push(removed);
             saved.research = { versions: 4, latest: removed };
@@ -192,6 +231,7 @@ for (const width of [1440, 390]) {
         await confirm.getByRole('button', { name: 'Delete', exact: true }).click();
         await expect(section.locator('[data-research-findings] .board-comment')).toHaveCount(0);
         await expect(history).toBeHidden();
+        await expect(section).toBeHidden();
         expect(calls.filter(method => method === 'DELETE')).toHaveLength(1);
         await expect(editor.locator('[data-board-comments] .board-comment')).toHaveCount(1);
     });

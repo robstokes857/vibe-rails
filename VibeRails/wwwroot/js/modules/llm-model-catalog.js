@@ -24,8 +24,8 @@ function managedSpeeds(id) {
     const key = id.toLowerCase();
     let match;
     for (const [name, tiers] of catalogSpeeds) {
-        if (!tiers || name.toLowerCase() !== key) continue;
-        if (match) return [];
+        if (name.toLowerCase() !== key) continue;
+        if (match !== undefined) return []; // A model with no tiers still counts as a match.
         match = tiers;
     }
     return match;
@@ -187,17 +187,18 @@ function validSpeeds(cli, speeds) {
 }
 
 function validModel(item) {
-    if (!item || !Object.hasOwn(bundledModels, item.cli)) return false;
+    if (typeof item?.cli !== 'string' || !Object.hasOwn(bundledModels, item.cli)) return false;
     const { cli, value, label, speeds } = item;
     if (typeof value !== 'string' || value.length > 200 || value !== value.trim() ||
         !/^[A-Za-z0-9][A-Za-z0-9._/: ()\-]*(\[1m\])?$/.test(value) || (cli !== 'claude' && value.endsWith('[1m]'))) return false;
-    if (typeof label !== 'string' || !label.trim() || label.length > 200 || /[\u0000-\u001f\u007f-\u009f]/.test(label)) return false;
+    if (typeof label !== 'string' || !label || label !== label.trim() || label.length > 200 ||
+        /[\u0000-\u001f\u007f-\u009f]/.test(label)) return false;
     return speeds == null || validSpeeds(cli, speeds);
 }
 
 /** Replace names and speed rules together. Empty speed lists deliberately leave only Default. */
 export function applyRemoteModelCatalog(snapshot) {
-    if (snapshot?.version !== 1 || !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 1 ||
+    if (snapshot?.version !== 1 || !Number.isInteger(snapshot.revision) || snapshot.revision < 1 || snapshot.revision > 2_147_483_647 ||
         !Array.isArray(snapshot.models) || snapshot.models.length > 500) return false;
     const next = Object.fromEntries(Object.entries(bundledModels).map(([cli, pairs]) => [cli, [pairs[0]]]));
     const seen = new Set();

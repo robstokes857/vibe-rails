@@ -45,7 +45,10 @@ Owner decisions, 2026-12-10: research is automatic. There is no Retry or Cancel 
 - **Agent work.** Research never holds a launch. Once agent work starts on the card (any linked
   session: Start work, Chat, a lane Automation or an agent attaching; desktop agent activity; or a
   lane run that began), nothing new starts: no first attempt, retry or re-research. An attempt
-  already running finishes and saves its findings.
+  already running can finish. The claim remembers the latest research version, including when
+  there was none. If someone edits or removes the research before completion, the result is
+  marked `stale` with reason `research_changed`. Usage is recorded and the newer findings or
+  removal stay in effect.
 
 `board-research/3` (additive, no backfill) stores the description an attempt read (`Basis`), its
 try in the round (`Tries`), `EndedUTC`, and `CheckedUTC`, the card edit already judged small so it
@@ -190,8 +193,10 @@ time.
 
 The four tools are in `BoardMcpAuthorization.ToolNames`, so a card launch pre-approves them. Text
 is limited to 20,000 characters and a summary to 200; an agent must give a summary. A read-only
-shared card refuses writes. An edit is pinned to the version it was made from: a change that
-landed in between is refused with a conflict, not overwritten.
+shared card refuses writes. The store checks the version an edit started from, including the
+absence of a version on first save. The dialog pins a deletion to the version the owner saw
+with `?expectedLatestId=…`. A concurrent change produces HTTP 409 and the dialog reads the
+card again. Older callers that omit the parameter use the version read by the service.
 
 A Research comment the owner deleted while it was the newest version is gone: that was the only
 way to remove research before this feature. With a later version after it, it stays an earlier

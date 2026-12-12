@@ -13,6 +13,19 @@ public partial class CommandServiceTests
     private const string Cards = "\n\nAssociated cards\nVB-ABCDE-42\nVB-ABCDE-43";
 
     [Theory]
+    [InlineData(LLM.OpenCode, "--prompt=")]
+    [InlineData(LLM.Copilot, "--interactive=")]
+    [InlineData(LLM.Antigravity, "--prompt-interactive=")]
+    public async Task SendToAcceptsMarkdownListsAsOneNamedPrompt(LLM llm, string option)
+    {
+        const string text = "  - Check the failing tests\n- Review the fixes";
+        var prepared = await CreateService().PrepareSessionAsync(llm, null, null, handoff: new(text, "source", Cards));
+        Assert.EndsWith(text + Cards, prepared.InitialPrompt);
+        Assert.False(prepared.InitialPrompt!.TrimStart().StartsWith('-'));
+        Assert.Equal(option + prepared.InitialPrompt, prepared.Argv![^1]);
+    }
+
+    [Theory]
     [InlineData(18_000)]
     [InlineData(18_001)]
     [InlineData(20_000)]

@@ -1084,11 +1084,15 @@ and the dialog renders it escaped. The two
 dashboard routes, `GET /api/v1/board/cards/{card}/research/versions` and
 `DELETE /api/v1/board/cards/{card}/research`, sit under `/api/v1/board` with both credentials and
 server-derived project scope. `AgentCredentialService.Allows` admits neither, so the owner's
-removal, which also hides the Research comments, is not reachable with tool credentials. The
-version text also leaves the machine through Board sync, as the Research comment already did.
+removal, which also hides the Research comments, is not reachable with tool credentials.
+The dialog sends the displayed version as the optional `expectedLatestId` query parameter.
+The store refuses a stale deletion with HTTP 409. An automatic attempt also checks its starting
+version before saving, so a late response cannot undo an edit or removal.
+Version text also leaves the machine through Board sync, as the Research comment already did.
 A public card share is narrower: it publishes the research as it stands once, in the discussion,
 and its history names each research change without the text, so a shared page never carries an
-earlier version or research that was removed (`CardShareCapture.HistoryEntry`).
+earlier version or research that was removed (`CardShareCapture.HistoryEntry`). Capture rechecks
+the latest research version and count because these changes can leave the card timestamp unchanged.
 
 ### Automatic conversation titles (VIBE-149)
 
@@ -1481,6 +1485,10 @@ settings file, never one process's copy:
   frame. Turned off, the key removed or the credential cleared, in any VibeRails process, the
   viewer locks at once, and `SavedAccountFollower` (every process, every two seconds) closes the
   relay sockets, which never reconnect. The terminals keep running locally.
+- The first connection and reconnects check access before the account lookup and again before
+  the WebSocket handshake. The runner tracks the socket and rechecks settings and the connected
+  key before attaching a viewer, covering changes that occurred before tracking. Unreadable
+  settings keep the terminal local.
 - Failed attempts are counted once for the machine (`RemotePinLockout`, a file beside state.db),
   not per session or process. Each guess is charged before it is checked. Three wrong guesses in
   a row lock remote unlocking for 15 minutes, doubling with each lockout to 24 hours; meanwhile no
@@ -1489,6 +1497,7 @@ settings file, never one process's copy:
   without a wrong guess forget the record. The relay's independent attempt limits remain in force.
 - When a relay socket drops, a browser disconnects or the socket reconnects, the viewer locks
   synchronously, before any further output is queued, and frames that viewer sent are dropped.
+  A password check can unlock only the viewer that sent it, with access still enabled.
 - A session the runner keeps local is never registered with the relay: native console sessions,
   Job runs and Automation tabs (`StartTerminalRequest.MakeRemote` false).
 - The relay WebSockets (`/ws/v1/terminal` with `X-Api-Key`, and the HTTP relay's credential

@@ -38,7 +38,7 @@ public sealed class BoardResearchService(IBoardStore store, IBoardResearchClient
         public void End(string? reason, string? detail = null) { Reason = reason; Detail = detail; }
 
         public string Outcome(bool saved) =>
-            $"[BoardResearch] {Label} ended {(saved ? State : "stale (the description changed a lot, or the attempt was replaced)")}"
+            $"[BoardResearch] {Label} ended {(saved ? State : "stale (card, research or attempt changed)")}"
             + (saved && Reason is not null ? $", reason {Reason}" : "") + (Detail is null ? "" : $": {Detail}")
             + $". {Rounds} provider step(s), {InputTokens} input / {OutputTokens} output tokens, "
             + $"{System.Diagnostics.Stopwatch.GetElapsedTime(Started).TotalSeconds:0.0} s.";
@@ -65,7 +65,7 @@ public sealed class BoardResearchService(IBoardStore store, IBoardResearchClient
         {
             // Failed either way, so an attempt cut short by a closing backend gets the same one retry.
             attempt.End("interrupted", ct.IsCancellationRequested ? "the backend is stopping"
-                : "stopped by the four-minute deadline, a large description change, disabled research or an account change");
+                : "stopped by the four-minute deadline, a large description change, a research edit, disabled research or an account change");
         }
         // The stored reason stays generic; the outcome line and the client's request/response lines carry the detail.
         catch (Exception ex) { attempt.End("unavailable", $"{ex.GetType().Name}: {ex.Message}"); }

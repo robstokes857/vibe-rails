@@ -47,7 +47,8 @@ export class ResearchSection {
         const view = researchView(card);
         const latest = card?.research?.latest;
         this.root.dataset.researchView = view;
-        if (view) this.root.hidden = false;
+        this.root.dataset.researchOwnerRemoved = String(latest?.text === null && latest.author?.kind === 'user');
+        this.root.hidden = !view;
         this.findings.innerHTML = this.entryHtml(view, latest, textOptions);
         if (view === 'findings') this.bindEntry(latest);
         this.host.drawn(this.findings);
@@ -70,7 +71,7 @@ export class ResearchSection {
     // change that produced this version sits under the header.
     bindEntry(latest) {
         const remove = this.findings.querySelector('[data-board-delete-comment]');
-        if (remove) this.bindDelete(remove);
+        if (remove) this.bindDelete(remove, latest.id);
         if (!latest.summary) return;
         const summary = this.root.ownerDocument.createElement('p');
         summary.className = 'board-research-summary';
@@ -78,44 +79,52 @@ export class ResearchSection {
         this.findings.querySelector('.board-comment-meta')?.after(summary);
     }
 
-    bindDelete(remove) {
+    bindDelete(remove, versionId) {
         remove.removeAttribute('data-board-delete-comment');
         remove.dataset.boardDeleteResearch = '';
         remove.setAttribute('aria-label', 'Delete research');
         remove.title = 'Delete research';
-        remove.addEventListener('click', () => void this.remove());
+        remove.addEventListener('click', () => void this.remove(versionId));
     }
 
     // History appears once there is more than one version: a single version is the entry above it.
     renderHistory(research) {
         const versions = Number(research?.versions) || 0;
         this.history.hidden = versions < 2;
-        if (this.history.hidden) { this.history.open = false; return; }
+        if (this.history.hidden) {
+            this.history.open = false;
+            this.current = null;
+            this.rows = [];
+            this.list.replaceChildren();
+            return;
+        }
         this.history.querySelector('[data-research-history-label]').textContent = `History · ${versions} changes`;
         // Unchanged research keeps what the reader has open; a new version is read again.
-        if (this.history.dataset.researchLatest === research.latest.id) return;
-        this.history.dataset.researchLatest = research.latest.id;
+        if (this.current?.id === research.latest.id && this.current.versions === versions) return;
+        this.current = { id: research.latest.id, versions };
+        this.rows = [];
         if (this.history.open) void this.loadHistory();
         else this.list.replaceChildren();
     }
 
     historyToggled() {
-        if (this.history.open && !this.list.childElementCount) void this.loadHistory();
+        if (this.history.open && this.current && (!this.list.childElementCount || this.list.querySelector('[role="alert"]')))
+            void this.loadHistory();
     }
 
     // A newer version arrived while this read was in flight, or the editor closed: its result is not drawn.
-    stale(latestId) {
-        return this.abort.signal.aborted || !this.root.isConnected || this.history.dataset.researchLatest !== latestId;
+    stale(current) {
+        return this.abort.signal.aborted || !this.root.isConnected || this.current !== current;
     }
 
     async loadHistory() {
-        const latestId = this.history.dataset.researchLatest;
+        const current = this.current;
         this.list.innerHTML = LOADING;
         try {
             const loaded = await BoardApi.getBoardResearchVersionsAsync(this.host.cardId(), this.abort.signal);
-            if (!this.stale(latestId)) this.drawHistory(loaded?.versions || [], Number(loaded?.total) || 0);
+            if (!this.stale(current)) this.drawHistory(loaded?.versions || [], Number(loaded?.total) || 0);
         } catch {
-            if (!this.stale(latestId)) this.list.innerHTML = LOAD_FAILED;
+            if (!this.stale(current)) this.list.innerHTML = LOAD_FAILED;
         }
     }
 
@@ -136,19 +145,24 @@ export class ResearchSection {
         if (!row.open || !row.matches('.board-research-change')) return;
         const diff = row.querySelector('[data-research-diff]');
         const change = this.rows[[...this.list.querySelectorAll('.board-research-change')].indexOf(row)];
-        if (change && !diff.childElementCount) diff.innerHTML = diffHtml(change.ops);
+        if (change && !diff.childElementCount) diff.innerHTML = diffHtml(change.diff());
     }
 
     // The owner deletes the research. It is recorded as one more version, so History keeps the text.
-    async remove() {
+    async remove(versionId) {
         if (this.deleting || this.host.busy()) return;
+        const cardId = this.host.cardId();
+        const live = () => !this.abort.signal.aborted && this.root.isConnected && this.host.cardId() === cardId;
         this.deleting = true;
         try {
-            if (!await confirmDialog(CONFIRM_DELETE) || !this.root.isConnected) return;
-            await BoardApi.deleteBoardResearchAsync(this.host.cardId());
-            await this.host.changed();
-        } catch (error) {
-            this.host.failed(error?.message || 'Failed to delete the research.');
+            if (!await confirmDialog(CONFIRM_DELETE) || !live() || this.host.busy()) return;
+            try {
+                await BoardApi.deleteBoardResearchAsync(cardId, versionId);
+            } catch (error) {
+                if (live()) this.host.failed(error?.message || 'Failed to delete the research.');
+            }
+            // A conflict means another revision is current. Show it before the owner can try again.
+            if (live()) await this.host.changed();
         } finally { this.deleting = false; }
     }
 }

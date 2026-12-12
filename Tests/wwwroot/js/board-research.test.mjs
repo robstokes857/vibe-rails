@@ -76,6 +76,7 @@ test('research an agent saved reads as findings even where automatic research ne
     assert.equal(researchStatusText({ state: 'running' }, 'findings'), 'Researching…');
     assert.equal(researchStatusText({ state: 'failed' }, 'findings'), 'Research did not finish. Your card is unchanged.');
     assert.match(researchStatusText({ state: 'stale' }, 'findings'), /findings were not saved/);
+    assert.match(researchStatusText({ state: 'stale', reason: 'research_changed' }, 'findings'), /newer version was kept/);
 });
 
 function settings() {

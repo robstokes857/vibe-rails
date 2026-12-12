@@ -57,6 +57,8 @@ that was removed. Other fields keep
 their published before/after values. Repository references remain inert text, and related
 cards expose labels only. It never reads arbitrary paths or fresh checkout contents. It rejects
 concurrent card changes/deletion and complete publications above the 64 MiB transfer bound.
+Research edits leave the card timestamp unchanged, so capture also compares the latest research
+version and count again after collecting the evidence.
 No data is silently truncated to fit ordinary Board-sync limits; Jira and local-only boards
 use this independent publication flow.
 

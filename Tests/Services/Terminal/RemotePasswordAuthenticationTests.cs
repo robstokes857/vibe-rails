@@ -235,6 +235,25 @@ public sealed class RemotePasswordAuthenticationTests
     }
 
     [Fact]
+    public async Task DisablingRemoteAccessDuringVerificationKeepsTheViewerLocked()
+    {
+        await using var fixture = new Fixture("Correct7");
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.BlockVerification = release.Task;
+        var checking = Task.Run(() => fixture.Input("Correct7"), TestContext.Current.CancellationToken);
+        await fixture.WaitForVerificationsAsync(1);
+
+        Volatile.Write(ref fixture.Configured, false);
+        release.SetResult();
+        await checking;
+        fixture.TerminalOutput("private output");
+
+        Assert.DoesNotContain(TerminalControlProtocol.Unlocked, fixture.Controls);
+        Assert.Empty(fixture.Output);
+        Assert.Equal(0, fixture.Takeovers);
+    }
+
+    [Fact]
     public async Task APasswordCheckedWhileItsViewerLeftDoesNotUnlock()
     {
         await using var fixture = new Fixture("Correct7");
@@ -268,7 +287,8 @@ public sealed class RemotePasswordAuthenticationTests
         internal Func<Task> OnTakeover = () => Task.CompletedTask;
         internal Task? BlockVerification;
 
-        internal List<string> Controls => Relay.Controls;
+        // A handler can finish sending its lock prompt while the test checks earlier frames.
+        internal string[] Controls { get { lock (Relay.Controls) return Relay.Controls.ToArray(); } }
         internal List<byte[]> Output => Relay.Output;
         internal int Verifications => Volatile.Read(ref verifications);
         internal bool TerminalHasExited => terminal.HasExited;

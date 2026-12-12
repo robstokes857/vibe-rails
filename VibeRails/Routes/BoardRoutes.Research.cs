@@ -23,8 +23,8 @@ public static partial class BoardRoutes
                 await board.GetResearchAsync(Project(), card, BoardService.ResearchHistoryLimit + 1, ct)), "Card")));
         // The owner removing research. It is recorded as a version, so the history keeps the removed text.
         // Agents use delete_board_research: tool credentials are not admitted to this route.
-        routes.MapDelete("/cards/{card}/research", (IBoardService board, string card, CancellationToken ct) =>
-            RunAsync(async () => await board.RemoveResearchAsync(Project(), card, BoardAuthor.User(), null, ct) is { } removed
+        routes.MapDelete("/cards/{card}/research", (IBoardService board, string card, string? expectedLatestId, CancellationToken ct) =>
+            RunAsync(async () => await board.RemoveResearchAsync(Project(), card, BoardAuthor.User(), null, ct, expectedLatestId) is { } removed
                 ? Results.Ok(BoardService.ToDto(removed)) : NotFound("Card", card)));
     }
 }

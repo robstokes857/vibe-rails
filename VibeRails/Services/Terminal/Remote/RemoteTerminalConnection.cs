@@ -64,7 +64,7 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
     private string? _connectedKey;
     internal const string AccountChangedCode = "account_changed";
     private readonly string? _safetyStateDirectory;
-    // Cancelled only by DisposeAsync; survives across reconnects.
+    // Cancelled by EndRemoteAccess or DisposeAsync. Survives across reconnects.
     private CancellationTokenSource? _lifetimeCts;
     private Task? _supervisor;
     private int _overflowTriggered;
@@ -92,9 +92,9 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
     }
 
     /// <summary>
-    /// Asked before every reconnect (<c>RemoteConfig.IsEnabled</c> in the app): a socket that dropped
-    /// after Remote Access was turned off, the key removed or the PIN cleared stays closed
-    /// (VIBE-316). Null asks nothing.
+    /// Asked before the first connection and every reconnect (<c>RemoteConfig.IsEnabled</c> in
+    /// the app). A disabled switch, missing key or cleared PIN keeps the socket closed (VIBE-316).
+    /// Null asks nothing.
     /// </summary>
     public Func<bool>? IsRemoteEnabled { get; init; }
 
@@ -106,6 +106,18 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
     public event Action<int, int>? OnResizeRequested;
     public event Action<string, string?>? OnCommandReceived;
     public bool IsConnected => _socket?.State == WebSocketState.Open;
+
+    private bool CanConnect() =>
+        Volatile.Read(ref _ended) == 0 && Volatile.Read(ref _disposed) == 0
+        && (IsRemoteEnabled is null || RemoteConfig.SafeIsRemoteEnabled(IsRemoteEnabled));
+
+    // A key change while a socket was opening or awaiting tracking missed the usual notification.
+    // Drop that socket too. Reconnection checks the account, so a relink can still succeed.
+    internal void DropIfKeyChanged()
+    {
+        if (_connectedKey is { } key && key != ParserConfigs.GetApiKey())
+            DropForAccountChange();
+    }
 
     /// <inheritdoc />
     public void DropForAccountChange()
@@ -138,10 +150,7 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
 
     public async Task ConnectAsync(string sessionId, CancellationToken ct)
     {
-        var frontendUrl = ParserConfigs.GetFrontendUrl();
-        var apiKey = ParserConfigs.GetApiKey();
-
-        if (string.IsNullOrWhiteSpace(frontendUrl) || string.IsNullOrWhiteSpace(apiKey))
+        if (Volatile.Read(ref _ended) != 0 || Volatile.Read(ref _disposed) != 0)
             return;
 
         _sessionId = sessionId;
@@ -158,14 +167,18 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
 
         // Remote access ended while the first handshake was in flight: not connected, so the
         // caller disposes this connection.
-        if (Volatile.Read(ref _ended) == 1)
+        if (!CanConnect())
         {
             try { _socket?.Abort(); }
             catch (Exception ex) when (ex is ObjectDisposedException or WebSocketException) { }
+            RaiseDisconnected();
+            _socket?.Dispose();
+            _socket = null;
             return;
         }
 
-        _supervisor = Task.Run(() => SuperviseAsync(_lifetimeCts.Token));
+        var lifetime = _lifetimeCts.Token;
+        _supervisor = Task.Run(() => SuperviseAsync(lifetime));
     }
 
     internal enum HandshakeOutcome { Connected, SessionMissing, Rejected, HostUnavailable, Cancelled }
@@ -187,6 +200,8 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
         var result = await TryConnectSocketAsync(ct);
         if (result.Outcome != HandshakeOutcome.SessionMissing || _reregister is null)
             return result;
+        if (!CanConnect())
+            return new(HandshakeOutcome.Rejected);
 
         bool registered;
         var refusedByPlan = false;
@@ -239,7 +254,7 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
         var frontendUrl = ParserConfigs.GetFrontendUrl();
         var apiKey = ParserConfigs.GetApiKey();
         // Remote settings were cleared: nothing to connect to, and nothing a retry can change.
-        if (string.IsNullOrWhiteSpace(frontendUrl) || string.IsNullOrWhiteSpace(apiKey) || _sessionId is null)
+        if (string.IsNullOrWhiteSpace(frontendUrl) || string.IsNullOrWhiteSpace(apiKey) || _sessionId is null || !CanConnect())
             return new(HandshakeOutcome.Rejected);
 
         var wsUri = frontendUrl
@@ -262,6 +277,12 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
             var safety = new RemoteSafetyClient(() => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }),
                 () => new Uri(frontendUrl), () => apiKey, "/api/v1/terminal/remote-access", _safetyStateDirectory);
             var access = await safety.EnsureStatusAsync(true, false, connectCts.Token);
+            // Settings can change during the account lookup, before the credential-bearing upgrade.
+            if (!CanConnect() || apiKey != ParserConfigs.GetApiKey())
+            {
+                socket.Dispose();
+                return new(HandshakeOutcome.Rejected);
+            }
             var generation = access.Generation;
             // VIBE-88: a terminal stays with the account it first connected under. After a switch to
             // another account it stays off remotely instead of being re-registered there; a new key
@@ -278,8 +299,9 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
             // the API key on to the new location (VIBE-316).
             await socket.ConnectAsync(new Uri(wsUri), CredentialWebSocketTransport.Invoker, connectCts.Token);
 
-            _socket = socket;
             _connectedKey = apiKey;
+            _socket = socket;
+            DropIfKeyChanged();
             Volatile.Write(ref _overflowTriggered, 0);
             Log.Information("[Remote] WebSocket connected to server for session {SessionId}...", _sessionId[..8]);
             return new(HandshakeOutcome.Connected);
@@ -360,14 +382,13 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
     /// </summary>
     private async Task SuperviseAsync(CancellationToken lifetime)
     {
-        while (!lifetime.IsCancellationRequested)
+        // Every opened socket must reach RaiseDisconnected and disposal, even when access
+        // ends before Task.Run starts this supervisor or just as a reconnect succeeds.
+        while (_socket is { } socket)
         {
-            var socket = _socket;
-            if (socket is null)
-                break;
-
-            using (var connCts = CancellationTokenSource.CreateLinkedTokenSource(lifetime))
+            if (!lifetime.IsCancellationRequested)
             {
+                using var connCts = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
                 var send = SendLoopAsync(socket, connCts.Token);
                 var receive = ReceiveLoopAsync(socket, connCts.Token);
 
@@ -405,6 +426,8 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
 
             if (!await ReconnectAsync(lifetime))
                 break;
+            if (lifetime.IsCancellationRequested)
+                continue; // Close the new socket without announcing it to the viewer.
 
             // Nothing queued between the new socket opening and the viewer being told it is new
             // belongs to the new viewer; it has not entered the password yet (VIBE-316).
@@ -449,14 +472,6 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
             }
             catch (OperationCanceledException) { return false; }
 
-            // Turned off since the socket dropped (VIBE-316). RemoteAccessEnded closes live sockets,
-            // but only once the settings follower has noticed; this catches a drop in between.
-            if (IsRemoteEnabled is { } isRemoteEnabled && !SafeIsRemoteEnabled(isRemoteEnabled))
-            {
-                Log.Information("[Remote] Remote access is off; session {SessionId} stays local", _sessionId![..8]);
-                return false;
-            }
-
             var result = await ConnectOnceAsync(lifetime);
             ReportToHostBackoff(result, claimedTurn: true);
             switch (result.Outcome)
@@ -479,17 +494,6 @@ public sealed class RemoteTerminalConnection : IRemoteTerminalConnection
         }
 
         return false;
-    }
-
-    // Unreadable settings are "off": this decides whether to reconnect a credential-bearing socket.
-    private static bool SafeIsRemoteEnabled(Func<bool> isRemoteEnabled)
-    {
-        try { return isRemoteEnabled(); }
-        catch (Exception ex)
-        {
-            Log.Warning("[Remote] Could not read the Remote Access settings before reconnecting ({ExceptionType})", ex.GetType().Name);
-            return false;
-        }
     }
 
     private static TimeSpan BackoffDelay(int attempt)

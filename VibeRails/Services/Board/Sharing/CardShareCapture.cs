@@ -93,7 +93,11 @@ public sealed class CardShareCapture(IBoardStore boards, ISessionStore sessions,
         var json = JsonSerializer.SerializeToUtf8Bytes(snapshot, CardSharingJsonContext.Default.CardShareSnapshot);
         if (json.Length > MaxBytes - 1024) throw TooLarge();
         var current = await boards.FindCardAsync(project, card.Id, ct);
-        if (current is null || current.UpdatedUtc != card.UpdatedUtc)
+        // Research is append-only and does not touch UpdatedUtc. A version removed or
+        // superseded while we were collecting evidence must not go into a public share.
+        var research = await boards.GetResearchHistoryAsync(project, card.Id, 1, ct);
+        if (current is null || current.UpdatedUtc != card.UpdatedUtc || research is null
+            || research.Total != detail.Research.Total || research.Latest != detail.Research.Latest)
             throw new BoardValidationException("The card changed while preparing the share. Try again.");
         return new(snapshot, json, Convert.ToHexStringLower(SHA256.HashData(json)));
     }

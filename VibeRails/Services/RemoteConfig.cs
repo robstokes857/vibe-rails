@@ -50,6 +50,17 @@ public static class RemoteConfig
         && !string.IsNullOrWhiteSpace(ParserConfigs.GetApiKey())
         && Saved(Config.Store).Enabled;
 
+    // A settings read failure must leave the terminal usable locally and closed to remote viewers.
+    internal static bool SafeIsRemoteEnabled(Func<bool> isRemoteEnabled)
+    {
+        try { return isRemoteEnabled(); }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning("[Remote] Could not read the Remote Access settings ({ExceptionType})", ex.GetType().Name);
+            return false;
+        }
+    }
+
     public static bool IsPinConfigured => Saved(Config.Store).HasCredential;
 
     /// <summary>The definition behind <see cref="IsEnabled"/>, for one settings snapshot.</summary>

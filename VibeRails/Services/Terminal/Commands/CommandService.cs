@@ -468,6 +468,10 @@ public class CommandService : ICommandService
         const string notice = "\n\n[VibeRails shortened this handoff because it was too long. " +
             "Call get_session_handoff on viberails-mcp to read the full text.]";
         var prefix = context.Length == 0 ? "" : context + "\n\n";
+        // Summaries often start with a Markdown list. Give the launch copy a heading before
+        // measuring it so named-prompt CLIs receive data that passes the ordinary option guard.
+        if (prefix.Length == 0 && LlmPromptArgvBuilder.LooksLikeOption(llm, handoff.Text))
+            prefix = "VibeRails handoff\n\n";
         var shellPrefix = cli.Length + 1 + (cliArguments.Length == 0 ? 0 : cliArguments.Length + 1);
         // PowerShell consumes its own escapes, then serializes argv for CreateProcess. Runs
         // of backslashes before a quote or a closing delimiter can double in that second step.

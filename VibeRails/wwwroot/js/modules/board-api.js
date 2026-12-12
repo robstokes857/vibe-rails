@@ -497,8 +497,8 @@ async function getBoardResearchVersionsAsync(cardId, signal) {
 }
 
 // The owner removing research: recorded as one more version, so its history keeps the removed text.
-async function deleteBoardResearchAsync(cardId) {
-    return call(`/cards/${enc(cardId)}/research`, 'DELETE');
+async function deleteBoardResearchAsync(cardId, expectedLatestId) {
+    return call(`/cards/${enc(cardId)}/research?expectedLatestId=${enc(expectedLatestId)}`, 'DELETE');
 }
 
 async function mergeBoardCardsAsync(cardId, targetCard) {

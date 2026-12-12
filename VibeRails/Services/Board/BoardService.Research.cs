@@ -16,8 +16,12 @@ public partial interface IBoardService
     /// </summary>
     Task<BoardResearchVersion?> SaveResearchAsync(string projectPath, string idOrKey, BoardAuthor author, BoardResearchEdit edit, CancellationToken cancellationToken = default);
 
-    /// <summary>Records that <paramref name="author"/> removed the research. Its earlier versions stay in the history.</summary>
-    Task<BoardResearchVersion?> RemoveResearchAsync(string projectPath, string idOrKey, BoardAuthor author, string? reason, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Records a removal while keeping the history. If supplied, <paramref name="expectedLatestId"/>
+    /// must still be the newest version when the removal is written.
+    /// </summary>
+    Task<BoardResearchVersion?> RemoveResearchAsync(string projectPath, string idOrKey, BoardAuthor author, string? reason,
+        CancellationToken cancellationToken = default, string? expectedLatestId = null);
 }
 
 public sealed partial class BoardService
@@ -42,12 +46,14 @@ public sealed partial class BoardService
         return await store.SaveResearchVersionAsync(projectPath, card.Id, new(author, text, summary, latest?.Id), cancellationToken);
     }
 
-    public async Task<BoardResearchVersion?> RemoveResearchAsync(string projectPath, string idOrKey, BoardAuthor author, string? reason, CancellationToken cancellationToken = default)
+    public async Task<BoardResearchVersion?> RemoveResearchAsync(string projectPath, string idOrKey, BoardAuthor author, string? reason,
+        CancellationToken cancellationToken = default, string? expectedLatestId = null)
     {
         var card = await store.FindCardAsync(projectPath, idOrKey, cancellationToken);
         if (card is null) return null;
         var summary = BoardResearchText.NormalizeSummary(reason, required: author.Kind == BoardAuthor.AgentKind);
-        return await store.SaveResearchVersionAsync(projectPath, card.Id, new(author, null, summary), cancellationToken);
+        expectedLatestId ??= (await store.GetResearchHistoryAsync(projectPath, card.Id, 1, cancellationToken))?.Latest?.Id;
+        return await store.SaveResearchVersionAsync(projectPath, card.Id, new(author, null, summary, expectedLatestId), cancellationToken);
     }
 
     internal static BoardResearchVersionDto ToDto(BoardResearchVersion version) =>

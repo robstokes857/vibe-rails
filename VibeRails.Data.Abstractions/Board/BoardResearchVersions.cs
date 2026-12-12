@@ -32,8 +32,8 @@ public sealed record BoardResearchEdit(string? Body, string? Find, string? Repla
 public sealed record BoardResearchPassage(string Find, string Replace = "");
 
 /// <summary>
-/// One version to append. A null <see cref="Text"/> records a removal. With
-/// <see cref="ExpectedLatestId"/>, the write fails when another change landed first.
+/// One version to append. A null <see cref="Text"/> records a removal. A null
+/// <see cref="ExpectedLatestId"/> requires that the card still have no versions.
 /// </summary>
 public sealed record BoardResearchSave(BoardAuthor Author, string? Text, string? Summary, string? ExpectedLatestId = null);
 
@@ -125,6 +125,8 @@ public static class BoardResearchText
             throw new BoardValidationException("This card has no research yet. Save it with update_board_research.");
         if (find.Length == 0)
             throw new BoardValidationException("find is empty. Pass the exact passage to replace.");
+        // Automatic and older findings can still carry the provider's CRLF line endings.
+        current = Lines(current);
         var first = current.IndexOf(find, StringComparison.Ordinal);
         if (first < 0)
             throw new BoardValidationException("find does not match the current research. Read it with get_board_research and copy the passage exactly.");
