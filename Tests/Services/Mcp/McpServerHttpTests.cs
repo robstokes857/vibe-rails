@@ -46,6 +46,7 @@ public class McpServerHttpTests : IAsyncLifetime
         "resume_token_saver",
         "get_token_saver_status",
         "create_session_share_link",
+        "get_session_handoff",
         "request_review",
         "add_jira_comment",
         "add_ado_comment",
@@ -72,6 +73,7 @@ public class McpServerHttpTests : IAsyncLifetime
         builder.Services.AddScoped<TokenSaverTool>();
         builder.Services.AddAgentSessionMcp();
         builder.Services.AddSessionSharingMcp();
+        builder.Services.AddSessionHandoffMcp();
         builder.Services.AddReviewRequestMcp();
         builder.Services.AddBoardAgentLaunchMcp();
         builder.Services.AddSingleton(Mock.Of<IBoardService>());
@@ -307,6 +309,17 @@ public class McpServerHttpTests : IAsyncLifetime
             Assert.True(properties.TryGetProperty("syncToJira", out _));
             Assert.Contains("Azure DevOps work item", remote.GetProperty("description").GetString());
         }
+    }
+
+    [Fact]
+    public async Task HandoffToolHasNoSessionSelectorAndDashboardHasNoTerminalContact()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var client = await ConnectAsync(ct);
+        var tool = Assert.Single(await client.GetAvailableToolsAsync(ct), t => t.Name == "get_session_handoff");
+        Assert.Equal("offset", Assert.Single(tool.JsonSchema.GetProperty("properties").EnumerateObject()).Name);
+        var result = await client.CallToolAsync("get_session_handoff", new Dictionary<string, object?>(), ct);
+        Assert.Contains("FAIL: Run this tool from a VibeRails terminal", result.Text);
     }
 
     [Fact]

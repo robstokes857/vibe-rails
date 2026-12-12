@@ -14,6 +14,9 @@ public sealed class AgentCredentialTests
 {
     [Theory]
     [InlineData("GET", "/api/v1/llm-picker/preferences", true)]
+    [InlineData("GET", "/api/v1/session-handoff", true)]
+    [InlineData("POST", "/api/v1/session-handoff", false)]
+    [InlineData("GET", "/api/v1/session-handoff/another-session", false)]
     [InlineData("POST", "/api/v1/board/cards/VB-ABCDE-123/launch", true)]
     [InlineData("POST", "/api/v1/sessions/62062844-5d76-4338-a806-fca543721887/sharing-links", true)]
     // request_review (VB-50 slice E): create and read the disclosure only; never list, preview, send, decide, cancel or delete.

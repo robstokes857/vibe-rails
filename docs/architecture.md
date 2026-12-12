@@ -284,17 +284,24 @@ size, never cut. It reads and writes no transcript or summary cache, so sending 
 again gets current output (there is no Regenerate; the handoff is edited by hand). The dialog
 (`session-handoff-dialog.js`) can be minimized while it works and alerts when the handoff is ready
 (VIBE-370). The response carries the card labels for linked-card
-navigation and the handoff limit, 20,000 characters (`SessionResumeService.MaxResumeSummaryChars`):
-the handoff rides on the launch command line, in a 30,000-character prompt it shares with card
-references and up to 8,000 characters of App and Project context, under Windows' 32,000-character
-command limit. `GET /summary` and its cache remain for the launch-time fallback and card sharing.
+navigation and the handoff limit of 20,000 characters (`SessionResumeService.MaxResumeSummaryChars`).
+`GET /summary` and its cache remain for the launch-time fallback and card sharing.
+Terminal start returns HTTP 400 for oversized edited, cached or newly generated summaries.
+The fallback checks fresh text before caching it.
 
-At terminal launch, `SessionResumeService.AppendBoardContextAsync` reads the source session's
-current cards again and appends stable keys/row IDs, display labels, local card references and
-VibeRails MCP retrieval/review guidance after the edited or generated handoff. Titles, display
-labels and local references remain outside the remote request and cached recap. The complete
-launch prompt keeps the normal cap; no cards are silently omitted. This read-only enrichment does not attach the new session or change
-tool authorization.
+At terminal launch, `SessionResumeService.GetBoardContextAsync` reads the source session's
+current cards again. `CommandService` reserves space for their references and guidance, App,
+Project and Board context, and any notice before fitting up to 18,000 characters of the handoff
+within the 30,000-character prompt. On Windows the 32,000-character limit applies to both
+the PowerShell command and the native command line. Native serialization can double backslashes
+before a quote or at the end of a quoted argument. If the fixed parts cannot fit, the launch
+fails. Titles, labels and local references stay out of the
+remote request and cached recap. This lookup leaves card attachments and Board grants unchanged.
+
+Before spawning the CLI, `TerminalRunner` saves the original edited or fallback text and source
+ID under the receiving session in `SessionHandoffs` (VIBE-365). A shortened copy tells the agent
+to call `get_session_handoff`. An agent can also read an unshortened handoff after compaction.
+The root uses the live tool contact to select the session and returns the text in pages.
 
 ## Project Overview
 

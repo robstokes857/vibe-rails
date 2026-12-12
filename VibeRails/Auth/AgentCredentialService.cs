@@ -111,7 +111,8 @@ public sealed class AgentCredentialService
 
         if (HttpMethods.IsGet(request.Method))
         {
-            if (path is "/api/v1/llm-picker/preferences" or "/api/v1/session-sharing/capabilities") return true;
+            if (path is "/api/v1/llm-picker/preferences" or "/api/v1/session-sharing/capabilities"
+                or Routes.SessionHandoffRoutes.Path) return true;
             // request_review (VB-50 slice E) reads the disclosure of a request that attaches the
             // contact's own session; the route checks that ownership. Never the list, the staged
             // preview, the detail with the bundle, or any decision.

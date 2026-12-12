@@ -7,9 +7,12 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using VibeRails.DB;
 using VibeRails.DTOs;
+using VibeRails.Interfaces;
 using VibeRails.Routes;
 using VibeRails.Services;
+using VibeRails.Services.Board;
 using VibeRails.Services.Environments;
+using VibeRails.Services.Integrations.VibeCodeRemote;
 using VibeRails.Services.Terminal;
 using Xunit;
 
@@ -39,7 +42,7 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
     [Theory]
     [InlineData("edited recap")]
     [InlineData(null)]
-    public async Task ResumeAppendsBoardContextAfterEditedOrGeneratedRecap(string? editedRecap)
+    public async Task ResumeKeepsBoardContextSeparateFromEditedOrGeneratedRecap(string? editedRecap)
     {
         var (app, terminal, placeholders) = await StartAppAsync();
         try
@@ -47,18 +50,68 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
             var resume = Mock.Get(app.Services.GetRequiredService<ISessionResumeService>());
             var recap = editedRecap ?? "generated recap";
             resume.Setup(s => s.GetResumeSummaryAsync("source", It.IsAny<CancellationToken>())).ReturnsAsync(recap);
-            resume.Setup(s => s.AppendBoardContextAsync("source", recap, It.IsAny<CancellationToken>()))
-                .ReturnsAsync(recap + "\nBoard: VB-ABCDE-1 {{step:inert}}");
+            resume.Setup(s => s.GetBoardContextAsync("source", It.IsAny<CancellationToken>()))
+                .ReturnsAsync("\nBoard: VB-ABCDE-1 {{step:inert}}");
             terminal.Setup(t => t.StartSessionAsync(LLM.Claude, It.IsAny<string>(), null, It.IsAny<string[]>(),
-                    It.IsAny<string>(), false, null, recap + "\nBoard: VB-ABCDE-1 {{step:inert}}", false)).ReturnsAsync(true);
+                    It.IsAny<string>(), false, null, new SessionHandoff(recap, "source", "\nBoard: VB-ABCDE-1 {{step:inert}}"), false)).ReturnsAsync(true);
             var client = SharedClient;
             using var response = await client.PostAsJsonAsync(new Uri(new Uri(app.Urls.First()), "/api/v1/terminal/start"),
                 new StartTerminalRequest(Cli: "Claude", ResumeSessionId: "source", ResumeSummary: editedRecap), TestContext.Current.CancellationToken);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             terminal.VerifyAll();
-            resume.Verify(s => s.AppendBoardContextAsync("source", recap, It.IsAny<CancellationToken>()), Times.Once);
+            resume.Verify(s => s.GetBoardContextAsync("source", It.IsAny<CancellationToken>()), Times.Once);
             resume.Verify(s => s.GetResumeSummaryAsync("source", It.IsAny<CancellationToken>()), editedRecap is null ? Times.Once() : Times.Never());
             Assert.Empty(placeholders.Invocations);
+        }
+        finally { await StopAsync(app); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SendToRefusesOversizeEditedAndCachedTextBeforeLaunch(bool edited)
+    {
+        var (app, terminal, _) = await StartAppAsync();
+        try
+        {
+            var text = new string('x', 20_001);
+            var resume = Mock.Get(app.Services.GetRequiredService<ISessionResumeService>());
+            resume.Setup(s => s.GetResumeSummaryAsync("source", It.IsAny<CancellationToken>())).ReturnsAsync(text);
+            using var response = await SharedClient.PostAsJsonAsync(new Uri(new Uri(app.Urls.First()), "/api/v1/terminal/start"),
+                new StartTerminalRequest(Cli: "Claude", ResumeSessionId: "source", ResumeSummary: edited ? text : null),
+                TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Contains("20,000", await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+            Assert.DoesNotContain(terminal.Invocations, i => i.Method.Name == nameof(ITerminalSessionService.StartSessionAsync));
+        }
+        finally { await StopAsync(app); }
+    }
+
+    [Fact]
+    public async Task SendToRefusesOversizeFreshSummaryBeforeCachingOrLaunch()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var repository = new Mock<IRepository>();
+        repository.Setup(r => r.GetSessionByIdAsync("source", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SessionResponse("source", "codex", null, "project", DateTime.UtcNow, null, null));
+        repository.Setup(r => r.GetChatSummariesBySessionAsync("source", It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        var transcripts = new Mock<ISessionTranscriptService>();
+        transcripts.Setup(t => t.GetOrBuildAsync("source", It.IsAny<CancellationToken>(), false)).ReturnsAsync("transcript");
+        var summaries = new Mock<ISummaryService>(MockBehavior.Strict);
+        summaries.Setup(s => s.GetSummaryAsync("transcript", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new string('x', 20_001));
+        var resume = new SessionResumeService(repository.Object, transcripts.Object, summaries.Object,
+            Mock.Of<IBoardStore>(), Mock.Of<IBoardProjectResolver>());
+        var (app, terminal, _) = await StartAppAsync(resume: resume);
+        try
+        {
+            using var response = await SharedClient.PostAsJsonAsync(new Uri(new Uri(app.Urls.First()), "/api/v1/terminal/start"),
+                new StartTerminalRequest(Cli: "Claude", ResumeSessionId: "source"), ct);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Contains("Resume summary exceeds the 20,000 character limit.", await response.Content.ReadAsStringAsync(ct));
+            summaries.VerifyAll();
+            repository.Verify(r => r.SaveChatSummaryAsync(It.IsAny<ChatSummary>(), It.IsAny<CancellationToken>()), Times.Never);
+            Assert.DoesNotContain(terminal.Invocations, i => i.Method.Name == nameof(ITerminalSessionService.StartSessionAsync));
         }
         finally { await StopAsync(app); }
     }
@@ -73,7 +126,7 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
         {
             terminal.Setup(item => item.StartSessionAsync(
                     LLM.Claude, It.IsAny<string>(), null, It.IsAny<string[]>(),
-                    It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<string>(), authorizeBoardTools))
+                    It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<SessionHandoff?>(), authorizeBoardTools))
                 .ReturnsAsync(true);
             var client = SharedClient;
             using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(app.Urls.First()), "/api/v1/terminal/start"));
@@ -108,9 +161,9 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
             SessionStart? recorded = null;
             terminal.Setup(item => item.StartSessionAsync(
                     LLM.Claude, It.IsAny<string>(), null, It.IsAny<string[]>(), It.IsAny<string>(), It.IsAny<bool>(),
-                    It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<bool>(),
+                    It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<SessionHandoff?>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<bool>(),
                     It.IsAny<SessionStart?>(), It.IsAny<bool>()))
-                .Callback((LLM _, string _, string? _, string[]? _, string? _, bool _, Func<Task<ResolvedPrompt>>? _, string _, bool _,
+                .Callback((LLM _, string _, string? _, string[]? _, string? _, bool _, Func<Task<ResolvedPrompt>>? _, SessionHandoff? _, bool _,
                     string? _, bool _, SessionStart? start, bool _) => recorded = start)
                 .ReturnsAsync(true);
             using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(app.Urls.First()), "/api/v1/terminal/start"));
@@ -142,9 +195,9 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
             bool? closeWhenIdle = null;
             terminal.Setup(item => item.StartSessionAsync(
                     LLM.Claude, It.IsAny<string>(), null, It.IsAny<string[]>(), It.IsAny<string>(), It.IsAny<bool>(),
-                    It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<bool>(),
+                    It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<SessionHandoff?>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<bool>(),
                     It.IsAny<SessionStart?>(), It.IsAny<bool>()))
-                .Callback((LLM _, string _, string? _, string[]? _, string? _, bool _, Func<Task<ResolvedPrompt>>? _, string _, bool _,
+                .Callback((LLM _, string _, string? _, string[]? _, string? _, bool _, Func<Task<ResolvedPrompt>>? _, SessionHandoff? _, bool _,
                     string? _, bool _, SessionStart? _, bool idle) => closeWhenIdle = idle)
                 .ReturnsAsync(true);
             using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(app.Urls.First()), "/api/v1/terminal/start"));
@@ -171,9 +224,9 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
             bool? keepLocal = null;
             terminal.Setup(item => item.StartSessionAsync(
                     LLM.Claude, It.IsAny<string>(), null, It.IsAny<string[]>(), It.IsAny<string>(), It.IsAny<bool>(),
-                    It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<bool>(),
+                    It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<SessionHandoff?>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<bool>(),
                     It.IsAny<SessionStart?>(), It.IsAny<bool>()))
-                .Callback((LLM _, string _, string? _, string[]? _, string? _, bool local, Func<Task<ResolvedPrompt>>? _, string _, bool _,
+                .Callback((LLM _, string _, string? _, string[]? _, string? _, bool local, Func<Task<ResolvedPrompt>>? _, SessionHandoff? _, bool _,
                     string? _, bool _, SessionStart? _, bool _) => keepLocal = local)
                 .ReturnsAsync(true);
             using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(app.Urls.First()), "/api/v1/terminal/start"));
@@ -208,7 +261,7 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
             terminal.Setup(item => item.StartSessionAsync(
                     LLM.Codex, It.IsAny<string>(), null,
                     It.Is<string[]>(args => args.SequenceEqual(new[] { "--model", "gpt-5.5", "-c", "model_reasoning_effort=xhigh" })),
-                    It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<string>(), false))
+                    It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<SessionHandoff?>(), false))
                 .ReturnsAsync(true);
             var client = SharedClient;
             using var response = await client.PostAsJsonAsync(new Uri(new Uri(app.Urls.First()), "/api/v1/terminal/start"),
@@ -247,8 +300,8 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
             terminal
                 .Setup(item => item.StartSessionAsync(
                     It.IsAny<LLM>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string[]>(),
-                    It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<string>(), It.IsAny<bool>()))
-                .Callback((LLM _, string _, string? _, string[]? _, string? _, bool _, Func<Task<ResolvedPrompt>>? resolve, string _, bool _, string? _, bool _, SessionStart? _, bool _) =>
+                    It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<SessionHandoff?>(), It.IsAny<bool>()))
+                .Callback((LLM _, string _, string? _, string[]? _, string? _, bool _, Func<Task<ResolvedPrompt>>? resolve, SessionHandoff? _, bool _, string? _, bool _, SessionStart? _, bool _) =>
                 {
                     // Sampled at the moment the slot is claimed, not after the response: this is
                     // the window a losing concurrent request would have had to run the command in.
@@ -286,7 +339,7 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
             terminal
                 .Setup(item => item.StartSessionAsync(
                     It.IsAny<LLM>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string[]>(),
-                    It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<string>(), It.IsAny<bool>()))
+                    It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<SessionHandoff?>(), It.IsAny<bool>()))
                 .ReturnsAsync(false);
 
             using var response = await PostStartAsync(app);
@@ -339,8 +392,8 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
             terminal
                 .Setup(item => item.StartSessionAsync(
                     It.IsAny<LLM>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string[]>(),
-                    It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<string>(), It.IsAny<bool>(), "selected-board", true))
-                .Callback((LLM _, string _, string? _, string[]? _, string? _, bool _, Func<Task<ResolvedPrompt>>? resolve, string _, bool _, string? board, bool included, SessionStart? _, bool _) =>
+                    It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<SessionHandoff?>(), It.IsAny<bool>(), "selected-board", true))
+                .Callback((LLM _, string _, string? _, string[]? _, string? _, bool _, Func<Task<ResolvedPrompt>>? resolve, SessionHandoff? _, bool _, string? board, bool included, SessionStart? _, bool _) =>
                 {
                     captured = resolve;
                     capturedBoard = board;
@@ -382,8 +435,8 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
             terminal
                 .Setup(item => item.StartSessionAsync(
                     It.IsAny<LLM>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string[]>(),
-                    It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<string>(), It.IsAny<bool>()))
-                .Returns(async (LLM _, string _, string? _, string[]? _, string? _, bool _, Func<Task<ResolvedPrompt>>? resolve, string _, bool _, string? _, bool _, SessionStart? _, bool _) =>
+                    It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<SessionHandoff?>(), It.IsAny<bool>()))
+                .Returns(async (LLM _, string _, string? _, string[]? _, string? _, bool _, Func<Task<ResolvedPrompt>>? resolve, SessionHandoff? _, bool _, string? _, bool _, SessionStart? _, bool _) =>
                 {
                     // Awaited, not observed: the real service lets the throw escape the gate so
                     // the route can answer with the message instead of starting a session.
@@ -421,7 +474,7 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
                 ProjectPath = foreign ? Path.Combine(Path.GetTempPath(), "foreign-project-" + Guid.NewGuid().ToString("N")) : AppContext.BaseDirectory
             });
             terminal.Setup(t => t.StartSessionAsync(LLM.Claude, It.IsAny<string>(), "canonical-name", It.IsAny<string[]>(),
-                It.IsAny<string>(), false, It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<string>(), false)).ReturnsAsync(true);
+                It.IsAny<string>(), false, It.IsAny<Func<Task<ResolvedPrompt>>>(), It.IsAny<SessionHandoff?>(), false)).ReturnsAsync(true);
             using var response = await SharedClient.PostAsJsonAsync(new Uri(new Uri(app.Urls.First()), "/api/v1/terminal/start"),
                 new StartTerminalRequest(Cli: "Claude", EnvironmentName: "stale-name", EnvironmentId: environmentId), TestContext.Current.CancellationToken);
             Assert.Equal(HttpStatusCode.Gone, response.StatusCode);
@@ -446,7 +499,7 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
     private static async Task<(
         WebApplication App,
         Mock<ITerminalSessionService> Terminal,
-        Mock<IPromptPlaceholderService> Placeholders)> StartAppAsync(bool tabChild = true)
+        Mock<IPromptPlaceholderService> Placeholders)> StartAppAsync(bool tabChild = true, ISessionResumeService? resume = null)
     {
         var terminal = new Mock<ITerminalSessionService>();
         var placeholders = new Mock<IPromptPlaceholderService>();
@@ -462,7 +515,7 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
         builder.Services.AddSingleton(placeholders.Object);
         builder.Services.AddSingleton<ILlmParser, LlmParser>();
         builder.Services.AddSingleton(new Mock<IRepository>().Object);
-        builder.Services.AddSingleton(new Mock<ISessionResumeService>().Object);
+        builder.Services.AddSingleton(resume ?? new Mock<ISessionResumeService>().Object);
         builder.Services.AddSingleton(new VibeRails.ProcessRole(!tabChild, tabChild));
 
         var app = builder.Build();

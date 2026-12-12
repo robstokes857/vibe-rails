@@ -20,11 +20,11 @@ public interface ISessionResumeService
     Task<string> GetResumeSummaryAsync(string sessionId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Appends the source session's Board references after the recap, without summarising them.
+    /// Builds the source session's Board references separately so only the recap can be shortened.
     /// Only cards on the current project's board are included: launches are not expanded across
     /// projects (API_SEC.md, VIBE-6).
     /// </summary>
-    Task<string> AppendBoardContextAsync(string sessionId, string summary, CancellationToken cancellationToken);
+    Task<string> GetBoardContextAsync(string sessionId, CancellationToken cancellationToken);
 
     /// <summary>
     /// Sets ParentSessionId on the child session to link it to the session it was resumed from.
@@ -40,16 +40,20 @@ public class SessionResumeService(
     IBoardProjectResolver projectResolver) : ISessionResumeService
 {
     /// <summary>
-    /// The longest resume summary or Send to handoff a launch accepts (VIBE-363, was 6,000). The
-    /// text rides on the CLI's command line, in a prompt cut at
-    /// <see cref="PromptPlaceholderService.MaxResolvedPromptChars"/> (30,000) that also carries the
-    /// source session's Board card references and up to 8,000 characters of App and Project context
-    /// (<see cref="Board.BoardService.MaxContextMessageLength"/> each), and Windows refuses a launch
-    /// command over 32,000 characters after quoting. 20,000 leaves room for all of them.
+    /// Generation and editing limit. The command line carries a separately budgeted copy.
     /// </summary>
     public const int MaxResumeSummaryChars = 20_000;
 
-    public async Task<string> AppendBoardContextAsync(string sessionId, string summary, CancellationToken cancellationToken)
+    /// <summary>Use the same length error before caching generated text and accepting launch input.</summary>
+    internal static void ValidateSummaryLength(string summary)
+    {
+        if (summary.Length > MaxResumeSummaryChars)
+            throw new PromptTooLongException(
+                FormattableString.Invariant($"Resume summary exceeds the {MaxResumeSummaryChars:N0} character limit."),
+                summary.Length, MaxResumeSummaryChars);
+    }
+
+    public async Task<string> GetBoardContextAsync(string sessionId, CancellationToken cancellationToken)
     {
         // The board never trusts a project path from the request; the resolver derives it from
         // where this process runs. A card on another local project's board is left out rather
@@ -58,9 +62,9 @@ public class SessionResumeService(
         var cards = (await boardStore.GetSessionCardsAsync([sessionId], cancellationToken))
             .Where(card => card.ProjectPath is null || ProjectPathComparer.Matches(card.ProjectPath, project))
             .ToList();
-        if (cards.Count == 0) return summary;
+        if (cards.Count == 0) return "";
 
-        var prompt = new StringBuilder(summary);
+        var prompt = new StringBuilder();
         prompt.Append("\n\nAssociated VibeRails Board cards\n")
             .Append("These cards are attached to the source conversation. Use the viberails-mcp server to call get_board_card with each permanent key (or row ID) below before continuing. ")
             .Append("Review each task, latest Comments, previous-work handoff, linked cards and attachments; follow any descriptionOffset or before continuation to read relevant remaining context. ")
@@ -108,8 +112,7 @@ public class SessionResumeService(
         if (string.IsNullOrWhiteSpace(summary))
             throw new InvalidOperationException("Summary service returned an empty summary.");
 
-        if (summary.Length > MaxResumeSummaryChars)
-            throw new InvalidOperationException($"Summary is too long ({summary.Length} chars). Max allowed is {MaxResumeSummaryChars}.");
+        ValidateSummaryLength(summary);
 
         // Save to DB cache
         await repository.SaveChatSummaryAsync(new ChatSummary

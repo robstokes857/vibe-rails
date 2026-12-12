@@ -1405,12 +1405,12 @@ the handoff survive reopening. Sending the same session to the same target again
 anything else asks before discarding, since only one handoff is written at a time.
 
 The dialog displays the response's associated card links and permanent keys separately from the
-editable handoff. `SessionResumeService.AppendBoardContextAsync` re-reads all source-session
-attachments through `IBoardStore` at launch and appends IDs, local references and MCP retrieval/review
-guidance after the handoff. Card titles and display labels never enter the remote request or recap
-cache; the request names in-project cards by row id and permanent key only. Keep the
-handoff limit (the response's `maxChars`, 20,000) separate from the overall prompt cap; never
-silently drop cards to fit. Opening a card uses the existing local-card editor for cross-project
+editable handoff. `SessionResumeService.GetBoardContextAsync` re-reads source-session attachments
+through `IBoardStore` at launch. The launcher reserves room for the references and MCP guidance
+after the handoff. Card titles and display labels stay out of the remote request and recap cache.
+Send the full edited handoff up to the response's `maxChars` (20,000). The backend saves that text
+for `get_session_handoff` and fits up to 18,000 characters on the command line, with a notice
+if shortened. Opening a card uses the existing local-card editor for cross-project
 history; the handoff waits in the dock meanwhile. Cancel, the close button, Launch or a replacing
 Send to abort the replay and invalidate late responses, so no summary request follows a cancelled
 replay. No Board grants or attachments are inferred.

@@ -97,7 +97,7 @@ public partial class CommandServiceTests
         var enabled = string.IsNullOrEmpty(envName) && baseEnabled;
         foreach (var continuation in new[] { "", summary })
         {
-            var prepared = await service.PrepareSessionAsync(llm, envName, null, initialPrompt: task, summary: continuation,
+            var prepared = await service.PrepareSessionAsync(llm, envName, null, initialPrompt: task, handoff: new(continuation),
                 resolveContext: nudge =>
                 {
                     Assert.Equal(enabled, nudge);
@@ -202,7 +202,7 @@ public partial class CommandServiceTests
     {
         var prepared = await CreateService(storyTrackingSettings: () => new Settings
             { CreateVibeStoryTracking = baseEnabled, CreateVibeStoryTrackingCustomEnvs = customEnabled })
-            .PrepareSessionAsync(LLM.Claude, envName, null, initialPrompt: "Old task", summary: "Continue the existing story",
+            .PrepareSessionAsync(LLM.Claude, envName, null, initialPrompt: "Old task", handoff: new("Continue the existing story"),
                 authorizeBoardTools: true);
 
         Assert.Equal("--", prepared.Argv![^2]);
@@ -219,7 +219,7 @@ public partial class CommandServiceTests
     public async Task StoryTracking_BlankInitialMessageAndSummaryUseTheDefaultPrompt(string? initialPrompt)
     {
         var prepared = await CreateService(storyTrackingSettings: () => new Settings())
-            .PrepareSessionAsync(LLM.Codex, null, null, initialPrompt: initialPrompt, summary: " \r\n\t");
+            .PrepareSessionAsync(LLM.Codex, null, null, initialPrompt: initialPrompt, handoff: new(" \r\n\t"));
 
         Assert.Equal(VibeStoryTrackingPrompt.Guidance, prepared.Argv![^1]);
     }

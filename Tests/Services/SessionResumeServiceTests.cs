@@ -18,7 +18,7 @@ public class SessionResumeServiceTests
         Mock.Of<IBoardProjectResolver>(r => r.ResolveAsync(It.IsAny<CancellationToken>()) == Task.FromResult(Project));
 
     [Fact]
-    public async Task ContinuationAppendsEveryCurrentAttachment_AfterTheUnchangedRecap()
+    public async Task ContinuationRendersEveryCurrentAttachmentSeparately()
     {
         var board = new Mock<IBoardStore>(MockBehavior.Strict);
         IReadOnlyList<BoardSessionCard> cards = [
@@ -27,10 +27,9 @@ public class SessionResumeServiceTests
         board.Setup(b => b.GetSessionCardsAsync(It.Is<IReadOnlyList<string>>(ids => ids.SequenceEqual(new[] { "source" })), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => cards);
         var service = new SessionResumeService(Mock.Of<IRepository>(), Mock.Of<ISessionTranscriptService>(), Mock.Of<ISummaryService>(), board.Object, Resolver());
-        var recap = new string('s', 6000);
 
-        var prompt = await service.AppendBoardContextAsync("source", recap, TestContext.Current.CancellationToken);
-        Assert.StartsWith(recap + "\n\nAssociated", prompt);
+        var prompt = await service.GetBoardContextAsync("source", TestContext.Current.CancellationToken);
+        Assert.StartsWith("\n\nAssociated", prompt);
         Assert.Contains("VB-ABCDE-1", prompt);
         Assert.Contains("VB-FGHIJ-2", prompt);
         Assert.Contains("VIBE-67", prompt);
@@ -44,7 +43,7 @@ public class SessionResumeServiceTests
 
         // A later launch re-reads attachments rather than caching them with the recap.
         cards = [];
-        Assert.Equal(recap, await service.AppendBoardContextAsync("source", recap, TestContext.Current.CancellationToken));
+        Assert.Equal("", await service.GetBoardContextAsync("source", TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -54,7 +53,7 @@ public class SessionResumeServiceTests
         board.Setup(b => b.GetSessionCardsAsync(It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Enumerable.Range(0, 100).Select(i => new BoardSessionCard("source", $"card-{i}", $"VB-ABCDE-{i}", new string('t', 300))).ToArray());
         var service = new SessionResumeService(Mock.Of<IRepository>(), Mock.Of<ISessionTranscriptService>(), Mock.Of<ISummaryService>(), board.Object, Resolver());
-        await Assert.ThrowsAsync<PromptTooLongException>(() => service.AppendBoardContextAsync("source", "recap", TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<PromptTooLongException>(() => service.GetBoardContextAsync("source", TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -68,7 +67,7 @@ public class SessionResumeServiceTests
                 new("source", "card-legacy", "VB-KLMNO-3", "Unscoped", null, null)]);
         var service = new SessionResumeService(Mock.Of<IRepository>(), Mock.Of<ISessionTranscriptService>(), Mock.Of<ISummaryService>(), board.Object, Resolver());
 
-        var prompt = await service.AppendBoardContextAsync("source", "recap", TestContext.Current.CancellationToken);
+        var prompt = await service.GetBoardContextAsync("source", TestContext.Current.CancellationToken);
         Assert.Contains("VB-ABCDE-1", prompt);
         Assert.Contains("VB-KLMNO-3", prompt);
         Assert.DoesNotContain("VB-FGHIJ-2", prompt);

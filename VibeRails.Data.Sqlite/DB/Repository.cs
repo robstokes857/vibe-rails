@@ -1045,6 +1045,28 @@ namespace VibeRails.DB
             await cmd.ExecuteNonQueryAsync();
         }
 
+        /// <inheritdoc/>
+        public async Task SaveSessionHandoffAsync(string sessionId, string? sourceSessionId, string text, CancellationToken cancellationToken)
+        {
+            await using var connection = await OpenConnectionAsync(cancellationToken);
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandText = "INSERT INTO SessionHandoffs(SessionId, SourceSessionId, HandoffText) VALUES ($id, $source, $text);";
+            cmd.Parameters.AddWithValue("$id", sessionId);
+            cmd.Parameters.AddWithValue("$source", sourceSessionId ?? (object)DBNull.Value);
+            cmd.Parameters.AddWithValue("$text", text);
+            await cmd.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        public async Task<string?> GetSessionHandoffAsync(string sessionId, CancellationToken cancellationToken)
+        {
+            await using var connection = await OpenConnectionAsync(cancellationToken);
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandText = "SELECT HandoffText FROM SessionHandoffs WHERE SessionId=$id;";
+            cmd.Parameters.AddWithValue("$id", sessionId);
+            return (string?)await cmd.ExecuteScalarAsync(cancellationToken);
+        }
+
         public async Task<IReadOnlyList<string>> GetKnownProjectPathsAsync(CancellationToken cancellationToken = default)
         {
             await using var connection = await OpenConnectionAsync(cancellationToken);

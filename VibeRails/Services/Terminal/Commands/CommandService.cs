@@ -1,3 +1,4 @@
+using CliWrap.Builders;
 using Serilog;
 using TokenSaver;
 using VibeRails.Interfaces;
@@ -102,12 +103,12 @@ public class CommandService : ICommandService
     }
 
     public Task<PreparedTerminalSession> PrepareSessionAsync(LLM llm, string? envName, string[]? extraArgs,
-        string? initialPrompt = null, string summary = "", string? sessionId = null, bool authorizeBoardTools = false,
+        string? initialPrompt = null, SessionHandoff? handoff = null, string? sessionId = null, bool authorizeBoardTools = false,
         Func<bool, Task<IReadOnlyList<ContextLevels.Level>>>? resolveContext = null) =>
-        PrepareLaunchSessionAsync(llm, envName, extraArgs, initialPrompt, summary, sessionId, authorizeBoardTools, resolveContext);
+        PrepareLaunchSessionAsync(llm, envName, extraArgs, initialPrompt, handoff, sessionId, authorizeBoardTools, resolveContext);
 
     public async Task<PreparedTerminalSession> PrepareLaunchSessionAsync(
-        LLM llm, string? envName, string[]? extraArgs, string? initialPrompt = null, string summary = "",
+        LLM llm, string? envName, string[]? extraArgs, string? initialPrompt = null, SessionHandoff? handoff = null,
         string? sessionId = null, bool authorizeBoardTools = false, Func<bool, Task<IReadOnlyList<ContextLevels.Level>>>? resolveContext = null, bool contextIncluded = false)
     {
         if (Environment.GetEnvironmentVariable("VIBERAILS_TEST_FAKE_CLI") == "1")
@@ -234,24 +235,26 @@ public class CommandService : ICommandService
 
         var cliArguments = BuildSafeArgString(launchArgs);
 
-        var prompt = !string.IsNullOrWhiteSpace(summary)
-            ? summary
-            : initialPrompt;
-        if (!contextIncluded)
+        var prompt = initialPrompt;
+        var nudgeEnabled = !contextIncluded && ContextLevels.NudgeEnabled(settings, !string.IsNullOrEmpty(envName));
+        var levels = !contextIncluded && resolveContext is not null ? await resolveContext(nudgeEnabled) : null;
+        if (handoff is not null && (!string.IsNullOrWhiteSpace(handoff.Text) || handoff.CardReferences.Length > 0))
         {
-            var nudgeEnabled = ContextLevels.NudgeEnabled(settings, !string.IsNullOrEmpty(envName));
-            // Keep the ready-only instruction as a fallback and pass the nudge choice
-            // to the resolver, which includes Project context either way.
+            var context = levels is null ? "" : ContextLevels.Format(levels);
+            prompt = FitHandoff(handoff, context, llm, cli, launchArgs, cliArguments);
+        }
+        else if (!contextIncluded)
+        {
             if (nudgeEnabled && string.IsNullOrWhiteSpace(prompt))
                 prompt = VibeStoryTrackingPrompt.Guidance;
-            if (resolveContext is not null)
-                prompt = ContextLevels.PrependToPrompt(await resolveContext(nudgeEnabled), prompt);
+            if (levels is not null)
+                prompt = ContextLevels.PrependToPrompt(levels, prompt);
         }
 
         if (!string.IsNullOrWhiteSpace(prompt))
         {
             LlmPromptArgvBuilder.ValidatePrompt(llm, prompt);
-            var promptArgument = TypedPromptArgument(llm, SafeShellArg(prompt));
+            var promptArgument = TypedPromptArgument(llm, PrepareShellPrompt(prompt).Quoted);
             cliArguments = cliArguments.Length > 0 ? $"{cliArguments} {promptArgument}" : promptArgument;
         }
 
@@ -453,6 +456,77 @@ public class CommandService : ICommandService
             Executable: cli,
             Argv: directArgv,
             InitialPrompt: prompt);
+    }
+
+    // Only the handoff can shrink. Budget the actual CLI args, prompt syntax and escaping
+    // before preparing the shell prompt can clip the card references at the end.
+    private static string FitHandoff(SessionHandoff handoff, string context, LLM llm, string cli,
+        string[] launchArgs, string cliArguments)
+    {
+        const int maxCopy = 18_000;
+        const int maxPrompt = PromptPlaceholderService.MaxResolvedPromptChars;
+        const string notice = "\n\n[VibeRails shortened this handoff because it was too long. " +
+            "Call get_session_handoff on viberails-mcp to read the full text.]";
+        var prefix = context.Length == 0 ? "" : context + "\n\n";
+        var shellPrefix = cli.Length + 1 + (cliArguments.Length == 0 ? 0 : cliArguments.Length + 1);
+        // PowerShell consumes its own escapes, then serializes argv for CreateProcess. Runs
+        // of backslashes before a quote or a closing delimiter can double in that second step.
+        static int NativeArgLength(string arg) => 1 + ArgumentsBuilder.Escape(arg).Length;
+        var nativePrefix = OperatingSystem.IsWindows() ? cli.Length + launchArgs.Sum(NativeArgLength) : 0;
+
+        int NativeLength(string prompt)
+        {
+            var args = new List<string>(2);
+            LlmPromptArgvBuilder.AppendInitialPrompt(args, llm, prompt);
+            return nativePrefix + args.Sum(NativeArgLength);
+        }
+
+        int WindowsLength(string prompt)
+        {
+            var (normalized, quoted) = PrepareShellPrompt(prompt);
+            var shellLength = shellPrefix + TypedPromptArgument(llm, quoted).Length;
+            // The typed launch normalizes smart quotes and newlines. Direct argv keeps both.
+            var nativeLength = NativeLength(normalized);
+            if (normalized != prompt) nativeLength = Math.Max(nativeLength, NativeLength(prompt));
+            return Math.Max(shellLength, nativeLength);
+        }
+
+        bool Fits(string prompt) => prompt.Length <= maxPrompt &&
+            (!OperatingSystem.IsWindows() || WindowsLength(prompt) <= MaxWindowsCommandChars);
+
+        if (handoff.Text.Length <= maxCopy)
+        {
+            var full = prefix + handoff.Text + handoff.CardReferences;
+            if (Fits(full)) return full;
+        }
+
+        var suffix = notice + handoff.CardReferences;
+        var required = prefix + suffix;
+        if (!Fits(required))
+        {
+            var overPrompt = required.Length > maxPrompt;
+            throw new PromptTooLongException(
+                "Launch context and Board references are too long even without the handoff. " +
+                "Shorten the context or detach cards from the source session.",
+                overPrompt ? required.Length : WindowsLength(required), overPrompt ? maxPrompt : MaxWindowsCommandChars);
+        }
+
+        string Copy(int count) => prefix + TextTruncation.Truncate(handoff.Text, count) + suffix;
+        // The notice can itself make trailing backslashes cheaper to quote. Only include it
+        // on a genuinely shortened copy.
+        var high = Math.Min(Math.Min(maxCopy, Math.Max(0, handoff.Text.Length - 1)), maxPrompt - required.Length);
+        var candidate = Copy(high);
+        if (Fits(candidate)) return candidate;
+        // Quote-heavy Windows launches can have less space. Search with the same escaping
+        // as the final command, including normalized smart quotes and the CLI-specific marker.
+        var low = 0;
+        while (high - low > 1)
+        {
+            var middle = (low + high) / 2;
+            if (Fits(Copy(middle))) low = middle;
+            else high = middle;
+        }
+        return Copy(low);
     }
 
     /// <summary>
@@ -1030,10 +1104,10 @@ public class CommandService : ICommandService
     /// most of all), and those are exactly the ones where a silent cut would be invisible, hence
     /// the warning.</para>
     /// </summary>
-    private static string SafeShellArg(string text, int maxLength = PromptPlaceholderService.MaxResolvedPromptChars)
+    private static (string Normalized, string Quoted) PrepareShellPrompt(string text, int maxLength = PromptPlaceholderService.MaxResolvedPromptChars)
     {
         if (string.IsNullOrWhiteSpace(text))
-            return "\"\"";
+            return ("", "\"\"");
 
         var clean = text
             .Replace("\r\n", " ")
@@ -1064,9 +1138,9 @@ public class CommandService : ICommandService
                 .Replace("`", "``")
                 .Replace("\"", "`\"")
                 .Replace("$", "`$");
-            return "\"" + escaped + "\"";
+            return (clean, "\"" + escaped + "\"");
         }
 
-        return "'" + clean.Replace("'", "'\\''") + "'";
+        return (clean, "'" + clean.Replace("'", "'\\''") + "'");
     }
 }

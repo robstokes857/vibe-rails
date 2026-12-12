@@ -17,6 +17,12 @@ public interface ISessionStore
 
     Task SetParentSessionIdAsync(string sessionId, string parentSessionId);
 
+    /// <summary>Records the original Send to text once, before launching the receiving CLI.</summary>
+    Task SaveSessionHandoffAsync(string sessionId, string? sourceSessionId, string text, CancellationToken cancellationToken);
+
+    /// <summary>Reads the receiving session's original text, without launch context or shell quoting.</summary>
+    Task<string?> GetSessionHandoffAsync(string sessionId, CancellationToken cancellationToken);
+
     Task SetSessionDisplayNameAsync(string sessionId, string displayName);
 
     Task<SessionResponse?> GetSessionByIdAsync(string sessionId, CancellationToken cancellationToken);

@@ -159,9 +159,9 @@ public class TerminalSessionService : ITerminalSessionService
         _localClientTracker = localClientTracker;
     }
 
-    public async Task<bool> StartSessionAsync(LLM llm, string workingDirectory, string? environmentName = null, string[]? extraArgs = null, string? title = null, bool keepLocal = false, Func<Task<ResolvedPrompt>>? resolveInitialPrompt = null, string summary = "", bool authorizeBoardTools = false, string? contextBoardId = null, bool contextIncluded = false, VibeRails.DB.SessionStart? start = null, bool closeWhenIdle = false)
+    public async Task<bool> StartSessionAsync(LLM llm, string workingDirectory, string? environmentName = null, string[]? extraArgs = null, string? title = null, bool keepLocal = false, Func<Task<ResolvedPrompt>>? resolveInitialPrompt = null, SessionHandoff? handoff = null, bool authorizeBoardTools = false, string? contextBoardId = null, bool contextIncluded = false, VibeRails.DB.SessionStart? start = null, bool closeWhenIdle = false)
         => await StartCoreAsync(llm, workingDirectory, environmentName, extraArgs, title, keepLocal, resolveInitialPrompt,
-            summary, authorizeBoardTools, contextBoardId, contextIncluded, start: start, closeWhenIdle: closeWhenIdle);
+            handoff, authorizeBoardTools, contextBoardId, contextIncluded, start: start, closeWhenIdle: closeWhenIdle);
 
     public Task<bool> StartLaunchSessionAsync(VibeRails.Services.Launches.LaunchExecution launch, Func<Task<ResolvedPrompt>> resolvePrompt)
     {
@@ -171,13 +171,13 @@ public class TerminalSessionService : ITerminalSessionService
         // queued by an enqueue-only host (git hooks never open board.db) leaves ContextIncluded off,
         // so the nudge and App/Board context are added here, for the run's own project (VIBE-296).
         return StartCoreAsync(preset.Cli, snapshot.Context.WorkingDirectory, null,
-            VibeRails.Services.Launches.LaunchOptionBuilder.Build(preset), snapshot.Context.SessionTitle ?? preset.Name, false, resolvePrompt, "",
+            VibeRails.Services.Launches.LaunchOptionBuilder.Build(preset), snapshot.Context.SessionTitle ?? preset.Name, false, resolvePrompt, null,
             snapshot.Context.AuthorizeBoardTools, snapshot.Context.BoardId, snapshot.Context.ContextIncluded, launch,
             contextProjectPath: snapshot.Context.Root);
     }
 
     private async Task<bool> StartCoreAsync(LLM llm, string workingDirectory, string? environmentName, string[]? extraArgs,
-        string? title, bool keepLocal, Func<Task<ResolvedPrompt>>? resolveInitialPrompt, string summary,
+        string? title, bool keepLocal, Func<Task<ResolvedPrompt>>? resolveInitialPrompt, SessionHandoff? handoff,
         bool authorizeBoardTools, string? contextBoardId, bool contextIncluded,
         VibeRails.Services.Launches.LaunchExecution? launch = null, string? contextProjectPath = null,
         VibeRails.DB.SessionStart? start = null, bool closeWhenIdle = false)
@@ -212,7 +212,7 @@ public class TerminalSessionService : ITerminalSessionService
                 title,
                 keepLocal,
                 initialPrompt,
-                summary: summary,
+                handoff: handoff,
                 authorizeBoardTools: authorizeBoardTools,
                 contextBoardId: contextBoardId,
                 contextProjectPath: contextProjectPath,

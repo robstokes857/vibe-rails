@@ -13,6 +13,35 @@ public sealed class DataRetentionStoreTests : IDisposable
     private string Proxy => Path.Combine(_directory, "proxy.db");
 
     [Fact]
+    public async Task HandoffIsImmutableAndExpiresWithTheReceivingSessionOnly()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(_directory);
+        var repository = new Repository(State);
+        var source = await Session(repository, "source", _now.AddMonths(-2), exported: true);
+        var child = await Session(repository, "child", _now.AddDays(-2), exported: true);
+        var text = "A\r\n" + new string('x', 19_990) + "\n'😀'";
+        Assert.Null(await repository.GetSessionHandoffAsync(child, ct));
+        await repository.SaveSessionHandoffAsync(source, null, "earlier", ct);
+        await repository.SaveSessionHandoffAsync(child, source, text, ct);
+        await Assert.ThrowsAsync<SqliteException>(() => repository.SaveSessionHandoffAsync(child, null, "replaced", ct));
+
+        var retention = new SqliteDataRetentionStore(State, Proxy);
+        Assert.Equal(1, (await retention.PruneAsync(_now, ct)).SessionsDeleted);
+        Assert.Null(await repository.GetSessionHandoffAsync(source, ct));
+        Assert.Equal(text, await new Repository(State).GetSessionHandoffAsync(child, ct));
+        using (var connection = SqliteConnectionFactory.Open(State))
+        {
+            using var query = connection.CreateCommand();
+            query.CommandText = "SELECT SourceSessionId FROM SessionHandoffs WHERE SessionId=$id";
+            query.Parameters.AddWithValue("$id", child);
+            Assert.Equal(source, query.ExecuteScalar());
+        }
+        Assert.Equal(1, (await retention.PruneAsync(_now.AddMonths(2), ct)).SessionsDeleted);
+        Assert.Null(await repository.GetSessionHandoffAsync(child, ct));
+    }
+
+    [Fact]
     public async Task PendingSharingUpload_PreventsRetentionOfPreviouslyExportedSession()
     {
         var ct = TestContext.Current.CancellationToken;

@@ -31,6 +31,7 @@ public static class RouteExtensions
         ChatHistoryRoutes.Map(app);
         if (isActiveRootBackend) SessionReplayRoutes.Map(app);
         if (isActiveRootBackend) SessionSharingRoutes.Map(app);
+        if (isActiveRootBackend) SessionHandoffRoutes.Map(app);
         // Review requests before a commit (VB-50): dashboard-only, reads the project's staged index.
         if (isActiveRootBackend) ReviewRequestRoutes.Map(app);
         // Reviews requested of this account (VB-50 slice D): the hosted inbox, reject, and the signing popup.

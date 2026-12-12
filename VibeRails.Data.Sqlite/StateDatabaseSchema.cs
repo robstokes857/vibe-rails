@@ -150,6 +150,15 @@ internal static class StateDatabaseSchema
             SqliteSchema.AdoptStatement(db, transaction, SqlStrings.MigrateSessionsAddExportSkippedUTC);
             SqliteSchema.Execute(db, transaction, SqlStrings.CreateSessionsRetentionSkippedIndex);
         });
+        // The receiving session owns the copy. Deleting the source must not break a later read.
+        SqliteMigrationRunner.Apply(connection, "state", 7, MigrationKind.Additive, (db, transaction) =>
+            SqliteSchema.Execute(db, transaction, """
+                CREATE TABLE SessionHandoffs (
+                    SessionId TEXT PRIMARY KEY NOT NULL REFERENCES Sessions(Id) ON DELETE CASCADE,
+                    SourceSessionId TEXT,
+                    HandoffText TEXT NOT NULL
+                );
+                """));
         SqliteMigrationRunner.Apply(connection, "search-component-writer", 1, MigrationKind.Additive, (db, transaction) =>
         {
             // Only new writes opt in. Existing records and older binaries retain their legacy

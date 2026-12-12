@@ -1078,7 +1078,7 @@ public partial class CommandServiceTests : IDisposable
             envName: "some-env",
             extraArgs: new[] { "--dangerous" },
             initialPrompt: "do something",
-            summary: "a summary");
+            handoff: new("a summary"));
 
         Assert.Equal(string.Empty, prepared.Command);
         Assert.Equal(string.Empty, prepared.LaunchCommand);

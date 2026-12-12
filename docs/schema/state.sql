@@ -206,6 +206,9 @@ CREATE TABLE Sandboxes ( Id INTEGER PRIMARY KEY AUTOINCREMENT, Name TEXT NOT NUL
 -- table SchemaMigrations
 CREATE TABLE SchemaMigrations ( Component TEXT NOT NULL, Version INTEGER NOT NULL CHECK (Version > 0), AppliedUTC TEXT NOT NULL, AppliedBy TEXT, PRIMARY KEY (Component, Version) );
 
+-- table SessionHandoffs
+CREATE TABLE SessionHandoffs ( SessionId TEXT PRIMARY KEY NOT NULL REFERENCES Sessions(Id) ON DELETE CASCADE, SourceSessionId TEXT, HandoffText TEXT NOT NULL );
+
 -- table SessionLogs
 CREATE TABLE SessionLogs ( Id INTEGER PRIMARY KEY AUTOINCREMENT, SessionId TEXT NOT NULL, Timestamp TEXT NOT NULL, Content BLOB NOT NULL, IsError INTEGER NOT NULL DEFAULT 0, FOREIGN KEY (SessionId) REFERENCES Sessions(Id) );
 

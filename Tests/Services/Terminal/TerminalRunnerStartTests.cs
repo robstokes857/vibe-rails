@@ -21,6 +21,33 @@ public sealed class TerminalRunnerStartTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    [Theory]
+    [InlineData(20)]
+    [InlineData(20_000)]
+    public async Task HandoffMustBeSavedUnmodifiedBeforeSpawnEvenWhenItFits(int length)
+    {
+        var handoff = new SessionHandoff("line 1\r\n" + new string('x', length - 8), "source", "\ncard references");
+        var state = new Mock<ITerminalStateService>();
+        state.Setup(s => s.CreateSessionAsync(It.IsAny<string>(), It.IsAny<string>(), null, It.IsAny<bool>(),
+                Ct, null, null, It.IsAny<int>(), It.IsAny<int>(), It.IsAny<string?>(), null))
+            .ReturnsAsync("child");
+        var commands = new Mock<ICommandService>(MockBehavior.Strict);
+        commands.Setup(c => c.PrepareSessionAsync(LLM.Codex, null, null, null, handoff, "child", false, null))
+            .ReturnsAsync(new PreparedTerminalSession("cmd", "shortened", [], new()));
+        var repository = new Mock<IRepository>();
+        repository.Setup(r => r.SaveSessionHandoffAsync("child", "source", handoff.Text, Ct))
+            .ThrowsAsync(new IOException("storage unavailable"));
+        var tools = new Mock<ILocalToolApiContext>(MockBehavior.Strict);
+        var runner = new TerminalRunner(state.Object, commands.Object, tools.Object,
+            Mock.Of<ILlmProxySessionState>(), Mock.Of<IAutomationConsumer>(), repository.Object,
+            Mock.Of<IEnvironmentStepRunner>(), Mock.Of<IAppEventBus>());
+        await Assert.ThrowsAsync<IOException>(() => runner.CreateSessionAsync(LLM.Codex, Path.GetTempPath(),
+            null, null, Ct, handoff: handoff));
+        repository.VerifyAll();
+        state.Verify(s => s.CompleteSessionAsync("child", -1), Times.Once);
+        tools.VerifyNoOtherCalls();
+    }
+
     private static (TerminalRunner Runner, Func<SessionStart?> Recorded) Runner()
     {
         SessionStart? recorded = null;

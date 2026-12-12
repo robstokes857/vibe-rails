@@ -42,7 +42,7 @@ public sealed class BoardToolAuthorizationTests
             .ReturnsAsync("board-authorization-session");
         var command = new Mock<ICommandService>(MockBehavior.Strict);
         var reachedPreparation = new ReachedPreparation();
-        command.Setup(c => c.PrepareSessionAsync(LLM.Claude, "saved-environment", It.IsAny<string[]>(), "card prompt", "",
+        command.Setup(c => c.PrepareSessionAsync(LLM.Claude, "saved-environment", It.IsAny<string[]>(), "card prompt", null,
                 "board-authorization-session", authorized, null))
             .ThrowsAsync(reachedPreparation);
         var lease = new Mock<IDisposable>();

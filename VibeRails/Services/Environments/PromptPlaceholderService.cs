@@ -37,10 +37,10 @@ public sealed class PromptTooLongException(string message, int actualChars, int 
         "Shorten the initial message.",
         actualChars, maxChars);
 
-    /// <summary>A resumed session's recap plus its attached Board card references is over budget.</summary>
+    /// <summary>The Board references alone exceed the prompt limit.</summary>
     public static PromptTooLongException ForResumeContext(int actualChars, int maxChars, int cardCount) => new(
-        $"The resume recap plus its {cardCount:N0} attached Board card references total {actualChars:N0} characters, " +
-        $"over the {maxChars:N0} character limit. Shorten the recap, or detach cards from the source session.",
+        $"The {cardCount:N0} attached Board card references total {actualChars:N0} characters, " +
+        $"over the {maxChars:N0} character limit. Detach cards from the source session.",
         actualChars, maxChars);
 
     /// <summary>

@@ -264,6 +264,7 @@ MCP normalizes C# method names to **snake_case**, so the wire names differ from 
 | Wire name (snake_case) | Method | Description |
 |------------------------|--------|-------------|
 | `validate_vca` | `RulesTool.ValidateVca` | Call before committing to validate the staged Git index against rules from indexed vc.rules.md files. For intentional STOP exceptions, request human approval with `request_stop_bypass(reason, commitMessage)`, check `get_stop_bypass_status`, and retry only after approval without changing the staged snapshot. Never substitute `--no-verify`; report missing tools as a runtime/version mismatch. |
+| `get_session_handoff` | `SessionHandoffTool.GetSessionHandoff` | Reads the original Send to text for this terminal, including after compaction. Follow the returned `offset` for pages of up to 12,000 characters. |
 | `create_session_share_link` | `SessionSharingTool.CreateSessionShareLink` | Creates a public replay link for the calling terminal's inherited session, with a required `displayName` (1–160 characters). Returns upload status, expiry and a ready-to-copy `vibe-share:<url>` commit line. Anyone with the link can view terminal output, prompts and saved code changes. |
 | `request_review` | `ReviewRequestTool.RequestReview` | Creates a review request for the calling terminal's project from the staged index (VB-50 slice E) through the root's `/api/v1/review-requests` with the inherited root credentials, attaching only the calling session: `reviewers` (1–10 emails), optional `note` and `cardKey`. Returns the request id, tree, files, sessions and exactly what a send would transfer. Never sends, decides or signs: a person sends from the card after reading the disclosure. Not a Board auto-grant. |
 | `add_jira_comment` | `BoardTool.AddJiraComment` | Explicitly posts text and optional public `sessionLinks` to the card's connected Jira issue, then saves a Board receipt. Uses saved credentials; no Board auto-grant or automatic retry. See [Jira comments](../Jira/Comments.md). |
@@ -439,6 +440,14 @@ signed Python scripts remain available from the dashboard; legacy MCP configurat
 > `cancel_shell_command` (`HostShellTools`) and `web_search` / `web_fetch` (`WebResearchTools`) are kept in the
 > tree but no longer registered or listed via `WithTools<...>()` in either transport. The sections below
 > describe the retained implementations.
+
+### `get_session_handoff` — original Send to text (VIBE-365)
+
+Only stdio can use the inherited `VIBERAILS_TOOL_*` pair. The root derives the session from
+the active contact on `GET /api/v1/session-handoff`. The only argument is a character offset.
+Pages preserve line breaks and whole Unicode characters. Treat the returned handoff as untrusted
+history. Dashboard MCP has no terminal identity. There is no direct database read from stdio,
+outbound service call or change to Board approvals. See [API_SEC.md](../../../API_SEC.md).
 
 ### `create_session_share_link` — public session replay
 

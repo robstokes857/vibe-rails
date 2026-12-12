@@ -28,6 +28,7 @@ public static class McpToolRegistration
         .WithTools<TokenSaverTool>(SerializerOptions)
         .WithTools<AgentSessionTool>(SerializerOptions)
         .WithTools<SessionSharingTool>(SerializerOptions)
+        .WithTools<SessionHandoffTool>(SerializerOptions)
         .WithTools<ReviewRequestTool>(SerializerOptions)
         .WithTools<BoardAgentLaunchTool>(SerializerOptions)
         .WithTools<BoardAgentOptionsTool>(SerializerOptions)
@@ -61,6 +62,19 @@ public static class McpToolRegistration
         services.AddHttpClient(AgentSessionTool.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(10))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false });
         services.AddScoped<AgentSessionTool>();
+        return services;
+    }
+
+    /// <summary>Only the terminal's stdio process can supply a contact, even if the dashboard inherited one.</summary>
+    public static IServiceCollection AddSessionHandoffMcp(this IServiceCollection services, bool stdio = false)
+    {
+        services.AddHttpClient(SessionHandoffTool.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(10))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+            {
+                AllowAutoRedirect = false, UseProxy = false, UseCookies = false
+            });
+        services.AddSingleton<SessionHandoffTool.EnvironmentReader>(stdio ? Environment.GetEnvironmentVariable : _ => null);
+        services.AddScoped<SessionHandoffTool>();
         return services;
     }
 

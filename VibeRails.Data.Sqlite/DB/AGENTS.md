@@ -823,6 +823,14 @@ CREATE TABLE IF NOT EXISTS sessionOutPut (
 
 **Index:** `idx_session_output_session` (unique) on `(SessionId)`
 
+### SessionHandoffs
+
+`state/7` adds one immutable row per receiving Send to session. `SessionId` is the primary key
+and references `Sessions(Id) ON DELETE CASCADE`, so manual deletion and retention both remove the
+copy. `SourceSessionId` is nullable provenance. Expiring that source leaves the receiving copy
+readable. `HandoffText` is the original launch text before formatting, adding Board references
+or shortening. Ordinary launches and earlier versions need no row. No backfill or generation bump.
+
 ### ChatSummary
 
 LLM-generated session summaries keyed by session.

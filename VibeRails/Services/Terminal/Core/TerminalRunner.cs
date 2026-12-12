@@ -112,7 +112,7 @@ public class TerminalRunner
         string? title = null,
         bool keepLocal = false,
         string? initialPrompt = null,
-        string summary = "",
+        SessionHandoff? handoff = null,
         Func<string, Task>? onRemoteTakeoverAuthorized = null,
         bool isNativeCli = false,
         string? initialUserInput = null,
@@ -200,12 +200,16 @@ public class TerminalRunner
                     return await ContextLevels.ResolveForLaunchAsync(_boardStore, project, contextBoardId, nudge, ct, boardProject);
                 };
             var preparedSession = launch is null
-                ? await _commandService.PrepareSessionAsync(llm, envName, extraArgs, initialPrompt, summary, sessionId,
+                ? await _commandService.PrepareSessionAsync(llm, envName, extraArgs, initialPrompt, handoff, sessionId,
                     authorizeBoardTools, resolveContext)
                 // A launch snapshot normally carries its composed nudge and context. One queued
                 // without them (ContextIncluded off: git-hook enqueue, VIBE-296) gets them here.
-                : await _commandService.PrepareLaunchSessionAsync(llm, envName, extraArgs, initialPrompt, summary, sessionId,
+                : await _commandService.PrepareLaunchSessionAsync(llm, envName, extraArgs, initialPrompt, handoff, sessionId,
                     authorizeBoardTools, resolveContext, contextIncluded);
+            // A CLI can request the original as soon as it starts. Fail the launch if we cannot
+            // keep that promise, even when the entire text happened to fit on the command line.
+            if (handoff is not null)
+                await _repository.SaveSessionHandoffAsync(sessionId, handoff.SourceSessionId, handoff.Text, ct);
             if (launch is not null)
                 await launch.BeforeSpawnAsync(sessionId, preparedSession.InitialPrompt, workDir, ct);
             foreach (var kvp in _toolApiContext.BuildEnvironment(sessionId))

@@ -101,6 +101,7 @@ public class McpStdioHostTests
 
         Assert.Contains(services, d => d.ServiceType == typeof(TokenSaverTool));
         Assert.Contains(services, d => d.ServiceType == typeof(SessionSharingTool));
+        Assert.Contains(services, d => d.ServiceType == typeof(SessionHandoffTool));
         Assert.Contains(services, d => d.ServiceType == typeof(ReviewRequestTool));
         Assert.Contains(services, d => d.ServiceType == typeof(BoardAgentLaunchTool));
         Assert.Contains(services, d => d.ServiceType == typeof(BoardAgentOptionsTool));

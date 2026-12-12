@@ -15,7 +15,7 @@ public partial class CommandServiceTests
     public async Task UntrustedSummaryIsAlwaysAPositionalArgument(LLM llm)
     {
         const string summary = "--config=untrusted --settings=hooks";
-        var prepared = await CreateService().PrepareSessionAsync(llm, null, null, summary: summary);
+        var prepared = await CreateService().PrepareSessionAsync(llm, null, null, handoff: new(summary));
         Assert.Equal("--", prepared.Argv![^2]);
         Assert.Equal(summary, prepared.Argv[^1]);
         // Quoted on Windows: PowerShell consumes a bare -- before a .ps1 shim runs (VIBE-319).

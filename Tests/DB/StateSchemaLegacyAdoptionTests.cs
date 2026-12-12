@@ -43,7 +43,9 @@ public sealed class StateSchemaLegacyAdoptionTests
             command.ExecuteNonQuery();
             _ = new Repository(connectionString);
             command.CommandText = "SELECT COUNT(*) FROM SchemaMigrations WHERE Component='state';";
-            Assert.Equal(6L, command.ExecuteScalar());
+            Assert.Equal(7L, command.ExecuteScalar());
+            command.CommandText = "SELECT COUNT(*) FROM SessionHandoffs;";
+            Assert.Equal(0L, command.ExecuteScalar());
             command.CommandText = "SELECT COUNT(*) FROM Environments;";
             Assert.Equal(2L, command.ExecuteScalar());
         }

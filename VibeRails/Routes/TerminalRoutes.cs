@@ -153,19 +153,19 @@ public static class TerminalRoutes
             // Resume summary: prefer the user-edited text from the modal,
             // fall back to generating one server-side if only a session ID was sent.
             var summary = request.ResumeSummary ?? "";
-            if (summary.Length > SessionResumeService.MaxResumeSummaryChars)
-                return Results.BadRequest(new ErrorResponse(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"Resume summary exceeds the {SessionResumeService.MaxResumeSummaryChars:N0} character limit.")));
-
-            if (string.IsNullOrEmpty(summary) && !string.IsNullOrEmpty(request.ResumeSessionId))
+            try
             {
-                try
-                {
+                if (string.IsNullOrEmpty(summary) && !string.IsNullOrEmpty(request.ResumeSessionId))
                     summary = await sessionResumeService.GetResumeSummaryAsync(request.ResumeSessionId, cancellationToken);
-                }
-                catch (RemoteSummaryException ex)
-                {
-                    return Results.Json(new ErrorResponse(ex.Message), statusCode: ex.StatusCode);
-                }
+                SessionResumeService.ValidateSummaryLength(summary);
+            }
+            catch (RemoteSummaryException ex)
+            {
+                return Results.Json(new ErrorResponse(ex.Message), statusCode: ex.StatusCode);
+            }
+            catch (PromptTooLongException ex)
+            {
+                return Results.BadRequest(new ErrorResponse(ex.Message));
             }
 
             var requestedPrompt = request.InitialPrompt;
@@ -181,8 +181,10 @@ public static class TerminalRoutes
             // Start the terminal session with the LLM CLI
             try
             {
-                if (!string.IsNullOrEmpty(request.ResumeSessionId))
-                    summary = await sessionResumeService.AppendBoardContextAsync(request.ResumeSessionId, summary, cancellationToken);
+                var cards = string.IsNullOrEmpty(request.ResumeSessionId) ? ""
+                    : await sessionResumeService.GetBoardContextAsync(request.ResumeSessionId, cancellationToken);
+                var handoff = summary.Length == 0 && cards.Length == 0 ? null
+                    : new SessionHandoff(summary, request.ResumeSessionId, cards);
 
                 if (app.Services.GetService<ProcessRole>() is { IsTerminalTabChild: true }
                     && context.Request.Headers["X-VibeRails-Tool-Session"].FirstOrDefault() is { } toolSession
@@ -192,7 +194,7 @@ public static class TerminalRoutes
                     app.Services.GetRequiredService<VibeRails.Services.AgentTools.ILocalToolApiContext>().AcceptParentContact(toolSession, toolTab);
 
                 var tabChild = app.Services.GetService<ProcessRole>() is { IsActiveRootBackend: false, IsTerminalTabChild: true };
-                var success = await terminalService.StartSessionAsync(llm, workDir, request.EnvironmentName, extraArgs, request.Title, request.MakeRemote == false, resolveInitialPrompt, summary,
+                var success = await terminalService.StartSessionAsync(llm, workDir, request.EnvironmentName, extraArgs, request.Title, request.MakeRemote == false, resolveInitialPrompt, handoff,
                     authorizeBoardTools: tabChild && context.Request.Headers["X-VibeRails-Board-Authorization"] == "true",
                     contextBoardId: request.ContextBoardId,
                     contextIncluded: request.ContextIncluded,

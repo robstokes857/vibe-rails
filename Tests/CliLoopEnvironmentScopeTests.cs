@@ -208,9 +208,9 @@ public sealed class CliLoopEnvironmentScopeTests
             .ReturnsAsync("session-1");
         Func<bool, Task<IReadOnlyList<ContextLevels.Level>>>? childResolver = _ => Task.FromResult<IReadOnlyList<ContextLevels.Level>>([]);
         Mock.Get(services.GetRequiredService<ICommandService>())
-            .Setup(c => c.PrepareSessionAsync(It.IsAny<LLM>(), It.IsAny<string?>(), It.IsAny<string[]?>(), It.IsAny<string?>(), It.IsAny<string>(),
+            .Setup(c => c.PrepareSessionAsync(It.IsAny<LLM>(), It.IsAny<string?>(), It.IsAny<string[]?>(), It.IsAny<string?>(), It.IsAny<SessionHandoff?>(),
                 It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<Func<bool, Task<IReadOnlyList<ContextLevels.Level>>>?>()))
-            .Callback<LLM, string?, string[]?, string?, string, string?, bool, Func<bool, Task<IReadOnlyList<ContextLevels.Level>>>?>(
+            .Callback<LLM, string?, string[]?, string?, SessionHandoff?, string?, bool, Func<bool, Task<IReadOnlyList<ContextLevels.Level>>>?>(
                 (_, _, _, _, _, _, _, resolver) => childResolver = resolver)
             .ThrowsAsync(new ReachedThePromptStage());
 

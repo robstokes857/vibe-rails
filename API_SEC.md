@@ -27,7 +27,8 @@ does not allow arbitrary inline scripts, and browser connections are restricted 
 
 CLI descendants receive separate random credential pairs, never the dashboard pair.
 Root tool contacts rotate on each accepted tab launch, bind to the resulting session, and require its
-tab to remain active and reachable. They permit only GET picker/sharing capabilities, POST
+tab to remain active and reachable. They permit only GET picker/sharing capabilities, GET
+`/api/v1/session-handoff` for the bound terminal's own Send to text, POST
 card launch in the authenticated session's project, POST sharing links for an owned session, and (VB-50 slice E) POST
 `/api/v1/review-requests` attaching only the contact's own session plus GET
 `/api/v1/review-requests/{id}/disclosure` for a request that attaches it, both refused 403 otherwise;
@@ -547,6 +548,7 @@ middleware serves their paths rather than registering individual API endpoints.
 | GET | `/api/v1/session-replay/sessions/{id}/exchanges/{exchangeId}` | [SessionReplayRoutes.cs](VibeRails/Routes/SessionReplayRoutes.cs) |
 | GET | `/api/v1/session-replay/sessions/{id}/frames` | [SessionReplayRoutes.cs](VibeRails/Routes/SessionReplayRoutes.cs) |
 | GET | `/api/v1/session-replay/status` | [SessionReplayRoutes.cs](VibeRails/Routes/SessionReplayRoutes.cs) |
+| GET | `/api/v1/session-handoff` | [SessionHandoffRoutes.cs](VibeRails/Routes/SessionHandoffRoutes.cs) |
 | GET | `/api/v1/session-sharing/capabilities` | [SessionSharingRoutes.cs](VibeRails/Routes/SessionSharingRoutes.cs) |
 | GET | `/api/v1/sessions/recent` | [SessionRoutes.cs](VibeRails/Routes/SessionRoutes.cs) |
 | POST | `/api/v1/sessions/{sessionId:guid}/sharing-links` | [SessionSharingRoutes.cs](VibeRails/Routes/SessionSharingRoutes.cs) |
@@ -1146,7 +1148,7 @@ exports use its configuration-value, argument and property helpers inside their 
 parsers. Search uses `ContainsKnownSecret`, preserving its existing filtering policy.
 Configuration cleaning and search detection are not substitutes for outbound transcript redaction.
 
-### Send to handoffs (VIBE-363)
+### Send to handoffs (VIBE-363, VIBE-365)
 
 Send to sends far more than a recap: the text xterm.js renders from the session's **whole**
 recording, which the browser builds from the session-replay API and posts to
@@ -1158,9 +1160,19 @@ repository folder and computer names Board publication sends (never a path), onl
 `X-Api-Key`-only, no-redirect and no-cookie rules as summaries. viberails.ai forwards the text to
 OpenAI. Up to about 800,000 estimated tokens are sent; both sides refuse more before any upload. The
 answer is an event stream (keep-alive comments, then one result line) read with a 25-minute
-deadline; error text shown to the user is fixed local text, never the remote body. Nothing is
-cached locally, and the local log records statuses only. viberails.ai retains the exchange under
+deadline. Generation has no local cache and logs statuses only. Errors use fixed local text.
+viberails.ai retains the exchange under
 the account like its other generation routes.
+
+At launch the receiving session owns an immutable local copy of the edited or fallback text
+(up to 20,000 characters) and the source ID in `state.db`. Session deletion cascades to this copy.
+The new table is outside the session export and search paths. The command line can still be
+recorded and shared as before. Its shortened copy points to `get_session_handoff`.
+Only a live paired tool contact can read root-only `GET /api/v1/session-handoff?offset=…`.
+The route takes the receiving ID from the authenticated contact alone, refuses dashboard
+credentials (403), sets no-store and returns up to 12,000 characters of untrusted text per page.
+Only stdio uses inherited tool credentials. The read stays on loopback with no redirects, cookies
+or proxies, a 10-second deadline and a 48 KiB response limit. No new Board grant or listener.
 
 ### Public session sharing links
 

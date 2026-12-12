@@ -415,6 +415,7 @@ namespace VibeRails
                 serviceCollection.AddTokenSaverMcp();
                 serviceCollection.AddAgentSessionMcp();
                 serviceCollection.AddSessionSharingMcp();
+                serviceCollection.AddSessionHandoffMcp();
                 serviceCollection.AddReviewRequestMcp();
                 serviceCollection.AddBoardAgentLaunchMcp();
                 serviceCollection.AddDesktopMcpActivity(stdio: false);
