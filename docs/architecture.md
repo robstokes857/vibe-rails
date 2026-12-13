@@ -1217,6 +1217,15 @@ exclusive cleanup leases serialize removals. Open session rows also protect olde
 Active sessions and user Git locks postpone removal until a later sweep. Failed removal keeps
 the ownership record for retry.
 
+#### Decoy credentials ([Services/Decoys](../VibeRails/Services/Decoys/README.md))
+
+Opt-in (`Settings.DecoyCredentials`, VIBE-399). `TerminalRunner.CreateSessionAsync` plants a set of
+fake credential files before the CLI starts, only for launches routed through the local proxy, and
+holds a shared lease on it like a managed worktree; `DecoyCleanupJob` (root, every two minutes)
+removes sets no session holds. `DecoyExchangeScanner` wraps the proxy's exchange sink in the tab
+child and raises `decoy_alert` through the child-event relay. `DecoyPreflightStep` is Git Guard's
+check for staged decoy values. The README states what an alert proves and what it does not.
+
 #### Automation workflows ([Services/Jobs](../VibeRails/Services/Jobs))
 
 An Automation is an ordered, fail-fast list of actions. An action is either a repository script

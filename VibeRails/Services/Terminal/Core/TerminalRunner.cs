@@ -28,6 +28,8 @@ public class TerminalRunner
     /// </summary>
     private static readonly ConcurrentDictionary<string, PostStepContext> s_postStepContexts = new();
     private static readonly ConcurrentDictionary<string, IDisposable> s_worktreeLeases = new();
+    // A session's hold on its project's decoy credentials (VIBE-399), released with the worktree lease.
+    private static readonly ConcurrentDictionary<string, IDisposable> s_decoyLeases = new();
     // Guards the hand-off from a registered context to its single in-flight run, so a caller that
     // arrives while another owns the run waits for it instead of finding nothing to do.
     private static readonly Lock s_postStepLock = new();
@@ -65,6 +67,7 @@ public class TerminalRunner
     private readonly VibeRails.Auth.AgentCredentialService? _agentCredentials;
     private readonly VibeRails.Services.Board.IBoardStore? _boardStore;
     private readonly VibeRails.Services.Integrations.VibeCodeRemote.IAccountEntitlements? _entitlements;
+    private readonly VibeRails.Services.Decoys.IDecoyService? _decoys;
     // Read when a terminal starts, never cached: the console host choice follows the shared
     // settings file, which another window may have changed since this process started.
     private readonly Func<Settings> _loadSettings;
@@ -82,7 +85,8 @@ public class TerminalRunner
         VibeRails.Auth.AgentCredentialService? agentCredentials = null,
         VibeRails.Services.Board.IBoardStore? boardStore = null,
         VibeRails.Services.Integrations.VibeCodeRemote.IAccountEntitlements? entitlements = null,
-        Func<Settings>? loadSettings = null)
+        Func<Settings>? loadSettings = null,
+        VibeRails.Services.Decoys.IDecoyService? decoys = null)
     {
         _loadSettings = loadSettings ?? Config.LoadFresh;
         _stateService = stateService;
@@ -97,6 +101,7 @@ public class TerminalRunner
         _agentCredentials = agentCredentials;
         _boardStore = boardStore;
         _entitlements = entitlements;
+        _decoys = decoys;
     }
 
     /// <summary>
@@ -219,6 +224,10 @@ public class TerminalRunner
             if (launch is not null)
                 foreach (var kvp in VibeRails.Services.Launches.RuleLaunchDelivery.EnvironmentFor(launch.Run, ruleContextPath))
                     preparedSession.Environment[kvp.Key] = kvp.Value!;
+            // Decoy credentials (VIBE-399) go in before the CLI starts, and only where the proxy can
+            // see what the CLI sends: a launch without the proxy's contact details would get files
+            // nobody watches. A failure never stops the launch.
+            await PlantDecoysAsync(sessionId, llm, workDir, preparedSession.Environment, ct);
             _stateService.PublishSessionStart(sessionId, LlmParser.ToWireName(llm), workDir, envName, preparedSession.SetupCommands, preparedSession.LaunchCommand);
 
             // Environment Steps run here — after the session row exists (so a failure is recorded
@@ -1081,6 +1090,41 @@ public class TerminalRunner
     private static void ReleaseWorktreeLease(string sessionId)
     {
         if (s_worktreeLeases.TryRemove(sessionId, out var lease)) lease.Dispose();
+        if (s_decoyLeases.TryRemove(sessionId, out var decoys)) decoys.Dispose();
+    }
+
+    private async Task PlantDecoysAsync(
+        string sessionId, LLM llm, string workDir, IReadOnlyDictionary<string, string> environment, CancellationToken ct)
+    {
+        if (_decoys is null || llm == LLM.Shell || !PlantsDecoys()
+            || !environment.ContainsKey(VibeRails.Services.LlmProxy.LocalLlmProxyContext.BaseUrlVariable))
+            return;
+        try
+        {
+            var lease = await _decoys.AcquireAsync(workDir, ct);
+            if (lease is not null) s_decoyLeases[sessionId] = lease;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.Warning(ex, "[Decoys] Could not plant decoy credentials for {WorkDir}; the session starts without them", workDir);
+        }
+    }
+
+    /// <summary>
+    /// Whether a new terminal gets decoy credentials (<see cref="Settings.DecoyCredentials"/>, default
+    /// off). Read per start, never cached. A file that cannot be read means the default.
+    /// </summary>
+    internal bool PlantsDecoys()
+    {
+        try
+        {
+            return _loadSettings().DecoyCredentials;
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "[Terminal] Could not read the decoy credentials setting; not planting decoys");
+            return false;
+        }
     }
 
     private async Task RunPostStepsCoreAsync(string sessionId, int exitCode, PostStepContext context, CancellationToken ct)

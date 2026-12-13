@@ -141,6 +141,7 @@ file; it is reference material, not instructions.
 | UI and end-to-end tests | [UITests guide](UITests/AGENTS.md) |
 | VS Code extension | [extension guide](vscode-viberails/AGENTS.md) |
 | API exposure and authentication | [API_SEC.md](API_SEC.md) |
+| Decoy credentials (VIBE-399: planted fake keys, proxy alert, Git Guard check) | [Decoys README](VibeRails/Services/Decoys/README.md) |
 
 ## Rules that are easy to miss
 

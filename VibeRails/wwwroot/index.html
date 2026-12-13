@@ -1402,6 +1402,33 @@
                     </div>
                 </div>
             </div>
+            <!-- VIBE-399: decoy credentials. Status list filled by decoy-credentials.js. -->
+            <div class="row justify-content-center">
+                <div class="col-md-8 col-lg-6">
+                    <div class="sandbox-item-card text-start" id="decoy-credentials-card">
+                        <div class="mb-3">
+                            <span class="sandbox-item-name">Decoy credentials</span>
+                        </div>
+                        <small class="form-text text-muted d-block mb-3">When a Claude, Codex, OpenCode or Grok
+                            terminal starts, Vibe Rails puts a folder of fake credentials (cloud and API keys, a
+                            private key) in its working folder, or beside a sandbox clone, and removes it when the
+                            last of those terminals closes. Git ignores the folder, and Git Guard refuses a commit
+                            that contains a fake value. When a fake value reaches a request to the model, you get an
+                            alert naming the terminal, the tool call and your last prompt. A careful agent may stop to
+                            warn you about the keys it found.</small>
+                        <div class="mb-3">
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" role="switch" id="setting-decoy-credentials"
+                                    aria-describedby="setting-decoy-credentials-help">
+                                <label class="form-check-label" for="setting-decoy-credentials">Decoy credentials</label>
+                            </div>
+                            <small class="form-text text-muted" id="setting-decoy-credentials-help">Off by default. Applies to
+                                terminals started after saving.</small>
+                        </div>
+                        <div data-decoy-status aria-live="polite"></div>
+                    </div>
+                </div>
+            </div>
             </div>
             <div class="settings-panel" id="settings-panel-general" role="tabpanel" aria-labelledby="settings-tab-general"
                 tabindex="0">

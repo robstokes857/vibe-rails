@@ -205,6 +205,9 @@ public static class AppSettingsRoutes
             // Also read when a terminal starts (TerminalRunner.OffersCliUpdates).
             if (settingsDto.AutoUpdateHarness.HasValue)
                 settings.AutoUpdateHarness = settingsDto.AutoUpdateHarness.Value;
+            // Also read when a terminal starts (TerminalRunner.PlantsDecoys).
+            if (settingsDto.DecoyCredentials.HasValue)
+                settings.DecoyCredentials = settingsDto.DecoyCredentials.Value;
             if (settingsDto.CreateVibeStoryTracking is { } nudgeEnabled)
                 settings.CreateVibeStoryTracking = nudgeEnabled;
             // MCP registration is always on. Keep the field true for old clients/settings files.
@@ -381,7 +384,8 @@ public static class AppSettingsRoutes
             BundledConsoleHostAvailable: consoleHostAvailable,
             BundledConsoleHostUnavailableReason: consoleHostUnavailable,
             HasAntigravityApiKey: !string.IsNullOrEmpty(settings.AntigravityApiKey),
-            AutoUpdateHarness: settings.AutoUpdateHarness
+            AutoUpdateHarness: settings.AutoUpdateHarness,
+            DecoyCredentials: settings.DecoyCredentials
         );
     }
 

@@ -87,7 +87,32 @@ public sealed class VcaHookEndToEndTests : IAsyncLifetime
         Assert.Equal(0, result.ExitCode);
         Assert.Contains("PASS: All VCA rules satisfied", result.Output);
         Assert.Contains("[pass] Commit allowed", result.Output);
-        Assert.Contains("[2/3]", result.Output);
+        Assert.Contains("[2/4]", result.Output);
+    }
+
+    [Fact]
+    public async Task PreCommit_BlocksAStagedDecoyCredential_AndPassesOnceItIsTakenOut()
+    {
+        // VIBE-399: a decoy value copied into a real file must never be committed.
+        var marker = VibeRails.Services.Decoys.DecoyGenerator.Create(_ => false)!.Markers[1].Marker;
+        var store = new VibeRails.Data.Sqlite.DecoyStore(TestStateConnectionString());
+        await store.AddBaitAsync(new DecoyBait("bait", _repositoryPath, Path.Combine(_repositoryPath, ".aws-env"),
+            DateTime.UtcNow, null, [new DecoyMarker("prod.creds", "aws", marker)]), TestContext.Current.CancellationToken);
+        await WriteAsync("deploy/settings.ini", "secret = " + marker + "\n");
+        await RunGitAsync("add", "deploy/settings.ini");
+
+        var blocked = await RunHookAsync("pre-commit");
+
+        Assert.True(blocked.ExitCode == 1, blocked.Output);
+        Assert.Contains("Decoy credentials", blocked.Output);
+        Assert.Contains("deploy/settings.ini contains a fake credential", blocked.Output);
+        Assert.Contains("[block] Commit blocked", blocked.Output);
+
+        await WriteAsync("deploy/settings.ini", "secret = from-the-vault\n");
+        await RunGitAsync("add", "deploy/settings.ini");
+        var passed = await RunHookAsync("pre-commit");
+        Assert.Equal(0, passed.ExitCode);
+        Assert.Contains("[pass] Commit allowed", passed.Output);
     }
 
     [Fact]
@@ -633,11 +658,7 @@ public sealed class VcaHookEndToEndTests : IAsyncLifetime
     {
         // Keep real automation-store behavior while preventing these throwaway repositories from
         // opening or locking the developer's live state.db. The .git location is outside the diff.
-        var connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = Path.Combine(_repositoryPath, ".git", "vca-test-state.db"),
-            Pooling = false
-        }.ToString();
+        var connectionString = TestStateConnectionString();
         return VcaHookProcessHost.RunCoreAsync(
             args,
             services =>
@@ -646,12 +667,21 @@ public sealed class VcaHookEndToEndTests : IAsyncLifetime
                 // The review-approval ledger (VB-50) stays in the same throwaway file.
                 services.Replace(ServiceDescriptor.Singleton<VibeRails.DB.IReviewRequestStore>(_ =>
                     new VibeRails.Data.Sqlite.ReviewRequestStore(connectionString)));
+                // Decoy credential markers (VIBE-399) too.
+                services.Replace(ServiceDescriptor.Singleton<VibeRails.DB.IDecoyStore>(_ =>
+                    new VibeRails.Data.Sqlite.DecoyStore(connectionString)));
             },
             output,
             error,
             input,
             cancellationToken);
     }
+
+    private string TestStateConnectionString() => new SqliteConnectionStringBuilder
+    {
+        DataSource = Path.Combine(_repositoryPath, ".git", "vca-test-state.db"),
+        Pooling = false
+    }.ToString();
 
     private async Task WriteAsync(string relativePath, string content)
     {

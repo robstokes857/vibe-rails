@@ -537,6 +537,8 @@ public static class VcaHookProcessHost
         services.AddSqliteReviewRequestStorage(_ => StatePath());
         services.AddSingleton<IStoredCommitApprovalSource>(sp =>
             new ReviewRequestApprovalSource(() => sp.GetService<VibeRails.DB.IReviewRequestStore>()));
+        // Decoy credential markers (VIBE-399). Read only, and only from an existing state.db.
+        services.AddSqliteDecoyStorage(_ => StatePath());
         services.AddGitPreflight();
         services.AddSingleton<IVcaHookPresenter>(_ =>
             new VcaConsoleHookPresenter(new VcaHookConsoleOptions(output, error, input, enableSpinner, style)));

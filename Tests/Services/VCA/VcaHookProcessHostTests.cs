@@ -54,10 +54,10 @@ public class VcaHookProcessHostTests
 
         Assert.Equal(0, exitCode);
         Assert.Equal("VibeRails · Git Guard — Preview", firstLine);
-        Assert.Contains("[1/3]", text);
+        Assert.Contains("[1/4]", text);
         Assert.Contains("PASS: VCA hook preview completed.", text);
         Assert.Contains("MintLint code health", text);
-        // The third step still reports itself so the hook's [n/3] progress stays accurate.
+        // The last step still reports itself so the hook's [n/4] progress stays accurate.
         Assert.Contains("Automated workflows", text);
         Assert.DoesNotContain("Queued", text, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("[pass] Commit allowed", text);

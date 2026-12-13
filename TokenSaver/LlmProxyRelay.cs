@@ -143,7 +143,7 @@ internal static class LlmProxyRelay
             return;
         }
 
-        var recorder = new ExchangeRecorder(provider, context.Request);
+        var recorder = new ExchangeRecorder(provider, context.Request, target.Host);
 
         TransformedRequestBody? transformed = null;
         try
@@ -324,7 +324,7 @@ internal static class LlmProxyRelay
     /// decision about retention, redaction and storage belongs to the host's
     /// <see cref="ILlmProxyExchangeSink"/>, not to the relay.
     /// </summary>
-    private sealed class ExchangeRecorder(string provider, HttpRequest request)
+    private sealed class ExchangeRecorder(string provider, HttpRequest request, string upstreamHost)
     {
         /// <summary>
         /// Cap on the retained copy of a response. The client always gets the whole thing; this
@@ -406,7 +406,8 @@ internal static class LlmProxyRelay
                 requested.Model,
                 requested.ReasoningEffort,
                 requested.ServiceTier,
-                servedModel);
+                servedModel,
+                upstreamHost);
         }
 
         private static string? EmptyToNull(string? value) =>

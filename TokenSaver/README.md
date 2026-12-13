@@ -631,6 +631,10 @@ Host-side implementations live in `VibeRails/`:
   truncation. No value is inferred from the request or backfilled; see
   `VibeRails.Data.Sqlite/DB/AGENTS.md`.
 - `VibeRails/DB/TokenSavingsStore.cs` — the byte tally.
+- `VibeRails/Services/Decoys/DecoyExchangeScanner.cs` — wraps the exchange sink and looks for decoy
+  credentials in what was relayed (VIBE-399). Observation only, after the response, off the relay
+  path; `LlmProxyExchange.UpstreamHost` (runtime only, not stored) is there for its alerts. See the
+  [Decoys README](../VibeRails/Services/Decoys/README.md).
 - `VibeRails/Routes/CompressionRoutes.cs` — catalog, preview.
 - `VibeRails/Routes/TokenSaverPauseRoutes.cs` — the pause/resume/status control surface (see [Pausing](#pausing--the-agents-escape-hatch)).
 

@@ -312,6 +312,7 @@ internal sealed class VcaRegressionRepository : IAsyncDisposable
                 // The review-approval ledger the commit-msg hook consults (VB-50) lives in the same
                 // per-repository file, so no hook run under this harness opens the user's state.db.
                 services.Replace(ServiceDescriptor.Singleton<IReviewRequestStore>(_ => new ReviewRequestStore(connectionString)));
+                services.Replace(ServiceDescriptor.Singleton<IDecoyStore>(_ => new DecoyStore(connectionString)));
                 ConfigureServices?.Invoke(services);
             },
             transcript,

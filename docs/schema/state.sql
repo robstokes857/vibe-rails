@@ -26,6 +26,12 @@ CREATE INDEX idx_conversation_titles_queued ON ConversationTitleRequests(RetryAf
 -- index idx_conversation_titles_updated
 CREATE INDEX idx_conversation_titles_updated ON ConversationTitleRequests(CompletedUTC DESC) WHERE LastTitle IS NOT NULL;
 
+-- index idx_decoy_alerts_created
+CREATE INDEX idx_decoy_alerts_created ON DecoyAlerts(CreatedUTC);
+
+-- index idx_decoy_baits_live
+CREATE INDEX idx_decoy_baits_live ON DecoyBaits(RootPath) WHERE RemovedUTC IS NULL;
+
 -- index idx_environment_steps_env
 CREATE INDEX idx_environment_steps_env ON EnvironmentSteps(EnvironmentId, Phase, Position);
 
@@ -154,6 +160,15 @@ CREATE TABLE ConversationTitleApiBackoff ( Fingerprint TEXT PRIMARY KEY, RetryAf
 
 -- table ConversationTitleRequests
 CREATE TABLE ConversationTitleRequests ( SessionId TEXT PRIMARY KEY REFERENCES Sessions(Id) ON DELETE CASCADE, UserInputId INTEGER NOT NULL REFERENCES UserInputs(Id) ON DELETE CASCADE, Attempts INTEGER NOT NULL DEFAULT 0, RetryAfterUTC TEXT NOT NULL, Lease TEXT NULL, LeaseUntilUTC TEXT NULL, CompletedUTC TEXT NULL , MessageCount INTEGER NOT NULL DEFAULT 0, CharacterCount INTEGER NOT NULL DEFAULT 0, LatestInputId INTEGER NOT NULL DEFAULT 0, GenerationCount INTEGER NOT NULL DEFAULT 0, LastInputId INTEGER NOT NULL DEFAULT 0, LastTitle TEXT NULL, Cancelled INTEGER NOT NULL DEFAULT 0, SettingsFingerprint TEXT NULL, LastExcerptHash TEXT NULL);
+
+-- table DecoyAlerts
+CREATE TABLE DecoyAlerts ( Id TEXT PRIMARY KEY, DedupeKey TEXT NOT NULL UNIQUE, BaitId TEXT NOT NULL, RelativePath TEXT NOT NULL, Evidence TEXT NOT NULL, SessionId TEXT NULL, Provider TEXT NOT NULL, UpstreamHost TEXT NULL, StatusCode INTEGER NOT NULL, ToolName TEXT NULL, ToolInput TEXT NULL, LastUserPrompt TEXT NULL, CreatedUTC TEXT NOT NULL );
+
+-- table DecoyBaits
+CREATE TABLE DecoyBaits ( Id TEXT PRIMARY KEY, RootPath TEXT NOT NULL, Directory TEXT NOT NULL, CreatedUTC TEXT NOT NULL, RemovedUTC TEXT NULL );
+
+-- table DecoyMarkers
+CREATE TABLE DecoyMarkers ( BaitId TEXT NOT NULL REFERENCES DecoyBaits(Id) ON DELETE CASCADE, Marker TEXT NOT NULL, RelativePath TEXT NOT NULL, Kind TEXT NOT NULL, PRIMARY KEY (BaitId, Marker) );
 
 -- table EnvironmentSteps
 CREATE TABLE EnvironmentSteps ( Id TEXT PRIMARY KEY, EnvironmentId INTEGER NOT NULL, Phase INTEGER NOT NULL, Position INTEGER NOT NULL, Name TEXT NOT NULL DEFAULT '', Command TEXT NOT NULL, StartMinimized INTEGER NOT NULL DEFAULT 0, TimeoutSeconds INTEGER NOT NULL DEFAULT 600, Enabled INTEGER NOT NULL DEFAULT 1, CreatedUTC TEXT NOT NULL, UpdatedUTC TEXT NOT NULL, FOREIGN KEY (EnvironmentId) REFERENCES Environments(Id) ON DELETE CASCADE );

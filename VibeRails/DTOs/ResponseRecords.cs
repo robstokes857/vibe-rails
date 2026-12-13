@@ -1581,7 +1581,10 @@ namespace VibeRails.DTOs
         bool HasAntigravityApiKey = false,
         // Offer a CLI's own update in a popup (Settings.AutoUpdateHarness), default off. Omitted
         // requests preserve the saved choice; responses always contain an explicit value.
-        bool? AutoUpdateHarness = null
+        bool? AutoUpdateHarness = null,
+        // Plant decoy credentials for new LLM terminals (Settings.DecoyCredentials, VIBE-399), default
+        // off. Omitted requests preserve the saved choice; responses always contain an explicit value.
+        bool? DecoyCredentials = null
     );
     // Append new fields at the END of this record, with a default. Inserting one in the middle
     // shifts every positional argument after it: call sites only fail to compile when the types
@@ -1651,6 +1654,32 @@ namespace VibeRails.DTOs
     public record TokenSaverPausePayload(
         string? PausedUntilUtc,
         bool SaverEnabled = true
+    );
+
+    // Payload for the decoy_alert app event (VIBE-399): what the proxy saw in one request. TabId is
+    // stamped by TerminalTabHostService.EnrichPayload on the way out of the tab child. Evidence is one
+    // of DecoyRequestInspector's constants. The prompt and tool input are bounded excerpts.
+    public record DecoyAlertPayload(
+        string AlertId,
+        string Evidence,
+        string BaitDirectory,
+        string RelativePath,
+        string Provider,
+        string? UpstreamHost,
+        int StatusCode,
+        string? ToolName,
+        string? ToolInput,
+        string? LastUserPrompt,
+        string? SessionId,
+        string CreatedUtc
+    );
+
+    // GET /api/v1/decoys: what is planted now and the latest alerts (Settings > LLMs > Decoy credentials).
+    public record DecoyPlantedResponse(string Id, string Directory, string CreatedUtc, IReadOnlyList<string> Files);
+    public record DecoyStatusResponse(
+        bool Enabled,
+        IReadOnlyList<DecoyPlantedResponse> Planted,
+        IReadOnlyList<DecoyAlertPayload> Alerts
     );
 
     // Legacy v1 payload (POST /api/v1/token-savings).
@@ -2307,6 +2336,8 @@ namespace VibeRails.DTOs
     [JsonSerializable(typeof(ProxyActivityPingPayload))]
     [JsonSerializable(typeof(TokenSavingsDto))]
     [JsonSerializable(typeof(TokenSaverPausePayload))]
+    [JsonSerializable(typeof(DecoyAlertPayload))]
+    [JsonSerializable(typeof(DecoyStatusResponse))]
     [JsonSerializable(typeof(TokenSavingsPostDto))]
     [JsonSerializable(typeof(TokenSavingsIncrementDto))]
     [JsonSerializable(typeof(TokenSavingsReceiptDto))]

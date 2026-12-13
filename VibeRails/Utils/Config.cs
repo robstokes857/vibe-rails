@@ -64,6 +64,12 @@ public class Settings : IJsonOnDeserialized, IJsonOnSerializing
     /// starts, so it applies to terminals opened after the change.
     /// </summary>
     public bool AutoUpdateHarness { get; set; } = false;
+    /// <summary>
+    /// Plant decoy credential files beside each new LLM terminal whose traffic goes through the local
+    /// proxy, and alert when their contents reach a model request (VIBE-399). Off for new and older
+    /// settings files. Read when a terminal starts, so it applies to terminals opened after the change.
+    /// </summary>
+    public bool DecoyCredentials { get; set; } = false;
     /// <summary>Suggest optional Vibe Board tracking for built-in LLM launches and Agent presets.</summary>
     public bool CreateVibeStoryTracking { get; set; } = true;
     /// <summary>Retired legacy environment nudge setting, preserved in the file for older versions.</summary>

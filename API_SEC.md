@@ -559,6 +559,7 @@ middleware serves their paths rather than registering individual API endpoints.
 | POST | `/api/v1/settings` | [AppSettingsRoutes.cs](VibeRails/Routes/AppSettingsRoutes.cs) |
 | GET | `/api/v1/settings/security-challenge` | [AppSettingsRoutes.cs](VibeRails/Routes/AppSettingsRoutes.cs) |
 | GET | `/api/v1/settings/backups` | [DataExportRoutes.cs](VibeRails/Routes/DataExportRoutes.cs) |
+| GET | `/api/v1/settings/decoys` | [DecoyRoutes.cs](VibeRails/Routes/DecoyRoutes.cs); root only, both credentials; planted decoy directories and recent alerts (VIBE-399). Never on an agent contact's allow list |
 | POST | `/api/v1/settings/computer-name` | [AppSettingsRoutes.cs](VibeRails/Routes/AppSettingsRoutes.cs) |
 | PUT | `/api/v1/settings/context-nudge` | [AppSettingsRoutes.cs](VibeRails/Routes/AppSettingsRoutes.cs), updates the Nudge for built-in CLIs and Agent presets when supplied |
 | POST | `/api/v1/settings/enterprise-network-proxy/test` | [AppSettingsRoutes.cs](VibeRails/Routes/AppSettingsRoutes.cs) |

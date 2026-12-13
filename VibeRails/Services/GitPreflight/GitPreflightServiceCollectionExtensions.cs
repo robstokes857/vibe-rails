@@ -30,6 +30,8 @@ public static class GitPreflightServiceCollectionExtensions
         services.AddSingleton<VibeRails.Services.Board.BoardCheckService>();
         services.AddSingleton<IGitPreflightStep, VcaPreflightStep>();
         services.AddSingleton<IGitPreflightStep, MintLintPreflightStep>();
+        // Resolves the decoy store when the host registered one; without it the step is skipped.
+        services.AddSingleton<IGitPreflightStep>(sp => new DecoyPreflightStep(sp.GetService<IDecoyStore>()));
         services.AddSingleton<IGitPreflightStep, AutomatedWorkflowsPreflightStep>();
         services.AddSingleton<IGitPreflightPipeline, GitPreflightPipeline>();
         return services;

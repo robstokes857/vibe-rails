@@ -29,9 +29,14 @@ public sealed class GitPreflightPipeline : IGitPreflightPipeline
         _workingTreeSnapshotProvider = workingTreeSnapshotProvider;
         _exemptions = exemptions;
         var byId = steps.ToDictionary(step => step.StepId, StringComparer.Ordinal);
-        _steps = StepOrder.Select(id => byId.TryGetValue(id, out var step)
+        var ordered = StepOrder.Select(id => byId.TryGetValue(id, out var step)
             ? step
             : throw new InvalidOperationException($"Git preflight step '{id}' is not registered.")).ToList();
+        // Decoy credentials (VIBE-399) check before before-commit Automations, which start only on a
+        // pass. Optional so a host or test that composes its own steps needs no decoy store.
+        if (byId.TryGetValue(DecoyPreflightStep.Id, out var decoys))
+            ordered.Insert(ordered.FindIndex(step => step.StepId == AutomatedWorkflowsPreflightStep.Id), decoys);
+        _steps = ordered;
     }
 
     public async Task<GitPreflightRunResult> RunAsync(

@@ -28,6 +28,7 @@ import { TerminalNotifications } from './terminal-notifications.js';
 import { findEnvironmentForPrompt, resolvePromptTemplateForLaunch } from './prompt-template-modal.js';
 import { cardDisplayId, cardLabel } from './board-card-label.js';
 import { isOwnedTab } from './script-agent-pane.js';
+import { showDecoyAlert } from './decoy-credentials.js';
 
 // Pending-close grace window: how long a closed tab is held in the undo
 // dropdown before the backend DELETE actually fires. Keep PENDING_CLOSE_MS
@@ -3526,6 +3527,11 @@ export class TerminalController {
      */
     bindSessionEvents(appEventClient) {
         appEventClient.on('cli_update_available', payload => this.app.settingsController?.offerCliUpdate(payload));
+        // A decoy credential reached a model request (VIBE-399). Informs only; the session keeps running.
+        appEventClient.on('decoy_alert', payload => {
+            const tabId = cleanString(payload?.tabId);
+            showDecoyAlert(this.app, payload, tabId ? this.manager?.tabs?.get(tabId)?.state?.label || '' : '');
+        });
         appEventClient.on('agent_terminal_closed', payload => {
             const tabId = cleanString(payload?.tabId);
             const sessionId = cleanString(payload?.sessionId);

@@ -65,6 +65,7 @@ public static class SqliteStorage
         services.TryAddSingleton<VibeRails.Launches.ILaunchStore>(sp => CreateLaunchStore(sp.GetRequiredService<SqliteStoragePaths>().StatePath));
         services.TryAddSingleton<IManagedWorktreeStore>(sp => new ManagedWorktreeStore(StateConnectionString(sp)));
         services.TryAddSingleton<IReviewRequestStore>(sp => new ReviewRequestStore(StateConnectionString(sp)));
+        services.TryAddSingleton<IDecoyStore>(sp => new DecoyStore(StateConnectionString(sp)));
         services.TryAddSingleton<IBoardStore>(sp => CreateBoardStore(sp.GetRequiredService<SqliteStoragePaths>().StatePath));
         services.TryAddSingleton<IJobStore>(sp => new JobStore(StateConnectionString(sp), sp.GetService<BoardAutomationEventSource>()?.Store, sp.GetService<IReviewRunSnapshotFactory>()));
         services.TryAddSingleton<ITokenSavingsStore>(sp => new TokenSavingsStore(StateConnectionString(sp)));
@@ -118,6 +119,17 @@ public static class SqliteStorage
         Func<IServiceProvider, string> statePathFactory)
     {
         services.TryAddSingleton<IReviewRequestStore>(sp => new ReviewRequestStore(ConnectionString(statePathFactory(sp))));
+        return services;
+    }
+
+    /// <summary>
+    /// Decoy credential markers alone, for the commit hook host (VIBE-399). Reads never create or
+    /// migrate the database, so a commit on a machine that never used decoys opens nothing new.
+    /// </summary>
+    public static IServiceCollection AddSqliteDecoyStorage(this IServiceCollection services,
+        Func<IServiceProvider, string> statePathFactory)
+    {
+        services.TryAddSingleton<IDecoyStore>(sp => new DecoyStore(ConnectionString(statePathFactory(sp))));
         return services;
     }
 

@@ -225,7 +225,12 @@ namespace VibeRails
             // state.db's writer lock, hundreds of times per request). The exchange log below holds
             // the same bytes.
             // Required by every proxy route: exchange logging has no settings/UI gate.
-            serviceCollection.AddSingleton<ILlmProxyExchangeSink, LlmProxyExchangeSinkAdapter>();
+            // Decoy credentials (VIBE-399) watch the same exchanges after they are relayed; observation
+            // only, off the relay path. With nothing planted it scans nothing.
+            serviceCollection.AddSingleton<LlmProxyExchangeSinkAdapter>();
+            serviceCollection.AddSingleton<ILlmProxyExchangeSink>(sp => new Services.Decoys.DecoyExchangeScanner(
+                sp.GetRequiredService<LlmProxyExchangeSinkAdapter>(), sp.GetRequiredService<IDecoyStore>(),
+                sp.GetRequiredService<IAppEventBus>()));
             // SQLite stores are registered together above; board orchestration stays in the host.
             serviceCollection.AddSingleton<Services.Board.IBoardProjectResolver, Services.Board.BoardProjectResolver>();
             serviceCollection.AddSingleton<Services.Board.IBoardCommitService, Services.Board.BoardCommitService>();
@@ -308,6 +313,8 @@ namespace VibeRails
             // Resolves supported prompt built-ins; retired step syntax is rejected.
             serviceCollection.AddScoped<IPromptPlaceholderService, PromptPlaceholderService>();
             serviceCollection.AddSingleton<Services.Workspaces.IManagedWorktreeService, Services.Workspaces.ManagedWorktreeService>();
+            serviceCollection.AddSingleton<Services.Decoys.IDecoyService>(sp =>
+                new Services.Decoys.DecoyService(sp.GetRequiredService<IDecoyStore>()));
             // Playwright's real backend uses a fake CLI but shares the developer account's state
             // directory. Never let that test host dispatch persisted Automation work.
             if (isActiveRootBackendProcess && isFakeCliTestProcess)
@@ -488,6 +495,8 @@ namespace VibeRails
                 if (isActiveRootBackendProcess)
                 {
                     if (!isFakeCliTestProcess) serviceCollection.AddHostedService<WorktreeCleanupJob>();
+                    // Removes decoy credentials no running session holds, including a crashed tab's.
+                    if (!isFakeCliTestProcess) serviceCollection.AddHostedService<DecoyCleanupJob>();
                     // A UI-test host shares the developer's board.db; it must not process real cards.
                     if (!isFakeCliTestProcess) serviceCollection.AddHostedService<BoardCardPostProcessingJob>();
                     serviceCollection.AddHttpClient(Services.Board.Research.BoardResearchClient.ClientName,

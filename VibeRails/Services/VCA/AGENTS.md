@@ -471,7 +471,7 @@ author junk. Reads no longer filter, so hand-edited junk is shown rather than hi
 | `Hooks/HumanSignatureBoardCards.cs` | The Board card lines in the popup summary (read-only, bounded). |
 | `StopBypassService.cs`, `Hooks/StopBypassPopup.cs`, `Hooks/StopBypassHookPrompt.cs` | Signed STOP exceptions: requests and verification, the approval popup, and the offer Git Guard makes at a blocked commit (VIBE-331). |
 | `Hooks/PreCommitPass.cs`, `Hooks/SkippedChecksGate.cs` | The note a passing pre-commit check leaves, and the prepare-commit-msg check that refuses a commit made with the checks skipped (VB-Q61EO-462). |
-| `../GitPreflight/` | Step pipeline (VCA → MintLint → automated workflows) and its event stream. |
+| `../GitPreflight/` | Step pipeline (VCA → MintLint → decoy credentials → automated workflows) and its event stream. The decoy step (VIBE-399) refuses a staged decoy value; [Decoys README](../Decoys/README.md#git-guard). |
 
 ## Testing
 

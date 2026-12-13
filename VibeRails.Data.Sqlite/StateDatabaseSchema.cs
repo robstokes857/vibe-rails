@@ -324,6 +324,43 @@ internal static class StateDatabaseSchema
             SqliteSchema.Execute(db, transaction, """
                 ALTER TABLE ReviewRequests ADD COLUMN SendAttemptedUTC TEXT NULL;
                 """));
+        // Decoy credentials (VIBE-399): what was planted where, the random values that identify its
+        // contents, and what the proxy saw. New tables only; markers are kept after the files are
+        // removed so a value copied into a real file is still recognised.
+        SqliteMigrationRunner.Apply(connection, "decoys", 1, MigrationKind.Additive, (db, transaction) =>
+            SqliteSchema.Execute(db, transaction, """
+                CREATE TABLE DecoyBaits (
+                    Id TEXT PRIMARY KEY,
+                    RootPath TEXT NOT NULL,
+                    Directory TEXT NOT NULL,
+                    CreatedUTC TEXT NOT NULL,
+                    RemovedUTC TEXT NULL
+                );
+                CREATE INDEX idx_decoy_baits_live ON DecoyBaits(RootPath) WHERE RemovedUTC IS NULL;
+                CREATE TABLE DecoyMarkers (
+                    BaitId TEXT NOT NULL REFERENCES DecoyBaits(Id) ON DELETE CASCADE,
+                    Marker TEXT NOT NULL,
+                    RelativePath TEXT NOT NULL,
+                    Kind TEXT NOT NULL,
+                    PRIMARY KEY (BaitId, Marker)
+                );
+                CREATE TABLE DecoyAlerts (
+                    Id TEXT PRIMARY KEY,
+                    DedupeKey TEXT NOT NULL UNIQUE,
+                    BaitId TEXT NOT NULL,
+                    RelativePath TEXT NOT NULL,
+                    Evidence TEXT NOT NULL,
+                    SessionId TEXT NULL,
+                    Provider TEXT NOT NULL,
+                    UpstreamHost TEXT NULL,
+                    StatusCode INTEGER NOT NULL,
+                    ToolName TEXT NULL,
+                    ToolInput TEXT NULL,
+                    LastUserPrompt TEXT NULL,
+                    CreatedUTC TEXT NOT NULL
+                );
+                CREATE INDEX idx_decoy_alerts_created ON DecoyAlerts(CreatedUTC);
+                """));
         JobStore.EnsureSessionLinkSchema(connection);
         // Every breaking step above has now been applied (or was already), so the file is at this
         // build's generation. Stamping after the fact also covers databases migrated before the

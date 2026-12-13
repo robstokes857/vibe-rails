@@ -80,6 +80,16 @@ public sealed class AutomatedWorkflowsPreflightStep(
                 cancellationToken);
         }
 
+        if (context.CompletedSteps?.Any(step => step.StepId == DecoyPreflightStep.Id
+                && step.Status == GitPreflightStepStatus.Blocked) == true)
+        {
+            return await FinishAsync(
+                context,
+                GitPreflightStepStatus.Skipped,
+                "The change holds a decoy credential, so before-commit automations were not started.",
+                cancellationToken);
+        }
+
         if (context.Request.Invocation.DemoUi)
         {
             return await FinishAsync(

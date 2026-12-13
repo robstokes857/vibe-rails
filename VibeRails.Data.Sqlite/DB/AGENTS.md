@@ -179,6 +179,19 @@ worktree's retention. Older versions ignore the new table. Cleanup removes a rec
 Git removes its verified owned worktree. Runtime shared file leases and open session directories
 postpone removal while a checkout is in use. See the architecture's prompt worktree section.
 
+## Decoy credential storage
+
+`decoys/1` (VIBE-399, additive) adds three tables to `state.db` behind `IDecoyStore`
+(`VibeRails.Data.Sqlite/DecoyStore.cs`). `DecoyBaits` is one planted directory: its root, absolute
+path, creation time and nullable `RemovedUTC`. `DecoyMarkers` holds each random value a decoy file
+carries (`PRIMARY KEY (BaitId, Marker)`); markers are kept after the files are removed, because
+Git Guard and the proxy scan still recognise a copied value. `DecoyAlerts` is what the proxy saw,
+one row per `DedupeKey` (session, evidence, file, tool call), with bounded excerpts of the tool
+input and the last prompt. Reads never create or migrate: the commit hook reads markers on every
+commit, read-only, and a file without the tables reads as empty. The schema is ensured before a
+store's first write. Removing the feature later would mean leaving these tables in place. See the
+[Decoys README](../../VibeRails/Services/Decoys/README.md).
+
 ## Conversation title request storage
 
 `conversation-titles/1` adds `ConversationTitleRequests` in `state.db`; `/2` adds milestone counters,

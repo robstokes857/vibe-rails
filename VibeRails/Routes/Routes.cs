@@ -65,6 +65,9 @@ public static class RouteExtensions
             AccountEntitlementRoutes.Map(app);
         if (isActiveRootBackend)
             SigningKeyRoutes.Map(app);
+        // Decoy credentials status for Settings (VIBE-399); dashboard only.
+        if (isActiveRootBackend)
+            DecoyRoutes.Map(app);
         // Tool checks and installers run from the dashboard only, never a tab child.
         if (isActiveRootBackend)
             SetupRoutes.Map(app);

@@ -4,6 +4,7 @@ import { SettingsKeysPanel } from './settings-keys.js';
 import { SetupPanel, refreshSetupStatus } from './setup-panel.js';
 import { SetupInstallWindow } from './setup-install-window.js';
 import { CliUpdateOffers } from './cli-update-offer.js';
+import { renderDecoyStatus } from './decoy-credentials.js';
 import { AiBoardManagerSettingsPanel } from './settings-ai-board-manager.js';
 import { applyGatewaySettings, gatewayCredentialEdits, initGatewaySettings } from './settings-enterprise-gateway.js';
 import { ContextController } from './context-controller.js';
@@ -130,6 +131,7 @@ export class SettingsController {
             const vsCodeSpellCheckToggle = root.querySelector('#setting-vscode-spell-check');
             const builtInConsoleHostToggle = root.querySelector('#setting-built-in-console-host');
             const autoUpdateHarnessToggle = root.querySelector('#setting-auto-update-harness');
+            const decoyCredentialsToggle = root.querySelector('#setting-decoy-credentials');
             const mcpEnabledToggle = root.querySelector('#setting-enable-mcp');
             const computerNameInput = root.querySelector('#setting-computer-name');
             const codexEnterpriseNetworkProxyInput = root.querySelector('#setting-codex-enterprise-network-proxy');
@@ -172,6 +174,8 @@ export class SettingsController {
             if (vsCodeSpellCheckToggle) vsCodeSpellCheckToggle.checked = settings.vsCodeSpellCheck === true;
             this._applyConsoleHost(root, settings);
             if (autoUpdateHarnessToggle) autoUpdateHarnessToggle.checked = settings.autoUpdateHarness === true;
+            if (decoyCredentialsToggle) decoyCredentialsToggle.checked = settings.decoyCredentials === true;
+            void renderDecoyStatus(this.app, root.querySelector('[data-decoy-status]'));
             if (mcpEnabledToggle) {
                 mcpEnabledToggle.checked = true;
                 mcpEnabledToggle.disabled = true;
@@ -273,7 +277,8 @@ export class SettingsController {
                                 ? builtInConsoleHostToggle.checked : null,
                             antigravityApiKeyInput ? antigravityApiKeyInput.value : null,
                             antigravityApiKeyClear ? antigravityApiKeyClear.checked === true : null,
-                            autoUpdateHarnessToggle ? autoUpdateHarnessToggle.checked : null
+                            autoUpdateHarnessToggle ? autoUpdateHarnessToggle.checked : null,
+                            decoyCredentialsToggle ? decoyCredentialsToggle.checked : null
                         );
                         if (savedSettings) {
                             await this._reconcileSavedApiKey(savedSettings, linkedKeyVersion);
@@ -325,7 +330,7 @@ export class SettingsController {
         this._updateDirtyState(root);
     }
 
-    async saveSettings(remoteAccess, apiKey, useVsCodeTheme, mcpEnabled, computerName, codexEnterpriseNetworkProxy, codexLlmProxyMode, claudeEnterpriseNetworkProxy, openCodeEnterpriseNetworkProxy, grokEnterpriseNetworkProxy, grokLlmProxyMode, claudeTokenSaverEnabled, codexTokenSaverEnabled, openCodeTokenSaverEnabled, grokTokenSaverEnabled, clearApiKey = false, gatewayCredentials = {}, vsCodeSpellCheck = false, builtInConsoleHost = null, antigravityApiKey = null, clearAntigravityApiKey = null, autoUpdateHarness = null) {
+    async saveSettings(remoteAccess, apiKey, useVsCodeTheme, mcpEnabled, computerName, codexEnterpriseNetworkProxy, codexLlmProxyMode, claudeEnterpriseNetworkProxy, openCodeEnterpriseNetworkProxy, grokEnterpriseNetworkProxy, grokLlmProxyMode, claudeTokenSaverEnabled, codexTokenSaverEnabled, openCodeTokenSaverEnabled, grokTokenSaverEnabled, clearApiKey = false, gatewayCredentials = {}, vsCodeSpellCheck = false, builtInConsoleHost = null, antigravityApiKey = null, clearAntigravityApiKey = null, autoUpdateHarness = null, decoyCredentials = null) {
         try {
             const previous = this.app.appSettings || {};
             // A new gateway receives that CLI's traffic and credentials; clearing one does not
@@ -350,6 +355,7 @@ export class SettingsController {
                 ...(typeof builtInConsoleHost === 'boolean' ? { builtInConsoleHost } : {}),
                 // Omitted by a caller that does not pass it: the server keeps the saved choice.
                 ...(typeof autoUpdateHarness === 'boolean' ? { autoUpdateHarness } : {}),
+                ...(typeof decoyCredentials === 'boolean' ? { decoyCredentials } : {}),
                 ...(typeof antigravityApiKey === 'string' ? { antigravityApiKey } : {}),
                 ...(typeof clearAntigravityApiKey === 'boolean' ? { clearAntigravityApiKey } : {}),
                 mcpEnabled: mcpEnabled,
@@ -613,6 +619,7 @@ export class SettingsController {
             '#setting-vscode-spell-check',
             '#setting-built-in-console-host',
             '#setting-auto-update-harness',
+            '#setting-decoy-credentials',
             '#setting-computer-name',
             '#setting-codex-gateway-auth-mode',
             '#setting-codex-gateway-api-key-header',
@@ -650,6 +657,7 @@ export class SettingsController {
             vsCodeSpellCheck: isChecked('#setting-vscode-spell-check'),
             builtInConsoleHost: isChecked('#setting-built-in-console-host'),
             autoUpdateHarness: isChecked('#setting-auto-update-harness'),
+            decoyCredentials: isChecked('#setting-decoy-credentials'),
             computerName: valueOf('#setting-computer-name'),
             codexEnterpriseNetworkProxy: (root.querySelector('#setting-codex-enterprise-network-proxy')?.value || '').trim(),
             codexLlmProxyMode: this._getCodexLlmProxyMode(root),
@@ -804,6 +812,8 @@ export class SettingsController {
         this._applyConsoleHost(root, settings);
         const autoUpdateHarnessToggle = root.querySelector('#setting-auto-update-harness');
         if (autoUpdateHarnessToggle) autoUpdateHarnessToggle.checked = settings.autoUpdateHarness === true;
+        const decoyCredentialsToggle = root.querySelector('#setting-decoy-credentials');
+        if (decoyCredentialsToggle) decoyCredentialsToggle.checked = settings.decoyCredentials === true;
         if (computerNameInput) {
             computerNameInput.value = settings.computerName || '';
             if (settings.machineName) computerNameInput.placeholder = settings.machineName;

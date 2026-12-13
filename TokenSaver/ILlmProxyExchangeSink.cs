@@ -58,6 +58,8 @@ public interface ILlmProxyExchangeSink
 /// <paramref name="ServedModel"/> is the model reported by the captured upstream response, read
 /// after the relay ends (see <see cref="LlmServedModel"/>). It is null for unsupported, malformed
 /// or error responses and responses without a model; it is never inferred or backfilled.
+/// <paramref name="UpstreamHost"/> is the host the relay sent the request to (the provider, or the
+/// configured gateway). Runtime only: the exchange log does not store it; decoy alerts (VIBE-399) name it.
 /// </summary>
 public sealed record LlmProxyExchange(
     Guid Id,
@@ -74,7 +76,8 @@ public sealed record LlmProxyExchange(
     string? Model = null,
     string? ReasoningEffort = null,
     string? ServiceTier = null,
-    string? ServedModel = null)
+    string? ServedModel = null,
+    string? UpstreamHost = null)
 {
     public int RequestBytesBefore => RequestBefore.Length;
 

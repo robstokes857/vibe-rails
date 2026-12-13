@@ -316,6 +316,11 @@ public sealed class VcaHookRunner : IVcaHookRunner
         GitPreflightRunResult? passing = preflightResult;
         if (preflightResult.VcaSummary is not { } summary)
             passing = null;
+        // A staged decoy credential (VIBE-399) blocks on its own, and no signed exception covers it:
+        // there is no rule to sign against, and the fix is always to take the value out.
+        else if (preflightResult.Steps.Any(step => step.StepId == DecoyPreflightStep.Id
+                     && step.Status == GitPreflightStepStatus.Blocked))
+            passing = null;
         else if (_analyzer.ShouldBlockPreCommit(summary))
             passing = await TryStopBypassAsync(invocation, workingDirectory, preflightRequest, summary, cancellationToken);
         if (recordOutcome)
