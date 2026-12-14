@@ -65,8 +65,8 @@ public class Settings : IJsonOnDeserialized, IJsonOnSerializing
     /// </summary>
     public bool AutoUpdateHarness { get; set; } = false;
     /// <summary>
-    /// Plant decoy credential files beside each new LLM terminal whose traffic goes through the local
-    /// proxy, and alert when their contents reach a model request (VIBE-399). Off for new and older
+    /// Plant a decoy notice for terminals covered by the proxy or local OpenCode hook and warn
+    /// when its marker appears in observed content (VIBE-399). Off for new and older
     /// settings files. Read when a terminal starts, so it applies to terminals opened after the change.
     /// </summary>
     public bool DecoyCredentials { get; set; } = false;

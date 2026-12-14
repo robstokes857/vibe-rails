@@ -63,6 +63,7 @@
   </ItemGroup>
   <!-- Copy wwwroot to output directory -->
   <ItemGroup>
+    <EmbeddedResource Include="Services/Decoys/opencode-decoy.mjs" LogicalName="OpenCodeDecoy.mjs" />
     <EmbeddedResource Include="wwwroot/js/modules/codex-model-capabilities.json" LogicalName="CodexModelCapabilities.json" />
     <Content Update="wwwroot\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

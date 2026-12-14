@@ -24,30 +24,39 @@ const alert = (overrides = {}) => ({
     ...overrides
 });
 
-test('each kind of evidence reads as one plain sentence with the details after it', () => {
-    const sent = describeDecoyAlert(alert(), 'Claude 1');
-    assert.equal(sent.title, 'Decoy credentials sent to the model');
-    assert.equal(sent.lines[0], "In Claude 1, the Bash tool's result carried .aws-env/prod.creds to api.anthropic.com.");
-    assert.equal(sent.lines[1], 'Tool call: cat .aws-env/prod.creds');
-    assert.equal(sent.lines[2], 'Your last prompt: Make the header blue');
-    assert.match(sent.lines.at(-1), /fake/);
-
-    assert.equal(describeDecoyAlert(alert({ evidence: 'path_in_tool_call', relativePath: '' })).lines[0],
-        'A Bash call named .aws-env. Its contents were not in the request.');
-    assert.equal(describeDecoyAlert(alert({ evidence: 'content_in_tool_call' })).title, 'An agent used a decoy credential');
-    assert.equal(describeDecoyAlert(alert({ evidence: 'content_in_request', toolName: null, toolInput: null })).lines[0],
-        'A request to api.anthropic.com contained a value from .aws-env/prod.creds.');
+test('the warning reports observed content and proxy status without claiming delivery', () => {
+    for (const [statusCode, expected] of [[200, 'HTTP 200'], [502, 'HTTP 502'], [0, 'no response recorded']]) {
+        const result = describeDecoyAlert(alert({ statusCode }), 'Claude 1');
+        assert.equal(result.title, 'Decoy file activity in Claude 1');
+        assert.match(result.lines[0], /marker from \.aws-env\/prod\.creds in a Bash tool result/);
+        assert.ok(result.lines[1].includes(expected));
+        assert.match(result.lines[1], /api\.anthropic\.com/);
+        assert.match(result.lines[2], /cat \.aws-env\/prod.creds/);
+        assert.match(result.lines[3], /Make the header blue/);
+        assert.match(result.lines.at(-1), /still running/);
+        assert.doesNotMatch(result.lines.join(' '), /sent|opened|delivered/);
+    }
+    assert.match(describeDecoyAlert(alert({ evidence: 'path_in_tool_call' })).lines[0], /mentioned.*not confirmed/);
+    assert.match(describeDecoyAlert(alert({ evidence: 'content_in_tool_call' })).lines[0], /in a Bash tool call/);
+    assert.match(describeDecoyAlert(alert({ evidence: 'content_in_request' })).lines[0], /in a model request/);
+    const local = describeDecoyAlert(alert({ evidence: 'local_tool_result', toolName: 'read' }), 'Kimi K3');
+    assert.match(local.lines[0], /read tool returned the marker/);
+    assert.doesNotMatch(local.lines.join(' '), /proxy|HTTP|api.anthropic.com/i);
     assert.equal(describeDecoyAlert(alert({ evidence: 'something_else' })), null);
     assert.equal(describeDecoyAlert(null), null);
 });
 
-test('the alert stays until dismissed and never touches the session', () => {
+test('one takeover-style warning per session, never for a path alone', () => {
     const calls = [];
     const app = { showToast: (...args) => calls.push(args) };
+    assert.equal(showDecoyAlert(app, alert({ evidence: 'path_in_tool_call' })), false);
     assert.equal(showDecoyAlert(app, alert(), 'Claude 1'), true);
+    assert.equal(showDecoyAlert(app, alert({ alertId: 'a2', evidence: 'local_tool_result' })), false);
+    assert.equal(showDecoyAlert(app, alert({ sessionId: 's2' })), true);
+    assert.equal(calls.length, 2);
     const [title, message, tone, options] = calls[0];
-    assert.equal(title, 'Decoy credentials sent to the model');
-    assert.match(message, /Tool call: cat \.aws-env\/prod\.creds/);
+    assert.equal(title, 'Decoy file activity in Claude 1');
+    assert.match(message, /cat \.aws-env\/prod\.creds/);
     assert.equal(tone, 'warning');
     assert.equal(options.requireDismiss, true);
     assert.equal(showDecoyAlert(app, alert({ evidence: '' })), false);
@@ -85,7 +94,7 @@ test('the settings list is built from text nodes only', async () => {
     assert.match(text, /Planted now/);
     assert.match(text, /C:\\repo\\\.aws-env/);
     assert.match(text, /prod\.creds, private\.pem/);
-    assert.match(text, /Decoy credentials sent to the model/);
+    assert.match(text, /Decoy file activity/);
     // Markup in a prompt stays text.
     assert.match(text, /<img src=x onerror=alert\(1\)>/);
 

@@ -1,6 +1,8 @@
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using VibeRails.DTOs;
+using VibeRails.DB;
+using Tests.Services.Decoys;
 using VibeRails.Services.VCA;
 using VibeRails.Services.VCA.Hooks;
 using Xunit;
@@ -47,6 +49,27 @@ public sealed partial class StopBypassTests
 
     private static Action<IServiceCollection> Offering(IStopBypassPrompt prompt) =>
         services => services.AddSingleton(prompt);
+
+    [Fact]
+    public async Task SignedStopExceptionDoesNotOverrideADecoyFoundOnRecheck()
+    {
+        var marker = DecoyTestSupport.Marker();
+        await File.WriteAllTextAsync(Path.Combine(root, "protected.txt"), marker, Ct);
+        await Git("add", "protected.txt");
+        var decoys = new Mock<IDecoyStore>();
+        decoys.SetupSequence(x => x.ListBaitsAsync(true, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IOException("temporarily locked"))
+            .ReturnsAsync([DecoyTestSupport.Bait(root, "prod.key", marker)]);
+        var prompt = PersonAtGitGuard(TextWriter.Null, TypedReason, OwnerApproves);
+        var result = await Hook(extraArgs: PersonCanAnswer, extraServices: services =>
+        {
+            services.AddSingleton<IStopBypassPrompt>(prompt);
+            services.AddSingleton(decoys.Object);
+        });
+        Assert.Contains("Exception approved. Checking the commit again...", result.Output);
+        Assert.Contains("protected.txt contains a fake credential", result.Output);
+        Assert.Equal(1, result.Code);
+    }
 
     [Fact]
     public async Task PersonBlockedByStopSignsAnExceptionAtTheCommitAndItsReasonIsRecorded()

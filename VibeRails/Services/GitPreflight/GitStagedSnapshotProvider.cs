@@ -262,7 +262,8 @@ public sealed partial class GitStagedSnapshotProvider
                 addedCode?.Content,
                 addedCode?.SourceLineNumbers,
                 existsInIndex ? stagedTreeEntry!.Mode : null,
-                previousMode));
+                previousMode,
+                content is null && existsInIndex && stagedTreeEntry!.Type == "blob" ? stagedTreeEntry.ObjectId : null));
         }
 
         var agentFiles = new List<GitIndexTextFile>();

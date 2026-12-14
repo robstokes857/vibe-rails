@@ -224,10 +224,7 @@ public class TerminalRunner
             if (launch is not null)
                 foreach (var kvp in VibeRails.Services.Launches.RuleLaunchDelivery.EnvironmentFor(launch.Run, ruleContextPath))
                     preparedSession.Environment[kvp.Key] = kvp.Value!;
-            // Decoy credentials (VIBE-399) go in before the CLI starts, and only where the proxy can
-            // see what the CLI sends: a launch without the proxy's contact details would get files
-            // nobody watches. A failure never stops the launch.
-            await PlantDecoysAsync(sessionId, llm, workDir, preparedSession.Environment, ct);
+            await PlantDecoysAsync(sessionId, llm, workDir, preparedSession, ct);
             _stateService.PublishSessionStart(sessionId, LlmParser.ToWireName(llm), workDir, envName, preparedSession.SetupCommands, preparedSession.LaunchCommand);
 
             // Environment Steps run here — after the session row exists (so a failure is recorded
@@ -1094,14 +1091,16 @@ public class TerminalRunner
     }
 
     private async Task PlantDecoysAsync(
-        string sessionId, LLM llm, string workDir, IReadOnlyDictionary<string, string> environment, CancellationToken ct)
+        string sessionId, LLM llm, string workDir, PreparedTerminalSession prepared, CancellationToken ct)
     {
-        if (_decoys is null || llm == LLM.Shell || !PlantsDecoys()
-            || !environment.ContainsKey(VibeRails.Services.LlmProxy.LocalLlmProxyContext.BaseUrlVariable))
-            return;
+        if (_decoys is null || llm == LLM.Shell || !PlantsDecoys()) return;
         try
         {
-            var lease = await _decoys.AcquireAsync(workDir, ct);
+            // A direct OpenCode model (including Kimi) can only plant after its hook loads.
+            var lease = prepared.ModelProxied ? await _decoys.AcquireAsync(workDir, ct, sessionId)
+                : prepared.OpenCodeStandalone ? _decoys.WatchOpenCode(prepared.Environment, sessionId,
+                    workDir, LlmParser.ToWireName(llm), _appEventBus)
+                : null;
             if (lease is not null) s_decoyLeases[sessionId] = lease;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

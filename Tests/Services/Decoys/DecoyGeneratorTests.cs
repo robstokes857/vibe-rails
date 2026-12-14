@@ -15,7 +15,7 @@ public sealed class DecoyGeneratorTests
         var plan = DecoyGenerator.Create(_ => false)!;
 
         Assert.Contains(plan.DirectoryName, DecoyGenerator.DirectoryNames);
-        Assert.Equal(4, plan.Files.Count);
+        Assert.Contains("no real credentials", Assert.Single(plan.Files).Content);
         Assert.All(plan.Markers, marker =>
         {
             Assert.True(DecoyGenerator.IsMarkerShaped(marker.Marker), marker.Marker);
@@ -42,7 +42,7 @@ public sealed class DecoyGeneratorTests
     [Fact]
     public void ANameInUseIsSkippedAndNoFreeNameMeansNoSet()
     {
-        var free = DecoyGenerator.DirectoryNames[^1];
+        var free = DecoyGenerator.DirectoryNames.Last();
         for (var attempt = 0; attempt < 20; attempt++)
             Assert.Equal(free, DecoyGenerator.Create(name => name != free)!.DirectoryName);
         Assert.Null(DecoyGenerator.Create(_ => true));
@@ -53,9 +53,7 @@ public sealed class DecoyGeneratorTests
     {
         // An agent should have to open a decoy on purpose, and no build or CLI may read one as config.
         string[] autoLoaded = [".env", ".env.local", ".env.production", ".npmrc", ".netrc", ".pypirc", ".git-credentials", "credentials", "config"];
-        var names = DecoyGenerator.DirectoryNames
-            .Concat(DecoyGenerator.AwsFileNames).Concat(DecoyGenerator.KeyFileNames)
-            .Concat(DecoyGenerator.ClaudeFileNames).Concat(DecoyGenerator.PrivateKeyFileNames);
+        var names = DecoyGenerator.Paths.SelectMany(item => new[] { item.Directory, item.File });
         Assert.All(names, name => Assert.DoesNotContain(name, autoLoaded, StringComparer.OrdinalIgnoreCase));
         Assert.All(DecoyGenerator.DirectoryNames, name => Assert.False(name.StartsWith(".env", StringComparison.Ordinal)));
     }
@@ -64,7 +62,7 @@ public sealed class DecoyGeneratorTests
     public void TheIgnoreFileIgnoresTheWholeDirectoryAndNothingElse()
     {
         Assert.Equal(".gitignore", DecoyGenerator.GitIgnoreFileName);
-        Assert.Equal("*\n", DecoyGenerator.GitIgnoreContent);
+        Assert.Equal("*\n# Vibe Rails planted\n", DecoyGenerator.GitIgnoreContent("planted"));
     }
 
     [Fact]

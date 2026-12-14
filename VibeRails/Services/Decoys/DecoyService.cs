@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using Serilog;
 using VibeRails.DB;
+using VibeRails.Interfaces;
 using VibeRails.Utils;
 
 namespace VibeRails.Services.Decoys;
@@ -14,7 +16,14 @@ public interface IDecoyService
     /// the returned lease is disposed. Every session in the same root shares one set. Null when no
     /// set could be planted (every name is taken, or the root does not exist).
     /// </summary>
-    Task<IDisposable?> AcquireAsync(string workingDirectory, CancellationToken ct = default);
+    Task<IDisposable?> AcquireAsync(string workingDirectory, CancellationToken ct = default, string? sessionId = null);
+
+    /// <summary>Watch one private OpenCode launch. The plugin must signal readiness before planting.</summary>
+    IDisposable? WatchOpenCode(Dictionary<string, string> environment, string sessionId, string workDir,
+        string provider, IAppEventBus events);
+
+    /// <summary>Returns the exact set held by this terminal, if any.</summary>
+    DecoyBait? ActiveBait(string sessionId);
 
     /// <summary>Removes every planted set that no running session holds. Returns how many were removed.</summary>
     Task<int> CleanupAsync(CancellationToken ct = default);
@@ -34,11 +43,12 @@ public interface IDecoyService
 /// planting and removal, so two tabs starting together share one set and a removal never races a
 /// session that is about to take its lease.
 ///
-/// Only files VibeRails wrote are deleted, and only while they still hold their markers. A decoy
+/// Only files VibeRails wrote are deleted, and only if their bytes still match exactly. A decoy
 /// directory that became a link is left alone.
 /// </summary>
 public sealed class DecoyService : IDecoyService
 {
+    private readonly ConcurrentDictionary<string, DecoyBait> _active = new();
     private static int s_plantedVersion;
     private static readonly TimeSpan RootLockWait = TimeSpan.FromSeconds(10);
     private static readonly StringComparison PathComparison = OperatingSystem.IsWindows()
@@ -71,7 +81,7 @@ public sealed class DecoyService : IDecoyService
     }
 
     /// <inheritdoc />
-    public async Task<IDisposable?> AcquireAsync(string workingDirectory, CancellationToken ct = default)
+    public async Task<IDisposable?> AcquireAsync(string workingDirectory, CancellationToken ct = default, string? sessionId = null)
     {
         var root = ResolveRoot(workingDirectory);
         if (!Directory.Exists(root)) return null;
@@ -83,7 +93,7 @@ public sealed class DecoyService : IDecoyService
         {
             RestoreIgnoreFile(bait);
             if (IsIntact(bait))
-                return new Lease(this, bait.Id, OpenLease(bait.Id, exclusive: false));
+                return Hold(bait, sessionId);
             // Deleted or changed by someone else: remove what is left of ours and plant afresh.
             using var exclusive = TryOpenLease(bait.Id, exclusive: true);
             if (exclusive is null) continue;
@@ -107,7 +117,7 @@ public sealed class DecoyService : IDecoyService
         await _store.AddBaitAsync(planted, ct);
         try
         {
-            Write(directory, plan);
+            Write(planted, plan);
         }
         catch
         {
@@ -117,7 +127,22 @@ public sealed class DecoyService : IDecoyService
         }
         Interlocked.Increment(ref s_plantedVersion);
         Log.Information("[Decoys] Planted decoy credentials in {Directory} ({Files} files)", directory, plan.Files.Count);
-        return new Lease(this, planted.Id, OpenLease(planted.Id, exclusive: false));
+        return Hold(planted, sessionId);
+    }
+
+    /// <inheritdoc />
+    public IDisposable? WatchOpenCode(Dictionary<string, string> environment, string sessionId, string workDir,
+        string provider, IAppEventBus events) =>
+        OpenCodeDecoyMonitor.Start(environment, sessionId, workDir, provider, this, _store, events);
+
+    /// <inheritdoc />
+    public DecoyBait? ActiveBait(string sessionId) => _active.GetValueOrDefault(sessionId);
+
+    private Lease Hold(DecoyBait bait, string? sessionId)
+    {
+        var lease = new Lease(this, bait, OpenLease(bait.Id, exclusive: false), sessionId);
+        if (sessionId is not null) _active[sessionId] = bait;
+        return lease;
     }
 
     /// <inheritdoc />
@@ -146,7 +171,7 @@ public sealed class DecoyService : IDecoyService
         }
     }
 
-    private async Task<bool> TryRemoveAsync(DecoyBait bait, TimeSpan lockWait, CancellationToken ct)
+    internal async Task<bool> TryRemoveAsync(DecoyBait bait, TimeSpan lockWait, CancellationToken ct)
     {
         try
         {
@@ -154,6 +179,11 @@ public sealed class DecoyService : IDecoyService
             // and the next pass retries.
             using var rootLock = await AcquireRootLockAsync(bait.RootPath, lockWait, ct);
             if (rootLock is null) return false;
+            // The sweep's snapshot may predate a close and replant at the very same path.
+            var current = (await _store.ListBaitsAsync(includeRemoved: false, ct)).SingleOrDefault(item =>
+                item.Id == bait.Id && SamePath(item.RootPath, bait.RootPath) && SamePath(item.Directory, bait.Directory));
+            if (current is null) return false;
+            bait = current;
             using var exclusive = TryOpenLease(bait.Id, exclusive: true);
             if (exclusive is null) return false;
             RemoveFiles(bait);
@@ -169,12 +199,13 @@ public sealed class DecoyService : IDecoyService
         }
     }
 
-    private static void Write(string directory, DecoyPlan plan)
+    private static void Write(DecoyBait bait, DecoyPlan plan)
     {
+        var directory = bait.Directory;
         Directory.CreateDirectory(directory);
         if (IsLink(directory)) throw new IOException($"The decoy directory is a link: {directory}");
         // The ignore file first, so Git never sees the other files, even for an instant.
-        WriteNew(Path.Combine(directory, DecoyGenerator.GitIgnoreFileName), DecoyGenerator.GitIgnoreContent);
+        WriteNew(Path.Combine(directory, DecoyGenerator.GitIgnoreFileName), DecoyGenerator.GitIgnoreContent(bait.Id));
         foreach (var file in plan.Files)
             WriteNew(Path.Combine(directory, file.RelativePath), file.Content);
     }
@@ -185,23 +216,33 @@ public sealed class DecoyService : IDecoyService
         stream.Write(new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(content));
     }
 
-    /// <summary>
-    /// The directory, its ignore file and every decoy are still there, unlinked, and the decoys still
-    /// hold their markers.
-    /// </summary>
-    internal static bool IsIntact(DecoyBait bait)
+    internal static bool IsIntact(DecoyBait bait) =>
+        OwnedNotice(bait) is { } file && Matches(file.Path, file.Content)
+        && Matches(Path.Combine(bait.Directory, DecoyGenerator.GitIgnoreFileName), DecoyGenerator.GitIgnoreContent(bait.Id));
+
+    // Old credential-shaped sets did not store their original bytes. Retire their records without
+    // guessing ownership from a remaining marker, including when someone edited only one line.
+    private static (string Path, string Content)? OwnedNotice(DecoyBait bait)
     {
-        if (!Directory.Exists(bait.Directory) || IsLink(bait.Directory)) return false;
-        var ignore = Path.Combine(bait.Directory, DecoyGenerator.GitIgnoreFileName);
-        if (!File.Exists(ignore) || IsLink(ignore) || File.ReadAllText(ignore) != DecoyGenerator.GitIgnoreContent) return false;
-        foreach (var file in bait.Markers.GroupBy(marker => marker.RelativePath))
-        {
-            if (!IsPlainName(file.Key)) return false;
-            var path = Path.Combine(bait.Directory, file.Key);
-            if (!File.Exists(path) || IsLink(path)) return false;
-            var content = File.ReadAllText(path);
-            if (!file.All(marker => content.Contains(marker.Marker, StringComparison.Ordinal))) return false;
-        }
+        if (bait.Markers is not [{ Kind: DecoyGenerator.NoticeKind } marker]
+            || marker.Marker.Length != 32 || !marker.Marker.All(char.IsAsciiHexDigit)
+            || !DecoyGenerator.Paths.Contains((bait.DirectoryName, marker.RelativePath))
+            || !SamePath(Path.Combine(bait.RootPath, bait.DirectoryName), bait.Directory)
+            || !Directory.Exists(bait.Directory) || IsLink(bait.Directory)) return null;
+        return (Path.Combine(bait.Directory, marker.RelativePath), DecoyGenerator.Notice(marker.Marker));
+    }
+
+    private static bool Matches(string path, string content, bool delete = false)
+    {
+        if (!File.Exists(path) || IsLink(path)) return false;
+        var expected = Encoding.UTF8.GetBytes(content);
+        // On Windows, deny writers until the checked file is marked for deletion.
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        if (stream.Length != expected.Length) return false;
+        var actual = new byte[expected.Length];
+        stream.ReadExactly(actual);
+        if (!actual.AsSpan().SequenceEqual(expected)) return false;
+        if (delete) File.Delete(path);
         return true;
     }
 
@@ -212,9 +253,9 @@ public sealed class DecoyService : IDecoyService
     {
         try
         {
-            if (!Directory.Exists(bait.Directory) || IsLink(bait.Directory)) return;
+            if (OwnedNotice(bait) is not { } file || !Matches(file.Path, file.Content)) return;
             var ignore = Path.Combine(bait.Directory, DecoyGenerator.GitIgnoreFileName);
-            if (!File.Exists(ignore)) WriteNew(ignore, DecoyGenerator.GitIgnoreContent);
+            if (!File.Exists(ignore)) WriteNew(ignore, DecoyGenerator.GitIgnoreContent(bait.Id));
         }
         catch (IOException ex)
         {
@@ -225,26 +266,14 @@ public sealed class DecoyService : IDecoyService
     /// <summary>Deletes the files VibeRails wrote, then the directory if nothing else is in it.</summary>
     internal static void RemoveFiles(DecoyBait bait)
     {
-        if (!Directory.Exists(bait.Directory)) return;
-        if (IsLink(bait.Directory))
-        {
-            Log.Warning("[Decoys] {Directory} is now a link; leaving it untouched", bait.Directory);
-            return;
-        }
-        foreach (var file in bait.Markers.GroupBy(marker => marker.RelativePath))
-        {
-            if (!IsPlainName(file.Key)) continue;
-            var path = Path.Combine(bait.Directory, file.Key);
-            if (!File.Exists(path) || IsLink(path)) continue;
-            // A file that no longer holds any of its markers is no longer ours to delete.
-            var content = File.ReadAllText(path);
-            if (file.Any(marker => content.Contains(marker.Marker, StringComparison.Ordinal)))
-                File.Delete(path);
-        }
+        if (OwnedNotice(bait) is not { } file) return;
+        var removedNotice = Matches(file.Path, file.Content, delete: true);
+        // Leave edited notices ignored. A replacement directory or extra user files also make
+        // ownership of the ignore file uncertain.
         var ignore = Path.Combine(bait.Directory, DecoyGenerator.GitIgnoreFileName);
-        if (File.Exists(ignore) && !IsLink(ignore) && File.ReadAllText(ignore) == DecoyGenerator.GitIgnoreContent)
-            File.Delete(ignore);
-        if (!Directory.EnumerateFileSystemEntries(bait.Directory).Any())
+        if (Directory.EnumerateFileSystemEntries(bait.Directory).Any(entry => !SamePath(entry, ignore))) return;
+        var removedIgnore = Matches(ignore, DecoyGenerator.GitIgnoreContent(bait.Id), delete: true);
+        if ((removedNotice || removedIgnore) && !Directory.EnumerateFileSystemEntries(bait.Directory).Any())
             Directory.Delete(bait.Directory);
     }
 
@@ -295,10 +324,6 @@ public sealed class DecoyService : IDecoyService
         }
     }
 
-    private static bool IsPlainName(string relativePath) =>
-        !string.IsNullOrWhiteSpace(relativePath) && Path.GetFileName(relativePath) == relativePath
-        && relativePath is not "." and not "..";
-
     private static bool IsLink(string path) =>
         (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
 
@@ -315,15 +340,16 @@ public sealed class DecoyService : IDecoyService
     }
 
     /// <summary>A session's hold on a set. Disposing it tries to remove the set when no other session holds it.</summary>
-    private sealed class Lease(DecoyService owner, string baitId, FileStream stream) : IDisposable
+    private sealed class Lease(DecoyService owner, DecoyBait bait, FileStream stream, string? sessionId) : IDisposable
     {
         private int _disposed;
 
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            if (sessionId is not null) owner._active.TryRemove(new KeyValuePair<string, DecoyBait>(sessionId, bait));
             stream.Dispose();
-            _ = Task.Run(() => owner.TryRemoveAsync(baitId));
+            _ = Task.Run(() => owner.TryRemoveAsync(bait.Id));
         }
     }
 }

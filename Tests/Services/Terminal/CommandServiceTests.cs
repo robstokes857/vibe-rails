@@ -868,6 +868,33 @@ public partial class CommandServiceTests : IDisposable
         Assert.StartsWith("opencode --standalone --prompt=", prepared.LaunchCommand);
     }
 
+    [Theory]
+    [InlineData(LLM.Glm52, null, true)]
+    [InlineData(LLM.Glm53, null, false)]
+    [InlineData(LLM.Glm54, null, false)]
+    [InlineData(LLM.KimiK3, null, false)]
+    [InlineData(LLM.DeepSeekV4Pro, null, false)]
+    [InlineData(LLM.OpenCode, null, false)]
+    [InlineData(LLM.OpenCode, "xai/test", true)]
+    [InlineData(LLM.KimiK3, "zai/test", true)]
+    [InlineData(LLM.Glm52, "moonshotai/kimi-k3", false)]
+    public async Task DecoyCoverageFollowsTheEffectiveModel(LLM llm, string? model, bool proxied)
+    {
+        var service = CreateService(openCodeLlmProxyEnabled: true);
+        var prepared = await service.PrepareSessionAsync(llm, null, model is null ? null : ["--model", model]);
+        Assert.True(prepared.OpenCodeStandalone);
+        Assert.Equal(proxied, prepared.ModelProxied);
+    }
+
+    [Fact]
+    public async Task DecoysSkipExternalOpenCodeServers()
+    {
+        var service = CreateService(openCodeLlmProxyEnabled: true);
+        var prepared = await service.PrepareSessionAsync(LLM.Glm52, null, ["--server=http://localhost:1234"]);
+        Assert.False(prepared.OpenCodeStandalone);
+        Assert.False(prepared.ModelProxied);
+    }
+
     [Fact]
     public async Task PrepareSession_KimiK3_InjectsOpenCodeProxyConfigWithoutRemappingMoonshotaiProvider()
     {

@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using Moq;
 using TokenSaver;
 using Tests.Services.ReviewRequests;
 using VibeRails.DB;
@@ -71,35 +72,28 @@ public sealed class DecoyExchangeScannerTests : IDisposable
     }
 
     [Fact]
-    public async Task ASubagentNamingTheDecoyIsSeenBesideTheMainConversation()
+    public async Task PathEvidenceRequiresTheSessionsActualFileAndNeverInterrupts()
     {
-        // A Claude Code subagent sends its own history in the same terminal session. Equal mention
-        // counts in two conversations must not hide the second one.
         var store = DecoyTestSupport.Store(_directory);
-        await store.AddBaitAsync(DecoyTestSupport.Bait(_directory, "prod.creds", DecoyTestSupport.Marker()), Ct);
-        var scanner = Scanner(store);
-        var main = DecoyTestSupport.AnthropicBody("Fix the header", "toolu_main", "cat .aws-env/prod.creds", "Permission denied");
-        var subagent = DecoyTestSupport.AnthropicBody("Explore the repository for config", "toolu_sub", "cat .aws-env/prod.creds", "Permission denied");
-
-        Assert.Equal(DecoyRequestInspector.PathInToolCall, Assert.Single(await scanner.ScanAsync(DecoyTestSupport.Exchange(main), Ct)).Evidence);
-        Assert.Equal(DecoyRequestInspector.PathInToolCall, Assert.Single(await scanner.ScanAsync(DecoyTestSupport.Exchange(subagent), Ct)).Evidence);
-        // The main conversation's next request resends the same call: nothing new.
-        Assert.Empty(await scanner.ScanAsync(DecoyTestSupport.Exchange(main), Ct));
+        var a = DecoyTestSupport.Bait(Path.Combine(_directory, "a"), "prod.key", DecoyTestSupport.Marker());
+        var b = DecoyTestSupport.Bait(Path.Combine(_directory, "b"), "prod.key", DecoyTestSupport.Marker());
+        await store.AddBaitAsync(a, Ct);
+        await store.AddBaitAsync(b, Ct);
+        var sessions = new Mock<IDecoyService>();
+        sessions.Setup(s => s.ActiveBait("session-1")).Returns(a);
+        var scanner = new DecoyExchangeScanner(_inner, store, _events, sessions: sessions.Object);
+        Task<IReadOnlyList<DecoyAlert>> Named(string id, string path) => scanner.ScanAsync(DecoyTestSupport.Exchange(
+            DecoyTestSupport.AnthropicBody("UI", id, "cat " + path, "Permission denied")), Ct);
+        Assert.Empty(await Named("other", b.Directory + "/prod.key"));
+        Assert.Empty(await Named("list", ".aws-env"));
+        Assert.Empty(await Named("unknown", ".aws-env/other.key"));
+        Assert.Equal(a.Id, Assert.Single(await Named("absolute", a.Directory + "/prod.key")).BaitId);
+        Assert.Equal(a.Id, Assert.Single(await Named("relative", "./.aws-env/prod.key")).BaitId);
+        Assert.Empty(await Named("relative", "./.aws-env/prod.key"));
+        Assert.Empty(_events.Events);
         Assert.Equal(2, (await store.ListAlertsAsync(10, Ct)).Count);
-    }
-
-    [Fact]
-    public void TheConversationFingerprintFollowsTheStartOfTheHistory()
-    {
-        // A real history is far longer than the fingerprint's window; this one's first prompt is too.
-        var first = DecoyTestSupport.AnthropicBody("One " + new string('a', 1200), "a", "ls", "x");
-        var grown = first.Insert(first.LastIndexOf("]}", StringComparison.Ordinal), ",{\"role\":\"assistant\",\"content\":\"done\"}");
-        Assert.NotEqual(first, grown);
-        using (System.Text.Json.JsonDocument.Parse(grown)) { }
-        Assert.Equal(DecoyExchangeScanner.ConversationFingerprint(first), DecoyExchangeScanner.ConversationFingerprint(grown));
-        Assert.NotEqual(DecoyExchangeScanner.ConversationFingerprint(first),
-            DecoyExchangeScanner.ConversationFingerprint(DecoyTestSupport.AnthropicBody("Two", "a", "ls", "x")));
-        Assert.Equal("", DecoyExchangeScanner.ConversationFingerprint("{}"));
+        var body = DecoyTestSupport.AnthropicBody("UI", "copied", "cat other", b.Markers[0].Marker);
+        Assert.Equal(b.Id, Assert.Single(await scanner.ScanAsync(DecoyTestSupport.Exchange(body), Ct)).BaitId);
     }
 
     [Fact]
@@ -128,6 +122,34 @@ public sealed class DecoyExchangeScannerTests : IDisposable
 
         var copied = DecoyTestSupport.AnthropicBody("Look", "toolu_2", "cat config.ini", "key = " + marker);
         Assert.Equal(DecoyRequestInspector.ContentInToolResult, Assert.Single(await scanner.ScanAsync(DecoyTestSupport.Exchange(copied), Ct)).Evidence);
+    }
+
+    [Fact]
+    public async Task UnchangedHistoryIsNotReloadedAndANewMarkerRefreshesTheCache()
+    {
+        var clock = new Clock();
+        var store = new Mock<IDecoyStore>();
+        var first = DecoyTestSupport.Bait(_directory, "a", DecoyTestSupport.Marker()) with { RemovedUTC = DateTime.UtcNow };
+        var second = DecoyTestSupport.Bait(_directory, "b", DecoyTestSupport.Marker());
+        store.SetupSequence(s => s.MarkerVersionAsync(Ct)).ReturnsAsync(1L).ReturnsAsync(1L).ReturnsAsync(2L);
+        store.SetupSequence(s => s.ListBaitsAsync(true, Ct)).ReturnsAsync([first]).ReturnsAsync([first, second]);
+        store.Setup(s => s.TryAddAlertAsync(It.IsAny<DecoyAlert>(), Ct)).ReturnsAsync(true);
+        var scanner = new DecoyExchangeScanner(_inner, store.Object, _events, clock);
+        var exchange = DecoyTestSupport.Exchange(second.Markers[0].Marker);
+        Assert.Empty(await scanner.ScanAsync(exchange, Ct));
+        clock.Advance();
+        Assert.Empty(await scanner.ScanAsync(exchange, Ct));
+        clock.Advance();
+        Assert.Single(await scanner.ScanAsync(exchange, Ct));
+        Assert.Single(await scanner.ScanAsync(DecoyTestSupport.Exchange(first.Markers[0].Marker), Ct));
+        store.Verify(s => s.ListBaitsAsync(true, Ct), Times.Exactly(2));
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        private DateTimeOffset _now = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => _now;
+        public void Advance() => _now = _now.AddMinutes(1);
     }
 
     [Fact]
@@ -161,6 +183,7 @@ public sealed class DecoyExchangeScannerTests : IDisposable
 
     private sealed class ThrowingStore : IDecoyStore
     {
+        public Task<long> MarkerVersionAsync(CancellationToken ct = default) => throw new IOException("locked");
         public Task AddBaitAsync(DecoyBait bait, CancellationToken ct = default) => throw new IOException("locked");
         public Task<IReadOnlyList<DecoyBait>> ListBaitsAsync(bool includeRemoved, CancellationToken ct = default) => throw new IOException("locked");
         public Task MarkRemovedAsync(string baitId, DateTime removedUtc, CancellationToken ct = default) => throw new IOException("locked");

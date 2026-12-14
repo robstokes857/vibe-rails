@@ -3527,7 +3527,7 @@ export class TerminalController {
      */
     bindSessionEvents(appEventClient) {
         appEventClient.on('cli_update_available', payload => this.app.settingsController?.offerCliUpdate(payload));
-        // A decoy credential reached a model request (VIBE-399). Informs only; the session keeps running.
+        // A tool result or proxy request contained a decoy marker (VIBE-399). Informs only; the session keeps running.
         appEventClient.on('decoy_alert', payload => {
             const tabId = cleanString(payload?.tabId);
             showDecoyAlert(this.app, payload, tabId ? this.manager?.tabs?.get(tabId)?.state?.label || '' : '');

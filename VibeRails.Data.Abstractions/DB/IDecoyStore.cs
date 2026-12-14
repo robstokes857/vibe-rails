@@ -10,7 +10,7 @@ public sealed record DecoyMarker(string RelativePath, string Kind, string Marker
 /// A decoy credential directory VibeRails planted (VIBE-399). <paramref name="RootPath"/> is the
 /// directory it was planted in (a session's working directory, or the sandbox base beside a clone);
 /// <paramref name="Directory"/> is the absolute path of the decoy directory itself.
-/// <paramref name="RemovedUTC"/> is set once the files were deleted. The markers stay on record after
+/// <paramref name="RemovedUTC"/> is set once the service retires the set. The markers stay on record after
 /// that: a value copied into a real file outlives the file it came from.
 /// </summary>
 public sealed record DecoyBait(
@@ -26,8 +26,8 @@ public sealed record DecoyBait(
 }
 
 /// <summary>
-/// What the proxy observed. <paramref name="Evidence"/> is one of <c>content_in_tool_result</c>,
-/// <c>content_in_tool_call</c>, <c>content_in_request</c> or <c>path_in_tool_call</c>.
+/// What the local tool hook or proxy observed. <paramref name="Evidence"/> is one of <c>content_in_tool_result</c>,
+/// <c>content_in_tool_call</c>, <c>content_in_request</c>, <c>path_in_tool_call</c> or <c>local_tool_result</c>.
 /// <paramref name="DedupeKey"/> keeps one alert per tool call while the CLI resends its history.
 /// </summary>
 public sealed record DecoyAlert(
@@ -57,7 +57,10 @@ public interface IDecoyStore
     /// </summary>
     Task<IReadOnlyList<DecoyBait>> ListBaitsAsync(bool includeRemoved, CancellationToken ct = default);
 
-    /// <summary>Notes that a decoy's files were deleted. Its markers stay on record.</summary>
+    /// <summary>High-water mark of the append-only marker log, or zero before the first marker.</summary>
+    Task<long> MarkerVersionAsync(CancellationToken ct = default);
+
+    /// <summary>Records the retirement of a decoy set. Its markers stay on record.</summary>
     Task MarkRemovedAsync(string baitId, DateTime removedUtc, CancellationToken ct = default);
 
     /// <summary>Saves an alert unless one with the same dedupe key exists. True when it is new.</summary>

@@ -85,13 +85,14 @@ public sealed class AppSettingsDecoyCredentialsTests
     }
 
     [Fact]
-    public void DecoysArePlantedBeforeTheCliStartsAndOnlyForProxiedLaunches()
+    public void DecoyMonitoringIsPreparedBeforeSpawnAndReleasedWithTheSession()
     {
         var source = File.ReadAllText(Path.Combine(DecoyTestSupport.RepositoryRoot(), "VibeRails", "Services", "Terminal", "Core", "TerminalRunner.cs"));
         var plant = source.IndexOf("await PlantDecoysAsync(", StringComparison.Ordinal);
         var spawn = source.IndexOf("terminal = await Terminal.CreateAsync(", StringComparison.Ordinal);
         Assert.True(plant >= 0 && spawn >= 0 && plant < spawn);
-        Assert.Contains("LocalLlmProxyContext.BaseUrlVariable", source);
+        Assert.Contains("prepared.ModelProxied", source);
+        Assert.Contains("prepared.OpenCodeStandalone", source);
         Assert.Contains("llm == LLM.Shell", source);
         // Released with the session's other leases, including on a failed start.
         Assert.Contains("if (s_decoyLeases.TryRemove(sessionId, out var decoys)) decoys.Dispose();", source);

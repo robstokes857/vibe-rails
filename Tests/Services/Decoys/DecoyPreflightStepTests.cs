@@ -58,6 +58,17 @@ public sealed class DecoyPreflightStepTests : IDisposable
     }
 
     [Fact]
+    public async Task AnUnavailableBlobIsReportedInsteadOfPassingSilently()
+    {
+        var store = DecoyTestSupport.Store(_directory);
+        await store.AddBaitAsync(DecoyTestSupport.Bait(_directory, "prod.key", DecoyTestSupport.Marker()), Ct);
+        var output = new List<string>();
+        var result = await new DecoyPreflightStep(store).ExecuteAsync(Context(output, File("image.bin", null)), Ct);
+        Assert.Equal(GitPreflightStepStatus.Warning, result.Status);
+        Assert.Contains("image.bin", Assert.Single(output));
+    }
+
+    [Fact]
     public async Task WithNoDecoyRecordedTheStepIsSkippedQuietly()
     {
         var output = new List<string>();

@@ -28,7 +28,7 @@ public sealed record DecoyFinding(
 
 /// <summary>
 /// Finds decoy markers and decoy directory names in a model request body, and says where they sit:
-/// in a tool's result (the file's contents were sent to the provider), in a tool call's input (the
+/// in a tool's result, in a tool call's input (the
 /// model wrote the value, or named the file), or elsewhere in the request.
 ///
 /// One walk covers the three request shapes the proxy relays, by the keys each uses: Anthropic

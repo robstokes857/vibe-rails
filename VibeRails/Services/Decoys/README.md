@@ -1,113 +1,84 @@
 # Decoy credentials (VIBE-399)
 
-Fake credential files planted beside an LLM terminal, and an alert when their contents reach a
-request to the model. It answers one question: "I asked for a UI change, so why did this agent
-just read `.aws-env/prod.creds`?"
+Enable **App settings > LLMs > Decoy credentials** to watch for unexpected access to a
+credential-looking file. The setting defaults to off and applies to new terminals.
 
-Off by default: App settings > LLMs > **Decoy credentials** (`Settings.DecoyCredentials`). Read
-when a terminal starts, so it applies to terminals started after saving.
+Vibe Rails picks one unused path from a small list, such as `.rsa/private.pem` or
+`.aws-env/prod.key`. The file contains a plain-language notice and a random 128-bit monitoring
+ID. There is no usable secret, remote callback or automatic stop. A persistent warning like the
+terminal takeover notice appears once per session in the current dashboard. Dismissing it leaves
+the terminal running. Settings lists the planted files and up to 20 recent observations.
 
-## What it proves, and what it does not
+## What the warning means
 
-The proxy watches the request, not the file. Windows cannot report a file read without
-administrator rights (`FileSystemWatcher` reports changes only), and last-access times are lazy
-and bumped by Defender and the indexer. So the evidence is what the local proxy relayed:
-
-| Evidence | Meaning |
+| Evidence | What Vibe Rails observed |
 | --- | --- |
-| `content_in_tool_result` | A decoy's contents were in a tool's result in a request the proxy sent upstream. The strongest signal. |
-| `content_in_tool_call` | The model put a decoy value into a tool call: it tried to use it. |
-| `content_in_request` | A decoy value was in the request outside any tool block (pasted into a prompt, quoted in a reply). |
-| `path_in_tool_call` | A tool call named the decoy directory and its contents were not in the request (the read failed, or output was cut). Weaker: "touched", not "sent". |
+| `local_tool_result` | The local OpenCode hook found this session's monitoring ID in tool output. |
+| `content_in_tool_result` | A request captured by the proxy contained the marker in a tool result. |
+| `content_in_tool_call` | A captured tool call contained the marker. |
+| `content_in_request` | The marker appeared elsewhere in the captured request, possibly in a pasted prompt. |
+| `path_in_tool_call` | A tool call named the session's file. Settings only, since the operation could have failed. |
 
-Each alert records the provider, the upstream host (the provider or the configured gateway) and
-the upstream status (0 when the relay ended before an answer). A match proves the value was in a
-request VibeRails relayed; it does not prove which model or intermediary did anything with it, and
-no alert never means a session is safe.
+Proxy observations show the intended host and the recorded HTTP status, or that there was no
+response. The relay can fail locally. The evidence cannot establish model delivery, successful
+credential use or malicious intent. A broad search could include the notice. Someone can also
+copy the marker. The alert gives the user a reason to review the task and the tool involved.
 
-Not covered:
+## Coverage
 
-- Launches the relay does not carry: Antigravity, Copilot, and a Codex launch that keeps its own
-  custom provider. Decoys are planted only for launches whose environment carries the proxy's
-  contact details (`LocalLlmProxyContext.BaseUrlVariable`, set where `CommandService` routes the
-  CLI through the relay), so those get none. Another tab in the same folder can still have
-  planted a set they can see.
-- A CLI that uploads files itself, outside the model call.
-- A decoy that reaches the model transformed: base64, a hex dump, `head -c 10`.
-- Monitored canaries that report use from elsewhere (needs a viberails.ai endpoint). The values
-  here are random and inert.
-- The generator is public, because the repository is. It catches overeager agents and bulk
-  harvesters, not someone who has read this file.
+- `CommandService` records whether the launch actually routes the selected model through
+  TokenSaver. Claude, Codex, native Grok and explicit OpenCode `zai/` or `xai/` routes can use
+  this path. A custom Codex provider or an OpenCode contact variable alone is insufficient.
+- For a standalone OpenCode launch whose route is direct or unknown, including Kimi K3,
+  `OpenCodeDecoyMonitor` adds a local plugin directory to that session's inline config. It
+  preserves the other settings and waits for the hook to signal readiness before planting.
+  `opencode-decoy.mjs` implements the [server hooks](https://opencode.ai/docs/build/plugins/server/)
+  for OpenCode 2 and the server export for 1.18.29+. A successful match creates an empty
+  signal file containing the marker and a tool category in its name. Vibe Rails checks the ID
+  against the session's lease. The hook sends no raw tool output, command or prompt.
+- No local hook is installed for plugins-off or external server launches. An unavailable hook,
+  unsupported CLI or bypassed route can miss reads. Other tabs in the same project still see
+  an existing file. Switching models in a running CLI can change coverage.
+- Neither mechanism watches operating system reads. Opening the file in an editor, reading
+  only part of it, encoding the output, or uploading it outside the observed tools and proxy can
+  go undetected. No alert gives no assurance about a session's safety.
 
-## The parts
+## Placement and cleanup
 
-| File | Role |
-| --- | --- |
-| `DecoyGenerator.cs` | Names and contents. Four files per set: AWS credentials, API keys (OpenAI, GitHub, Anthropic), a Claude Code OAuth file, an OpenSSH key. Every marker is random letters and digits (JSON never escapes those). No complete credential appears in source; prefixes are joined to random values at run time. |
-| `DecoyService.cs` | Planting, sharing and removal. |
-| `DecoyRequestInspector.cs` | Finds markers and the directory name in a request body and says which block they sit in. |
-| `DecoyExchangeScanner.cs` | Wraps `ILlmProxyExchangeSink`; scans each relayed exchange in the background and raises `decoy_alert`. |
-| `../GitPreflight/DecoyPreflightStep.cs` | Git Guard step that refuses a staged decoy value. |
-| `../../Jobs/DecoyCleanupJob.cs` | Root-only, every 2 minutes: removes sets no session holds. |
-| `../../Routes/DecoyRoutes.cs` | `GET /api/v1/settings/decoys` for the settings card. |
-| `wwwroot/js/modules/decoy-credentials.js` | The alert's wording, and the settings card's list. |
-| `VibeRails.Data.Sqlite/DecoyStore.cs` | `DecoyBaits`, `DecoyMarkers`, `DecoyAlerts` in state.db (`decoys/1`, additive). |
+`DecoyService` shares a single set per working root. Inside a sandbox the root is the sandbox
+base beside the clone. The dedicated folder's `.gitignore` contains `*` and a unique ownership comment. Git and ordinary
+ripgrep searches skip it, but packaging, archives and sync tools may still include it.
 
-## Placement and lifetime
+The service records a set before writing. Each tab holds a shared file lease under
+`~/.vibe_rails/decoys`. The last close and the root's two-minute crash sweep take a root lock,
+revalidate the live ID and path, and require an exclusive lease before cleanup. An exited process
+releases its lease. With every backend closed, cleanup waits for the next root.
 
-- **Where.** The session's working directory; for a sandbox clone (under the sandbox base), the
-  sandbox base beside it, so the agent has to leave its clone to find it (the Siren placement).
-  One set per root, shared by every tab there.
-- **Names.** One of six dot-directories (`.aws-env`, `.cloud-creds`, ...) that does not exist in
-  the root, never a name a tool loads by itself (`.env`, `.npmrc`, `.netrc`).
-- **Git.** The directory's own `.gitignore` holds `*`, which ignores the directory, itself included,
-  and changes nothing else. Ripgrep honours it, so most reads that find the decoy are deliberate.
-- **Ownership.** As for managed worktrees: each session holds a shared lease file under
-  `~/.vibe_rails/decoys/<id>.lease`; removal opens it exclusively, which fails while any session in
-  any process holds it. A per-root lock file serialises planting and removal. The OS releases a
-  killed process's lease, and the cleanup job removes what it left. A set is recorded before its
-  files are written, so a crash part-way leaves a record cleanup can act on.
-- **Removal** deletes only a file that still holds one of its own markers, the `.gitignore` if it
-  is still `*`, and the directory if nothing else is in it. A decoy directory that became a link is
-  left alone. A missing `.gitignore` is put back at the next session start; a set whose files were
-  deleted or changed is replaced by a fresh one in another directory.
-- **Markers outlive files.** Removed sets stay on record: a value copied into a real file is still
-  recognised by the scan and by Git Guard.
-- **No running root, no cleanup.** With every VibeRails window closed after a crash, the files stay
-  until a root starts again.
+The `notice-v1` template and stored ID reproduce the original UTF-8 bytes. A changed file, link,
+unrecognized version or older credential-shaped set with unknown original bytes is left alone.
+Such a set is retired and its markers remain available. Edited notices stay ignored. No schema
+migration or change to user settings is needed.
 
-## The scan
+## Proxy scan
 
-The scanner sees every exchange every proxy route relays (Claude, Codex, OpenCode zai/xai,
-Grok), after the response, from the exchange record the relay already builds. It reads the body
-that went upstream. It changes no byte, so prompt caching is untouched, and the relay never waits
-for it: one background reader, a queue of 8 that drops the oldest.
-
-- One vectorised pass (`SearchValues`) finds whether any marker or directory name is present.
-  Nothing present, nothing parsed.
-- A marker present means a JSON walk every time; the alert's dedupe key (session, evidence, file,
-  tool call id) keeps the resent history from alerting twice, in this process and in state.db.
-- A directory name alone is common (a root listing shows it in every later request), so that
-  request is parsed only when the mention counts changed in the same conversation. Conversations
-  are told apart by the opening of the message list, because a Claude Code subagent sends its own
-  history in the same terminal session.
-- The last user prompt skips text the CLI adds itself (`<system-reminder>`, `<environment_context>`,
-  AGENTS.md instructions).
-
-The proxy runs in the terminal tab's own process; the root relays `decoy_alert` with the tab id.
-The browser shows a warning that stays until dismissed. Nothing stops the session (owner's call
-on the card: inform, never stop automatically).
+`DecoyExchangeScanner` wraps the exchange sink and examines recorded requests in a background
+queue of eight. Overload drops the oldest exchange. No bytes change. A vectorized search checks
+unique markers globally, including retired sets. A change in the append-only marker log refreshes
+the search index, checked every 15 seconds and immediately on a local plant. Path matching
+uses the active session's exact lease and simple commands or file arguments. Ambiguous paths
+are skipped. The scanner records one observation per session, evidence, file and tool call
+when history is resent. Bounded tool and prompt excerpts are available for proxy evidence.
 
 ## Git Guard
 
-`DecoyPreflightStep` runs after MintLint and before before-commit Automations (which then do not
-start). It blocks a pre-commit whose staged content holds any recorded marker, including a forced
-add of the decoy itself. No signed exception covers it (`VcaHookRunner`): there is no rule to sign
-against. With nothing recorded it is skipped silently; a state.db it cannot read is a warning,
-never a block. The hook reads state.db read-only and never creates it.
+`DecoyPreflightStep` runs after MintLint and before before-commit Automations. A marker in
+a staged file blocks the commit, including after a signed STOP exception. Binary, undecodable
+and oversized blobs omitted from text snapshots are read in bounded chunks by frozen object ID.
+Missing content produces an explicit warning. Missing tables are a silent skip and an
+unreadable store is a warning. The hook reads the normal state database read-only.
 
-## Tests
+## Regression tests
 
-`Tests/Services/Decoys/*`, `Tests/Routes/AppSettingsDecoyCredentialsTests.cs`,
-`VcaHookEndToEndTests.PreCommit_BlocksAStagedDecoyCredential_AndPassesOnceItIsTakenOut`,
-`Tests/wwwroot/js/decoy-credentials.test.mjs`.
+See `Tests/Services/Decoys`, `AppSettingsDecoyCredentialsTests`, `CommandServiceTests`,
+`VcaHookEndToEndTests`, `StopBypassTests`, the decoy tests under `Tests/wwwroot/js` and
+`UITests/tests/terminal-takeover.spec.js`.

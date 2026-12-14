@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Text;
 using VibeRails.DB;
 
 namespace VibeRails.Services.GitPreflight;
@@ -46,11 +47,30 @@ public sealed class DecoyPreflightStep(IDecoyStore? store) : IGitPreflightStep
 
         var search = SearchValues.Create(markers.Select(pair => pair.Marker.Marker).ToArray(), StringComparison.Ordinal);
         var output = new List<string>();
+        var incomplete = false;
+        var blocked = false;
+        await using var blobs = new GitBlobBatchReader(context.Snapshot.RepositoryPath);
         foreach (var file in context.Snapshot.Files)
         {
-            if (!file.ExistsInIndex || file.Content is null || file.Content.AsSpan().IndexOfAny(search) < 0) continue;
+            if (!file.ExistsInIndex || file.StagedMode == "160000") continue;
+            string? content = file.Content;
+            if (content is null)
+            {
+                if (file.OmittedBlobId is { } id)
+                    content = await ScanBlobAsync(blobs, id, search, markers.Max(pair => pair.Marker.Marker.Length), cancellationToken);
+                if (content is null)
+                {
+                    incomplete = true;
+                    var warning = $"Decoy check incomplete. Could not scan {file.RelativePath}.";
+                    output.Add(warning);
+                    await context.WriteOutputAsync(warning, null, cancellationToken);
+                    continue;
+                }
+            }
+            if (content.AsSpan().IndexOfAny(search) < 0) continue;
+            blocked = true;
             foreach (var source in markers
-                         .Where(pair => file.Content.Contains(pair.Marker.Marker, StringComparison.Ordinal))
+                         .Where(pair => content.Contains(pair.Marker.Marker, StringComparison.Ordinal))
                          .DistinctBy(pair => (pair.Bait.Id, pair.Marker.RelativePath)))
             {
                 var line = $"BLOCKED: {file.RelativePath} contains a fake credential VibeRails planted in "
@@ -59,7 +79,9 @@ public sealed class DecoyPreflightStep(IDecoyStore? store) : IGitPreflightStep
                 await context.WriteOutputAsync(line, null, cancellationToken);
             }
         }
-        if (output.Count == 0)
+        if (!blocked && incomplete)
+            return Result(GitPreflightStepStatus.Warning, "Some files could not be checked for decoys.", output);
+        if (!blocked)
             return Result(GitPreflightStepStatus.Passed, "No decoy credentials in this change.", []);
 
         const string why = "VibeRails plants these decoys to see whether an agent reads credentials it was not asked to use. "
@@ -67,6 +89,24 @@ public sealed class DecoyPreflightStep(IDecoyStore? store) : IGitPreflightStep
         output.Add(why);
         await context.WriteOutputAsync(why, null, cancellationToken);
         return Result(GitPreflightStepStatus.Blocked, "The change contains a decoy credential.", output);
+    }
+
+    // All generated markers are ASCII. Latin-1 maps bytes one-to-one even for binary blobs.
+    // Retain just enough overlap for a marker split across two chunks. Drain the blob on a hit
+    // so the next batch request starts at its own header.
+    private static async Task<string?> ScanBlobAsync(GitBlobBatchReader blobs, string id, SearchValues<string> search,
+        int longest, CancellationToken ct)
+    {
+        var tail = "";
+        string? match = null;
+        var result = await blobs.TryReadBlobAsync(id, long.MaxValue, ct, chunk =>
+        {
+            if (match is not null) return;
+            var window = tail + Encoding.Latin1.GetString(chunk.Span);
+            if (window.AsSpan().IndexOfAny(search) >= 0) match = window;
+            else tail = window[Math.Max(0, window.Length - longest + 1)..];
+        });
+        return match ?? (result is null ? null : "");
     }
 
     private GitPreflightStepResult Result(GitPreflightStepStatus status, string summary, IReadOnlyList<string> output) =>

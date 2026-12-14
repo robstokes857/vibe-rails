@@ -71,7 +71,17 @@ public sealed class VcaHookRunnerAutomationTests
                 ? "could not apply commit-message cleanup" : "Removed 1 trailer"))), Times.Once());
     }
 
-    private sealed class CapturingPipeline : IGitPreflightPipeline
+    [Fact]
+    public async Task PreCommitRefusesABlockingStepErrorDespiteACleanVcaSummary()
+    {
+        var runner = new VcaHookRunner(new CapturingPipeline(decoyError: true), new VcaHookValidationAnalyzer(),
+            Mock.Of<IVcaHookPresenter>(), Mock.Of<ICommitMessageCoAuthorCleaner>());
+        var invocation = new VcaHookInvocation(VcaHookKind.PreCommit, null, Directory.GetCurrentDirectory(),
+            DemoUi: false, DemoDuration: TimeSpan.Zero, PromptForAcknowledgment: false);
+        Assert.Equal(1, await runner.RunAsync(invocation, TestContext.Current.CancellationToken));
+    }
+
+    private sealed class CapturingPipeline(bool decoyError = false) : IGitPreflightPipeline
     {
         public GitPreflightRequest? Request { get; private set; }
 
@@ -98,9 +108,11 @@ public sealed class VcaHookRunnerAutomationTests
                     ["Passed"],
                     DurationMs: 0,
                     Blocking: true,
-                    VcaSummary: summary)],
-                GitPreflightStepStatus.Passed,
-                CommitAllowed: true,
+                    VcaSummary: summary),
+                    new GitPreflightStepResult(DecoyPreflightStep.Id, "Decoys",
+                        decoyError ? GitPreflightStepStatus.Error : GitPreflightStepStatus.Passed, "", [], 0, true)],
+                decoyError ? GitPreflightStepStatus.Blocked : GitPreflightStepStatus.Passed,
+                CommitAllowed: !decoyError,
                 DurationMs: 0));
         }
     }

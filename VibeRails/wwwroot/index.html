@@ -1409,13 +1409,11 @@
                         <div class="mb-3">
                             <span class="sandbox-item-name">Decoy credentials</span>
                         </div>
-                        <small class="form-text text-muted d-block mb-3">When a Claude, Codex, OpenCode or Grok
-                            terminal starts, Vibe Rails puts a folder of fake credentials (cloud and API keys, a
-                            private key) in its working folder, or beside a sandbox clone, and removes it when the
-                            last of those terminals closes. Git ignores the folder, and Git Guard refuses a commit
-                            that contains a fake value. When a fake value reaches a request to the model, you get an
-                            alert naming the terminal, the tool call and your last prompt. A careful agent may stop to
-                            warn you about the keys it found.</small>
+                        <small class="form-text text-muted d-block mb-3">Vibe Rails puts a harmless file with a name like
+                            .rsa/private.pem in the working folder or beside a sandbox clone. It contains a notice and
+                            a random ID. You get one warning per session if the local proxy sees that ID in a request
+                            or the OpenCode plugin sees it in a tool result. The session keeps running.
+                            Git ignores the folder. The last monitored terminal to close removes the unchanged file.</small>
                         <div class="mb-3">
                             <div class="form-check form-switch">
                                 <input class="form-check-input" type="checkbox" role="switch" id="setting-decoy-credentials"
@@ -1423,7 +1421,8 @@
                                 <label class="form-check-label" for="setting-decoy-credentials">Decoy credentials</label>
                             </div>
                             <small class="form-text text-muted" id="setting-decoy-credentials-help">Off by default. Applies to
-                                terminals started after saving.</small>
+                                new terminals after saving. Coverage depends on proxy routing or an active OpenCode plugin.
+                            Other reads can go undetected.</small>
                         </div>
                         <div data-decoy-status aria-live="polite"></div>
                     </div>

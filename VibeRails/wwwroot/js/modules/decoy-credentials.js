@@ -1,18 +1,6 @@
-/**
- * Decoy credentials (VIBE-399). The server plants fake credential files beside proxied LLM
- * terminals and raises a `decoy_alert` event when the proxy sees them in a model request. This
- * module words the alert and lists what is planted in Settings > LLMs. It only reads: nothing here
- * changes a terminal or stops a session.
- */
-
+// One persistent, informational warning per session. Settings keeps the detailed observations.
 const text = value => (typeof value === 'string' ? value.trim() : '');
-
-const EVIDENCE = {
-    content_in_tool_result: 'Decoy credentials sent to the model',
-    content_in_tool_call: 'An agent used a decoy credential',
-    content_in_request: 'Decoy credentials in a model request',
-    path_in_tool_call: 'An agent opened a decoy file'
-};
+const warnedSessions = new WeakMap();
 
 /** Last path component, for either separator. */
 export function baseName(path) {
@@ -27,37 +15,43 @@ export function baseName(path) {
  */
 export function describeDecoyAlert(payload, tabLabel = '') {
     const evidence = text(payload?.evidence);
-    const title = EVIDENCE[evidence];
-    if (!title) return null;
-    const directory = baseName(payload.baitDirectory);
-    const file = text(payload.relativePath);
-    const target = file ? `${directory}/${file}` : directory;
+    const directory = baseName(payload?.baitDirectory);
+    const file = text(payload?.relativePath);
+    if (!directory && !file) return null;
+    const target = [directory, file].filter(Boolean).join('/');
     const tool = text(payload.toolName);
-    const host = text(payload.upstreamHost) || 'the model provider';
-    const where = text(tabLabel) ? `In ${text(tabLabel)}, ` : '';
+    const source = text(tabLabel) || text(payload.provider);
+    const title = source ? `Decoy file activity in ${source}` : 'Decoy file activity';
     const lead = {
-        content_in_tool_result: `${where}${tool ? `the ${tool} tool's result` : 'a tool result'} carried ${target} to ${host}.`,
-        content_in_tool_call: `${where}${tool ? `a ${tool} call` : 'a tool call'} used a value from ${target}, sent to ${host}.`,
-        content_in_request: `${where}a request to ${host} contained a value from ${target}.`,
-        path_in_tool_call: `${where}${tool ? `a ${tool} call` : 'a tool call'} named ${target}. Its contents were not in the request.`
-    }[evidence];
-    const lines = [lead[0].toUpperCase() + lead.slice(1)];
-    const input = text(payload.toolInput);
-    if (input) lines.push(`Tool call: ${input}`);
-    const prompt = text(payload.lastUserPrompt);
-    if (prompt) lines.push(`Your last prompt: ${prompt}`);
-    lines.push('The files are fake. Nothing was stopped; check what the agent was doing.');
+        local_tool_result: `The ${tool || 'OpenCode'} tool returned the marker from ${target}.`,
+        content_in_tool_result: `The proxy saw the marker from ${target} in a ${tool ? tool + ' ' : ''}tool result.`,
+        content_in_tool_call: `The proxy saw the marker from ${target} in a ${tool ? tool + ' ' : ''}tool call.`,
+        content_in_request: `The proxy saw the marker from ${target} in a model request.`,
+        path_in_tool_call: `A ${tool ? tool + ' ' : ''}tool call mentioned ${target}. A read was not confirmed.`
+    };
+    if (!Object.hasOwn(lead, evidence)) return null;
+    const lines = [lead[evidence]];
+    if (evidence !== 'local_tool_result') {
+        const host = text(payload.upstreamHost);
+        const status = Number(payload.statusCode);
+        const outcome = status > 0 ? `HTTP ${status}` : 'no response recorded';
+        lines.push(`Proxy status${host ? ' for ' + host : ''} — ${outcome}.`);
+    }
+    if (text(payload.toolInput)) lines.push(`Tool call — ${text(payload.toolInput)}`);
+    if (text(payload.lastUserPrompt)) lines.push(`Your last prompt — ${text(payload.lastUserPrompt)}`);
+    lines.push('This file contains no real credentials. The session is still running.');
     return { title, lines };
 }
 
-/** Shows the alert until it is dismissed. Returns whether it was shown. */
 export function showDecoyAlert(app, payload, tabLabel = '') {
     const alert = describeDecoyAlert(payload, tabLabel);
-    if (!alert || typeof app?.showToast !== 'function') return false;
-    app.showToast(alert.title, alert.lines.join('\n'), 'warning', {
-        position: 'bottom-right',
-        requireDismiss: true
-    });
+    if (!alert || payload.evidence === 'path_in_tool_call' || typeof app?.showToast !== 'function') return false;
+    const key = text(payload.sessionId) || text(payload.tabId) || text(payload.alertId);
+    let seen = warnedSessions.get(app);
+    if (!seen) warnedSessions.set(app, seen = new Set());
+    if (seen.has(key)) return false;
+    app.showToast(alert.title, alert.lines.join('\n'), 'warning', { requireDismiss: true });
+    seen.add(key);
     return true;
 }
 

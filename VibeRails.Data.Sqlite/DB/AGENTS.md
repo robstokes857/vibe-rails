@@ -185,9 +185,11 @@ postpone removal while a checkout is in use. See the architecture's prompt workt
 (`VibeRails.Data.Sqlite/DecoyStore.cs`). `DecoyBaits` is one planted directory: its root, absolute
 path, creation time and nullable `RemovedUTC`. `DecoyMarkers` holds each random value a decoy file
 carries (`PRIMARY KEY (BaitId, Marker)`); markers are kept after the files are removed, because
-Git Guard and the proxy scan still recognise a copied value. `DecoyAlerts` is what the proxy saw,
-one row per `DedupeKey` (session, evidence, file, tool call), with bounded excerpts of the tool
-input and the last prompt. Reads never create or migrate: the commit hook reads markers on every
+Git Guard and the proxy scan still recognise a copied value. The scanner uses the highest rowid
+in this append-only marker table to detect new sets. The `notice-v1` kind identifies the exact
+notice template to compare during cleanup. `DecoyAlerts` records proxy observations and local
+OpenCode tool matches, one row per `DedupeKey`. Only proxy evidence can include bounded excerpts
+of the tool input and last prompt. Reads never create or migrate: the commit hook reads markers on every
 commit, read-only, and a file without the tables reads as empty. The schema is ensured before a
 store's first write. Removing the feature later would mean leaving these tables in place. See the
 [Decoys README](../../VibeRails/Services/Decoys/README.md).

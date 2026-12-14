@@ -316,13 +316,15 @@ public sealed class VcaHookRunner : IVcaHookRunner
         GitPreflightRunResult? passing = preflightResult;
         if (preflightResult.VcaSummary is not { } summary)
             passing = null;
-        // A staged decoy credential (VIBE-399) blocks on its own, and no signed exception covers it:
-        // there is no rule to sign against, and the fix is always to take the value out.
-        else if (preflightResult.Steps.Any(step => step.StepId == DecoyPreflightStep.Id
-                     && step.Status == GitPreflightStepStatus.Blocked))
+        // Signing can clear a VCA STOP only. A blocking error or another step's refusal remains.
+        else if (preflightResult.Steps.Any(step => step.Blocking &&
+                     (step.Status == GitPreflightStepStatus.Error ||
+                      step.Status == GitPreflightStepStatus.Blocked && step.StepId != VcaPreflightStep.Id)))
             passing = null;
         else if (_analyzer.ShouldBlockPreCommit(summary))
             passing = await TryStopBypassAsync(invocation, workingDirectory, preflightRequest, summary, cancellationToken);
+        else if (!preflightResult.CommitAllowed)
+            passing = null;
         if (recordOutcome)
             RecordPreCommitOutcome(passing ?? preflightResult, passed: passing is not null);
         return passing is null ? 1 : 0;
@@ -380,7 +382,7 @@ public sealed class VcaHookRunner : IVcaHookRunner
 
         await _presenter.WriteSuccessAsync("Exception approved. Checking the commit again...");
         var recheck = await RunPreflightAsync(preflightRequest, cancellationToken);
-        if (recheck.VcaSummary is { } rechecked && !_analyzer.ShouldBlockPreCommit(rechecked))
+        if (recheck.CommitAllowed && recheck.VcaSummary is { } rechecked && !_analyzer.ShouldBlockPreCommit(rechecked))
         {
             await _presenter.WriteSuccessAsync(
                 "The signed exception covers this commit. Git Guard adds its reason to the commit message.");

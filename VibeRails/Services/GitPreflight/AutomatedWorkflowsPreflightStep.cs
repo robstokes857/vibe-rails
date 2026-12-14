@@ -8,8 +8,7 @@ namespace VibeRails.Services.GitPreflight;
 
 /// <summary>
 /// Looks up Automations with a before-commit trigger and queues them the same way the post-commit
-/// hook queues after-commit runs. This never waits on the agent and never blocks Git: VCA is still
-/// the only preflight stage that can stop a commit.
+/// hook queues after-commit runs. This never waits on the agent and never blocks Git.
 /// </summary>
 public sealed class AutomatedWorkflowsPreflightStep(
     IJobStoreAccessor? jobStoreAccessor = null,
@@ -81,12 +80,12 @@ public sealed class AutomatedWorkflowsPreflightStep(
         }
 
         if (context.CompletedSteps?.Any(step => step.StepId == DecoyPreflightStep.Id
-                && step.Status == GitPreflightStepStatus.Blocked) == true)
+                && step.Status is GitPreflightStepStatus.Blocked or GitPreflightStepStatus.Error) == true)
         {
             return await FinishAsync(
                 context,
                 GitPreflightStepStatus.Skipped,
-                "The change holds a decoy credential, so before-commit automations were not started.",
+                "The decoy credential check blocked the change, so before-commit automations were not started.",
                 cancellationToken);
         }
 

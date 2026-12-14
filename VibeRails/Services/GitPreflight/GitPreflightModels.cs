@@ -62,7 +62,9 @@ public sealed record GitStagedFileSnapshot(
     // staged side or an added path's base side. A review bundle carries them so the reviewer's
     // rebuild places a new executable or a symlink as the requester staged it (VIBE-211).
     string? StagedMode = null,
-    string? PreviousMode = null);
+    string? PreviousMode = null,
+    // Frozen blob for byte-level checks when the text capture omitted its contents.
+    string? OmittedBlobId = null);
 
 public sealed record GitCheckSnapshotIdentity(string BaseCommit, string HeadCommit, IReadOnlyList<string>? CommitShas = null);
 

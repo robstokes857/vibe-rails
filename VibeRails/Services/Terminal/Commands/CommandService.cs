@@ -34,7 +34,9 @@ public sealed record PreparedTerminalSession(
     bool OpenCodeProxyActive = false,
     string? Executable = null,
     IReadOnlyList<string>? Argv = null,
-    string? InitialPrompt = null);
+    string? InitialPrompt = null,
+    bool ModelProxied = false,
+    bool OpenCodeStandalone = false);
 
 public class CommandService : ICommandService
 {
@@ -340,12 +342,13 @@ public class CommandService : ICommandService
         // Claude Code load every MCP tool schema up front. Behind a gateway it needs the
         // ClaudeGatewaySupportsToolSearch opt-in, except for api.anthropic.com
         // (LlmProxyClaudeConfig.KeepsToolSearch).
-        if (proxySettings.ClaudeLlmProxyEnabled
+        var claudeProxyActive = proxySettings.ClaudeLlmProxyEnabled
             && llm == LLM.Claude
             && !KeepsUnroutableInheritedBase(proxySettings.ClaudeEnterpriseNetworkProxy, LlmProxyClaudeConfig.BaseUrlVariable)
             && (UsesGatewayCredential(proxySettings.ClaudeEnterpriseNetworkProxy, proxySettings.ClaudeGatewayBearerToken)
                 || (!environment.ContainsKey(LlmProxyClaudeConfig.BaseUrlVariable)
-                    && !environment.ContainsKey(LlmProxyClaudeConfig.CustomHeadersVariable))))
+                    && !environment.ContainsKey(LlmProxyClaudeConfig.CustomHeadersVariable)));
+        if (claudeProxyActive)
         {
             environment[LlmProxyUpstream.ClaudeVariable] = LlmProxyUpstream.Capture(proxySettings.ClaudeEnterpriseNetworkProxy);
             var claudeProxyEnv = LlmProxyClaudeConfig.BuildClaudeProxyEnvironment(
@@ -446,6 +449,12 @@ public class CommandService : ICommandService
         var directArgv = new List<string>(launchArgs);
         LlmPromptArgvBuilder.AppendInitialPrompt(directArgv, llm, prompt);
 
+        // Contact variables also exist for direct providers. Only the selected model and a
+        // session-private server establish that this launch will actually use the relay.
+        var standalone = isOpenCodeBacked && launchArgs.Contains("--standalone")
+            && !launchArgs.Any(arg => arg == "--server" || arg.StartsWith("--server=", StringComparison.Ordinal));
+        var openCodeRouted = standalone && openCodeProxyActive && openCodeSessionModel is { } model
+            && (model.StartsWith("zai/", StringComparison.Ordinal) || model.StartsWith("xai/", StringComparison.Ordinal));
         return new PreparedTerminalSession(
             builder.Build(),
             cliCommand,
@@ -455,7 +464,9 @@ public class CommandService : ICommandService
             OpenCodeProxyActive: openCodeProxyActive || grokProxyActive,
             Executable: cli,
             Argv: directArgv,
-            InitialPrompt: prompt);
+            InitialPrompt: prompt,
+            ModelProxied: useCodexProxy || claudeProxyActive || grokProxyActive || openCodeRouted,
+            OpenCodeStandalone: standalone);
     }
 
     // Only the handoff can shrink. Budget the actual CLI args, prompt syntax and escaping

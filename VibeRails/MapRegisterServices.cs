@@ -230,7 +230,7 @@ namespace VibeRails
             serviceCollection.AddSingleton<LlmProxyExchangeSinkAdapter>();
             serviceCollection.AddSingleton<ILlmProxyExchangeSink>(sp => new Services.Decoys.DecoyExchangeScanner(
                 sp.GetRequiredService<LlmProxyExchangeSinkAdapter>(), sp.GetRequiredService<IDecoyStore>(),
-                sp.GetRequiredService<IAppEventBus>()));
+                sp.GetRequiredService<IAppEventBus>(), sessions: sp.GetRequiredService<Services.Decoys.IDecoyService>()));
             // SQLite stores are registered together above; board orchestration stays in the host.
             serviceCollection.AddSingleton<Services.Board.IBoardProjectResolver, Services.Board.BoardProjectResolver>();
             serviceCollection.AddSingleton<Services.Board.IBoardCommitService, Services.Board.BoardCommitService>();

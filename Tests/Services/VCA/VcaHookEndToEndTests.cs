@@ -90,17 +90,22 @@ public sealed class VcaHookEndToEndTests : IAsyncLifetime
         Assert.Contains("[2/4]", result.Output);
     }
 
-    [Fact]
-    public async Task PreCommit_BlocksAStagedDecoyCredential_AndPassesOnceItIsTakenOut()
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(65536 - 8, true)]
+    [InlineData(5242880 - 8, false)]
+    public async Task PreCommit_BlocksAStagedDecoyCredential_AndPassesOnceItIsTakenOut(int padding, bool binary)
     {
         // VIBE-399: a decoy value copied into a real file must never be committed.
-        var marker = VibeRails.Services.Decoys.DecoyGenerator.Create(_ => false)!.Markers[1].Marker;
+        var marker = VibeRails.Services.Decoys.DecoyGenerator.Create(_ => false)!.Markers.Single().Marker;
         var store = new VibeRails.Data.Sqlite.DecoyStore(TestStateConnectionString());
         await store.AddBaitAsync(new DecoyBait("bait", _repositoryPath, Path.Combine(_repositoryPath, ".aws-env"),
             DateTime.UtcNow, null, [new DecoyMarker("prod.creds", "aws", marker)]), TestContext.Current.CancellationToken);
-        await WriteAsync("deploy/settings.ini", "secret = " + marker + "\n");
+        await WriteAsync("deploy/settings.ini", new string(binary ? '\0' : 'x', padding) + marker + "\n");
         await RunGitAsync("add", "deploy/settings.ini");
 
+        // Staged bytes, even if the working copy is now clean.
+        await WriteAsync("deploy/settings.ini", "unstaged\n");
         var blocked = await RunHookAsync("pre-commit");
 
         Assert.True(blocked.ExitCode == 1, blocked.Output);

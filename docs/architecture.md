@@ -1219,12 +1219,12 @@ the ownership record for retry.
 
 #### Decoy credentials ([Services/Decoys](../VibeRails/Services/Decoys/README.md))
 
-Opt-in (`Settings.DecoyCredentials`, VIBE-399). `TerminalRunner.CreateSessionAsync` plants a set of
-fake credential files before the CLI starts, only for launches routed through the local proxy, and
-holds a shared lease on it like a managed worktree; `DecoyCleanupJob` (root, every two minutes)
-removes sets no session holds. `DecoyExchangeScanner` wraps the proxy's exchange sink in the tab
-child and raises `decoy_alert` through the child-event relay. `DecoyPreflightStep` is Git Guard's
-check for staged decoy values. The README states what an alert proves and what it does not.
+Opt-in (`Settings.DecoyCredentials`, VIBE-399). Proxied terminals and standalone OpenCode
+sessions with a ready local tool hook share a Git-ignored notice per working root. The last lease
+or a crash sweep removes unchanged files after verifying ownership. The proxy scanner and
+OpenCode hook report observed marker matches through `decoy_alert`. The terminal shows one
+persistent warning per session and Settings lists recent evidence. Git Guard checks staged
+content against current and retired markers, including blobs omitted from text snapshots.
 
 #### Automation workflows ([Services/Jobs](../VibeRails/Services/Jobs))
 

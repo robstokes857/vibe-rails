@@ -30,7 +30,7 @@ internal static class DecoyTestSupport
         Guid.NewGuid().ToString("N"), root, Path.Combine(root, ".aws-env"), DateTime.UtcNow, null,
         [.. markers.Select(marker => new DecoyMarker(file, "aws", marker))]);
 
-    internal static string Marker() => DecoyGenerator.Create(_ => false)!.Markers[1].Marker;
+    internal static string Marker() => DecoyGenerator.Create(_ => false)!.Markers.Single().Marker;
 
     internal static LlmProxyExchange Exchange(string body, string provider = "anthropic", string? sessionId = "session-1") =>
         new(Guid.NewGuid(), provider, "POST", "/llm/anthropic/v1/messages", 200, body, body, "", false, 10,

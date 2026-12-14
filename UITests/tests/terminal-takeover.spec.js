@@ -3,6 +3,35 @@ const button = '#vb-terminal-automations-btn';
 const takeoverToast = '.notAToasttoast-container > .notAToastvr-dark';
 
 for (const width of [1280, 390]) {
+    test(`a decoy tool result gives one persistent warning without taking over at ${width}px`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 850 });
+        const fixture = await openFixture(page);
+        const notice = page.locator(takeoverToast);
+        await expect.poll(() => fixture.sockets.has('events')).toBe(true);
+        const send = evidence => fixture.sockets.get('events').send(JSON.stringify({
+            type: 'decoy_alert', payload: {
+                tabId: 'ordinary', sessionId: 'ordinary-session', provider: 'kimi-k3',
+                baitDirectory: 'C:/fixture/.rsa', relativePath: 'private.pem', toolName: 'read', evidence
+            }
+        }));
+        send('path_in_tool_call');
+        send('local_tool_result');
+        send('content_in_tool_result');
+        await expect(notice).toHaveCount(1);
+        await expect(notice).toContainText('Decoy file activity in My terminal');
+        await expect(notice).toContainText('The read tool returned the marker from .rsa/private.pem.');
+        await page.waitForTimeout(6500);
+        await expect(notice).toBeVisible();
+        expect(await notice.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+        expect(await notice.evaluate(node => node.getBoundingClientRect().right)).toBeLessThanOrEqual(width);
+        await notice.locator('.notAToastclsBtn').click();
+        await expect(notice).toHaveCount(0);
+        send('local_tool_result');
+        await page.waitForTimeout(250);
+        await expect(notice).toHaveCount(0);
+        expect(fixture.connections).toEqual(['ordinary']);
+    });
+
     test(`remote takeover uses the shared toast until clicked away at ${width}px`, async ({ page }, testInfo) => {
         await page.setViewportSize({ width, height: 850 });
         const fixture = await openFixture(page);
@@ -85,7 +114,7 @@ async function openFixture(page) {
             label: 'My terminal', customLabel: true
         }));
     });
-    await page.routeWebSocket('**/api/v1/events/ws*', () => {});
+    await page.routeWebSocket('**/api/v1/events/ws*', socket => sockets.set('events', socket));
     await page.routeWebSocket('**/api/v1/terminal/tabs/*/ws*', socket => {
         const id = new URL(socket.url()).pathname.split('/')[5];
         sockets.set(id, socket);

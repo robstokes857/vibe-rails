@@ -65,12 +65,14 @@ internal sealed class GitBlobBatchReader : IAsyncDisposable
     /// <summary>
     /// The blob's exact bytes, or null when the id is not a readable blob (missing, another object
     /// type), is larger than <paramref name="maximumBytes"/>, or git failed or timed out. An
-    /// oversized blob is skipped on the stream, not read into memory.
+    /// oversized blob is skipped on the stream, not read into memory. With a chunk consumer, pass
+    /// each borrowed buffer to it synchronously and return an empty array on success.
     /// </summary>
     public async Task<byte[]?> TryReadBlobAsync(
         string objectId,
         long maximumBytes,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<ReadOnlyMemory<byte>>? consumeChunk = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
@@ -102,15 +104,31 @@ internal sealed class GitBlobBatchReader : IAsyncDisposable
                 throw new InvalidDataException($"git cat-file answered \"{header}\" for {objectId}.");
             }
 
-            if (fields[1] != "blob" || size > maximumBytes || size > Array.MaxLength)
+            if (fields[1] != "blob" || size > maximumBytes || (consumeChunk is null && size > Array.MaxLength))
             {
                 // Keep the stream in step without holding the object: skip its bytes and the LF.
                 await SkipAsync(process, size + 1, deadline.Token);
                 return null;
             }
 
-            var content = new byte[size];
-            await ReadExactlyAsync(process, content, deadline.Token);
+            byte[] content;
+            if (consumeChunk is null)
+            {
+                content = new byte[size];
+                await ReadExactlyAsync(process, content, deadline.Token);
+            }
+            else
+            {
+                content = [];
+                var chunk = new byte[64 * 1024];
+                while (size > 0)
+                {
+                    var part = chunk.AsMemory(0, (int)Math.Min(size, chunk.Length));
+                    await ReadExactlyAsync(process, part, deadline.Token);
+                    consumeChunk(part);
+                    size -= part.Length;
+                }
+            }
             var terminator = new byte[1];
             await ReadExactlyAsync(process, terminator, deadline.Token);
             if (terminator[0] != (byte)'\n')

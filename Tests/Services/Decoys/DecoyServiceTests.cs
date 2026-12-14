@@ -1,4 +1,6 @@
 using Microsoft.Data.Sqlite;
+using System.Text.Json.Nodes;
+using Tests.Services.ReviewRequests;
 using VibeRails.Data.Sqlite;
 using VibeRails.DB;
 using VibeRails.Services.Decoys;
@@ -46,9 +48,9 @@ public sealed class DecoyServiceTests : IDisposable
         Assert.NotNull(lease);
         var bait = Assert.Single(await Store.ListBaitsAsync(includeRemoved: false, Ct));
         Assert.Equal(Path.GetFullPath(Root), bait.RootPath);
-        Assert.Equal("*\n", File.ReadAllText(Path.Combine(bait.Directory, ".gitignore")));
+        Assert.Equal(DecoyGenerator.GitIgnoreContent(bait.Id), File.ReadAllText(Path.Combine(bait.Directory, ".gitignore")));
         Assert.True(DecoyService.IsIntact(bait));
-        Assert.Equal(4, bait.Markers.Select(marker => marker.RelativePath).Distinct().Count());
+        Assert.Single(bait.Markers);
     }
 
     [Fact]
@@ -99,7 +101,79 @@ public sealed class DecoyServiceTests : IDisposable
 
         Assert.Equal("my own notes", File.ReadAllText(edited));
         Assert.Equal("keep", File.ReadAllText(Path.Combine(bait.Directory, "mine.txt")));
-        Assert.Equal(2, Directory.GetFiles(bait.Directory).Length);
+        Assert.True(File.Exists(Path.Combine(bait.Directory, ".gitignore")));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task EditsWithTheMarkerStillPresentSurviveCloseAndCrash(bool crash, bool append)
+    {
+        var plan = DecoyGenerator.Create(_ => false)!;
+        var directory = Path.Combine(Root, plan.DirectoryName);
+        using var lease = crash ? null : await Service.AcquireAsync(Root, Ct);
+        if (crash)
+        {
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, ".gitignore"), DecoyGenerator.GitIgnoreContent("crash"));
+            File.WriteAllText(Path.Combine(directory, plan.Files[0].RelativePath), plan.Files[0].Content);
+            await Store.AddBaitAsync(new DecoyBait("crash", Root, directory, DateTime.UtcNow, null, plan.Markers), Ct);
+        }
+        var bait = Assert.Single(await Store.ListBaitsAsync(false, Ct));
+        var path = Path.Combine(bait.Directory, bait.Markers[0].RelativePath);
+        var original = File.ReadAllText(path);
+        var edited = append ? original + "keep this note" : original.Replace("Vibe Rails", "Other Name");
+        File.WriteAllText(path, edited);
+        Assert.False(DecoyService.IsIntact(bait));
+        if (crash) Assert.Equal(1, await Service.CleanupAsync(Ct));
+        else lease!.Dispose();
+        await WaitUntil(async () => (await Store.ListBaitsAsync(false, Ct)).Count == 0);
+        Assert.Equal(edited, File.ReadAllText(path));
+        Assert.True(File.Exists(Path.Combine(bait.Directory, ".gitignore")));
+    }
+
+    [Fact]
+    public async Task CleanupPreservesAReplacementIgnoreFileEvenWhenItContainsOnlyAStar()
+    {
+        var lease = await Service.AcquireAsync(Root, Ct);
+        var bait = Assert.Single(await Store.ListBaitsAsync(false, Ct));
+        var ignore = Path.Combine(bait.Directory, ".gitignore");
+        File.WriteAllText(ignore, "*\n");
+        lease!.Dispose();
+        await WaitUntil(async () => (await Store.ListBaitsAsync(false, Ct)).Count == 0);
+        Assert.Equal("*\n", File.ReadAllText(ignore));
+        Assert.False(File.Exists(Path.Combine(bait.Directory, bait.Markers[0].RelativePath)));
+    }
+
+    [Fact]
+    public async Task StaleSweepCannotRemoveTheReplacementAtTheSamePath()
+    {
+        foreach (var name in DecoyGenerator.DirectoryNames.Skip(1)) Directory.CreateDirectory(Path.Combine(Root, name));
+        var lease = await Service.AcquireAsync(Root, Ct);
+        var stale = Assert.Single(await Store.ListBaitsAsync(false, Ct));
+        lease!.Dispose();
+        await WaitUntil(async () => (await Store.ListBaitsAsync(false, Ct)).Count == 0);
+        using var replacement = await Service.AcquireAsync(Root, Ct);
+        var live = Assert.Single(await Store.ListBaitsAsync(false, Ct));
+        Assert.Equal(stale.Directory, live.Directory);
+        Assert.False(await Service.TryRemoveAsync(stale, TimeSpan.FromSeconds(2), Ct));
+        Assert.True(DecoyService.IsIntact(live));
+    }
+
+    [Fact]
+    public async Task LegacySetWithOneValueReplacedIsLeftAlone()
+    {
+        var directory = Path.Combine(Root, ".aws-env");
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "keys.txt");
+        var marker = DecoyTestSupport.Marker();
+        File.WriteAllText(path, marker + "\nmy own value");
+        await Store.AddBaitAsync(new DecoyBait("legacy", Root, directory, DateTime.UtcNow, null,
+            [new("keys.txt", "github", marker), new("keys.txt", "openai", DecoyTestSupport.Marker())]), Ct);
+        Assert.Equal(1, await Service.CleanupAsync(Ct));
+        Assert.Equal(marker + "\nmy own value", File.ReadAllText(path));
     }
 
     [Fact]
@@ -136,7 +210,7 @@ public sealed class DecoyServiceTests : IDisposable
 
         using var next = await Service.AcquireAsync(Root, Ct);
 
-        Assert.Equal("*\n", File.ReadAllText(ignore));
+        Assert.Equal(DecoyGenerator.GitIgnoreContent(bait.Id), File.ReadAllText(ignore));
         Assert.Single(await Store.ListBaitsAsync(includeRemoved: false, Ct));
     }
 
@@ -147,7 +221,7 @@ public sealed class DecoyServiceTests : IDisposable
         var plan = DecoyGenerator.Create(_ => false)!;
         var directory = Path.Combine(Root, plan.DirectoryName);
         Directory.CreateDirectory(directory);
-        File.WriteAllText(Path.Combine(directory, ".gitignore"), "*\n");
+        File.WriteAllText(Path.Combine(directory, ".gitignore"), DecoyGenerator.GitIgnoreContent("crashed"));
         foreach (var file in plan.Files) File.WriteAllText(Path.Combine(directory, file.RelativePath), file.Content);
         await Store.AddBaitAsync(new DecoyBait("crashed", Root, directory, DateTime.UtcNow, null, plan.Markers), Ct);
 
@@ -176,6 +250,57 @@ public sealed class DecoyServiceTests : IDisposable
         foreach (var name in DecoyGenerator.DirectoryNames) Directory.CreateDirectory(Path.Combine(Root, name));
         Assert.Null(await Service.AcquireAsync(Root, Ct));
         Assert.Empty(await Store.ListBaitsAsync(includeRemoved: true, Ct));
+    }
+
+    [Fact]
+    public async Task DirectOpenCodeRequiresAReadyHookAndTheExactSessionMarker()
+    {
+        var service = Service;
+        var events = new ReviewRequestTestSupport.RecordingEventBus();
+        const string key = "OPENCODE_CONFIG_CONTENT";
+        var environment = new Dictionary<string, string>
+        {
+            [key] = """{"model":"moonshotai/kimi-k3","plugin":["other"]}""",
+            ["OPENCODE_PURE"] = ""
+        };
+        using var monitor = Assert.IsType<OpenCodeDecoyMonitor>(
+            service.WatchOpenCode(environment, "s", Root, "kimi-k3", events));
+        var config = JsonNode.Parse(environment[key])!;
+        Assert.Equal("moonshotai/kimi-k3", (string?)config["model"]);
+        Assert.Equal("other", (string?)config["plugin"]![0]);
+        var dir = new Uri(config["plugin"]![1]!.GetValue<string>()).LocalPath;
+        Assert.True(File.Exists(Path.Combine(dir, "index.js")));
+        Assert.Empty(await Store.ListBaitsAsync(false, Ct));
+        File.WriteAllText(Path.Combine(dir, "ready"), "");
+        await WaitUntil(() => Task.FromResult(service.ActiveBait("s") is not null));
+        var bait = service.ActiveBait("s")!;
+        Assert.True(DecoyService.IsIntact(bait));
+        File.WriteAllText(Path.Combine(dir, "seen-" + DecoyTestSupport.Marker() + "-read"), "");
+        File.WriteAllText(Path.Combine(dir, "seen-" + bait.Markers.Single().Marker + "-bash"), "");
+        await WaitUntil(() =>
+        {
+            lock (events.Events) return Task.FromResult(events.Events.Count > 0);
+        });
+        var alert = Assert.Single(await Store.ListAlertsAsync(10, Ct));
+        Assert.Equal("local_tool_result", alert.Evidence);
+        Assert.Equal("bash", alert.ToolName);
+        Assert.Equal("kimi-k3", alert.Provider);
+        Assert.Null(alert.UpstreamHost);
+        Assert.Equal(bait.Id, alert.BaitId);
+        Assert.Equal("decoy_alert", Assert.Single(events.Events).Type);
+        monitor.Dispose();
+        await monitor.Completion.WaitAsync(Ct);
+        Assert.False(Directory.Exists(dir));
+        await WaitUntil(async () => (await Store.ListBaitsAsync(false, Ct)).Count == 0);
+        Assert.False(Directory.Exists(bait.Directory));
+    }
+
+    [Fact]
+    public void PureOpenCodeDoesNotLoadAMonitor()
+    {
+        var environment = new Dictionary<string, string> { ["OPENCODE_PURE"] = "true" };
+        Assert.Null(Service.WatchOpenCode(environment, "s", Root, "kimi-k3", new ReviewRequestTestSupport.RecordingEventBus()));
+        Assert.Single(environment);
     }
 
     [Fact]

@@ -12,11 +12,9 @@ using VibeRails.Interfaces;
 namespace VibeRails.Services.Decoys;
 
 /// <summary>
-/// Watches what the LLM proxy relays for decoy credentials (VIBE-399). It wraps the exchange sink,
-/// so it sees every authenticated request every proxy route relays, after the response, with the
-/// bytes that went upstream. Nothing on the relay path waits for it and no byte changes: the scan
-/// runs on one background reader, and a full queue drops the oldest exchange (the CLI resends its
-/// history, so a dropped request's decoy shows up again in the next one).
+/// Examines recorded requests, including local failures, after the relay finishes. The scanner
+/// leaves the request untouched. One background reader processes the queue. When full it drops
+/// the oldest exchange, so detection is best effort.
 ///
 /// The proxy runs in the terminal tab's own process, so the <c>decoy_alert</c> event it publishes
 /// reaches the browser through the root's child-event relay, which adds the tab id.
@@ -35,19 +33,20 @@ public sealed class DecoyExchangeScanner : ILlmProxyExchangeSink
     private readonly Channel<LlmProxyExchange> _queue = Channel.CreateBounded<LlmProxyExchange>(
         new BoundedChannelOptions(8) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true });
     private readonly Lock _gate = new();
-    // Directory mentions in each conversation's last scanned request, so a resend is not parsed again.
-    private readonly Dictionary<string, string> _lastSignature = new(StringComparer.Ordinal);
+    private long _markerVersion = -1;
+    private readonly IDecoyService? _sessions;
     private readonly HashSet<string> _alerted = new(StringComparer.Ordinal);
     private int _started;
     private NeedleSet? _needles;
     private DateTimeOffset _loadedAt = DateTimeOffset.MinValue;
     private int _loadedVersion = -1;
 
-    public DecoyExchangeScanner(ILlmProxyExchangeSink inner, IDecoyStore store, IAppEventBus events, TimeProvider? clock = null)
+    public DecoyExchangeScanner(ILlmProxyExchangeSink inner, IDecoyStore store, IAppEventBus events, TimeProvider? clock = null, IDecoyService? sessions = null)
     {
         _inner = inner;
         _store = store;
         _events = events;
+        _sessions = sessions;
         _clock = clock ?? TimeProvider.System;
     }
 
@@ -86,29 +85,22 @@ public sealed class DecoyExchangeScanner : ILlmProxyExchangeSink
     {
         var needles = await GetNeedlesAsync(ct);
         if (needles is null) return [];
-        // What went upstream: a saver stage could in principle have dropped the lines that held it.
+        // Prefer the transformed request. Even a local rejection can have a recorded body.
         var body = exchange.RequestAfter.Length > 0 ? exchange.RequestAfter : exchange.RequestBefore;
         if (body.Length == 0) return [];
         var present = DecoyRequestInspector.FindPresent(body, needles.List, needles.Search);
+        // A basename alone is ambiguous across projects. Only consider this session's own
+        // live lease, then verify the actual path in the decoded tool input.
+        var active = exchange.SessionId is { } session ? _sessions?.ActiveBait(session) : null;
+        if (active is not null && body.Contains(active.DirectoryName, StringComparison.Ordinal))
+            foreach (var file in active.Markers.Select(marker => marker.RelativePath).Distinct())
+                present[new DecoyNeedle(active.DirectoryName, DecoyNeedleKind.Directory, active.Id, file, active.Directory)] = 1;
         if (present.Count == 0) return [];
-
-        // A decoy's contents in the request always get a full look: that is the incident this
-        // exists for, and the stored dedupe keys keep the resent history from alerting twice. A
-        // directory name alone is common (a root listing shows it in every later request), so such
-        // a request is parsed only when the mentions changed in this conversation.
-        var conversationKey = (exchange.SessionId ?? "") + "\u001f" + ConversationFingerprint(body);
-        var signature = string.Join('\n', present
-            .Select(pair => pair.Key.Text + "=" + pair.Value.ToString(CultureInfo.InvariantCulture))
-            .Order(StringComparer.Ordinal));
-        var directoriesOnly = present.Keys.All(needle => needle.Kind == DecoyNeedleKind.Directory);
-        lock (_gate)
-        {
-            if (directoriesOnly && _lastSignature.TryGetValue(conversationKey, out var last) && last == signature) return [];
-        }
 
         var alerts = new List<DecoyAlert>();
         foreach (var finding in DecoyRequestInspector.Inspect(body, present.Keys))
         {
+            if (finding.Evidence == DecoyRequestInspector.PathInToolCall && !NamesFile(finding)) continue;
             var key = DedupeKey(exchange.SessionId, finding);
             lock (_gate)
             {
@@ -127,30 +119,33 @@ public sealed class DecoyExchangeScanner : ILlmProxyExchangeSink
             if (!isNew) continue;
             alerts.Add(alert);
             Log.Warning(
-                "[Decoys] {Evidence}: {Directory}/{File} in a {Provider} request to {Host} (HTTP {Status}), session {SessionId}, tool {Tool}",
+                "[Decoys] {Evidence}: {Directory}/{File} in a {Provider} request (target {Host}, relay status {Status}), session {SessionId}, tool {Tool}",
                 finding.Evidence, finding.Needle.Directory, finding.Needle.RelativePath, exchange.Provider,
                 exchange.UpstreamHost ?? "unknown host", exchange.StatusCode, exchange.SessionId ?? "none", finding.ToolName ?? "none");
-            _events.Publish(AlertEventType, ToPayload(alert, finding.Needle.Directory), AppJsonSerializerContext.Default.DecoyAlertPayload);
-        }
-        lock (_gate)
-        {
-            if (_lastSignature.Count >= MaxRemembered) _lastSignature.Clear();
-            _lastSignature[conversationKey] = signature;
+            // Mentions (including denied reads) are available in Settings only.
+            if (alert.Evidence != DecoyRequestInspector.PathInToolCall)
+                _events.Publish(AlertEventType, ToPayload(alert, finding.Needle.Directory), AppJsonSerializerContext.Default.DecoyAlertPayload);
         }
         return alerts;
     }
 
-    /// <summary>
-    /// Tells conversations in one terminal apart: a Claude Code subagent sends its own history beside
-    /// the main one. The opening of the message list differs between them and stays put as each grows.
-    /// </summary>
-    internal static string ConversationFingerprint(string body)
+    private static bool NamesFile(DecoyFinding finding)
     {
-        var start = body.IndexOf("\"messages\"", StringComparison.Ordinal);
-        if (start < 0) start = body.IndexOf("\"input\"", StringComparison.Ordinal);
-        if (start < 0) return "";
-        var window = body.AsSpan(start, Math.Min(1024, body.Length - start));
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(window.ToString())))[..16];
+        if (finding.ToolInput is not { } input) return false;
+        var needle = finding.Needle;
+        var absolute = Path.Combine(needle.Directory, needle.RelativePath).Replace('\\', '/');
+        var relative = needle.Text + "/" + needle.RelativePath;
+        var normalized = input.Replace('\\', '/').Trim();
+        // Only bare path arguments and simple commands. Do not guess a shell's cwd after a cd.
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        foreach (var prefix in new[] { "", "cat ", "type ", "Get-Content ", "head ", "tail " })
+        {
+            if (!normalized.StartsWith(prefix, comparison)) continue;
+            var path = normalized[prefix.Length..].Trim().Trim('"', '\'');
+            if (path.Equals(absolute, comparison) || path.Equals(relative, comparison) || path.Equals("./" + relative, comparison))
+                return true;
+        }
+        return false;
     }
 
     internal static DecoyAlertPayload ToPayload(DecoyAlert alert, string directory) => new(
@@ -170,6 +165,13 @@ public sealed class DecoyExchangeScanner : ILlmProxyExchangeSink
         var version = DecoyService.PlantedVersion;
         if (now - _loadedAt < RefreshInterval && version == _loadedVersion) return _needles;
 
+        var markerVersion = await _store.MarkerVersionAsync(ct);
+        if (markerVersion == _markerVersion)
+        {
+            _loadedAt = now;
+            _loadedVersion = version;
+            return _needles;
+        }
         var baits = await _store.ListBaitsAsync(includeRemoved: true, ct);
         var needles = new List<DecoyNeedle>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -181,10 +183,8 @@ public sealed class DecoyExchangeScanner : ILlmProxyExchangeSink
                 if (DecoyGenerator.IsMarkerShaped(marker.Marker) && seen.Add(marker.Marker))
                     needles.Add(new DecoyNeedle(marker.Marker, DecoyNeedleKind.Marker, bait.Id, marker.RelativePath, bait.Directory));
             }
-            // Only a planted directory's name means anything in a tool call; names repeat across roots.
-            if (bait.RemovedUTC is null && seen.Add(bait.DirectoryName))
-                needles.Add(new DecoyNeedle(bait.DirectoryName, DecoyNeedleKind.Directory, bait.Id, "", bait.Directory));
         }
+        _markerVersion = markerVersion;
         _needles = needles.Count == 0 ? null : new NeedleSet(needles, SearchValues.Create(
             needles.Select(needle => needle.Text).ToArray(), StringComparison.Ordinal));
         _loadedAt = now;

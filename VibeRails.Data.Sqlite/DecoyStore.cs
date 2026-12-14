@@ -67,33 +67,39 @@ public sealed class DecoyStore : IDecoyStore
     {
         using var db = OpenForRead();
         if (db is null || !HasTable(db, "DecoyBaits") || !HasTable(db, "DecoyMarkers")) return [];
-        var baits = new List<(string Id, string Root, string Directory, DateTime Created, DateTime? Removed)>();
-        using (var command = db.CreateCommand())
+        using var command = db.CreateCommand();
+        // One snapshot, including the live filter. A cleanup must never fetch retired markers.
+        command.CommandText = """
+            SELECT b.Id, b.RootPath, b.Directory, b.CreatedUTC, b.RemovedUTC, m.RelativePath, m.Kind, m.Marker
+            FROM DecoyBaits b LEFT JOIN DecoyMarkers m ON m.BaitId=b.Id
+            """ + (includeRemoved ? "" : " WHERE b.RemovedUTC IS NULL") +
+            " ORDER BY b.CreatedUTC DESC, b.Id, m.RelativePath, m.Marker;";
+        var baits = new List<DecoyBait>();
+        List<DecoyMarker> markers = [];
+        using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
         {
-            command.CommandText = includeRemoved
-                ? "SELECT Id, RootPath, Directory, CreatedUTC, RemovedUTC FROM DecoyBaits ORDER BY CreatedUTC DESC;"
-                : "SELECT Id, RootPath, Directory, CreatedUTC, RemovedUTC FROM DecoyBaits WHERE RemovedUTC IS NULL ORDER BY CreatedUTC DESC;";
-            using var reader = await command.ExecuteReaderAsync(ct);
-            while (await reader.ReadAsync(ct))
-                baits.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2), ParseUtc(reader.GetString(3)),
-                    reader.IsDBNull(4) ? null : ParseUtc(reader.GetString(4))));
-        }
-        if (baits.Count == 0) return [];
-
-        var markers = new Dictionary<string, List<DecoyMarker>>(StringComparer.Ordinal);
-        using (var command = db.CreateCommand())
-        {
-            command.CommandText = "SELECT BaitId, Marker, RelativePath, Kind FROM DecoyMarkers ORDER BY BaitId, RelativePath, Marker;";
-            using var reader = await command.ExecuteReaderAsync(ct);
-            while (await reader.ReadAsync(ct))
+            var id = reader.GetString(0);
+            if (baits.Count == 0 || baits[^1].Id != id)
             {
-                if (!markers.TryGetValue(reader.GetString(0), out var list))
-                    markers[reader.GetString(0)] = list = [];
-                list.Add(new DecoyMarker(reader.GetString(2), reader.GetString(3), reader.GetString(1)));
+                markers = [];
+                baits.Add(new DecoyBait(id, reader.GetString(1), reader.GetString(2), ParseUtc(reader.GetString(3)),
+                    reader.IsDBNull(4) ? null : ParseUtc(reader.GetString(4)), markers));
             }
+            if (!reader.IsDBNull(7))
+                markers.Add(new DecoyMarker(reader.GetString(5), reader.GetString(6), reader.GetString(7)));
         }
-        return baits.Select(bait => new DecoyBait(bait.Id, bait.Root, bait.Directory, bait.Created, bait.Removed,
-            markers.TryGetValue(bait.Id, out var list) ? list : [])).ToList();
+        return baits;
+    }
+
+    /// <inheritdoc />
+    public async Task<long> MarkerVersionAsync(CancellationToken ct = default)
+    {
+        using var db = OpenForRead();
+        if (db is null || !HasTable(db, "DecoyMarkers")) return 0;
+        using var command = db.CreateCommand();
+        command.CommandText = "SELECT IFNULL(MAX(rowid), 0) FROM DecoyMarkers;";
+        return (long)(await command.ExecuteScalarAsync(ct))!;
     }
 
     /// <inheritdoc />
