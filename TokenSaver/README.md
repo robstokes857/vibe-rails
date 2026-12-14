@@ -17,6 +17,10 @@ It is a **library**, not a service. It is compiled into `vb.exe` and its routes 
 mapped into the same Kestrel host as the rest of VibeRails. There is no separate
 process, no separate port, and no way to run it standalone.
 
+The [outbound image compression proposal](outbound-images.md) covers lossless
+copies of inline images, including computer-control screenshots. The current
+rewriters leave images unchanged.
+
 - [The one-paragraph version](#the-one-paragraph-version)
 - [Where the compression actually lives](#where-the-compression-actually-lives)
 - [The stage catalog](#the-stage-catalog)
