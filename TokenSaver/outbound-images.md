@@ -132,11 +132,13 @@ returns the original request and can change a previously optimized prefix.
 
 ### The relay shares the memory budget
 
-The three transforms currently decline a declared body over 10 MiB. A null
-transform leads [CaptureRequestAsync](LlmProxyRelay.cs) to read the entire body
-into a MemoryStream. Unknown-length overflow instead returns a
-[PrefixedBodyStream](Minify/PrefixedBodyStream.cs) and avoids the second read.
-Changing only the transform constant leaves an unbounded read in the relay.
+The three transforms decline a declared body over 10 MiB. Since VIBE-420,
+[CaptureRequestAsync](LlmProxyRelay.cs) can buffer up to 100 MiB for a declared
+request and share the unchanged original and forwarded copies. Unknown-length
+overflow during a rewrite still uses a
+[PrefixedBodyStream](Minify/PrefixedBodyStream.cs). The proposed 32 MiB capture
+budget below would now affect requests accepted and scanned today. Coordinate it
+with VIBE-421 to preserve inspection coverage above that threshold.
 
 - Consolidate request reading and capture under one counted reader, including
   off, paused and declined routes. Cap full exchange capture at 32 MiB per request

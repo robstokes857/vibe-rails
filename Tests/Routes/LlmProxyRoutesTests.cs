@@ -135,6 +135,85 @@ public class LlmProxyRoutesTests
     }
 
     [Fact]
+    public async Task OpenAiProxy_LargeScreenshotHistory_PassesKestrelsDefaultLimitIntact()
+    {
+        // Exercise the real Kestrel listener. DefaultHttpContext has no 30,000,000-byte cap.
+        var body = new byte[30_000_001];
+        body.AsSpan().Fill((byte)'A');
+        "{\"model\":\"large-request\",\"input\":\"data:image/png;base64,"u8.CopyTo(body);
+        "\"}"u8.CopyTo(body.AsSpan(^2));
+        using var content = new ByteArrayContent(body);
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+
+        var result = await SendThroughProxyAsync(
+            enabled: true, authenticated: true, TestContext.Current.CancellationToken,
+            tokenSaverEnabled: true, tokenSaverFlags: MinifyFlags.Default, requestContent: content);
+
+        Assert.Equal(HttpStatusCode.OK, result.StatusCode);
+        Assert.True(body.AsSpan().SequenceEqual(result.UpstreamBody));
+        var exchange = Assert.Single(result.Exchanges);
+        Assert.Equal("large-request", exchange.Model);
+        Assert.Equal(body.Length, exchange.RequestBefore.Length);
+        Assert.Equal(exchange.RequestBefore, exchange.RequestAfter);
+        Assert.Empty(result.SavingsRecords);
+    }
+
+    [Theory]
+    [InlineData(true, HttpStatusCode.RequestEntityTooLarge)]
+    [InlineData(false, HttpStatusCode.Unauthorized)]
+    public async Task OpenAiProxy_OversizedRequest_ChecksAuthThenRejectsBeforeUpload(
+        bool authenticated, HttpStatusCode expected)
+    {
+        // Expect: 100-continue lets the CLI receive the rejection without uploading 100 MiB.
+        using var content = new ByteArrayContent([]);
+        content.Headers.ContentLength = 100L * 1024 * 1024 + 1;
+        var result = await SendThroughProxyAsync(
+            enabled: true, authenticated, TestContext.Current.CancellationToken,
+            requestContent: content);
+
+        Assert.Equal(expected, result.StatusCode);
+        Assert.Equal(0, result.UpstreamCallCount);
+        Assert.Empty(result.Events);
+        if (!authenticated)
+        {
+            Assert.Empty(result.Exchanges);
+            Assert.DoesNotContain("100 MiB", result.ResponseBody);
+            return;
+        }
+
+        Assert.Contains("100 MiB", result.ResponseBody);
+        Assert.Equal(413, Assert.Single(result.Exchanges).StatusCode);
+    }
+
+    [Fact]
+    public async Task OpenAiProxy_ChunkedUploadExceedsLimitDuringSend_ReturnsLocal413()
+    {
+        using var content = new ChunkedUpload();
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        var result = await SendThroughProxyAsync(
+            enabled: true, authenticated: true, TestContext.Current.CancellationToken,
+            tokenSaverEnabled: true, tokenSaverFlags: MinifyFlags.Default, requestContent: content);
+
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, result.StatusCode);
+        Assert.Contains("100 MiB", result.ResponseBody);
+        Assert.Equal(1, result.UpstreamCallCount); // The relay starts streaming after the rewrite cap.
+        Assert.Empty(result.Events);
+        Assert.Equal(413, Assert.Single(result.Exchanges).StatusCode);
+    }
+
+    [Fact]
+    public async Task OpenAiProxy_Provider413_PreservesProvidersMessage()
+    {
+        var result = await SendThroughProxyAsync(
+            enabled: true, authenticated: true, TestContext.Current.CancellationToken,
+            upstreamBody: "Provider upload limit", upstreamStatus: HttpStatusCode.RequestEntityTooLarge);
+
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, result.StatusCode);
+        Assert.Equal("Provider upload limit", result.ResponseBody);
+        Assert.Equal(413, Assert.Single(result.Exchanges).StatusCode);
+    }
+
+    [Fact]
     public async Task OpenAiProxy_UpstreamBodyFaultsBeforeFirstByte_Returns502NotFabricated200()
     {
         // The upstream returned 200 headers but its body died before the first relayed byte. The
@@ -277,7 +356,8 @@ public class LlmProxyRoutesTests
         CondenseOptions tokenSaverCondense = default,
         string upstreamBody = "relay-ok",
         string upstreamMediaType = "text/plain",
-        HttpStatusCode upstreamStatus = HttpStatusCode.OK)
+        HttpStatusCode upstreamStatus = HttpStatusCode.OK,
+        HttpContent? requestContent = null)
     {
         // Port 0 = kernel-assigned: two Kestrel-hosted test classes running in parallel can race a
         // find-then-rebind port picker, so bind ephemeral and read the real address after start.
@@ -330,7 +410,9 @@ public class LlmProxyRoutesTests
             request.Headers.TryAddWithoutValidation(LlmProxyCodexConfig.TabHeaderName, TabToken);
             request.Headers.TryAddWithoutValidation("Cookie", "session=cookie-secret");
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "upstream-auth-secret");
-            request.Content = new StringContent(requestBody, Encoding.UTF8, "application/json");
+            request.Content = requestContent ?? new StringContent(requestBody, Encoding.UTF8, "application/json");
+            if (requestContent is not null)
+                request.Headers.ExpectContinue = true;
 
             using var response = await SharedClient.SendAsync(request, cancellationToken);
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -430,7 +512,9 @@ public class LlmProxyRoutesTests
         {
             CallCount += 1;
             RequestUri = request.RequestUri;
-            if (request.Content is not null)
+            if (request.Content is StreamContent streamed)
+                await streamed.CopyToAsync(Stream.Null, cancellationToken);
+            else if (request.Content is not null)
                 RequestBody = await request.Content.ReadAsByteArrayAsync(cancellationToken);
 
             // The shape SocketsHttpHandler throws for a post-connect transport failure (reset
@@ -445,6 +529,24 @@ public class LlmProxyRoutesTests
                     ? new ThrowingContent()
                     : new StringContent(responseBody, Encoding.UTF8, mediaType)
             };
+        }
+    }
+
+    // Cross the ceiling on a real chunked connection without allocating a 100 MiB fixture.
+    private sealed class ChunkedUpload : HttpContent
+    {
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            var block = new byte[64 * 1024];
+            for (int remaining = 100 * 1024 * 1024; remaining > 0; remaining -= block.Length)
+                await stream.WriteAsync(block);
+            await stream.WriteAsync(block.AsMemory(0, 1));
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
         }
     }
 

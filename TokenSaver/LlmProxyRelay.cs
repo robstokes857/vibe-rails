@@ -19,6 +19,11 @@ internal static class LlmProxyRelay
 {
     private const string UpstreamScheme = "https";
 
+    // A CLI may resend the entire screenshot history on every turn. Keep a finite ceiling:
+    // even without a rewrite, the exchange log retains the request and accounts for both copies.
+    private const int MaxRequestBodyMiB = 100;
+    private const int MaxRequestBodyBytes = MaxRequestBodyMiB * 1024 * 1024;
+
     private static readonly HashSet<string> HopByHopHeaders = new(StringComparer.OrdinalIgnoreCase)
     {
         "Connection",
@@ -148,6 +153,16 @@ internal static class LlmProxyRelay
         TransformedRequestBody? transformed = null;
         try
         {
+            // Only the authenticated provider relay gets more than Kestrel's 30,000,000 bytes.
+            // Set this before the first body read, including the token saver's eligibility pass.
+            if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+                limit.MaxRequestBodySize = MaxRequestBodyBytes;
+            if (context.Request.ContentLength > MaxRequestBodyBytes)
+            {
+                await RejectOversizedRequestAsync(context, recorder, cancellationToken);
+                return;
+            }
+
             if (bodyTransform is not null)
                 transformed = await bodyTransform.TryTransformAsync(context.Request, events, cancellationToken);
 
@@ -229,6 +244,13 @@ internal static class LlmProxyRelay
                 && recorder.ResponseContains(rejectionHint.BodyMarker))
                 events.Warning(activitySource, rejectionHint.Message);
         }
+        catch (Exception ex) when (!context.Response.HasStarted
+            && ex.GetBaseException() is BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge })
+        {
+            // No Content-Length: Kestrel discovers the limit while reading. HttpClient can wrap
+            // this exception when it pulls from a streamed request during the upstream send.
+            await RejectOversizedRequestAsync(context, recorder, cancellationToken);
+        }
         catch (Exception ex) when (ex is OperationCanceledException
             or IOException
             or HttpRequestException { InnerException: IOException })
@@ -285,6 +307,16 @@ internal static class LlmProxyRelay
                 transformed?.BufferLease?.Dispose();
             }
         }
+    }
+
+    private static Task RejectOversizedRequestAsync(
+        HttpContext context, ExchangeRecorder recorder, CancellationToken cancellationToken)
+    {
+        recorder.StatusCode = context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+        context.Response.ContentType = "text/plain; charset=utf-8";
+        return context.Response.WriteAsync(
+            $"VibeRails: the request exceeds the local LLM proxy limit of {MaxRequestBodyMiB} MiB. Compact the conversation or start a new session.",
+            cancellationToken);
     }
 
     /// <summary>
@@ -390,14 +422,18 @@ internal static class LlmProxyRelay
             var requested = LlmRequestedModel.Read(_requestBefore);
             var servedModel = LlmServedModel.Read(
                 responseBytes.AsSpan(0, responseLength), ResponseMediaType, StatusCode);
+            // Large passthrough requests share the same byte array. Decode them just once.
+            var before = Encoding.UTF8.GetString(_requestBefore ?? []);
+            var after = ReferenceEquals(_requestBefore, _requestAfter)
+                ? before : Encoding.UTF8.GetString(_requestAfter ?? []);
             return new LlmProxyExchange(
                 Guid.NewGuid(),
                 provider,
                 _method,
                 _path,
                 StatusCode,
-                Encoding.UTF8.GetString(_requestBefore ?? []),
-                Encoding.UTF8.GetString(_requestAfter ?? []),
+                before,
+                after,
                 Encoding.UTF8.GetString(
                     responseBytes, 0, CompleteUtf8Length(responseBytes, responseLength)),
                 _responseTruncated,
@@ -485,7 +521,7 @@ internal static class LlmProxyRelay
             return null;
         }
 
-        var body = await ReadToArrayAsync(request.Body, cancellationToken);
+        var body = await ReadToArrayAsync(request, cancellationToken);
         // No transform ran, so before and after are the same bytes by definition. Recording both
         // keeps every row the same shape and makes "saved nothing here" explicit in the data rather
         // than something a query has to infer from an absent row.
@@ -501,10 +537,18 @@ internal static class LlmProxyRelay
         return stream.ToArray();
     }
 
-    private static async Task<byte[]> ReadToArrayAsync(Stream body, CancellationToken cancellationToken)
+    private static async Task<byte[]> ReadToArrayAsync(HttpRequest request, CancellationToken cancellationToken)
     {
-        var buffer = new MemoryStream();
-        await body.CopyToAsync(buffer, cancellationToken);
+        // For a bounded, known length avoid growing a MemoryStream and copying the whole request.
+        if (request.ContentLength is long length)
+        {
+            var body = new byte[checked((int)length)];
+            await request.Body.ReadExactlyAsync(body, cancellationToken);
+            return body;
+        }
+
+        using var buffer = new MemoryStream();
+        await request.Body.CopyToAsync(buffer, cancellationToken);
         return buffer.ToArray();
     }
 

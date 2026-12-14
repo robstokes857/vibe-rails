@@ -40,6 +40,13 @@ one-row-per-key storage under `ui.lane-picker.hidden.v1.` with keys `preset:<id>
 `action:<id>`, `check:vca` and `check:code-quality`. Hiding an entry only removes it from
 that picker; lanes that already run it, Quick actions and AI Agents are unaffected.
 
+## Local LLM request size
+
+The five provider routes share a [100 MiB request limit](../TokenSaver/README.md#following-one-request-through-the-system)
+per authenticated request (VIBE-420). The relay sets it before reading the body and reports a local
+size rejection as HTTP 413. Other endpoints retain their existing limits. TokenSaver's 10 MiB
+rewrite budget and the provider's own upload limits apply independently.
+
 ## Corporate gateways for Codex and Claude
 
 `LlmProxySettingsService` resolves each destination from the saved Enterprise Network Proxy,

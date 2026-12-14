@@ -298,6 +298,14 @@ to diagnose from the symptom (a slow, expensive session).
 
 ## Following one request through the system
 
+The five authenticated provider routes accept up to **100 MiB (104,857,600 bytes)**
+per request (VIBE-420). A CLI can resend every inline screenshot on each turn.
+[LlmProxyRelay](LlmProxyRelay.cs) sets Kestrel's limit after authentication and
+before reading the body. It rejects a declared oversize request before forwarding.
+For an upload without a declared size, Kestrel enforces the limit as bytes arrive,
+so the upstream may already have received a prefix. Both local rejections return
+HTTP 413 with advice to compact or start a new session. Provider limits still apply.
+
 1. **`LlmAnthropicProxyRoutes.cs`** maps the proxy endpoint. Auth-gated
    (`ILlmProxyAuthGate`) — session **and** tab, not session alone. A third local header,
    `viberails_terminal_session`, may also ride the request: it carries the terminal
@@ -305,9 +313,11 @@ to diagnose from the symptom (a slow, expensive session).
    validates it), and is stripped with the auth headers before the upstream hop.
 2. **`AnthropicBodyTransform.TryTransformAsync`** decides whether this request is even
    a candidate: POST, path ends `/v1/messages`, JSON content type, body present.
-   Anything else returns `null` → the relay streams it untouched.
+   Anything else returns `null` and the relay forwards it unchanged.
 3. It buffers the body into a pooled `BufferLease`, up to `MaxBufferedBodyBytes`
-   (10 MB). A body that outgrows the cap mid-read is stitched back together with
+   (10 MiB). Larger declared bodies skip rewriting and share one buffer and
+   one decoded string for the original and forwarded copies in the exchange log.
+   A body that outgrows the rewrite cap mid-read is stitched back together with
    `PrefixedBodyStream` and forwarded unrewritten — the prefix is already off the
    wire, so it can't just be dropped.
 4. **`AnthropicMessagesRewriter.Rewrite`** does the real work:
