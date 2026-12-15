@@ -62,6 +62,21 @@ public sealed class ReplayTokenSavingsTests : IDisposable
     }
 
     [Fact]
+    public void ImageSavingsNeverBecomeTextTokens()
+    {
+        CreateProxy();
+        Execute(proxy, """
+            ALTER TABLE ProxyExchanges ADD COLUMN ImageBytesSaved INTEGER;
+            INSERT INTO ProxyExchanges VALUES ('one','2026-10-10T00:01:00Z',1100,100,1000),
+                ('one','2026-10-10T00:02:00Z',1100,92,1000),
+                ('one','2026-10-10T00:03:00Z',10,6,NULL);
+            """);
+        var manifest = store.Manifest("one")!;
+        Assert.Equal(3, manifest.TokensSaved);
+        Assert.Equal(2000, manifest.ImageBytesSaved);
+    }
+
+    [Fact]
     public void MissingCapturesStayUnavailable_WithoutCreatingAProxyDatabase()
     {
         Assert.Null(store.Manifest("one")!.TokensSaved);

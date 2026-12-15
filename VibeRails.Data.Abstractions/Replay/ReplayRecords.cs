@@ -8,7 +8,7 @@ public record Change(long Id, long InputId, string Path, string Type, int? Added
 public record Geometry(long Id, int Sequence, long At, int Cols, int Rows, long Bytes);
 // TokensSaved estimates the net captured request reduction at four characters per token.
 // Null means there are no attributed captures; zero means captured requests had no net savings.
-public record Manifest(SessionInfo Session, List<BoardLink> Cards, List<Prompt> Prompts, List<Change> Changes, List<Geometry> Geometry, string FrameSource, long FrameMaxId, long ProxyMaxId, long FrameCount, long FrameBytes, long End, List<string> Notes, long? TokensSaved = null);
+public record Manifest(SessionInfo Session, List<BoardLink> Cards, List<Prompt> Prompts, List<Change> Changes, List<Geometry> Geometry, string FrameSource, long FrameMaxId, long ProxyMaxId, long FrameCount, long FrameBytes, long End, List<string> Notes, long? TokensSaved = null, long ImageBytesSaved = 0);
 public record Frame(long Id, long At, byte[] Data, int Cols, int Rows);
 public record FramePage(List<Frame> Items, long Next, bool Done);
 // The newest frames of a recording, oldest first. StartsOnAlternateScreen says whether the first

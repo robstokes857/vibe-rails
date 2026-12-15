@@ -41,13 +41,13 @@ public static class ActivityEventBusExtensions
         long? bytesSaved = null,
         long? tokensSavedTotal = null,
         long? tokensSavedSession = null,
-        long? tokensSavedMonth = null)
+        long? tokensSavedMonth = null, long imageBytesSaved = 0)
     {
         bus.Publish(
             ProxyActivityEventType,
             new ProxyActivityPingPayload(
                 source, label, target, status, bytesSaved,
-                tokensSavedTotal, tokensSavedSession, tokensSavedMonth),
+                tokensSavedTotal, tokensSavedSession, tokensSavedMonth, imageBytesSaved),
             AppJsonSerializerContext.Default.ProxyActivityPingPayload);
     }
 }

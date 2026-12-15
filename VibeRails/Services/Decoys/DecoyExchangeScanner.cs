@@ -31,7 +31,12 @@ public sealed class DecoyExchangeScanner : ILlmProxyExchangeSink
     private readonly IAppEventBus _events;
     private readonly TimeProvider _clock;
     private readonly Channel<LlmProxyExchange> _queue = Channel.CreateBounded<LlmProxyExchange>(
-        new BoundedChannelOptions(8) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true });
+        new BoundedChannelOptions(8) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true },
+        dropped =>
+        {
+            dropped.Spool?.Dispose();
+            Log.Warning("[Decoys] Inspection skipped for {ExchangeId}: scan queue full", dropped.Id);
+        });
     private readonly Lock _gate = new();
     private long _markerVersion = -1;
     private readonly IDecoyService? _sessions;
@@ -56,12 +61,26 @@ public sealed class DecoyExchangeScanner : ILlmProxyExchangeSink
         _inner.Record(exchange);
         try
         {
-            if (_queue.Writer.TryWrite(exchange) && Interlocked.Exchange(ref _started, 1) == 0)
+            if (exchange.CaptureIssue is not null && exchange.Spool is null) return;
+            // Pin only the forwarded request. The response and original belong to the writer.
+            var scan = exchange with
+            {
+                RequestBefore = "", Response = "",
+                RequestAfter = exchange.RequestAfter.Length > 0 ? exchange.RequestAfter : exchange.RequestBefore
+            };
+            exchange.Spool?.Retain();
+            if (!_queue.Writer.TryWrite(scan))
+            {
+                exchange.Spool?.Dispose();
+                Log.Warning("[Decoys] Inspection skipped for {ExchangeId}: scan queue closed", exchange.Id);
+                return;
+            }
+            if (Interlocked.Exchange(ref _started, 1) == 0)
                 _ = Task.Run(ReadQueueAsync);
         }
         catch (Exception ex)
         {
-            Log.Debug(ex, "[Decoys] Could not queue an exchange for the decoy scan");
+            Log.Warning(ex, "[Decoys] Inspection skipped for {ExchangeId}: enqueue failed", exchange.Id);
         }
     }
 
@@ -75,8 +94,9 @@ public sealed class DecoyExchangeScanner : ILlmProxyExchangeSink
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "[Decoys] Decoy scan of a {Provider} request failed", exchange.Provider);
+                Log.Warning(ex, "[Decoys] Decoy scan of {ExchangeId} failed", exchange.Id);
             }
+            finally { exchange.Spool?.Dispose(); }
         }
     }
 
@@ -87,8 +107,11 @@ public sealed class DecoyExchangeScanner : ILlmProxyExchangeSink
         if (needles is null) return [];
         // Prefer the transformed request. Even a local rejection can have a recorded body.
         var body = exchange.RequestAfter.Length > 0 ? exchange.RequestAfter : exchange.RequestBefore;
-        if (body.Length == 0) return [];
-        var present = DecoyRequestInspector.FindPresent(body, needles.List, needles.Search);
+        Dictionary<DecoyNeedle, int> present;
+        if (exchange.Spool is { } spool)
+            (body, present) = await InspectBlocksAsync(spool, needles, exchange.Id, ct);
+        else
+            present = DecoyRequestInspector.FindPresent(body, needles.List, needles.Search);
         // A basename alone is ambiguous across projects. Only consider this session's own
         // live lease, then verify the actual path in the decoded tool input.
         var active = exchange.SessionId is { } session ? _sessions?.ActiveBait(session) : null;
@@ -127,6 +150,28 @@ public sealed class DecoyExchangeScanner : ILlmProxyExchangeSink
                 _events.Publish(AlertEventType, ToPayload(alert, finding.Needle.Directory), AppJsonSerializerContext.Default.DecoyAlertPayload);
         }
         return alerts;
+    }
+
+    private static async Task<(string Body, Dictionary<DecoyNeedle, int> Present)> InspectBlocksAsync(
+        SpoolBody spool, NeedleSet needles, Guid id, CancellationToken ct)
+    {
+        // Search every byte after incremental UTF-8 decoding, including matches crossing reads.
+        // For attribution, retain the envelope with long base64 runs elided. Marker evidence
+        // survives even if a pathologically large envelope cannot be attributed to a tool.
+        var overlap = needles.List.Max(n => n.Text.Length) - 1;
+        var present = new Dictionary<DecoyNeedle, int>();
+        string tail = "";
+        await foreach (var text in spool.TextAsync(ct))
+        {
+            var window = tail + text;
+            foreach (var pair in DecoyRequestInspector.FindPresent(window, needles.List, needles.Search))
+                present[pair.Key] = 1;
+            tail = window[^Math.Min(window.Length, overlap)..];
+        }
+        if (!spool.InspectionEnvelope.IsEmpty)
+            return (Encoding.UTF8.GetString(spool.InspectionEnvelope.Span), present);
+        Log.Warning("[Decoys] {ExchangeId} fully scanned for markers, tool attribution skipped: envelope too large", id);
+        return ("", present);
     }
 
     private static bool NamesFile(DecoyFinding finding)

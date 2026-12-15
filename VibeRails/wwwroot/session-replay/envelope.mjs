@@ -34,12 +34,15 @@ export function createEnvelopeSource(envelope) {
     // Compact hosted playback retains only these sizes, without the request/response bodies.
     const savingsRows = Array.isArray(envelope.proxyExchanges) ? proxies
         : (Array.isArray(envelope.proxySavings) ? envelope.proxySavings : []).filter(row => row?.sessionId === id);
-    let savedCharacters = 0, measuredRequests = 0;
+    let savedCharacters = 0, measuredRequests = 0, imageBytesSaved = 0;
     for (const row of savingsRows) {
         const before = row.charsBefore ?? (typeof row.requestBefore === 'string' ? row.requestBefore.length : null);
         const after = row.charsAfter ?? (typeof row.requestAfter === 'string' ? row.requestAfter.length : null);
         if (!Number.isSafeInteger(before) || before < 0 || !Number.isSafeInteger(after) || after < 0) continue;
-        savedCharacters += before - after;
+        const images = row.imageBytesSaved ?? 0;
+        if (!Number.isSafeInteger(images) || images < 0 || images > before) continue;
+        savedCharacters += before - after - images;
+        imageBytesSaved += images;
         measuredRequests++;
     }
     const tokensSaved = measuredRequests && Number.isSafeInteger(savedCharacters)
@@ -84,7 +87,7 @@ export function createEnvelopeSource(envelope) {
         'Saved patches describe prompt windows, not complete file snapshots.'];
     const manifest = { session, cards:[], prompts:inputs.map(row => ({id:row.id,sequence:row.sequence,at:time(row.timestampUtc,started),text:row.inputText || ''})),
         changes, geometry:terminal.map(({data,...row}) => ({...row,bytes:data.length})), frameSource, frameMaxId:frames.length,
-        proxyMaxId:proxies.length, frameCount:frames.length, frameBytes:frames.reduce((n,row)=>n+row.data.length,0), end, notes, tokensSaved };
+        proxyMaxId:proxies.length, frameCount:frames.length, frameBytes:frames.reduce((n,row)=>n+row.data.length,0), end, notes, tokensSaved, imageBytesSaved };
     if (raw.length && terminal.reduce((n,row)=>n+row.data.length,0) !== manifest.frameBytes)
         notes.push('Raw and buffered terminal byte totals differ. Resize alignment may be incomplete.');
     return async (path, { signal } = {}) => {

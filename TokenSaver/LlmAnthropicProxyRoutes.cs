@@ -45,7 +45,7 @@ public static class LlmAnthropicProxyRoutes
             // The saver's kill switch sits apart from the proxy toggle so stages can be bisected or
             // disabled without tearing down the relay itself.
             var plan = settings.ResolvedPlan;
-            var saverHasWork = !plan.IsNoOp && plan.AnthropicAllowlist.Count > 0;
+            var saverHasWork = !plan.IsNoOp;
             var transform = settings.ClaudeTokenSaverEnabled && saverHasWork
                 ? new AnthropicBodyTransform(plan)
                 : null;

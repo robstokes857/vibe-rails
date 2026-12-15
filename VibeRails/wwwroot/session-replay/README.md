@@ -107,15 +107,15 @@ The replay heading prefers that title too; a linked Board card supplies the fall
 when the recording has no title and remains visible in the Board card metadata.
 
 The manifest's nullable `tokensSaved` is the estimated net request reduction for this
-recording: sum the attributed proxy captures' `charsBefore - charsAfter`, clamp the
+recording. Sum the attributed proxy captures' `charsBefore - charsAfter - imageBytesSaved`, clamp the
 total at zero, then divide by four (rounding down once). The header labels it as an
 estimate; these stored UTF-16 character sizes are not provider token usage or the
 live meter's wire-byte tally. Only exact session IDs contribute. A snapshot's total
 and proxy maximum ID are read together; reload an open recording to update it.
 No attributed measurements means “Unavailable”, while measured passthroughs show zero.
-This uses existing captures without schema changes or historical backfills.
+Older rows have no image adjustment. Image string tokens are ASCII.
 Full uploads use `proxyExchanges`; compact website playback retains only
-`proxySavings: [{sessionId, charsBefore, charsAfter}]`, so savings remain visible
+`proxySavings: [{sessionId, charsBefore, charsAfter, imageBytesSaved}]`, so savings remain visible
 without transferring proxy bodies. Older uploads without either show “Unavailable”.
 
 ### Exchange summary limits

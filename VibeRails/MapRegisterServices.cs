@@ -199,6 +199,7 @@ namespace VibeRails
                 new LocalToolApiContext(localApiBaseUrl, sp.GetRequiredService<IAuthService>(), sp.GetRequiredService<AgentCredentialService>()));
             serviceCollection.AddSingleton<ILocalLlmProxyContext>(sp =>
                 new LocalLlmProxyContext(localApiBaseUrl, sp.GetRequiredService<IAuthService>(), sp.GetRequiredService<AgentCredentialService>()));
+            serviceCollection.AddSingleton(DesktopFlags.Shared);
             serviceCollection.AddHttpClient("llm-proxy").ConfigurePrimaryHttpMessageHandler(CreateLlmProxyHttpMessageHandler);
             // The Settings gateway Test button; it shares the relay's transport on purpose, so a
             // proxy that needs Windows sign-in answers the Test the way it answers the relay.

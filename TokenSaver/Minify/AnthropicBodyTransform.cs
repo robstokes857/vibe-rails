@@ -26,7 +26,7 @@ internal sealed class AnthropicBodyTransform(
     public async ValueTask<TransformedRequestBody?> TryTransformAsync(
         HttpRequest request, ILlmProxyEventSink events, CancellationToken cancellationToken)
     {
-        if (!AppliesTo(request))
+        if (plan.AnthropicAllowlist.Count == 0 || !AppliesTo(request))
             return null;
 
         // Declared-oversize bodies are never buffered at all — the relay streams them untouched.

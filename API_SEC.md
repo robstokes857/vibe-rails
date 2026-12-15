@@ -104,6 +104,13 @@ credentials and are forwarded. `/llm/cli-chat` targets `cli-chat-proxy.grok.com`
 according to `GrokLlmProxyMode`; `/llm/xai` serves OpenCode's xAI provider. Neither is the
 rejected `/llm/grok` sidecar. See [TokenSaver](TokenSaver/README.md).
 
+After both credentials pass, the desktop may read the two public rollout booleans at
+`https://viberails.ai/api/public/v1/increased_request_size` and
+`https://viberails.ai/api/public/v1/image_compression`. These fixed HTTPS GETs use an isolated
+client with redirects, cookies and trace propagation disabled. No API key, provider headers,
+prompt, image or session data travels with these reads. Only the upload ceiling and the local
+screenshot pass change. Missing, invalid or expired switches fall back to 100 MiB and no resizing.
+
 The authenticated Settings API also accepts an optional Enterprise Network Proxy API base URL
 per provider. This explicitly selects the enterprise gateway that receives that provider's
 requests, including its provider credentials, after the local Token Saver step. Blank uses a

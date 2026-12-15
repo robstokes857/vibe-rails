@@ -396,6 +396,41 @@ public sealed class LlmExchangeLogStoreTests : IDisposable
         Assert.Equal(1, store.DroppedWrites);
     }
 
+    [Fact]
+    public async Task SpoolUsesOneSequenceAndExportsBothSidesIncludingSplitUtf8()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        var body = new byte[SpoolBody.MemoryLimit + 16];
+        body.AsSpan().Fill((byte)'x');
+        "🌱"u8.CopyTo(body.AsSpan(65535));
+        body[^1] = (byte)'y';
+        context.Request.ContentLength = body.Length;
+        context.Request.Body = new MemoryStream(body);
+        var (_, file) = await SpoolBody.ReadAsync(context.Request, body.Length, ct);
+        Assert.NotNull(file);
+        using var store = new LlmExchangeLogStore(ConnectionString, queueCapacity: 4, maxQueuedChars: 128);
+        using (file)
+            store.Record(Exchange("", "", sessionId: "blocks") with { Spool = file });
+        await store.WaitForDrainAsync().WaitAsync(TimeSpan.FromSeconds(30), ct);
+        Assert.True(file.Released);
+        Assert.Equal(0, store.DroppedWrites);
+        using var connection = new SqliteConnection(ConnectionString);
+        connection.Open();
+        using var check = connection.CreateCommand();
+        check.CommandText = "SELECT sum(length(CAST(Body AS BLOB))) FROM ProxyRequestBlocks";
+        Assert.Equal((long)body.Length, check.ExecuteScalar());
+        await using var export = await new VibeRails.Data.Sqlite.SqliteProxyExchangeArchiveReader(_dbPath)
+            .PrepareAsync("blocks", ct);
+        Assert.Equal("included", export.Status);
+        using var json = await System.Text.Json.JsonDocument.ParseAsync(export.Content!, cancellationToken: ct);
+        var row = json.RootElement[0];
+        var text = System.Text.Encoding.UTF8.GetString(body);
+        Assert.Equal(text.Length, row.GetProperty("charsBefore").GetInt32());
+        Assert.True(row.GetProperty("requestBefore").ValueEquals(text));
+        Assert.True(row.GetProperty("requestAfter").ValueEquals(text));
+    }
+
     private int RowCount()
     {
         if (!File.Exists(_dbPath))

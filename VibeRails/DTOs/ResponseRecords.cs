@@ -1628,7 +1628,8 @@ namespace VibeRails.DTOs
         long? BytesSaved = null,
         long? TokensSavedTotal = null,
         long? TokensSavedSession = null,
-        long? TokensSavedMonth = null
+        long? TokensSavedMonth = null,
+        long ImageBytesSaved = 0
     );
 
     // Served by GET /api/v1/token-savings for the UI's initial tally (live updates ride the

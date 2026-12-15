@@ -42,7 +42,7 @@ public static class LlmCliChatProxyRoutes
             }
 
             var plan = settings.ResolvedPlan;
-            var saverHasWork = !plan.IsNoOp && plan.GrokAllowlist.Count > 0;
+            var saverHasWork = !plan.IsNoOp;
             // Grok 1.0.5 speaks two body shapes on this base (grok-4.6 → /responses,
             // grok-build / API mode → /chat/completions); the composite handles both with
             // Grok's own tool allowlist.

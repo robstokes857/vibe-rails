@@ -23,6 +23,10 @@ public interface ILlmProxyEventSink
         string? status,
         long? bytesSaved = null);
 
+    /// <summary>Transfer savings with the image portion separated from text token estimates.</summary>
+    void TransferActivity(string source, string? label, string? target, string? status, long? bytesSaved, long imageBytesSaved) =>
+        ProxyActivity(source, label, target, status, bytesSaved);
+
     /// <summary>
     /// One request's minification outcome. Must return immediately: the host persists the tally
     /// fire-and-forget and swallows failures — savings telemetry is never worth a slower or

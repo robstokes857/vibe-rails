@@ -21,7 +21,7 @@ internal sealed class CodexBodyTransform(
     public async ValueTask<TransformedRequestBody?> TryTransformAsync(
         HttpRequest request, ILlmProxyEventSink events, CancellationToken cancellationToken)
     {
-        if (!AppliesTo(request) || request.ContentLength is > MaxBufferedBodyBytes)
+        if (plan.CodexAllowlist.Count == 0 || !AppliesTo(request) || request.ContentLength is > MaxBufferedBodyBytes)
             return null;
 
         var lease = new BufferLease((int)Math.Min(

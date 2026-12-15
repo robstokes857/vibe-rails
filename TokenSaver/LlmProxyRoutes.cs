@@ -44,7 +44,7 @@ public static class LlmProxyRoutes
             }
 
             var plan = settings.ResolvedPlan;
-            var saverHasWork = !plan.IsNoOp && plan.CodexAllowlist.Count > 0;
+            var saverHasWork = !plan.IsNoOp;
             var transform = settings.CodexTokenSaverEnabled && saverHasWork
                 ? new CodexBodyTransform(plan)
                 : null;

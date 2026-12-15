@@ -30,6 +30,33 @@ public sealed class DecoyExchangeScannerTests : IDisposable
     private DecoyExchangeScanner Scanner(IDecoyStore store) => new(_inner, store, _events);
 
     [Fact]
+    public async Task SpoolScansAcrossBlockBoundariesAndKeepsToolAttributionAfterLargeImages()
+    {
+        var store = DecoyTestSupport.Store(_directory);
+        var marker = DecoyTestSupport.Marker();
+        await store.AddBaitAsync(DecoyTestSupport.Bait(_directory, "prod.creds", marker), Ct);
+        var json = DecoyTestSupport.AnthropicBody("preview", "toolu_1", "cat .aws-env/prod.creds", "secret = " + marker);
+        var body = System.Text.Encoding.UTF8.GetBytes(json);
+        var at = json.IndexOf(marker, StringComparison.Ordinal);
+        var padding = new byte[SpoolBody.MemoryLimit + 65536 - at - 2];
+        padding.AsSpan().Fill((byte)'A');
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        using var stream = new MemoryStream();
+        stream.Write(body.AsSpan(0, at));
+        stream.Write(padding);
+        stream.Write(body.AsSpan(at));
+        stream.Position = 0;
+        context.Request.Body = stream;
+        context.Request.ContentLength = stream.Length;
+        var (_, file) = await SpoolBody.ReadAsync(context.Request, (int)stream.Length, Ct);
+        using (file)
+        {
+            var alert = Assert.Single(await Scanner(store).ScanAsync(DecoyTestSupport.Exchange("") with { Spool = file }, Ct));
+            Assert.Equal(DecoyRequestInspector.ContentInToolResult, alert.Evidence);
+        }
+    }
+
+    [Fact]
     public async Task ADecoyInAToolResultRaisesOneSavedAndPublishedAlert()
     {
         var store = DecoyTestSupport.Store(_directory);
@@ -171,7 +198,7 @@ public sealed class DecoyExchangeScannerTests : IDisposable
         // The relay names the host it sent to, gateway included; the exchange log ignores it.
         var source = File.ReadAllText(Path.Combine(DecoyTestSupport.RepositoryRoot(), "TokenSaver", "LlmProxyRelay.cs"));
         Assert.Contains("new ExchangeRecorder(provider, context.Request, target.Host)", source);
-        Assert.Contains("upstreamHost);", source);
+        Assert.Contains("upstreamHost)", source);
     }
 
     private sealed class RecordingSink : ILlmProxyExchangeSink

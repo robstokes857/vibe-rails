@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace TokenSaver;
 
@@ -19,10 +20,8 @@ internal static class LlmProxyRelay
 {
     private const string UpstreamScheme = "https";
 
-    // A CLI may resend the entire screenshot history on every turn. Keep a finite ceiling:
-    // even without a rewrite, the exchange log retains the request and accounts for both copies.
-    private const int MaxRequestBodyMiB = 100;
-    private const int MaxRequestBodyBytes = MaxRequestBodyMiB * 1024 * 1024;
+    // Bounds the number of live rewrite buffers and response captures across all providers.
+    private static readonly SemaphoreSlim Active = new(4, 4);
 
     private static readonly HashSet<string> HopByHopHeaders = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -148,7 +147,12 @@ internal static class LlmProxyRelay
             return;
         }
 
+        var flags = context.RequestServices?.GetService<DesktopFlags>();
+        var (increased, images) = flags is null ? (false, false)
+            : await flags.SnapshotAsync(bodyTransform is not null, cancellationToken);
+        int maxBytes = (increased ? 500 : 100) * 1024 * 1024;
         var recorder = new ExchangeRecorder(provider, context.Request, target.Host);
+        await Active.WaitAsync(cancellationToken);
 
         TransformedRequestBody? transformed = null;
         try
@@ -156,26 +160,23 @@ internal static class LlmProxyRelay
             // Only the authenticated provider relay gets more than Kestrel's 30,000,000 bytes.
             // Set this before the first body read, including the token saver's eligibility pass.
             if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
-                limit.MaxRequestBodySize = MaxRequestBodyBytes;
-            if (context.Request.ContentLength > MaxRequestBodyBytes)
             {
-                await RejectOversizedRequestAsync(context, recorder, cancellationToken);
+                // HTTP/1.1 Kestrel counts chunk framing (even a single byte can cost six on the
+                // wire). SpoolBody enforces the exact decoded limit before writing or forwarding.
+                limit.MaxRequestBodySize = context.Request.Headers.TransferEncoding.Count > 0
+                    ? 6L * maxBytes + 8192 : maxBytes;
+            }
+            if (context.Request.ContentLength > maxBytes)
+            {
+                await RejectOversizedRequestAsync(context, recorder, maxBytes, cancellationToken);
                 return;
             }
 
-            if (bodyTransform is not null)
-                transformed = await bodyTransform.TryTransformAsync(context.Request, events, cancellationToken);
+            var upstreamBody = await PrepareAsync(context.Request, bodyTransform, images, events, recorder,
+                maxBytes, cancellationToken);
+            transformed = upstreamBody.Transform;
 
-            // Capture the request here and nowhere else. HttpRequestMessage takes ownership of the
-            // content below and disposes it when this block exits, so reading the body back from a
-            // failure path — or from the finally — is a use-after-dispose. That threw
-            // ObjectDisposedException out of a finally block, which discarded the transport
-            // handling below, dropped the row, and leaked the pooled lease. This is the one moment
-            // the bytes are guaranteed valid.
-            var upstreamBody = await CaptureRequestAsync(
-                context.Request, transformed, recorder, cancellationToken);
-
-            using var upstreamRequest = CreateUpstreamRequest(context, target, upstreamBody);
+            using var upstreamRequest = CreateUpstreamRequest(context, target, upstreamBody.Content);
             if (!string.IsNullOrWhiteSpace(gatewayBearerToken))
             {
                 // Replace provider login credentials only at the saved gateway hop. Neither
@@ -224,12 +225,14 @@ internal static class LlmProxyRelay
             // Display-only activity ping that lights the proxy indicator: never carries the query
             // string, request body, or local auth headers — only the method, upstream path, status,
             // and (when minified) the byte savings.
-            events.ProxyActivity(
-                source: activitySource,
-                label: context.Request.Method,
-                target: target.GetLeftPart(UriPartial.Path),
-                status: ((int)upstreamResponse.StatusCode).ToString(),
-                bytesSaved: measured && savings!.Rewritten ? savings.BytesSaved : null);
+            var endpoint = target.GetLeftPart(UriPartial.Path);
+            var status = ((int)upstreamResponse.StatusCode).ToString();
+            long? textSaved = measured && savings!.Rewritten ? savings.BytesSaved : null;
+            if (upstreamResponse.IsSuccessStatusCode && recorder.Image.BytesSaved > 0)
+                events.TransferActivity(activitySource, context.Request.Method, endpoint, status,
+                    recorder.Image.BytesSaved + textSaved.GetValueOrDefault(), recorder.Image.BytesSaved);
+            else
+                events.ProxyActivity(activitySource, context.Request.Method, endpoint, status, textSaved);
 
             context.Response.StatusCode = (int)upstreamResponse.StatusCode;
             CopyResponseHeaders(upstreamResponse, context.Response);
@@ -247,9 +250,8 @@ internal static class LlmProxyRelay
         catch (Exception ex) when (!context.Response.HasStarted
             && ex.GetBaseException() is BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge })
         {
-            // No Content-Length: Kestrel discovers the limit while reading. HttpClient can wrap
-            // this exception when it pulls from a streamed request during the upstream send.
-            await RejectOversizedRequestAsync(context, recorder, cancellationToken);
+            // Either Kestrel or the decoded-byte counter rejected an upload during the read.
+            await RejectOversizedRequestAsync(context, recorder, maxBytes, cancellationToken);
         }
         catch (Exception ex) when (ex is OperationCanceledException
             or IOException
@@ -287,11 +289,8 @@ internal static class LlmProxyRelay
         }
         finally
         {
-            // The recorder already owns private copies, so nothing here depends on the lease. Two
-            // rules still hold: the sink must never replace an in-flight transport exception with
-            // one of its own, and the pooled lease must be returned even when it does. A relay that
-            // ended early still produces a row — a request whose response died halfway is exactly
-            // the kind the log exists to explain.
+            // Readers retain the spool before Record returns. A failed send still leaves
+            // a record and cannot leak an upload reservation or pooled transform buffer.
             try
             {
                 exchanges.Record(recorder.Build());
@@ -304,18 +303,23 @@ internal static class LlmProxyRelay
             {
                 // The forwarded HttpContent reads straight out of the transform's pooled buffers,
                 // so the lease outlives the upstream send and is only returned here.
-                transformed?.BufferLease?.Dispose();
+                try
+                {
+                    transformed?.BufferLease?.Dispose();
+                    recorder.Spool?.Dispose();
+                }
+                finally { Active.Release(); }
             }
         }
     }
 
     private static Task RejectOversizedRequestAsync(
-        HttpContext context, ExchangeRecorder recorder, CancellationToken cancellationToken)
+        HttpContext context, ExchangeRecorder recorder, int maxBytes, CancellationToken cancellationToken)
     {
         recorder.StatusCode = context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
         context.Response.ContentType = "text/plain; charset=utf-8";
         return context.Response.WriteAsync(
-            $"VibeRails: the request exceeds the local LLM proxy limit of {MaxRequestBodyMiB} MiB. Compact the conversation or start a new session.",
+            $"VibeRails: the request exceeds the local LLM proxy limit of {maxBytes / (1024 * 1024)} MiB. Compact the conversation or start a new session.",
             cancellationToken);
     }
 
@@ -378,13 +382,13 @@ internal static class LlmProxyRelay
         private byte[]? _requestAfter;
         private bool _responseTruncated;
 
+        internal SpoolBody? Spool { get; set; }
+        internal ImageReport Image { get; set; } = new();
         internal int StatusCode { get; set; }
         internal string? ResponseMediaType { get; set; }
 
         /// <summary>
-        /// Takes ownership of the exact bytes sent upstream. Both arrays are private copies made
-        /// while the source was still alive, so the recorder outlives the pooled lease and the
-        /// forwarded <see cref="HttpContent"/> without depending on either.
+        /// Holds the original and forwarded bytes through capture. Passthrough shares one array.
         /// </summary>
         internal void Request(byte[] before, byte[] after)
         {
@@ -419,7 +423,8 @@ internal static class LlmProxyRelay
             // Read here, after the response has been relayed, so scanning a large body never delays
             // the upstream send, and after the clock stops, so the scan is not billed to the
             // exchange. The body as the CLI sent it: that is what the request asked for.
-            var requested = LlmRequestedModel.Read(_requestBefore);
+            var requested = Spool is null ? LlmRequestedModel.Read(_requestBefore)
+                : LlmRequestedModel.Read(Spool.InspectionEnvelope.Span);
             var servedModel = LlmServedModel.Read(
                 responseBytes.AsSpan(0, responseLength), ResponseMediaType, StatusCode);
             // Large passthrough requests share the same byte array. Decode them just once.
@@ -443,7 +448,13 @@ internal static class LlmProxyRelay
                 requested.ReasoningEffort,
                 requested.ServiceTier,
                 servedModel,
-                upstreamHost);
+                upstreamHost)
+            {
+                Spool = Spool,
+                Image = Image,
+                CaptureIssue = _requestBefore is null && Spool is null ? "request incomplete; inspection skipped"
+                    : Spool?.InspectionEnvelope.IsEmpty == true ? "model and tool attribution skipped; envelope too large" : null
+            };
         }
 
         private static string? EmptyToNull(string? value) =>
@@ -484,72 +495,62 @@ internal static class LlmProxyRelay
     private static bool IsAuthenticated(HttpContext context, ILlmProxyAuthGate authGate) =>
         authGate.IsRequestAuthenticated(context);
 
-    /// <summary>
-    /// Buffers whatever this request is actually sending upstream, hands the bytes to
-    /// <paramref name="recorder"/>, and returns the content to forward.
-    ///
-    /// The passthrough branch buffers on purpose. Streaming the body straight through relays it
-    /// correctly but records nothing, and an exchange log that silently omits every request the
-    /// saver declined is worse than no log at all: the gap reads as "no traffic" rather than "not
-    /// buffered", and those are precisely the requests a future compression stage needs to study.
-    /// The transform path already buffers, so this only levels the two paths up.
-    /// </summary>
-    private static async Task<HttpContent?> CaptureRequestAsync(
-        HttpRequest request,
-        TransformedRequestBody? transformed,
-        ExchangeRecorder recorder,
-        CancellationToken cancellationToken)
+    private static async Task<(HttpContent? Content, TransformedRequestBody? Transform)> PrepareAsync(
+        HttpRequest request, ILlmProxyBodyTransform? transform, bool images, ILlmProxyEventSink events,
+        ExchangeRecorder recorder, int maxBytes, CancellationToken ct)
     {
-        if (transformed is not null)
-        {
-            var before = transformed.OriginalBody.ToArray();
-            // ReadOnlyMemoryContent means the transform held the whole body, so the bytes that went
-            // upstream can be read back exactly rather than re-derived by running the pipeline
-            // again — a rerun could disagree with what was actually sent. A StreamContent instead
-            // means the body outgrew the transform's cap and was never held whole; re-buffering it
-            // here would defeat the cap that rejected it, so that request logs with empty bodies.
-            var after = transformed.Content is ReadOnlyMemoryContent
-                ? ReadBuffered(transformed.Content)
-                : before;
-            recorder.Request(before, after);
-            return transformed.Content;
-        }
-
         if (!RequestCanHaveBody(request))
         {
             recorder.Request([], []);
-            return null;
+            return (null, null);
         }
 
-        var body = await ReadToArrayAsync(request, cancellationToken);
-        // No transform ran, so before and after are the same bytes by definition. Recording both
-        // keeps every row the same shape and makes "saved nothing here" explicit in the data rather
-        // than something a query has to infer from an absent row.
-        recorder.Request(body, body);
-        return new ByteArrayContent(body);
-    }
-
-    /// <summary>Copies an already-buffered content out while it is still alive.</summary>
-    private static byte[] ReadBuffered(HttpContent content)
-    {
-        var stream = new MemoryStream();
-        content.CopyTo(stream, null, CancellationToken.None);
-        return stream.ToArray();
-    }
-
-    private static async Task<byte[]> ReadToArrayAsync(HttpRequest request, CancellationToken cancellationToken)
-    {
-        // For a bounded, known length avoid growing a MemoryStream and copying the whole request.
-        if (request.ContentLength is long length)
+        var (original, spool) = await SpoolBody.ReadAsync(request, maxBytes, ct);
+        recorder.Spool = spool;
+        if (spool is not null)
         {
-            var body = new byte[checked((int)length)];
-            await request.Body.ReadExactlyAsync(body, cancellationToken);
-            return body;
+            if (images) recorder.Image.Skip("request_limit");
+            return (spool.Content(), null);
         }
 
-        using var buffer = new MemoryStream();
-        await request.Body.CopyToAsync(buffer, cancellationToken);
-        return buffer.ToArray();
+        var bytes = original!;
+        recorder.Request(bytes, bytes);
+        if (transform is null || !OutboundImages.CanRewrite(request, transform.Provider))
+            return (new ByteArrayContent(bytes), null);
+
+        var candidate = images ? OutboundImages.Rewrite(bytes, recorder.Image, ct) : bytes;
+        recorder.Request(bytes, candidate);
+        // Eligibility always follows the CLI's bytes. Shortening a screenshot cannot enable a text edit.
+        if (bytes.Length > Minify.CodexBodyTransform.MaxBufferedBodyBytes)
+            return (new ByteArrayContent(candidate), null);
+
+        var source = request.Body;
+        var length = request.ContentLength;
+        using var copy = new MemoryStream(candidate, writable: false);
+        try
+        {
+            request.Body = copy;
+            request.ContentLength = candidate.Length;
+            var result = await transform.TryTransformAsync(request, events, ct);
+            if (result is null) return (new ByteArrayContent(candidate), null);
+            try
+            {
+                if (result.Savings?.Rewritten == true)
+                    recorder.Request(bytes, await result.Content.ReadAsByteArrayAsync(ct));
+                return (result.Content, result);
+            }
+            catch
+            {
+                result.Content.Dispose();
+                result.BufferLease?.Dispose();
+                throw;
+            }
+        }
+        finally
+        {
+            request.Body = source;
+            request.ContentLength = length;
+        }
     }
 
     private static HttpRequestMessage CreateUpstreamRequest(
@@ -557,7 +558,7 @@ internal static class LlmProxyRelay
     {
         var request = new HttpRequestMessage(new HttpMethod(context.Request.Method), target);
 
-        // Already buffered by CaptureRequestAsync, whether the saver rewrote it or not.
+        // Already sized by PrepareAsync, whether the saver rewrote it or not.
         // Content-Length is computed from the actual bytes, and Content-Type still flows in via the
         // header copy below.
         request.Content = body;

@@ -1,4 +1,6 @@
 using System.Net;
+using System.Security.Cryptography;
+using Tests.TokenSaver;
 using System.Net.Http.Headers;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
@@ -196,7 +198,7 @@ public class LlmProxyRoutesTests
 
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, result.StatusCode);
         Assert.Contains("100 MiB", result.ResponseBody);
-        Assert.Equal(1, result.UpstreamCallCount); // The relay starts streaming after the rewrite cap.
+        Assert.Equal(0, result.UpstreamCallCount); // A rejected chunked upload never reaches the provider.
         Assert.Empty(result.Events);
         Assert.Equal(413, Assert.Single(result.Exchanges).StatusCode);
     }
@@ -336,6 +338,42 @@ public class LlmProxyRoutesTests
         Assert.Equal(expectedServed, exchange.ServedModel);
     }
 
+    [Theory]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, true)]
+    public async Task ImageAndTextMetersAreIndependent(bool saver, bool imageFlag, bool aboveTextLimit)
+    {
+        using var server = new FlagServer(false, imageFlag);
+        const string shell = """
+            ,{"type":"function_call","name":"shell_command","call_id":"c1","arguments":"{}"},
+            {"type":"function_call_output","call_id":"c1","output":"\u001b[31mred\u001b[0m  \r\n"}
+            """;
+        var url = "data:image/png;base64," + Convert.ToBase64String(OutboundImagesTests.Fixture(true));
+        var body = OutboundImagesTests.Request(url, extra: shell);
+        if (aboveTextLimit) body = body.PadRight(10 * 1024 * 1024 + 1);
+        var result = await SendThroughProxyAsync(true, true, TestContext.Current.CancellationToken,
+            requestBody: body, tokenSaverEnabled: saver, tokenSaverFlags: MinifyFlags.Default, flags: server.Client());
+        var exchange = Assert.Single(result.Exchanges);
+        Assert.Equal(body, exchange.RequestBefore);
+        Assert.Equal(Encoding.UTF8.GetString(result.UpstreamBody), exchange.RequestAfter);
+        Assert.Equal(saver ? 1 : 0, server.ImageCalls);
+        Assert.Equal(saver && imageFlag ? 1 : 0, exchange.Image.Resized);
+        Assert.Equal(exchange.Image.BytesSaved, Assert.Single(result.Events).Payload.GetProperty("imageBytesSaved").GetInt64());
+        if (aboveTextLimit || !saver)
+        {
+            Assert.Empty(result.SavingsRecords);
+            Assert.Equal(exchange.Image.BytesSaved, exchange.RequestBytesSaved);
+        }
+        else
+        {
+            var record = Assert.Single(result.SavingsRecords);
+            Assert.True(record.BytesBefore > record.BytesAfter);
+            Assert.Equal(record.BytesBefore - record.BytesAfter + exchange.Image.BytesSaved, exchange.RequestBytesSaved);
+        }
+    }
+
     private static HttpRequest CreateRequest(string path, string query)
     {
         var context = new DefaultHttpContext();
@@ -357,12 +395,13 @@ public class LlmProxyRoutesTests
         string upstreamBody = "relay-ok",
         string upstreamMediaType = "text/plain",
         HttpStatusCode upstreamStatus = HttpStatusCode.OK,
-        HttpContent? requestContent = null)
+        HttpContent? requestContent = null, DesktopFlags? flags = null)
     {
         // Port 0 = kernel-assigned: two Kestrel-hosted test classes running in parallel can race a
         // find-then-rebind port picker, so bind ephemeral and read the real address after start.
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
+        if (flags is not null) builder.Services.AddSingleton(flags);
         builder.WebHost.UseUrls("http://127.0.0.1:0");
 
         var authService = new Mock<IAuthService>(MockBehavior.Strict);
@@ -512,7 +551,15 @@ public class LlmProxyRoutesTests
         {
             CallCount += 1;
             RequestUri = request.RequestUri;
-            if (request.Content is StreamContent streamed)
+            if (request.Content?.Headers.ContentLength > SpoolBody.MemoryLimit)
+            {
+                using var sha = SHA256.Create();
+                using var sink = new CryptoStream(Stream.Null, sha, CryptoStreamMode.Write);
+                await request.Content.CopyToAsync(sink, cancellationToken);
+                await sink.FlushFinalBlockAsync(cancellationToken);
+                RequestBody = sha.Hash!;
+            }
+            else if (request.Content is StreamContent streamed)
                 await streamed.CopyToAsync(Stream.Null, cancellationToken);
             else if (request.Content is not null)
                 RequestBody = await request.Content.ReadAsByteArrayAsync(cancellationToken);
@@ -529,6 +576,70 @@ public class LlmProxyRoutesTests
                     ? new ThrowingContent()
                     : new StringContent(responseBody, Encoding.UTF8, mediaType)
             };
+        }
+    }
+
+    [Theory]
+    [InlineData(100, false)]
+    [InlineData(100, true)]
+    [InlineData(500, false)]
+    [InlineData(500, true)]
+    public async Task KestrelChecksExactLimitAndOneByteOver(int mib, bool chunked)
+    {
+        using var handler = new FlagServer(mib == 500, false);
+        var flags = handler.Client();
+        int limit = mib * 1024 * 1024;
+        using var exact = new SizedUpload(limit, chunked);
+        using var over = new SizedUpload(limit + 1, chunked);
+        var ct = TestContext.Current.CancellationToken;
+        var results = await Task.WhenAll(new[] { exact, over }.Select(content =>
+            SendThroughProxyAsync(true, true, ct, tokenSaverEnabled: true, tokenSaverFlags: MinifyFlags.Default,
+                requestContent: content, flags: flags)));
+        Assert.Equal(HttpStatusCode.OK, results[0].StatusCode);
+        Assert.Equal(exact.Hash, results[0].UpstreamBody);
+        Assert.NotNull(Assert.Single(results[0].Exchanges).Spool);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, results[1].StatusCode);
+        Assert.Contains($"{mib} MiB", results[1].ResponseBody);
+        Assert.Contains("Compact", results[1].ResponseBody);
+        Assert.Equal(0, results[1].UpstreamCallCount);
+        Assert.Equal(413, Assert.Single(results[1].Exchanges).StatusCode);
+        Assert.Equal(1, handler.SizeCalls);
+        Assert.True(results[0].Exchanges[0].Spool!.Released);
+        TestContext.Current.TestOutputHelper!.WriteLine($"Peak process working set {System.Diagnostics.Process.GetCurrentProcess().PeakWorkingSet64 / 1048576} MiB");
+    }
+
+    [Fact]
+    public async Task ProviderFailureReleasesCompletedUpload()
+    {
+        using var content = new SizedUpload(SpoolBody.MemoryLimit + 1, chunked: false);
+        var result = await SendThroughProxyAsync(true, true, TestContext.Current.CancellationToken,
+            failSendWithTransportError: true, requestContent: content);
+        Assert.Equal(HttpStatusCode.BadGateway, result.StatusCode);
+        Assert.True(Assert.Single(result.Exchanges).Spool!.Released);
+    }
+
+    private sealed class SizedUpload(int bytes, bool chunked) : HttpContent
+    {
+        public byte[]? Hash { get; private set; }
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            var block = new byte[64 * 1024];
+            new Random(421).NextBytes(block);
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            for (int remaining = bytes; remaining > 0; remaining -= block.Length)
+            {
+                int count = Math.Min(remaining, block.Length);
+                block[0]++;
+                hash.AppendData(block, 0, count);
+                await stream.WriteAsync(block.AsMemory(0, count));
+            }
+            Hash = hash.GetHashAndReset();
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = bytes;
+            return !chunked;
         }
     }
 

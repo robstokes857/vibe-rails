@@ -29,13 +29,18 @@ public sealed class SqliteProxyExchangeArchiveReader(string databasePath, ILogge
                 if (await check.ExecuteScalarAsync(cancellationToken) is null)
                     return new("unavailable");
             }
+            using var schema = connection.CreateCommand();
+            schema.Transaction = transaction;
+            schema.CommandText = "SELECT 1 FROM pragma_table_info('ProxyExchanges') WHERE name='RequestChunked'";
+            var extras = await schema.ExecuteScalarAsync(cancellationToken) is null
+                ? "0,NULL,0,0" : "RequestChunked,CaptureIssue,ImageBytesSaved,ImagesResized";
             var snapshotUtc = DateTime.UtcNow;
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
-            command.CommandText = """
+            command.CommandText = $"""
                 SELECT rowid, Id, SessionId, CreatedUTC, Provider, Method, Path, StatusCode,
                        RequestBefore, RequestAfter, ResponseBody, ResponseTruncated,
-                       CharsBefore, CharsAfter, ResponseChars, ElapsedMs
+                       CharsBefore, CharsAfter, ResponseChars, ElapsedMs, {extras}
                 FROM ProxyExchanges WHERE SessionId=$sessionId ORDER BY rowid;
                 """;
             command.Parameters.AddWithValue("$sessionId", sessionId);
@@ -71,8 +76,39 @@ public sealed class SqliteProxyExchangeArchiveReader(string databasePath, ILogge
                     writer.WriteString("method", reader.GetString(5));
                     writer.WriteString("path", reader.GetString(6));
                     writer.WriteNumber("statusCode", reader.GetInt32(7));
-                    await WriteTextAsync(writer, reader, 8, "requestBefore", cancellationToken);
-                    await WriteTextAsync(writer, reader, 9, "requestAfter", cancellationToken);
+                    if (!reader.IsDBNull(16) && reader.GetBoolean(16))
+                    {
+                        await WriteBlocksAsync("requestBefore");
+                        await WriteBlocksAsync("requestAfter");
+                    }
+                    else
+                    {
+                        await WriteTextAsync(writer, reader, 8, "requestBefore", cancellationToken);
+                        await WriteTextAsync(writer, reader, 9, "requestAfter", cancellationToken);
+                    }
+                    if (!reader.IsDBNull(17)) writer.WriteString("captureIssue", reader.GetString(17));
+                    writer.WriteNumber("imageBytesSaved", reader.IsDBNull(18) ? 0 : reader.GetInt32(18));
+                    writer.WriteNumber("imagesResized", reader.IsDBNull(19) ? 0 : reader.GetInt32(19));
+
+                    async Task WriteBlocksAsync(string name)
+                    {
+                        using var blocks = connection.CreateCommand();
+                        blocks.Transaction = transaction;
+                        blocks.CommandText = "SELECT Body FROM ProxyRequestBlocks WHERE ExchangeId=$id ORDER BY Part";
+                        blocks.Parameters.AddWithValue("$id", reader.GetString(1));
+                        using var parts = await blocks.ExecuteReaderAsync(cancellationToken);
+                        writer.WritePropertyName(name);
+                        int total = 0;
+                        while (await parts.ReadAsync(cancellationToken))
+                        {
+                            var block = parts.GetString(0);
+                            total += block.Length;
+                            writer.WriteStringValueSegment(block, isFinalSegment: false);
+                            await writer.FlushAsync(cancellationToken);
+                        }
+                        if (total != reader.GetInt32(12)) throw new InvalidDataException("Incomplete exchange blocks.");
+                        writer.WriteStringValueSegment(ReadOnlySpan<char>.Empty, isFinalSegment: true);
+                    }
                     await WriteTextAsync(writer, reader, 10, "responseBody", cancellationToken);
                     writer.WriteBoolean("responseTruncated", reader.GetBoolean(11));
                     writer.WriteNumber("charsBefore", reader.GetInt64(12));

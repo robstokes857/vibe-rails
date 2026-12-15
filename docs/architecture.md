@@ -42,10 +42,11 @@ that picker; lanes that already run it, Quick actions and AI Agents are unaffect
 
 ## Local LLM request size
 
-The five provider routes share a [100 MiB request limit](../TokenSaver/README.md#following-one-request-through-the-system)
-per authenticated request (VIBE-420). The relay sets it before reading the body and reports a local
-size rejection as HTTP 413. Other endpoints retain their existing limits. TokenSaver's 10 MiB
-rewrite budget and the provider's own upload limits apply independently.
+The [authenticated LLM relay](../TokenSaver/README.md#following-one-request-through-the-system)
+snapshots two independent, expiry-bound public booleans. The upload ceiling is 100 or 500 MiB.
+Large bodies use shared file reservations, incremental inspection and ordered SQLite blocks.
+A separate [local image pass](../TokenSaver/outbound-images.md) tries conservative screenshot
+reductions before text processing. The original 10 MiB text ceiling and provider limits remain.
 
 ## Corporate gateways for Codex and Claude
 

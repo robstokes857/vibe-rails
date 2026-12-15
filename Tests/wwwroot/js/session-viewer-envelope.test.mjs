@@ -6,6 +6,15 @@ import {parseResponseTools} from '../../../VibeRails/wwwroot/session-replay/tool
 const stamp = '2026-09-30T00:00:00.1234567';
 const b64 = value => Buffer.from(value).toString('base64');
 const base = () => ({session:{id:'one',startedUtc:stamp},userInputs:[],sessionLogs:[],terminalSessionLogs:[]});
+test('transfer bytes for screenshots stay out of token savings', async()=>{
+    for (const field of ['proxyExchanges','proxySavings']) {
+        const rows = [{sessionId:'one',charsBefore:1240,charsAfter:200,imageBytesSaved:1000}];
+        const source=createEnvelopeSource({...base(),[field]:rows});
+        const manifest=await source('/api/sessions/one');
+        assert.equal(manifest.tokensSaved,10);
+        assert.equal(manifest.imageBytesSaved,1000);
+    }
+});
 test('savings use exact session capture sizes, net expansions, and round the total once', async()=>{
     const rows = [
         {sessionId:'one',charsBefore:10,charsAfter:3},

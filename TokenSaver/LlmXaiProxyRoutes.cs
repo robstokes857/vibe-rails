@@ -41,7 +41,7 @@ public static class LlmXaiProxyRoutes
             }
 
             var plan = settings.ResolvedPlan;
-            var saverHasWork = !plan.IsNoOp && plan.ZaiAllowlist.Count > 0;
+            var saverHasWork = !plan.IsNoOp;
             var transform = settings.OpenCodeTokenSaverEnabled && saverHasWork
                 ? new ZaiBodyTransform(plan, provider: "xai")
                 : null;

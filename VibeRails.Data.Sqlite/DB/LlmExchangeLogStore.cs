@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using System.Text;
 using Microsoft.Data.Sqlite;
 using VibeRails.Data.Sqlite;
 using Serilog;
@@ -12,8 +13,8 @@ public sealed class LlmExchangeLogStore : ILlmExchangeLogStore, IDisposable
 
     // Sized for a capture log that is always on rather than an opt-in diagnostic: the budget only
     // has to cover the burst while SQLite catches up, but every char over it is a hole in the very
-    // dataset this table exists to build. 256 MB of retained text is affordable on a developer box
-    // and buys enough headroom that dropping becomes evidence of a stuck writer, not of a busy one.
+    // dataset this table exists to build. Allow up to 512 MiB of UTF-16 text. Spool leases
+    // have a separate process-wide disk reservation until the final consumer releases them.
     internal const long DefaultMaxQueuedChars = 256L * 1024 * 1024;
 
     // Schema lives here rather than in SqlStrings because SqlStrings describes state.db, and this
@@ -82,12 +83,14 @@ public sealed class LlmExchangeLogStore : ILlmExchangeLogStore, IDisposable
             Id, CreatedUTC, Provider, Method, Path, StatusCode,
             RequestBefore, RequestAfter, ResponseBody, ResponseTruncated,
             CharsBefore, CharsAfter, ResponseChars, ElapsedMs, SessionId,
-            Model, ReasoningEffort, ServiceTier, ServedModel)
+            Model, ReasoningEffort, ServiceTier, ServedModel, RequestChunked, CaptureIssue,
+            ImageBytesSaved, ImagesResized, ImageCacheHits, ImageMicroseconds, ImageSkips)
         VALUES (
             $id, $createdUTC, $provider, $method, $path, $statusCode,
             $requestBefore, $requestAfter, $responseBody, $responseTruncated,
             $charsBefore, $charsAfter, $responseChars, $elapsedMs, $sessionId,
-            $model, $reasoningEffort, $serviceTier, $servedModel)
+            $model, $reasoningEffort, $serviceTier, $servedModel, $chunked, $issue,
+            $saved, $resized, $hits, $micros, $skips)
         """;
 
     private readonly string _connectionString;
@@ -134,14 +137,17 @@ public sealed class LlmExchangeLogStore : ILlmExchangeLogStore, IDisposable
     {
         try
         {
-            var cost = (long)exchange.RequestBefore.Length
+            var cost = 1L + exchange.RequestBefore.Length
                 + exchange.RequestAfter.Length
                 + exchange.Response.Length;
 
             lock (_enqueueGate)
             {
                 if (Volatile.Read(ref _disposed) != 0)
+                {
+                    NoteDrop(exchange.Id, "the writer has closed", null);
                     return;
+                }
 
                 // Bounded by retained characters as well as item count: one exchange can be tens of
                 // megabytes, so a queue depth limit alone would not bound memory.
@@ -151,8 +157,11 @@ public sealed class LlmExchangeLogStore : ILlmExchangeLogStore, IDisposable
                     return;
                 }
 
-                if (!_queue.Writer.TryWrite(new QueuedExchange(exchange, UtcNow(), cost)))
+                var queued = new QueuedExchange(exchange, UtcNow(), cost);
+                exchange.Spool?.Retain();
+                if (!_queue.Writer.TryWrite(queued))
                 {
+                    exchange.Spool?.Dispose();
                     NoteDrop(exchange.Id, "the write queue is full", null);
                     return;
                 }
@@ -169,15 +178,11 @@ public sealed class LlmExchangeLogStore : ILlmExchangeLogStore, IDisposable
     /// <summary>
     /// Counts a lost exchange and says so out loud. A hole in this table is invisible at read time —
     /// a gap looks exactly like an idle proxy — so this is the only place it can be noticed at all.
-    /// Warning on the first drop and every hundredth after: enough to surface a stuck writer,
-    /// bounded enough that a sustained stall cannot flood the log with one repeated line.
+    /// Identify every gap by id. Never log the exchange contents.
     /// </summary>
     private void NoteDrop(Guid exchangeId, string reason, Exception? ex)
     {
         var dropped = Interlocked.Increment(ref _droppedWrites);
-        if (dropped != 1 && dropped % 100 != 0)
-            return;
-
         Log.Warning(
             ex,
             "Proxy exchange {ExchangeId} dropped because {Reason}; {Dropped} lost so far. "
@@ -201,6 +206,7 @@ public sealed class LlmExchangeLogStore : ILlmExchangeLogStore, IDisposable
             }
             finally
             {
+                queued.Exchange.Spool?.Dispose();
                 lock (_enqueueGate)
                     _queuedChars -= queued.Cost;
             }
@@ -211,7 +217,18 @@ public sealed class LlmExchangeLogStore : ILlmExchangeLogStore, IDisposable
     {
         var exchange = queued.Exchange;
         using var connection = await OpenAsync();
+        using var transaction = connection.BeginTransaction();
+        // SQLite cannot fit two 500 MiB TEXT values into one row. Keep one ordered
+        // sequence for identical bodies and the normal bounded preview for Replay.
+        int charsBefore = exchange.RequestBefore.Length, charsAfter = exchange.RequestAfter.Length;
+        if (exchange.Spool is { } spool)
+        {
+            var (preview, chars) = await SaveBlocksAsync(connection, transaction, exchange.Id, spool);
+            exchange = exchange with { RequestBefore = preview, RequestAfter = preview };
+            charsBefore = charsAfter = chars;
+        }
         using var insert = connection.CreateCommand();
+        insert.Transaction = transaction;
         insert.CommandText = Insert;
         insert.Parameters.AddWithValue("$id", exchange.Id.ToString("D"));
         insert.Parameters.AddWithValue("$createdUTC", queued.CreatedUtc.ToString("o"));
@@ -223,8 +240,8 @@ public sealed class LlmExchangeLogStore : ILlmExchangeLogStore, IDisposable
         insert.Parameters.AddWithValue("$requestAfter", exchange.RequestAfter);
         insert.Parameters.AddWithValue("$responseBody", exchange.Response);
         insert.Parameters.AddWithValue("$responseTruncated", exchange.ResponseTruncated ? 1 : 0);
-        insert.Parameters.AddWithValue("$charsBefore", exchange.RequestBytesBefore);
-        insert.Parameters.AddWithValue("$charsAfter", exchange.RequestBytesAfter);
+        insert.Parameters.AddWithValue("$charsBefore", charsBefore);
+        insert.Parameters.AddWithValue("$charsAfter", charsAfter);
         insert.Parameters.AddWithValue("$responseChars", exchange.Response.Length);
         insert.Parameters.AddWithValue("$elapsedMs", exchange.ElapsedMs);
         insert.Parameters.AddWithValue("$sessionId", (object?)exchange.SessionId ?? DBNull.Value);
@@ -232,7 +249,38 @@ public sealed class LlmExchangeLogStore : ILlmExchangeLogStore, IDisposable
         insert.Parameters.AddWithValue("$reasoningEffort", (object?)exchange.ReasoningEffort ?? DBNull.Value);
         insert.Parameters.AddWithValue("$serviceTier", (object?)exchange.ServiceTier ?? DBNull.Value);
         insert.Parameters.AddWithValue("$servedModel", (object?)exchange.ServedModel ?? DBNull.Value);
+        insert.Parameters.AddWithValue("$chunked", exchange.Spool is not null);
+        insert.Parameters.AddWithValue("$issue", (object?)exchange.CaptureIssue ?? DBNull.Value);
+        insert.Parameters.AddWithValue("$saved", exchange.Image.BytesSaved);
+        insert.Parameters.AddWithValue("$resized", exchange.Image.Resized);
+        insert.Parameters.AddWithValue("$hits", exchange.Image.CacheHits);
+        insert.Parameters.AddWithValue("$micros", exchange.Image.Microseconds);
+        insert.Parameters.AddWithValue("$skips", string.Join(",", exchange.Image.Skips.Select(x => $"{x.Key}={x.Value}")));
         await insert.ExecuteNonQueryAsync();
+        transaction.Commit();
+    }
+
+    private static async Task<(string Preview, int Chars)> SaveBlocksAsync(
+        SqliteConnection connection, SqliteTransaction transaction, Guid id, SpoolBody spool)
+    {
+        const int previewLimit = 2_000_001;
+        var preview = new StringBuilder();
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "INSERT INTO ProxyRequestBlocks (ExchangeId, Part, Body) VALUES ($id, $part, $body)";
+        command.Parameters.AddWithValue("$id", id.ToString("D"));
+        var part = command.Parameters.Add("$part", SqliteType.Integer);
+        var body = command.Parameters.Add("$body", SqliteType.Text);
+        int index = 0, chars = 0;
+        await foreach (var block in spool.TextAsync())
+        {
+            preview.Append(block, 0, Math.Min(block.Length, previewLimit - preview.Length));
+            part.Value = index++;
+            body.Value = block;
+            chars += block.Length;
+            await command.ExecuteNonQueryAsync();
+        }
+        return (preview.ToString(), chars);
     }
 
     /// <summary>proxy_exchanges.db schema generation (PRAGMA user_version); bumped only by breaking changes.</summary>
@@ -261,6 +309,18 @@ public sealed class LlmExchangeLogStore : ILlmExchangeLogStore, IDisposable
         SqliteMigrationRunner.Apply(connection, "proxy-exchanges", 3, MigrationKind.Additive, (db, transaction) =>
         {
             SqliteSchema.AdoptStatement(db, transaction, AddServedModelColumn);
+        });
+        SqliteMigrationRunner.Apply(connection, "proxy-exchanges", 4, MigrationKind.Additive, (db, transaction) =>
+        {
+            foreach (var column in new[] { "RequestChunked INTEGER", "CaptureIssue TEXT", "ImageBytesSaved INTEGER",
+                "ImagesResized INTEGER", "ImageCacheHits INTEGER", "ImageMicroseconds INTEGER", "ImageSkips TEXT" })
+                SqliteSchema.AdoptStatement(db, transaction, $"ALTER TABLE ProxyExchanges ADD COLUMN {column}");
+            SqliteSchema.Execute(db, transaction, """
+                CREATE TABLE IF NOT EXISTS ProxyRequestBlocks (
+                    ExchangeId TEXT NOT NULL, Part INTEGER NOT NULL, Body TEXT NOT NULL,
+                    PRIMARY KEY (ExchangeId, Part)
+                ) WITHOUT ROWID
+                """);
         });
         SqliteMigrationRunner.StampGeneration(connection, Generation);
     }

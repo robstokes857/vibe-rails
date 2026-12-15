@@ -17,9 +17,8 @@ It is a **library**, not a service. It is compiled into `vb.exe` and its routes 
 mapped into the same Kestrel host as the rest of VibeRails. There is no separate
 process, no separate port, and no way to run it standalone.
 
-The [outbound image compression proposal](outbound-images.md) covers lossless
-copies of inline images, including computer-control screenshots. The current
-rewriters leave images unchanged.
+[Outbound images](outbound-images.md) describes the optional screenshot pass,
+its safety checks and the transfer measurements available for review.
 
 - [The one-paragraph version](#the-one-paragraph-version)
 - [Where the compression actually lives](#where-the-compression-actually-lives)
@@ -35,16 +34,10 @@ rewriters leave images unchanged.
 
 ## The one-paragraph version
 
-The CLI is pointed at a local proxy instead of `api.anthropic.com`. Every request
-flows through `LlmProxyRelay` untouched — except POSTs to `/v1/messages`, which get
-buffered, parsed as JSON, and have their **`tool_result` strings** rewritten in
-place. Nothing else in the body is touched: not the system prompt, not the user's
-messages, not the model's replies. Only the output of tools, and only tools on an
-explicit allowlist. Then the body is re-serialized and forwarded. If literally
-anything goes wrong at any point, the original bytes are forwarded instead.
-
-That last sentence is the design. **The worst outcome of any bug in this library
-should be a request that saves nothing.** Everything below exists to keep that true.
+The local LLM proxy authenticates each request, snapshots its remote limits and reads
+the original bytes before contacting the provider. With TokenSaver active it can resize
+eligible screenshot copies, then rewrite allowlisted tool output. Text eligibility always
+uses the original size. Unsupported content and failed optimizations pass through unchanged.
 
 ## Where the compression actually lives
 
@@ -298,13 +291,36 @@ to diagnose from the symptom (a slow, expensive session).
 
 ## Following one request through the system
 
-The five authenticated provider routes accept up to **100 MiB (104,857,600 bytes)**
-per request (VIBE-420). A CLI can resend every inline screenshot on each turn.
-[LlmProxyRelay](LlmProxyRelay.cs) sets Kestrel's limit after authentication and
-before reading the body. It rejects a declared oversize request before forwarding.
-For an upload without a declared size, Kestrel enforces the limit as bytes arrive,
-so the upstream may already have received a prefix. Both local rejections return
-HTTP 413 with advice to compact or start a new session. Provider limits still apply.
+The five authenticated provider routes accept **100 MiB (104,857,600 bytes)** by default.
+Only the public `increased_request_size` flag raises that to **500 MiB (524,288,000 bytes)**.
+The desktop fetches that boolean and, for an active saver, `image_compression` independently
+from fixed HTTPS GETs under `https://viberails.ai/api/public/v1/`. A shared refresh per key
+keeps on and off values until the source Expires deadline, at most 15 minutes. A three-second
+timeout or bad response defaults that switch to off for 30 seconds. Each admitted request
+keeps its snapshot. Neither flag changes provider quotas or lower gateway upload limits.
+
+The relay checks declared sizes before the first read. HTTP/1.1 chunk framing has a separate
+wire allowance. The relay counts decoded payload bytes before any rewrite and returns a local
+413 with recovery advice before sending any oversized request upstream. Provider errors pass
+through. Large uploads add disk I/O and delay the start of the provider request.
+
+Per process, four active relays bound rewrite and response buffers. The relay keeps up to
+32 MiB of request bytes in memory per upload before spilling to private delete-on-close files.
+Three 500 MiB reservations cap temporary request data at 1,500 MiB across uploads, queued
+captures, inspection and the SQLite writer. Additional requests wait for capacity. A response
+capture stops at 32 MiB even when the provider keeps streaming. The writer queue allows 128
+entries and 256 Mi UTF-16 code units including its active item. The scanner retains at most
+eight queued forwarded bodies plus its active item. Large bodies count against the file
+reservations until both consumers release them. These are component bounds. UTF-16 strings,
+codec buffers, SQLite pages and the runtime add memory beyond the payload sizes.
+
+The persistent exchange log can grow by hundreds of MiB **per turn**. A large unchanged
+request is stored once as ordered `ProxyRequestBlocks` in the same transaction as the
+`ProxyExchanges` row. `RequestChunked` identifies these rows. The two text columns retain
+Replay previews and the exporter streams both complete copies. Allow additional space for
+the SQLite WAL and exports. Incomplete reads carry `CaptureIssue`. Queue drops, failed writes
+and incomplete inspections are logged. The scanner searches every decoded block with overlap
+and uses a bounded copy of the JSON envelope for tool attribution.
 
 1. **`LlmAnthropicProxyRoutes.cs`** maps the proxy endpoint. Auth-gated
    (`ILlmProxyAuthGate`) — session **and** tab, not session alone. A third local header,
@@ -314,12 +330,8 @@ HTTP 413 with advice to compact or start a new session. Provider limits still ap
 2. **`AnthropicBodyTransform.TryTransformAsync`** decides whether this request is even
    a candidate: POST, path ends `/v1/messages`, JSON content type, body present.
    Anything else returns `null` and the relay forwards it unchanged.
-3. It buffers the body into a pooled `BufferLease`, up to `MaxBufferedBodyBytes`
-   (10 MiB). Larger declared bodies skip rewriting and share one buffer and
-   one decoded string for the original and forwarded copies in the exchange log.
-   A body that outgrows the rewrite cap mid-read is stitched back together with
-   `PrefixedBodyStream` and forwarded unrewritten — the prefix is already off the
-   wire, so it can't just be dropped.
+3. For original requests up to 10 MiB the text transform uses a pooled `BufferLease`.
+   The separate screenshot pass accepts up to 24 MiB.
 4. **`AnthropicMessagesRewriter.Rewrite`** does the real work:
    - `LocateToolResults` walks the JSON once, collecting (a) a map of
      `tool_use_id → tool name`, (b) the command text for shell tools, and (c) the byte

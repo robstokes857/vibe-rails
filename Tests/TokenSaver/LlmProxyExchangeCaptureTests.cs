@@ -8,6 +8,10 @@ using Xunit;
 
 namespace Tests.TokenSaver;
 
+[CollectionDefinition("Spool reservations", DisableParallelization = true)]
+public sealed class SpoolReservationsCollection { }
+
+[Collection("Spool reservations")]
 public sealed class LlmProxyExchangeCaptureTests
 {
     [Fact]
@@ -51,6 +55,77 @@ public sealed class LlmProxyExchangeCaptureTests
         Assert.Equal("requested-alias", exchange.Model);
         Assert.Equal("served-snapshot", exchange.ServedModel);
         events.Verify(s => s.Diagnostic(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Exception?>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AbortedUploadReleasesItsSpoolAndRecordsTheGap(bool cancellation)
+    {
+        using var cancel = new CancellationTokenSource();
+        var context = new DefaultHttpContext();
+        context.Request.Method = "POST";
+        context.Request.Path = "/llm/openai/v1/responses";
+        context.Request.Body = new InterruptedUpload(cancel, cancellation);
+        context.Request.ContentLength = SpoolBody.MemoryLimit + 1;
+        context.RequestAborted = cancel.Token;
+        context.Response.Body = new MemoryStream();
+        var auth = new Mock<ILlmProxyAuthGate>();
+        auth.Setup(a => a.ValidateTokens(It.IsAny<string?>(), It.IsAny<string?>())).Returns(true);
+        var sink = new RecordingExchangeSink();
+        await LlmProxyRelay.HandleAsync(context, Mock.Of<IHttpClientFactory>(), auth.Object, Mock.Of<ILlmProxyEventSink>(),
+            new Uri("https://api.openai.com/v1/responses"), "openai", "test proxy", null, cancel.Token, sink);
+        Assert.Contains("inspection skipped", sink.Exchange?.CaptureIssue);
+        Assert.Null(sink.Exchange?.Spool);
+        Assert.Equal(0, SpoolBody.Reserved);
+        if (!cancellation) Assert.Equal(502, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task FourthSpoolWaitsForLastReaderAndCancellationDoesNotLeakAReservation()
+    {
+        byte[] bytes = new byte[SpoolBody.MemoryLimit + 1];
+        var ct = TestContext.Current.CancellationToken;
+        async Task<SpoolBody> Upload(CancellationToken token)
+        {
+            var request = new DefaultHttpContext().Request;
+            request.ContentLength = bytes.Length;
+            using var source = new MemoryStream(bytes);
+            request.Body = source;
+            var (_, file) = await SpoolBody.ReadAsync(request, bytes.Length, token);
+            return Assert.IsType<SpoolBody>(file);
+        }
+
+        var files = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => Upload(ct)));
+        try
+        {
+            Assert.Equal(3, SpoolBody.Reserved);
+            Assert.Equal(3L * bytes.Length, files.Sum(f => f.Length));
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var waiting = Upload(timeout.Token);
+            Assert.False(waiting.IsCompleted);
+            timeout.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+            Assert.Equal(3, SpoolBody.Reserved);
+        }
+        finally
+        {
+            foreach (var file in files) file.Dispose();
+        }
+        Assert.Equal(0, SpoolBody.Reserved);
+        using var next = await Upload(ct);
+        Assert.Equal(bytes.Length, next.Length);
+    }
+
+    private sealed class InterruptedUpload(CancellationTokenSource cancel, bool cancellation) : MemoryStream(new byte[128])
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (Position == 0) return base.ReadAsync(buffer, cancellationToken);
+            if (cancellation) cancel.Cancel();
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new IOException("synthetic disconnect");
+        }
     }
 
     private sealed class RecordingExchangeSink : ILlmProxyExchangeSink

@@ -1,5 +1,56 @@
 # Outbound image compression
 
+## Initial release (VIBE-421)
+
+The public `image_compression` switch, the effective provider TokenSaver setting and
+a nonempty compression plan must all be active. Pause disables the image pass. The
+independent [upload limit](README.md#following-one-request-through-the-system)
+applies to the original request. The text ceiling is always 10 MiB of original input.
+
+[OutboundImages](OutboundImages.cs) examines up to 24 MiB of unsigned, unencoded JSON
+on the provider POST paths. It accepts typed inline PNG and JPEG values in user content
+and tool results for Responses, Messages and Chat Completions. It never follows a URL,
+opens an attachment or calls a model. Only the selected string tokens are replaced.
+Malformed or duplicate fields and unsupported sources keep their originals.
+
+The first pass needs a screenshot or overview cue. Precision tasks, computer-use tools,
+code, logs and layout comparisons veto resizing. [ScreenshotCodec](ScreenshotCodec.cs)
+also checks for dense contrast and closely spaced edges along both axes. This is a
+conservative heuristic. It cannot prove semantic legibility or recognize every control
+workflow. Computer-control clients should retain their original coordinate space.
+
+The codec accepts opaque noninterlaced 8-bit RGB/RGBA PNG and baseline single-scan
+three-component JPEG with limited metadata. Animation, unrecognized chunks, orientation
+metadata and transparency cause passthrough. It tries 95% of each dimension with
+pixel-centered bilinear interpolation, preserving aspect ratio to whole-pixel rounding.
+It never crops or enlarges. The result needs more than 128 bytes of file savings, shorter
+base64 and a smaller complete JSON token. Output carries a format-native software marker
+so resubmitting a forwarded copy cannot compound the resize.
+
+Bounds include 100,000 JSON tokens, eight image positions, 8 MiB per encoded token,
+640 × 480 minimum, 4,096 per axis, 8.5 million pixels per raster and 12 million per
+request. A single codec runs per process. A 16 MiB in-memory SHA-256 keyed cache
+includes declined conversions. No image cache is written to disk.
+
+## Review measurements
+
+The existing local exchange database records `ImagesResized`, `ImageCacheHits`,
+`ImageBytesSaved`, `ImageMicroseconds` and `ImageSkips` (reason counts). For the first
+week, group by provider and status and compare cold and warm processing costs.
+Treat non-2xx rows as attempted work only. No extra prompts or images are collected.
+Live activity includes total wire bytes saved and the image portion. Text reporting
+uses the post-image baseline. Export and Replay subtract the ASCII token delta before
+estimating text tokens, including on provider failures. Older rows have no adjustment.
+No vision-token estimate is made.
+
+JPEG support uses [LibJpeg.NET](LibJpeg.NET-license.txt), based in part on the work
+of the Independent JPEG Group.
+
+## Historical design (VIBE-419)
+
+The original research below is retained for context. Its proposed eligibility, memory,
+lossless encoding and text-order rules have been superseded by the release above.
+
 **Proposed component contract · VIBE-419 · No runtime change in this spike**
 
 When TokenSaver is active, try a lossless, same-format rewrite of each supported

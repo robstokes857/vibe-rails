@@ -19,14 +19,16 @@ public sealed class LlmProxyEventSinkAdapter(IAppEventBus eventBus, ITokenSaving
         string? label,
         string? target,
         string? status,
-        long? bytesSaved = null)
+        long? bytesSaved = null) => TransferActivity(source, label, target, status, bytesSaved, 0);
+
+    public void TransferActivity(string source, string? label, string? target, string? status, long? bytesSaved, long imageBytesSaved)
     {
         // The running totals are an in-memory snapshot. Persisted history warms in the background,
         // so the ping never waits on SQLite even during the store's first load or a retry.
         var totals = savingsStore.GetTotals();
         eventBus.PublishProxyActivity(
             source, label, target, status, bytesSaved,
-            totals.TokensSaved, totals.SessionTokensSaved, totals.MonthTokensSaved);
+            totals.TokensSaved, totals.SessionTokensSaved, totals.MonthTokensSaved, imageBytesSaved);
     }
 
     public void SavingsMeasured(LlmProxySavingsReport report)

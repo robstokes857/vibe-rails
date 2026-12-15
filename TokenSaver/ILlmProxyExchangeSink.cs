@@ -79,6 +79,12 @@ public sealed record LlmProxyExchange(
     string? ServedModel = null,
     string? UpstreamHost = null)
 {
+    /// <summary>Large unchanged request. Retain during Record and dispose after asynchronous use.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public SpoolBody? Spool { get; init; }
+    public string? CaptureIssue { get; init; }
+    public ImageReport Image { get; init; } = new();
+
     public int RequestBytesBefore => RequestBefore.Length;
 
     public int RequestBytesAfter => RequestAfter.Length;
