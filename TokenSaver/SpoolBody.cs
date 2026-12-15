@@ -55,6 +55,13 @@ public sealed class SpoolBody : IDisposable
         finally { Slots.Release(); }
     }
 
+    private static async Task<SpoolBody> ReserveAsync(CancellationToken ct)
+    {
+        await Slots.WaitAsync(ct);
+        try { return new SpoolBody(); }
+        catch { Slots.Release(); throw; }
+    }
+
     internal static async Task<(byte[]? Bytes, SpoolBody? File)> ReadAsync(HttpRequest request, int limit, CancellationToken ct)
     {
         if (request.ContentLength is >= 0 and <= MemoryLimit)
@@ -84,9 +91,7 @@ public sealed class SpoolBody : IDisposable
                 }
                 if (spool is null)
                 {
-                    await Slots.WaitAsync(ct);
-                    try { spool = new(); }
-                    catch { Slots.Release(); throw; }
+                    spool = await ReserveAsync(ct);
                     if (prefix.Length != 0)
                     {
                         var initial = prefix.GetBuffer().AsMemory(0, (int)prefix.Length);
@@ -154,6 +159,19 @@ public sealed class SpoolBody : IDisposable
         private bool _overflow;
         internal ReadOnlyMemory<byte> Bytes => _overflow ? default : _output.GetBuffer().AsMemory(0, (int)_output.Length);
 
+        private void AppendRun(ReadOnlySpan<byte> chunk)
+        {
+            int keep = Math.Min(chunk.Length, Math.Max(0, 4096 - _run));
+            _output.Write(chunk[..keep]);
+            _run += chunk.Length;
+            int count = Math.Min(chunk.Length - keep, _tail.Length);
+            if (count > 0)
+            {
+                _tail.AsSpan(count).CopyTo(_tail);
+                chunk.Slice(chunk.Length - count, count).CopyTo(_tail.AsSpan(_tail.Length - count));
+            }
+        }
+
         internal void Append(ReadOnlySpan<byte> input)
         {
             while (!_overflow && !input.IsEmpty)
@@ -165,15 +183,7 @@ public sealed class SpoolBody : IDisposable
                     if (length < 0) length = input.Length;
                     if (length > 0)
                     {
-                        int keep = Math.Min(length, Math.Max(0, 4096 - _run));
-                        _output.Write(input[..keep]);
-                        _run += length;
-                        int count = Math.Min(length - keep, _tail.Length);
-                        if (count > 0)
-                        {
-                            _tail.AsSpan(count).CopyTo(_tail);
-                            input.Slice(length - count, count).CopyTo(_tail.AsSpan(_tail.Length - count));
-                        }
+                        AppendRun(input[..length]);
                         input = input[length..];
                         continue;
                     }

@@ -76,39 +76,7 @@ public sealed class SqliteProxyExchangeArchiveReader(string databasePath, ILogge
                     writer.WriteString("method", reader.GetString(5));
                     writer.WriteString("path", reader.GetString(6));
                     writer.WriteNumber("statusCode", reader.GetInt32(7));
-                    if (!reader.IsDBNull(16) && reader.GetBoolean(16))
-                    {
-                        await WriteBlocksAsync("requestBefore");
-                        await WriteBlocksAsync("requestAfter");
-                    }
-                    else
-                    {
-                        await WriteTextAsync(writer, reader, 8, "requestBefore", cancellationToken);
-                        await WriteTextAsync(writer, reader, 9, "requestAfter", cancellationToken);
-                    }
-                    if (!reader.IsDBNull(17)) writer.WriteString("captureIssue", reader.GetString(17));
-                    writer.WriteNumber("imageBytesSaved", reader.IsDBNull(18) ? 0 : reader.GetInt32(18));
-                    writer.WriteNumber("imagesResized", reader.IsDBNull(19) ? 0 : reader.GetInt32(19));
-
-                    async Task WriteBlocksAsync(string name)
-                    {
-                        using var blocks = connection.CreateCommand();
-                        blocks.Transaction = transaction;
-                        blocks.CommandText = "SELECT Body FROM ProxyRequestBlocks WHERE ExchangeId=$id ORDER BY Part";
-                        blocks.Parameters.AddWithValue("$id", reader.GetString(1));
-                        using var parts = await blocks.ExecuteReaderAsync(cancellationToken);
-                        writer.WritePropertyName(name);
-                        int total = 0;
-                        while (await parts.ReadAsync(cancellationToken))
-                        {
-                            var block = parts.GetString(0);
-                            total += block.Length;
-                            writer.WriteStringValueSegment(block, isFinalSegment: false);
-                            await writer.FlushAsync(cancellationToken);
-                        }
-                        if (total != reader.GetInt32(12)) throw new InvalidDataException("Incomplete exchange blocks.");
-                        writer.WriteStringValueSegment(ReadOnlySpan<char>.Empty, isFinalSegment: true);
-                    }
+                    await WriteRequestAsync(command, writer, reader, cancellationToken);
                     await WriteTextAsync(writer, reader, 10, "responseBody", cancellationToken);
                     writer.WriteBoolean("responseTruncated", reader.GetBoolean(11));
                     writer.WriteNumber("charsBefore", reader.GetInt64(12));
@@ -146,6 +114,44 @@ public sealed class SqliteProxyExchangeArchiveReader(string databasePath, ILogge
         {
             if (staged is not null)
                 await staged.DisposeAsync();
+        }
+    }
+
+    private static async Task WriteRequestAsync(SqliteCommand command, Utf8JsonWriter writer,
+        SqliteDataReader reader, CancellationToken cancellationToken)
+    {
+        if (!reader.IsDBNull(16) && reader.GetBoolean(16))
+        {
+            await WriteBlocksAsync("requestBefore");
+            await WriteBlocksAsync("requestAfter");
+        }
+        else
+        {
+            await WriteTextAsync(writer, reader, 8, "requestBefore", cancellationToken);
+            await WriteTextAsync(writer, reader, 9, "requestAfter", cancellationToken);
+        }
+        if (!reader.IsDBNull(17)) writer.WriteString("captureIssue", reader.GetString(17));
+        writer.WriteNumber("imageBytesSaved", reader.IsDBNull(18) ? 0 : reader.GetInt32(18));
+        writer.WriteNumber("imagesResized", reader.IsDBNull(19) ? 0 : reader.GetInt32(19));
+
+        async Task WriteBlocksAsync(string name)
+        {
+            using var blocks = command.Connection!.CreateCommand();
+            blocks.Transaction = command.Transaction;
+            blocks.CommandText = "SELECT Body FROM ProxyRequestBlocks WHERE ExchangeId=$id ORDER BY Part";
+            blocks.Parameters.AddWithValue("$id", reader.GetString(1));
+            using var parts = await blocks.ExecuteReaderAsync(cancellationToken);
+            writer.WritePropertyName(name);
+            int total = 0;
+            while (await parts.ReadAsync(cancellationToken))
+            {
+                var block = parts.GetString(0);
+                total += block.Length;
+                writer.WriteStringValueSegment(block, isFinalSegment: false);
+                await writer.FlushAsync(cancellationToken);
+            }
+            if (total != reader.GetInt32(12)) throw new InvalidDataException("Incomplete exchange blocks.");
+            writer.WriteStringValueSegment(ReadOnlySpan<char>.Empty, isFinalSegment: true);
         }
     }
 

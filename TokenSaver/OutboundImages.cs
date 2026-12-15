@@ -53,67 +53,9 @@ internal static class OutboundImages
                 if (++tokens > 100_000 || reader.TokenType == JsonTokenType.PropertyName && reader.ValueSpan.Length > 256)
                 { report.Skip("complex"); return body; }
             using var doc = JsonDocument.Parse(body, new JsonDocumentOptions { AllowDuplicateProperties = false });
-            var root = doc.RootElement;
-            bool responses = root.TryGetProperty("input", out var items);
-            if (!responses && !root.TryGetProperty("messages", out items)) return body;
-            if (items.ValueKind != JsonValueKind.Array) return body;
-            var parts = new List<Part>();
-            bool cue = false, sensitive = false;
-            foreach (var item in items.EnumerateArray())
-            {
-                var type = Field(item, "type");
-                var role = Field(item, "role");
-                if (type?.StartsWith("computer_", StringComparison.Ordinal) == true ||
-                    Field(item, "name") is { } name && RiskyTool(name)) sensitive = true;
-                if (role == "user" && type is null or "message")
-                {
-                    var content = Get(item, "content");
-                    ReadContext(content, ref cue, ref sensitive);
-                    Collect(content, responses, parts, nested: false);
-                }
-                else if (responses && type is "function_call_output" or "custom_tool_call_output")
-                    Collect(Get(item, "output"), true, parts, nested: true);
-                else if (!responses && role == "tool")
-                    Collect(Get(item, "content"), false, parts, nested: true);
-                if (parts.Count > 8) { report.Skip("image_limit"); return body; }
-            }
+            var parts = SelectImages(doc.RootElement, report);
             if (parts.Count == 0) return body;
-            if (root.TryGetProperty("tools", out var tools))
-                sensitive |= JsonMarshal.GetRawUtf8Value(tools).Length > 512 * 1024 || RiskyTool(tools.GetRawText());
-            if (!cue || sensitive)
-            {
-                report.Skip(sensitive ? "precision" : "uncertain");
-                return body;
-            }
-
-            long pixels = 12_000_000;
-            List<Edit> edits = [];
-            foreach (var part in parts)
-            {
-                ct.ThrowIfCancellationRequested();
-                // JsonDocument borrows the original byte array. Never reserialize unrelated JSON.
-                var raw = JsonMarshal.GetRawUtf8Value(part.Token);
-                if (!body.AsSpan().Overlaps(raw, out int offset)) throw new JsonException();
-                var replacement = TryResize(part, ref pixels, report);
-                if (replacement is not null && replacement.Length < raw.Length)
-                    edits.Add(new(offset, raw.Length, replacement));
-            }
-            if (edits.Count == 0) return body;
-            int saved = edits.Sum(e => e.Length - e.Replacement.Length);
-            var output = new byte[body.Length - saved];
-            int src = 0, dest = 0;
-            foreach (var edit in edits)
-            {
-                body.AsSpan(src, edit.Start - src).CopyTo(output.AsSpan(dest));
-                dest += edit.Start - src;
-                edit.Replacement.CopyTo(output, dest);
-                dest += edit.Replacement.Length;
-                src = edit.Start + edit.Length;
-            }
-            body.AsSpan(src).CopyTo(output.AsSpan(dest));
-            report.Resized = edits.Count;
-            report.BytesSaved = saved;
-            return output;
+            return ApplyImages(body, parts, report, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -121,6 +63,79 @@ internal static class OutboundImages
             return body;
         }
         finally { report.Microseconds = (long)Stopwatch.GetElapsedTime(start).TotalMicroseconds; }
+    }
+
+    private static List<Part> SelectImages(JsonElement root, ImageReport report)
+    {
+        bool responses = root.TryGetProperty("input", out var items);
+        if (!responses && !root.TryGetProperty("messages", out items)) return [];
+        if (items.ValueKind != JsonValueKind.Array) return [];
+        var parts = new List<Part>();
+        bool cue = false, sensitive = false;
+        foreach (var item in items.EnumerateArray())
+        {
+            Visit(item, responses, parts, ref cue, ref sensitive);
+            if (parts.Count > 8) { report.Skip("image_limit"); return []; }
+        }
+        if (parts.Count == 0) return parts;
+        if (root.TryGetProperty("tools", out var tools))
+            sensitive |= JsonMarshal.GetRawUtf8Value(tools).Length > 512 * 1024 || RiskyTool(tools.GetRawText());
+        if (!cue || sensitive)
+        {
+            report.Skip(sensitive ? "precision" : "uncertain");
+            return [];
+        }
+        return parts;
+    }
+
+    private static void Visit(JsonElement item, bool responses, List<Part> parts, ref bool cue, ref bool sensitive)
+    {
+        var type = Field(item, "type");
+        var role = Field(item, "role");
+        if (type?.StartsWith("computer_", StringComparison.Ordinal) == true ||
+            Field(item, "name") is { } name && RiskyTool(name)) sensitive = true;
+        if (role == "user" && type is null or "message")
+        {
+            var content = Get(item, "content");
+            ReadContext(content, ref cue, ref sensitive);
+            Collect(content, responses, parts, nested: false);
+        }
+        else if (responses && type is "function_call_output" or "custom_tool_call_output")
+            Collect(Get(item, "output"), true, parts, nested: true);
+        else if (!responses && role == "tool")
+            Collect(Get(item, "content"), false, parts, nested: true);
+    }
+
+    private static byte[] ApplyImages(byte[] body, List<Part> parts, ImageReport report, CancellationToken ct)
+    {
+        long pixels = 12_000_000;
+        List<Edit> edits = [];
+        foreach (var part in parts)
+        {
+            ct.ThrowIfCancellationRequested();
+            // JsonDocument borrows the original byte array. Never reserialize unrelated JSON.
+            var raw = JsonMarshal.GetRawUtf8Value(part.Token);
+            if (!body.AsSpan().Overlaps(raw, out int offset)) throw new JsonException();
+            var replacement = TryResize(part, ref pixels, report);
+            if (replacement is not null && replacement.Length < raw.Length)
+                edits.Add(new(offset, raw.Length, replacement));
+        }
+        if (edits.Count == 0) return body;
+        int saved = edits.Sum(e => e.Length - e.Replacement.Length);
+        var output = new byte[body.Length - saved];
+        int src = 0, dest = 0;
+        foreach (var edit in edits)
+        {
+            body.AsSpan(src, edit.Start - src).CopyTo(output.AsSpan(dest));
+            dest += edit.Start - src;
+            edit.Replacement.CopyTo(output, dest);
+            dest += edit.Replacement.Length;
+            src = edit.Start + edit.Length;
+        }
+        body.AsSpan(src).CopyTo(output.AsSpan(dest));
+        report.Resized = edits.Count;
+        report.BytesSaved = saved;
+        return output;
     }
 
     private static JsonElement Get(JsonElement item, string key) =>

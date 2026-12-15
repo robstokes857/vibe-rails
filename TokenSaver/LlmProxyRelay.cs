@@ -23,6 +23,20 @@ internal static class LlmProxyRelay
     // Bounds the number of live rewrite buffers and response captures across all providers.
     private static readonly SemaphoreSlim Active = new(4, 4);
 
+    private readonly record struct RequestPolicy(bool Increased, bool Images)
+    {
+        internal int MaxBytes => (Increased ? 500 : 100) * 1024 * 1024;
+
+        internal void Apply(HttpContext context)
+        {
+            if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is not { IsReadOnly: false } limit) return;
+            // Kestrel counts HTTP/1.1 chunk framing. A single byte may cost six on the wire.
+            // SpoolBody enforces MaxBytes on the decoded payload before writing or forwarding.
+            limit.MaxRequestBodySize = context.Request.Headers.TransferEncoding.Count > 0
+                ? 6L * MaxBytes + 8192 : MaxBytes;
+        }
+    }
+
     private static readonly HashSet<string> HopByHopHeaders = new(StringComparer.OrdinalIgnoreCase)
     {
         "Connection",
@@ -150,30 +164,21 @@ internal static class LlmProxyRelay
         var flags = context.RequestServices?.GetService<DesktopFlags>();
         var (increased, images) = flags is null ? (false, false)
             : await flags.SnapshotAsync(bodyTransform is not null, cancellationToken);
-        int maxBytes = (increased ? 500 : 100) * 1024 * 1024;
+        var policy = new RequestPolicy(increased, images);
         var recorder = new ExchangeRecorder(provider, context.Request, target.Host);
         await Active.WaitAsync(cancellationToken);
 
         TransformedRequestBody? transformed = null;
         try
         {
-            // Only the authenticated provider relay gets more than Kestrel's 30,000,000 bytes.
-            // Set this before the first body read, including the token saver's eligibility pass.
-            if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+            policy.Apply(context);
+            if (context.Request.ContentLength > policy.MaxBytes)
             {
-                // HTTP/1.1 Kestrel counts chunk framing (even a single byte can cost six on the
-                // wire). SpoolBody enforces the exact decoded limit before writing or forwarding.
-                limit.MaxRequestBodySize = context.Request.Headers.TransferEncoding.Count > 0
-                    ? 6L * maxBytes + 8192 : maxBytes;
-            }
-            if (context.Request.ContentLength > maxBytes)
-            {
-                await RejectOversizedRequestAsync(context, recorder, maxBytes, cancellationToken);
+                await RejectOversizedRequestAsync(context, recorder, policy.MaxBytes, cancellationToken);
                 return;
             }
 
-            var upstreamBody = await PrepareAsync(context.Request, bodyTransform, images, events, recorder,
-                maxBytes, cancellationToken);
+            var upstreamBody = await PrepareAsync(context.Request, bodyTransform, policy, events, recorder, cancellationToken);
             transformed = upstreamBody.Transform;
 
             using var upstreamRequest = CreateUpstreamRequest(context, target, upstreamBody.Content);
@@ -203,36 +208,7 @@ internal static class LlmProxyRelay
                 HttpCompletionOption.ResponseHeadersRead,
                 cancellationToken);
 
-            // Only delivered requests are measured — a rejected one (4xx/5xx) never reaches the
-            // model, so tallying it would overstate what we saved. Unrewritten-but-measured
-            // requests report too (zero savings): the seen-vs-rewritten gap is the canary for an
-            // upstream tool rename silently zeroing the feature.
-            var savings = transformed?.Savings;
-            var measured = savings is not null
-                && (int)upstreamResponse.StatusCode is >= 200 and < 300;
-            if (measured)
-            {
-                events.SavingsMeasured(new LlmProxySavingsReport(
-                    bodyTransform!.Provider,
-                    savings!.BytesBefore,
-                    savings.BytesAfter,
-                    savings.ToolResultsMinified,
-                    savings.ToolResultsSeen,
-                    savings.Transforms,
-                    savings.Condensed));
-            }
-
-            // Display-only activity ping that lights the proxy indicator: never carries the query
-            // string, request body, or local auth headers — only the method, upstream path, status,
-            // and (when minified) the byte savings.
-            var endpoint = target.GetLeftPart(UriPartial.Path);
-            var status = ((int)upstreamResponse.StatusCode).ToString();
-            long? textSaved = measured && savings!.Rewritten ? savings.BytesSaved : null;
-            if (upstreamResponse.IsSuccessStatusCode && recorder.Image.BytesSaved > 0)
-                events.TransferActivity(activitySource, context.Request.Method, endpoint, status,
-                    recorder.Image.BytesSaved + textSaved.GetValueOrDefault(), recorder.Image.BytesSaved);
-            else
-                events.ProxyActivity(activitySource, context.Request.Method, endpoint, status, textSaved);
+            recorder.Report(events, activitySource, target, upstreamResponse, transformed?.Savings);
 
             context.Response.StatusCode = (int)upstreamResponse.StatusCode;
             CopyResponseHeaders(upstreamResponse, context.Response);
@@ -251,7 +227,7 @@ internal static class LlmProxyRelay
             && ex.GetBaseException() is BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge })
         {
             // Either Kestrel or the decoded-byte counter rejected an upload during the read.
-            await RejectOversizedRequestAsync(context, recorder, maxBytes, cancellationToken);
+            await RejectOversizedRequestAsync(context, recorder, policy.MaxBytes, cancellationToken);
         }
         catch (Exception ex) when (ex is OperationCanceledException
             or IOException
@@ -415,6 +391,40 @@ internal static class LlmProxyRelay
         internal bool ResponseContains(string marker) =>
             _response.GetBuffer().AsSpan(0, (int)_response.Length).IndexOf(Encoding.UTF8.GetBytes(marker)) >= 0;
 
+        internal void Report(ILlmProxyEventSink events, string activitySource, Uri target,
+            HttpResponseMessage upstreamResponse, Minify.ToolOutputRewriteResult? savings)
+        {
+            // Only delivered requests are measured — a rejected one (4xx/5xx) never reaches the
+            // model, so tallying it would overstate what we saved. Unrewritten-but-measured
+            // requests report too (zero savings): the seen-vs-rewritten gap is the canary for an
+            // upstream tool rename silently zeroing the feature.
+            var measured = savings is not null
+                && (int)upstreamResponse.StatusCode is >= 200 and < 300;
+            if (measured)
+            {
+                events.SavingsMeasured(new LlmProxySavingsReport(
+                    provider,
+                    savings!.BytesBefore,
+                    savings.BytesAfter,
+                    savings.ToolResultsMinified,
+                    savings.ToolResultsSeen,
+                    savings.Transforms,
+                    savings.Condensed));
+            }
+
+            // Display-only activity ping that lights the proxy indicator: never carries the query
+            // string, request body, or local auth headers — only the method, upstream path, status,
+            // and (when minified) the byte savings.
+            var endpoint = target.GetLeftPart(UriPartial.Path);
+            var status = ((int)upstreamResponse.StatusCode).ToString();
+            long? textSaved = measured && savings!.Rewritten ? savings.BytesSaved : null;
+            if (upstreamResponse.IsSuccessStatusCode && Image.BytesSaved > 0)
+                events.TransferActivity(activitySource, _method, endpoint, status,
+                    Image.BytesSaved + textSaved.GetValueOrDefault(), Image.BytesSaved);
+            else
+                events.ProxyActivity(activitySource, _method, endpoint, status, textSaved);
+        }
+
         internal LlmProxyExchange Build()
         {
             var responseBytes = _response.GetBuffer();
@@ -496,8 +506,8 @@ internal static class LlmProxyRelay
         authGate.IsRequestAuthenticated(context);
 
     private static async Task<(HttpContent? Content, TransformedRequestBody? Transform)> PrepareAsync(
-        HttpRequest request, ILlmProxyBodyTransform? transform, bool images, ILlmProxyEventSink events,
-        ExchangeRecorder recorder, int maxBytes, CancellationToken ct)
+        HttpRequest request, ILlmProxyBodyTransform? transform, RequestPolicy policy, ILlmProxyEventSink events,
+        ExchangeRecorder recorder, CancellationToken ct)
     {
         if (!RequestCanHaveBody(request))
         {
@@ -505,11 +515,11 @@ internal static class LlmProxyRelay
             return (null, null);
         }
 
-        var (original, spool) = await SpoolBody.ReadAsync(request, maxBytes, ct);
+        var (original, spool) = await SpoolBody.ReadAsync(request, policy.MaxBytes, ct);
         recorder.Spool = spool;
         if (spool is not null)
         {
-            if (images) recorder.Image.Skip("request_limit");
+            if (policy.Images) recorder.Image.Skip("request_limit");
             return (spool.Content(), null);
         }
 
@@ -518,7 +528,7 @@ internal static class LlmProxyRelay
         if (transform is null || !OutboundImages.CanRewrite(request, transform.Provider))
             return (new ByteArrayContent(bytes), null);
 
-        var candidate = images ? OutboundImages.Rewrite(bytes, recorder.Image, ct) : bytes;
+        var candidate = policy.Images ? OutboundImages.Rewrite(bytes, recorder.Image, ct) : bytes;
         recorder.Request(bytes, candidate);
         // Eligibility always follows the CLI's bytes. Shortening a screenshot cannot enable a text edit.
         if (bytes.Length > Minify.CodexBodyTransform.MaxBufferedBodyBytes)

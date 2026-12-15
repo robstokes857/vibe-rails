@@ -79,6 +79,13 @@ internal static class ScreenshotCodec
     private static Result Encode(byte[] rgb, int w, int h, bool png, int original)
     {
         int width = (w * 95 + 50) / 100, height = (h * 95 + 50) / 100;
+        var output = Resample(rgb, w, h, width, height);
+        var bytes = png ? WritePng(output, width, height) : WriteJpeg(output, width, height);
+        return bytes.Length + 128 < original ? new(bytes, null) : new(null, "growth");
+    }
+
+    private static byte[] Resample(byte[] rgb, int w, int h, int width, int height)
+    {
         var output = new byte[width * height * 3];
         for (int y = 0; y < height; y++)
         {
@@ -99,8 +106,7 @@ internal static class ScreenshotCodec
                 }
             }
         }
-        var bytes = png ? WritePng(output, width, height) : WriteJpeg(output, width, height);
-        return bytes.Length + 128 < original ? new(bytes, null) : new(null, "growth");
+        return output;
     }
 
     private static (int, int) PngSize(ReadOnlySpan<byte> data)
@@ -115,6 +121,37 @@ internal static class ScreenshotCodec
     {
         using var compressed = new MemoryStream();
         int bpp = data[25] == 6 ? 4 : 3;
+        ReadChunks(data, compressed, verifyOutput);
+        compressed.Position = 0;
+        using var z = new ZLibStream(compressed, CompressionMode.Decompress);
+        byte[] pixels = new byte[w * h * 3], prior = new byte[w * bpp], row = new byte[w * bpp];
+        uint sum = 1, weighted = 0;
+        for (int y = 0; y < h; y++)
+        {
+            int filter = z.ReadByte();
+            z.ReadExactly(row);
+            sum = (sum + (uint)filter) % 65521;
+            weighted = (weighted + sum) % 65521;
+            for (int i = 0; i < row.Length; i++)
+            {
+                sum = (sum + row[i]) % 65521;
+                weighted = (weighted + sum) % 65521;
+                row[i] = Unfilter(row, prior, i, bpp, filter);
+                if (i % bpp < 3) pixels[(y * w + i / bpp) * 3 + i % bpp] = row[i];
+                else if (row[i] != 255) throw new InvalidDataException();
+            }
+            (row, prior) = (prior, row);
+        }
+        // ZLibStream can report EOF for a truncated trailer. Require the Adler-32 of all
+        // original filtered scanlines as well as valid PNG chunk CRCs.
+        if (z.ReadByte() != -1 || compressed.Length < 6 ||
+            BinaryPrimitives.ReadUInt32BigEndian(compressed.GetBuffer().AsSpan((int)compressed.Length - 4))
+                != ((weighted << 16) | sum)) throw new InvalidDataException();
+        return pixels;
+    }
+
+    private static void ReadChunks(ReadOnlySpan<byte> data, MemoryStream compressed, bool verifyOutput)
+    {
         int p = 8;
         for (int n = 0; ; n++)
         {
@@ -133,38 +170,17 @@ internal static class ScreenshotCodec
                 name.SequenceEqual("pHYs"u8) && len == 9 && chunk.Slice(4,4).SequenceEqual(chunk.Slice(8,4))))
                 throw new InvalidDataException();
         }
-        compressed.Position = 0;
-        using var z = new ZLibStream(compressed, CompressionMode.Decompress);
-        byte[] pixels = new byte[w * h * 3], prior = new byte[w * bpp], row = new byte[w * bpp];
-        uint sum = 1, weighted = 0;
-        for (int y = 0; y < h; y++)
+    }
+
+    private static byte Unfilter(byte[] row, byte[] prior, int i, int bpp, int filter)
+    {
+        int a = i < bpp ? 0 : row[i - bpp], b = prior[i], c = i < bpp ? 0 : prior[i - bpp];
+        int prediction = filter switch
         {
-            int filter = z.ReadByte();
-            z.ReadExactly(row);
-            sum = (sum + (uint)filter) % 65521;
-            weighted = (weighted + sum) % 65521;
-            for (int i = 0; i < row.Length; i++)
-            {
-                sum = (sum + row[i]) % 65521;
-                weighted = (weighted + sum) % 65521;
-                int a = i < bpp ? 0 : row[i - bpp], b = prior[i], c = i < bpp ? 0 : prior[i - bpp];
-                int prediction = filter switch
-                {
-                    0 => 0, 1 => a, 2 => b, 3 => (a + b) / 2, 4 => Paeth(a, b, c),
-                    _ => throw new InvalidDataException()
-                };
-                row[i] = unchecked((byte)(row[i] + prediction));
-                if (i % bpp < 3) pixels[(y * w + i / bpp) * 3 + i % bpp] = row[i];
-                else if (row[i] != 255) throw new InvalidDataException();
-            }
-            (row, prior) = (prior, row);
-        }
-        // ZLibStream can report EOF for a truncated trailer. Require the Adler-32 of all
-        // original filtered scanlines as well as valid PNG chunk CRCs.
-        if (z.ReadByte() != -1 || compressed.Length < 6 ||
-            BinaryPrimitives.ReadUInt32BigEndian(compressed.GetBuffer().AsSpan((int)compressed.Length - 4))
-                != ((weighted << 16) | sum)) throw new InvalidDataException();
-        return pixels;
+            0 => 0, 1 => a, 2 => b, 3 => (a + b) / 2, 4 => Paeth(a, b, c),
+            _ => throw new InvalidDataException()
+        };
+        return unchecked((byte)(row[i] + prediction));
     }
 
     private static int Paeth(int a, int b, int c)
