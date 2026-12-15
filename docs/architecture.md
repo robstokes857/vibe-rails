@@ -86,9 +86,13 @@ keep `ENABLE_TOOL_SEARCH=true` only for api.anthropic.com or with `ClaudeGateway
 account to an authenticating corporate proxy (NTLM/Negotiate/Kerberos, on challenge only).
 
 `Settings` preserves unknown JSON fields through source-generated extension data so future
-versions' settings survive a read/modify/save by this version. The known retired
-`TokenSaverStages` and `TokenSaverCaptureEnabled` keys are still discarded. Binaries shipped
-before this support can still drop unfamiliar fields; the current release cannot repair their writes.
+versions' settings survive a read/modify/save by this version. It ignores the retired
+`TokenSaverStages`, `TokenSaverCaptureEnabled` and `AutoUpdateHarness` keys and drops them
+on the next save. Older binaries can still drop unfamiliar fields.
+
+Every eligible Codex or Claude Code tab watches for the CLI's own update notice during its
+first two minutes. [CLI update offers](../VibeRails/Services/Terminal/AGENTS.md#cli-update-notices)
+use the platform's Setup catalog. Only the user's click starts the installer.
 
 ## Test-result compression (VB-0FYXL-377)
 

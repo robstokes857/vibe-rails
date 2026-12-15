@@ -43,11 +43,9 @@ repository. Its local checkout location is developer-specific.
 A CLI that announces its own update on screen is offered as a popup, the same way for every CLI.
 The code is in `Services/Terminal/Updates/`:
 
-- **Off by default.** App settings > **CLI update offers** (`Settings.AutoUpdateHarness`,
-  `autoUpdateHarness` on the settings API) turns it on (owner decision, 2026-12-04).
-  `TerminalRunner.OffersCliUpdates` reads it when a terminal starts, before anything else below
-  runs; off, or a settings file that cannot be read, means no install lookup and no watch. A
-  terminal keeps the choice it started with.
+- Every eligible managed tab watches for updates automatically. `TerminalRunner.AttachCliUpdateObserver`
+  checks the CLI and platform independently of App settings. The installer only starts when the
+  user clicks the update button.
 - `CliUpdateObserver` does the watching, once for all CLIs. `TerminalRunner` attaches it to a
   managed tab's existing backend emulator before the read loop starts (not to a native console).
   It reads the rows a write changed and never touches the PTY stream: no byte is read, changed or
@@ -100,7 +98,7 @@ update still runs the old version and keeps announcing it, so the popup ignores 
 sessions older than the last update it installed.
 
 Tests: `CliUpdateObserverTests`, `AppSettingsCliUpdateOffersTests`, `SetupToolCatalogTests`,
-`SetupToolProbeTests`, `cli-update-offer.test.mjs`, `settings-cli-update-offers.test.mjs`,
+`SetupToolProbeTests`, `cli-update-offer.test.mjs`, `settings-controller.test.mjs`,
 `UITests/tests/terminal-cli-update.spec.js` (static config `playwright.terminal-input.config.js`).
 
 ### Agent self-completion and terminal menu (VIBE-49)

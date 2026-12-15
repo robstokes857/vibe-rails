@@ -16,7 +16,8 @@ public sealed class SettingsForwardCompatibilityTests
             var path = Path.Combine(directory, "settings.json");
             File.WriteAllText(path, """
                 {"ComputerName":"Before","FutureGateway":{"token":"future-secret","modes":[1,true,null]},
-                 "FutureEnabled":false,"TokenSaverStages":["retired"],"TokenSaverCaptureEnabled":true}
+                 "FutureEnabled":false,"TokenSaverStages":["retired"],"TokenSaverCaptureEnabled":true,
+                 "AutoUpdateHarness":false}
                 """);
             using var store = new SettingsFile(path);
             var settings = store.LoadFresh();
@@ -29,6 +30,7 @@ public sealed class SettingsForwardCompatibilityTests
             Assert.False(saved.RootElement.GetProperty("FutureEnabled").GetBoolean());
             Assert.False(saved.RootElement.TryGetProperty("TokenSaverStages", out _));
             Assert.False(saved.RootElement.TryGetProperty("TokenSaverCaptureEnabled", out _));
+            Assert.False(saved.RootElement.TryGetProperty("AutoUpdateHarness", out _));
             Assert.Equal("future-secret", store.LoadFresh().AdditionalSettings!["FutureGateway"].GetProperty("token").GetString());
         }
         finally { Directory.Delete(directory, true); }

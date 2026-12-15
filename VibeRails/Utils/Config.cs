@@ -21,6 +21,7 @@ public class Settings : IJsonOnDeserialized, IJsonOnSerializing
     {
         AdditionalSettings?.Remove("TokenSaverStages");
         AdditionalSettings?.Remove("TokenSaverCaptureEnabled");
+        AdditionalSettings?.Remove("AutoUpdateHarness");
     }
 
     public string InstallDirName { get; set; } = PathConstants.DEFAULT_INSTALL_DIR_NAME;
@@ -57,13 +58,6 @@ public class Settings : IJsonOnDeserialized, IJsonOnSerializing
     /// uses the built-in host and logs why.
     /// </summary>
     public bool BuiltInConsoleHost { get; set; } = false;
-    /// <summary>
-    /// Offer a CLI's own update in a popup: a new terminal tab watches the CLI's first two minutes
-    /// for its "update available" notice (Codex, Claude Code; <c>Services/Terminal/Updates</c>).
-    /// Off for new and older settings files (owner decision, 2026-12-04). Read when a terminal
-    /// starts, so it applies to terminals opened after the change.
-    /// </summary>
-    public bool AutoUpdateHarness { get; set; } = false;
     /// <summary>
     /// Plant a decoy notice for terminals covered by the proxy or local OpenCode hook and warn
     /// when its marker appears in observed content (VIBE-399). Off for new and older

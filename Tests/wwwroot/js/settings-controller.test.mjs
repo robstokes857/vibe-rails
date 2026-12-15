@@ -16,6 +16,11 @@ test('settings page has no trailer-removal option or empty Git tab', () => {
     assert.doesNotMatch(source, /removeCoAuthorTrailers|setting-remove-co-author-trailers/);
 });
 
+test('CLI update offers have no switch or saved preference', () => {
+    assert.doesNotMatch(readFileSync(indexPath, 'utf8'), /setting-auto-update-harness|CLI update offers/);
+    assert.doesNotMatch(readFileSync(modulePath, 'utf8'), /autoUpdateHarness|setting-auto-update-harness/);
+});
+
 test('Vibe AI is hidden from navigation and routing and has no settings toggle', () => {
     const html = readFileSync(indexPath, 'utf8');
     const source = readFileSync(modulePath, 'utf8');
@@ -119,6 +124,7 @@ test('saving settings omits retired options and preserves following arguments', 
     assert.equal(calls[0].method, 'POST');
     assert.equal(calls[0].body.removeCoAuthorTrailers, undefined);
     assert.equal(calls[0].body.showVibeAiUi, undefined);
+    assert.equal(calls[0].body.autoUpdateHarness, undefined);
     assert.equal(calls[0].body.routeThroughVibeRailsAi, undefined);
     assert.equal(calls[0].body.codexEnterpriseNetworkProxy, 'https://genai.example.test/v1');
     assert.equal(calls[0].body.codexLlmProxyEnabled, undefined);

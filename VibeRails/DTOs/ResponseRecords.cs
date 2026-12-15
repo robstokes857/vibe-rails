@@ -1579,9 +1579,6 @@ namespace VibeRails.DTOs
         string? AntigravityApiKey = null,
         bool? ClearAntigravityApiKey = null,
         bool HasAntigravityApiKey = false,
-        // Offer a CLI's own update in a popup (Settings.AutoUpdateHarness), default off. Omitted
-        // requests preserve the saved choice; responses always contain an explicit value.
-        bool? AutoUpdateHarness = null,
         // Plant decoy credentials for new LLM terminals (Settings.DecoyCredentials, VIBE-399), default
         // off. Omitted requests preserve the saved choice; responses always contain an explicit value.
         bool? DecoyCredentials = null

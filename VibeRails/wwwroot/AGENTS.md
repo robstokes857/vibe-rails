@@ -1709,13 +1709,10 @@ install window, which sends those two IDs.
   keeps running the old version and keeps announcing it.
 - A click the installer refuses, because another install is running, shows the offer again.
 - Do not add a per-CLI branch, and never write the notice into a terminal.
-- The whole feature is off by default: App settings > **CLI update offers**
-  (`#setting-auto-update-harness`, `autoUpdateHarness`; owner decision, 2026-12-04). The server
-  reads it when a terminal starts and does not watch a terminal while it is off, so no notice
-  reaches this module; the popup itself does not check the setting. An omitted value keeps the
-  saved choice.
+- Every eligible new tab watches for its CLI's update notice during the first two minutes.
+  Offers are automatic. Only a click on the update button starts the installer.
 
-Tests: `cli-update-offer.test.mjs`, `settings-cli-update-offers.test.mjs` and
+Tests: `cli-update-offer.test.mjs`, `settings-controller.test.mjs` and
 `UITests/tests/terminal-cli-update.spec.js`.
 
 ## Terminal tab card link (VIBE-36)

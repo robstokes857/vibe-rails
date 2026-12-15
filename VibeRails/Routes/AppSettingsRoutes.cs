@@ -202,9 +202,6 @@ public static class AppSettingsRoutes
             // Read when a terminal starts (BundledConsoleHost), so nothing running is touched.
             if (settingsDto.BuiltInConsoleHost.HasValue)
                 settings.BuiltInConsoleHost = settingsDto.BuiltInConsoleHost.Value;
-            // Also read when a terminal starts (TerminalRunner.OffersCliUpdates).
-            if (settingsDto.AutoUpdateHarness.HasValue)
-                settings.AutoUpdateHarness = settingsDto.AutoUpdateHarness.Value;
             // Also read when a terminal starts (TerminalRunner.PlantsDecoys).
             if (settingsDto.DecoyCredentials.HasValue)
                 settings.DecoyCredentials = settingsDto.DecoyCredentials.Value;
@@ -384,7 +381,6 @@ public static class AppSettingsRoutes
             BundledConsoleHostAvailable: consoleHostAvailable,
             BundledConsoleHostUnavailableReason: consoleHostUnavailable,
             HasAntigravityApiKey: !string.IsNullOrEmpty(settings.AntigravityApiKey),
-            AutoUpdateHarness: settings.AutoUpdateHarness,
             DecoyCredentials: settings.DecoyCredentials
         );
     }

@@ -125,7 +125,7 @@ function settingsFixture() {
 
 const saveWith = (controller, decoyCredentials) => controller.saveSettings(
     false, '', false, true, '', '', 'subscription', '', '', '', 'subscription',
-    true, true, true, true, false, {}, false, null, null, null, null, decoyCredentials);
+    true, true, true, true, false, {}, false, null, null, null, decoyCredentials);
 
 test('the switch is off by default, tracked for the save button, and saved explicitly', async () => {
     const { controller, toggle, save, root } = settingsFixture();

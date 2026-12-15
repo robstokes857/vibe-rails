@@ -2,8 +2,13 @@ using System.Text;
 using System.Text.Json;
 using Moq;
 using Pty.Net;
+using VibeRails.DB;
 using VibeRails.DTOs;
+using VibeRails.Interfaces;
 using VibeRails.Services;
+using VibeRails.Services.AgentTools;
+using VibeRails.Services.Environments.Steps;
+using VibeRails.Services.LlmProxy;
 using VibeRails.Services.Setup;
 using VibeRails.Services.Terminal;
 using Xunit;
@@ -57,6 +62,22 @@ public sealed class CliUpdateObserverTests
         // Not knowing is not a reason to skip, and never a reason to fail the session.
         Assert.Same(ClaudeUpdateNotice.Instance, CliUpdateRecognizer.ForNewSession(LLM.Claude, SetupPlatform.Windows,
             _ => throw new IOException("unreadable link")));
+    }
+
+    [Theory]
+    [InlineData(LLM.Codex, "codex", CodexBrew)]
+    [InlineData(LLM.Claude, "claude-code", ClaudeBrew)]
+    public void HomebrewSessionsOfferTheMatchingCaskUpgrade(LLM cli, string cask, string command)
+    {
+        var screen = new Screen(cols: 120, rows: 30);
+        var recognizer = CliUpdateRecognizer.ForNewSession(cli, SetupPlatform.MacOS,
+            _ => [$"/opt/homebrew/Caskroom/{cask}/1.0.0/bin/{cask}"]);
+        Assert.NotNull(recognizer);
+        var notices = Watch(screen, recognizer, SetupPlatform.MacOS);
+
+        screen.Write(cli == LLM.Codex ? CodexBanner(command) : ClaudeNotice(screen, command));
+
+        Assert.Equal($"brew upgrade --cask {cask}", Assert.Single(notices).Command);
     }
 
     // ---- Codex ---------------------------------------------------------------------------
@@ -386,20 +407,39 @@ public sealed class CliUpdateObserverTests
         Assert.Single(claude);
     }
 
-    [Fact]
-    public async Task ATerminalKeepsTheFirstNoticeItsScreenShowedAndPublishesItOnce()
+    [Theory]
+    [InlineData(LLM.Codex, false, true)]
+    [InlineData(LLM.Codex, true, false)]
+    [InlineData(LLM.Shell, false, false)]
+    public async Task RunnerPublishesOnlyTheFirstNoticeForEligibleTabsWithoutReadingSettings(
+        LLM cli, bool isNativeCli, bool expectOffer)
     {
         await using var terminal = new TerminalPty(new Mock<IPtyConnection>().Object, 100, 30);
         terminal.AttachEmulator();
-        var published = new List<CliUpdateNotice>();
+        var events = new AppEventBus();
+        var published = new List<AppEvent>();
+        using var subscription = events.Subscribe(published.Add);
+        var runner = new TerminalRunner(Mock.Of<ITerminalStateService>(), Mock.Of<ICommandService>(),
+            Mock.Of<ILocalToolApiContext>(), Mock.Of<ILlmProxySessionState>(), Mock.Of<IAutomationConsumer>(),
+            Mock.Of<IRepository>(), Mock.Of<IEnvironmentStepRunner>(), events,
+            loadSettings: () => throw new IOException("settings unavailable"));
         // Codex's npm update has a route on every platform these tests run on.
-        terminal.WatchForCliUpdate("session", CodexUpdateBanner.Instance, published.Add);
+        runner.AttachCliUpdateObserver(terminal, "session", cli, isNativeCli);
         Assert.Null(terminal.CliUpdate);
 
         terminal.PublishOutput(Encoding.UTF8.GetBytes("Codex is starting\r\n" + CodexBanner(Npm)));
 
-        var notice = Assert.Single(published);
-        Assert.Same(notice, terminal.CliUpdate);
+        if (!expectOffer)
+        {
+            Assert.Null(terminal.CliUpdate);
+            Assert.Empty(published);
+            return;
+        }
+
+        var notice = Assert.IsType<CliUpdateNotice>(terminal.CliUpdate);
+        var update = Assert.Single(published);
+        Assert.Equal(CliUpdateObserver.AvailableEvent, update.Type);
+        Assert.Equal(notice, update.Payload.Deserialize(AppJsonSerializerContext.Default.CliUpdateNotice));
         Assert.Equal(("session", "codex", "npm", "0.173.0"), (notice.SessionId, notice.Tool, notice.Method, notice.LatestVersion));
         // The watch reads the screen and leaves it as the CLI drew it.
         Assert.Equal("Codex is starting", terminal.GetScreenText()[0]);
