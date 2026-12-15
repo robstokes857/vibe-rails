@@ -53,6 +53,10 @@ public partial interface IBoardStore
 {
     /// <summary>Reads bounded pending events; callers serialize delivery with the Jira lock.</summary>
     Task<IReadOnlyList<BoardJiraDelivery>> GetPendingJiraDeliveriesAsync(CancellationToken cancellationToken = default);
+    /// <summary>The same, leaving out connections that may not be sent to now (rate limited, or waiting for a token).</summary>
+    async Task<IReadOnlyList<BoardJiraDelivery>> GetPendingJiraDeliveriesAsync(IReadOnlyCollection<string> skipConnections,
+        CancellationToken cancellationToken = default) =>
+        (await GetPendingJiraDeliveriesAsync(cancellationToken)).Where(d => !skipConnections.Contains(d.ConnectionId)).ToList();
     /// <summary>Reads local delivery status for a live card in its owning project.</summary>
     Task<IReadOnlyList<BoardJiraDelivery>> GetJiraDeliveriesAsync(string projectPath, string cardId, CancellationToken cancellationToken = default);
     /// <summary>Compare-and-set transition; a crash during sending must never cause a blind repost.</summary>

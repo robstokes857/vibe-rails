@@ -63,11 +63,19 @@ public sealed partial class BoardStore
     public Task<IReadOnlyList<BoardJiraDelivery>> GetPendingJiraDeliveriesAsync(CancellationToken cancellationToken = default) =>
         ReadJiraDeliveriesAsync(null, null, cancellationToken);
 
+    /// <inheritdoc />
+    public Task<IReadOnlyList<BoardJiraDelivery>> GetPendingJiraDeliveriesAsync(IReadOnlyCollection<string> skipConnections,
+        CancellationToken cancellationToken = default) =>
+        ReadJiraDeliveriesAsync(null, null, cancellationToken, skipConnections);
+
     public Task<IReadOnlyList<BoardJiraDelivery>> GetJiraDeliveriesAsync(string projectPath, string cardId, CancellationToken cancellationToken = default) =>
         ReadJiraDeliveriesAsync(NormalizeProjectPath(projectPath), cardId, cancellationToken);
 
-    private async Task<IReadOnlyList<BoardJiraDelivery>> ReadJiraDeliveriesAsync(string? project, string? cardId, CancellationToken ct)
+    private async Task<IReadOnlyList<BoardJiraDelivery>> ReadJiraDeliveriesAsync(string? project, string? cardId, CancellationToken ct,
+        IReadOnlyCollection<string>? skipConnections = null)
     {
+        // Connections that may not be sent to now are left out in SQL, so they never fill the window.
+        var skip = (skipConnections ?? []).Distinct(StringComparer.Ordinal).ToArray();
         await using var connection = await OpenAsync(ct);
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
@@ -76,6 +84,7 @@ public sealed partial class BoardStore
             FROM BoardJiraDeliveries d JOIN BoardCards c ON c.Id = d.CardId
             WHERE c.DeletedUTC IS NULL
                 {(project is null ? "AND d.Status = 'pending'" : $"AND c.ProjectPath = $project{ProjectPathCollation} AND c.Id = $card")}
+                {(skip.Length == 0 ? "" : $"AND d.ConnectionId NOT IN ({string.Join(",", skip.Select((_, i) => "$skip" + i))})")}
             ORDER BY d.CreatedUTC {(project is null ? "ASC" : "DESC")}, d.Id LIMIT 100;
             """;
         if (project is not null)
@@ -83,6 +92,8 @@ public sealed partial class BoardStore
             command.Parameters.AddWithValue("$project", project);
             command.Parameters.AddWithValue("$card", cardId!);
         }
+        for (var i = 0; i < skip.Length; i++)
+            command.Parameters.AddWithValue("$skip" + i, skip[i]);
         var results = new List<BoardJiraDelivery>();
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))

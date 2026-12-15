@@ -2217,6 +2217,10 @@ public sealed partial class BoardStore : IBoardStore
         {
             foreach (var statement in ResearchRoundColumnsSql) SqliteSchema.AdoptStatement(db, transaction, statement);
         });
+        // VIBE-423: which source an unlinked tracker connection pulled, so a reconnect reuses its id.
+        // Additive, no backfill (BoardStore.TrackerReconnect.cs).
+        SqliteMigrationRunner.Apply(connection, "board-tracker-reconnect", 1, MigrationKind.Additive, (db, transaction) =>
+            SqliteSchema.Execute(db, transaction, TrackerReconnectSchemaSql));
         ReconcileDerivedRows(connection);
     }
 

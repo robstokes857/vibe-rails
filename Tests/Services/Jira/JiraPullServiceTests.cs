@@ -76,7 +76,8 @@ public sealed class JiraPullServiceTests : IDisposable
 
         Assert.Equal(JiraPullService.MaxPages, _jira.Searches);
         Assert.Equal(JiraPullService.MaxPages, report.Created);
-        Assert.Contains("Stopped after the first 2000 issues", report.Message);
+        // Forty one-issue pages: the report counts the issues read, not pages times 50.
+        Assert.Contains($"Stopped after {JiraPullService.MaxPages} pages ({JiraPullService.MaxPages} issues)", report.Message);
 
         _jira.Pages.Enqueue(Page(Issue("1", "PROJ-1", "2026-09-01T00:00:00.000Z", "Work", "Task", "Medium", "Backlog")));
         Assert.DoesNotContain("Stopped after", (await service.PullAsync(_project, connection.BoardId, dryRun: true, Ct)).Message);
@@ -388,7 +389,8 @@ public sealed class JiraPullServiceTests : IDisposable
         Assert.Equal("bad-jql", bad.Outcome);
         var disabled = (await _store.GetJiraConnectionAsync(_project, board.Id, Ct))!;
         Assert.False(disabled.Enabled);
-        Assert.Equal("Bounded query required.", disabled.DisabledReason);
+        // Jira's own words are never shown; the fixed text links the query in Jira's issue search.
+        Assert.StartsWith("Bounded query required. Open it in Jira's issue search to see why: https://", disabled.DisabledReason, StringComparison.Ordinal);
 
         board = board with { Id = (await service.SaveAsync(_project, board.Id, Save("secret-token"), null, Ct)).BoardId };
         _jira.Outcome = JiraCallOutcome.Unauthorized;
@@ -684,6 +686,169 @@ public sealed class JiraPullServiceTests : IDisposable
         Assert.Null((await _store.GetJiraConnectionAsync(_project, board.Id, Ct))!.LastPullUtc);
         _jira.Pages.Enqueue(Page(Issue("100", "PROJ-1", "2026-09-01T00:00:00.000Z", "After release", "Task", "Medium", "Backlog")));
         Assert.Equal(1, (await service.PullAsync(_project, board.Id, dryRun: false, Ct)).Created);
+    }
+
+    /// <summary>
+    /// VIBE-423: unlinking and connecting the same Jira board again used to mint a new connection
+    /// id, so every issue was imported again beside its old card. Now the id comes back: a card
+    /// nobody touched is replaced by a fresh import, a card with local work (a comment, a move) is
+    /// kept as "already imported", and a card deleted in VibeRails stays deleted.
+    /// </summary>
+    [Fact]
+    public async Task ReconnectingAnUnlinkedBoard_ReusesItsId_ReplacesUntouchedCards_AndKeepsCardsWithWork()
+    {
+        var service = Service();
+        var first = await service.SaveAsync(_project, (await BoardWithLanes()).Id, LinkSave(), "secret-token", Ct);
+        var issues = new[]
+        {
+            Issue("100", "SCRUM-1", "2026-09-01T00:00:00.000Z", "Untouched", "Task", "Medium", "Backlog"),
+            Issue("101", "SCRUM-2", "2026-09-01T00:00:00.000Z", "Commented", "Task", "Medium", "Backlog"),
+            Issue("102", "SCRUM-3", "2026-09-01T00:00:00.000Z", "Moved", "Task", "Medium", "Backlog"),
+            Issue("103", "SCRUM-4", "2026-09-01T00:00:00.000Z", "Deleted", "Task", "Medium", "Backlog")
+        };
+        _jira.Pages.Enqueue(Page(issues));
+        Assert.Equal(4, (await service.PullAsync(_project, first.BoardId, false, Ct)).Created);
+        var before = (await _store.GetCardsAsync(_project, Ct, first.BoardId)).ToDictionary(card => card.Title);
+        await _store.AddCommentAsync(_project, before["Commented"].Id, BoardAuthor.User(), "Local work", Ct);
+        var otherLane = (await _store.GetColumnsAsync(_project, Ct, first.BoardId)).First(lane => lane.Id != before["Moved"].ColumnId);
+        await _board.MoveCardAsync(_project, before["Moved"].Id, new BoardCardMoveRequest(otherLane.Id), Ct);
+        await _store.DeleteCardAsync(_project, before["Deleted"].Id, Ct);
+
+        Assert.True(await service.UnlinkAsync(_project, first.BoardId, Ct));
+        var again = await service.SaveAsync(_project, first.BoardId, LinkSave(), "secret-token", Ct);
+        Assert.Equal(first.Id, again.Id);
+        Assert.Contains("Reconnected", again.LastReport, StringComparison.Ordinal);
+
+        _jira.Pages.Enqueue(Page(issues));
+        var report = await service.PullAsync(_project, again.BoardId, false, Ct);
+        Assert.Equal((1, 2, 1, 0), (report.Created, report.AlreadyImported, report.Skipped, report.Failed));
+        Assert.Contains("Reconnected: 1 cards nothing had changed", report.Message, StringComparison.Ordinal);
+        var after = await _store.GetCardsAsync(_project, Ct, again.BoardId);
+        Assert.Equal(["Commented", "Moved", "Untouched"], after.Select(card => card.Title).Order());
+        Assert.NotEqual(before["Untouched"].Id, after.Single(card => card.Title == "Untouched").Id);
+        Assert.Equal(before["Commented"].Id, after.Single(card => card.Title == "Commented").Id);
+        Assert.Equal(before["Moved"].Id, after.Single(card => card.Title == "Moved").Id);
+        Assert.Null(await _store.FindCardAsync(_project, before["Untouched"].Id, Ct));
+
+        // Once per reconnect: the next pull finds everything imported.
+        _jira.Pages.Enqueue(Page(issues));
+        var next = await service.PullAsync(_project, again.BoardId, false, Ct);
+        Assert.Equal((0, 3, 1, 0), (next.Created, next.AlreadyImported, next.Skipped, next.Failed));
+        Assert.DoesNotContain("Reconnected", next.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A writing pull that waited for the lock reads the connection and its token only once it holds
+    /// it, so a token saved meanwhile is the one used (and never marked expired by the old one).
+    /// </summary>
+    [Fact]
+    public async Task APullThatWaitedForTheLock_UsesTheTokenSavedMeanwhile()
+    {
+        var service = Service();
+        var connection = await service.SaveAsync(_project, (await BoardWithLanes()).Id, Save("secret-token"), "secret-token", Ct);
+        _jira.Pages.Enqueue(Page(Issue("100", "PROJ-1", "2026-09-01T00:00:00.000Z", "Work", "Task", "Medium", "Backlog")));
+
+        var held = CrossProcessFileLock.TryAcquire(LockPath);
+        Assert.NotNull(held);
+        var pulling = service.PullAsync(_project, connection.BoardId, false, Ct);
+        await Task.Delay(200, Ct);
+        _secrets.SaveToken(connection.Id, "rotated-token");
+        _jira.ExpectedToken = "rotated-token";
+        held.Dispose();
+
+        var report = await pulling;
+        Assert.Equal(("ok", 1), (report.Outcome, report.Created));
+    }
+
+    /// <summary>
+    /// An older version could leave two connections on one source. Editing either in place (here,
+    /// pausing it) must still work; only a save that sets a source is checked.
+    /// </summary>
+    [Fact]
+    public async Task AConnectionLeftOnTheSameSourceByAnOlderVersion_CanStillBeEditedInPlace()
+    {
+        var service = Service();
+        var saved = await service.SaveAsync(_project, (await BoardWithLanes()).Id, LinkSave(), "secret-token", Ct);
+        var other = await _store.CreateBoardAsync(_project, "Older copy", Ct);
+        await _store.SaveJiraConnectionAsync(saved with { Id = "jira_olderversion", BoardId = other.Id, DedicatedBoard = false }, Ct);
+
+        Assert.False((await service.SaveAsync(_project, saved.BoardId, LinkSave() with { Enabled = false }, null, Ct)).Enabled);
+        Assert.False((await service.SaveAsync(_project, other.Id, LinkSave() with { Enabled = false }, null, Ct)).Enabled);
+    }
+
+    /// <summary>
+    /// A page too large to read with its descriptions (pasted logs) is read again without them, and
+    /// each new issue's description is read on its own; one too large even alone gets a note.
+    /// </summary>
+    [Fact]
+    public async Task APageTooLargeWithDescriptions_IsReadWithoutThem_ThenEachDescriptionOnItsOwn()
+    {
+        var service = Service();
+        var connection = await service.SaveAsync(_project, (await BoardWithLanes()).Id, Save("secret-token"), "secret-token", Ct);
+        _jira.TooLargeWithDescriptions = true;
+        _jira.Descriptions["100"] = "Read on its own";
+        _jira.Pages.Enqueue(Page(
+            Issue("100", "PROJ-1", "2026-09-01T00:00:00.000Z", "Normal", "Task", "Medium", "Backlog"),
+            Issue("101", "PROJ-2", "2026-09-01T00:00:00.000Z", "Huge", "Task", "Medium", "Backlog")));
+
+        var report = await service.PullAsync(_project, connection.BoardId, false, Ct);
+
+        Assert.Equal(("ok", 2, 0), (report.Outcome, report.Created, report.Failed));
+        Assert.Equal(["100", "101"], _jira.DescriptionReads);
+        var cards = await _store.GetCardsAsync(_project, Ct, connection.BoardId);
+        Assert.Equal("Read on its own", cards.Single(card => card.Title == "Normal").Description);
+        Assert.Contains("PROJ-2 is too large to import", cards.Single(card => card.Title == "Huge").Description, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Jira's own error text is never shown or saved (API_SEC.md), so a rejected JQL links the same
+    /// query in Jira's issue search, where Jira says why.
+    /// </summary>
+    [Fact]
+    public async Task ARejectedJql_LinksTheQueryInJirasIssueSearch()
+    {
+        var service = Service();
+        var connection = await service.SaveAsync(_project, (await BoardWithLanes()).Id, Save("secret-token"), "secret-token", Ct);
+        _jira.Outcome = JiraCallOutcome.BadJql;
+        _jira.Detail = "Jira rejected the JQL.";
+
+        var report = await service.PullAsync(_project, connection.BoardId, false, Ct);
+
+        Assert.Equal("bad-jql", report.Outcome);
+        Assert.StartsWith("Jira rejected the JQL. Open it in Jira's issue search to see why: https://acme.atlassian.net/issues/?jql=", report.Message, StringComparison.Ordinal);
+        var saved = (await _store.GetJiraConnectionAsync(_project, connection.BoardId, Ct))!;
+        Assert.False(saved.Enabled);
+        Assert.Equal(report.Message, saved.DisabledReason);
+    }
+
+    [Theory]
+    [InlineData("labels = a) OR (project = B")]
+    [InlineData("(labels = a")]
+    [InlineData("summary ~ \"unterminated")]
+    public void NarrowingWithUnbalancedParenthesesOrQuotes_IsRefusedAtSave(string jql) =>
+        Assert.Contains("unbalanced", Assert.Throws<JiraConfigException>(() => JiraJql.ValidateNarrowing(jql)).Message, StringComparison.Ordinal);
+
+    [Fact]
+    public void BalancedNarrowing_KeepsParenthesesInsideQuotes() =>
+        Assert.Equal("summary ~ \"(draft\" AND (labels = a OR labels = b)",
+            JiraJql.ValidateNarrowing("  summary ~ \"(draft\" AND (labels = a OR labels = b)  "));
+
+    /// <summary>One malformed issue (a null entry, a null table row or cell) is counted, never stops the page.</summary>
+    [Fact]
+    public void AMalformedIssueIsCountedUnreadable_AndTheRestOfThePageIsRead()
+    {
+        using var document = System.Text.Json.JsonDocument.Parse("""
+            {"issues":[null,
+              {"id":"1","key":"A-1","fields":{"updated":"2026-09-01T00:00:00.000+0000","summary":"S",
+                "description":{"type":"doc","content":[{"type":"table","content":[null,
+                  {"type":"tableRow","content":[null,{"type":"tableCell","content":[
+                    {"type":"paragraph","content":[null,{"type":"text","text":"cell"}]}]}]}]}]}}}]}
+            """);
+
+        var page = JiraCloudClient.ReadPage(document.RootElement, null);
+
+        Assert.Equal(1, page.Unreadable);
+        Assert.Equal("| cell |", Assert.Single(page.Issues).DescriptionText);
     }
 
     /// <summary>
@@ -1262,10 +1427,12 @@ public sealed class JiraPullServiceTests : IDisposable
 
         public Task<JiraCallResult<JiraSearchPage>> SearchBoardAsync(
             string siteUrl, string email, string apiToken, string boardId, string? jql, string? nextPageToken,
-            string? storyPointsFieldId, CancellationToken cancellationToken)
+            string? storyPointsFieldId, CancellationToken cancellationToken, bool withDescriptions = true)
         {
             Searches++;
-            Assert.Equal("secret-token", apiToken);
+            if (TooLargeWithDescriptions && withDescriptions)
+                return Task.FromResult(new JiraCallResult<JiraSearchPage>(JiraCallOutcome.TooLarge, null, "Jira's answer exceeded the 4 MiB limit.", null));
+            Assert.Equal(ExpectedToken, apiToken);
             BoardSearchJql.Add(jql);
             BoardSearchFields.Add(storyPointsFieldId);
             if (Outcome != JiraCallOutcome.Ok)
@@ -1288,10 +1455,12 @@ public sealed class JiraPullServiceTests : IDisposable
 
         public Task<JiraCallResult<JiraSearchPage>> SearchAsync(
             string siteUrl, string email, string apiToken, string jql, string? nextPageToken,
-            string? storyPointsFieldId, CancellationToken cancellationToken)
+            string? storyPointsFieldId, CancellationToken cancellationToken, bool withDescriptions = true)
         {
             Searches++;
-            Assert.Equal("secret-token", apiToken);
+            if (TooLargeWithDescriptions && withDescriptions)
+                return Task.FromResult(new JiraCallResult<JiraSearchPage>(JiraCallOutcome.TooLarge, null, "Jira's answer exceeded the 4 MiB limit.", null));
+            Assert.Equal(ExpectedToken, apiToken);
             Assert.DoesNotContain("/rest/api/3/search?", siteUrl);
             if (Outcome != JiraCallOutcome.Ok)
                 return Task.FromResult(new JiraCallResult<JiraSearchPage>(Outcome, null, Detail, RetryAfter));
@@ -1300,6 +1469,25 @@ public sealed class JiraPullServiceTests : IDisposable
 
         public Task<JiraCallResult<string>> TestAsync(string siteUrl, string email, string apiToken, CancellationToken cancellationToken) =>
             Task.FromResult(new JiraCallResult<string>(JiraCallOutcome.Ok, "Ada", null, null));
+
+        /// <summary>The token every search must use.</summary>
+        public string ExpectedToken { get; set; } = "secret-token";
+
+        /// <summary>Every page is too large to read with descriptions (pasted logs).</summary>
+        public bool TooLargeWithDescriptions { get; set; }
+
+        /// <summary>Issue id to its description; an id missing here is too large on its own as well.</summary>
+        public Dictionary<string, string> Descriptions { get; } = new(StringComparer.Ordinal);
+        public List<string> DescriptionReads { get; } = [];
+
+        public Task<JiraCallResult<string>> GetIssueDescriptionAsync(
+            string siteUrl, string email, string apiToken, string issueId, CancellationToken cancellationToken)
+        {
+            DescriptionReads.Add(issueId);
+            return Task.FromResult(Descriptions.TryGetValue(issueId, out var text)
+                ? new JiraCallResult<string>(JiraCallOutcome.Ok, text, null, null)
+                : new JiraCallResult<string>(JiraCallOutcome.TooLarge, null, "Jira's answer exceeded the 4 MiB limit.", null));
+        }
     }
 }
 

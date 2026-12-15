@@ -1,4 +1,5 @@
 using VibeRails.Services.Board;
+using VibeRails.Services.Board.Tracker;
 using VibeRails.Services.Integrations.VibeCodeRemote;
 
 namespace VibeRails.Services.Jira;
@@ -17,17 +18,34 @@ public sealed class JiraSessionSharing(SessionSharingService sharing) : IJiraSes
 
 /// <summary>Drains future local Board activity under the same lock as Jira connection edits and pulls.</summary>
 public sealed class JiraDeliveryService(IBoardStore store, IJiraSecretStore secrets, IJiraCommentClient client,
-    IJiraSessionSharing sharing, JiraPullLock jiraLock)
+    IJiraSessionSharing sharing, JiraPullLock jiraLock, TrackerDeliveryBackoff? backoff = null)
 {
+    /// <summary>The most events one drain sends; the rest wait for the next drain.</summary>
+    public const int MaxPerDrain = 20;
+    private readonly TrackerDeliveryBackoff _backoff = backoff ?? new TrackerDeliveryBackoff();
+
     public async Task DrainAsync(CancellationToken cancellationToken)
     {
         using var held = jiraLock.TryAcquire();
         if (held is null) return;
         await store.RecoverJiraDeliveriesAsync(cancellationToken);
         var connections = await store.GetJiraConnectionsAsync(cancellationToken);
-        foreach (var delivery in (await store.GetPendingJiraDeliveriesAsync(cancellationToken)).Take(20))
+        // Updates wait, and never fail, while their connection is rate limited (until its
+        // Retry-After) or has no usable token (expired or missing, until it is saved again). They are
+        // left out of the read, so they never crowd other connections out of a drain (VIBE-423).
+        var waiting = new HashSet<string>(_backoff.Waiting(DateTime.UtcNow), StringComparer.Ordinal);
+        foreach (var saved in connections)
+        {
+            if (saved.AuthStatus == BoardJiraAuthStatus.Expired || string.IsNullOrWhiteSpace(secrets.ReadToken(saved.Id)))
+                waiting.Add(saved.Id);
+        }
+        var sends = 0;
+        foreach (var delivery in await store.GetPendingJiraDeliveriesAsync(waiting, cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (sends >= MaxPerDrain) break;
+            // Held back earlier in this drain: later updates keep their order behind the first.
+            if (waiting.Contains(delivery.ConnectionId)) continue;
             var connection = connections.SingleOrDefault(c => c.Id == delivery.ConnectionId
                 && string.Equals(BoardPaths.NormalizeProjectPath(c.ProjectPath), delivery.ProjectPath, BoardPaths.ProjectPathComparison));
             var card = await store.GetCardDetailAsync(delivery.ProjectPath, delivery.CardId, cancellationToken);
@@ -43,10 +61,11 @@ public sealed class JiraDeliveryService(IBoardStore store, IJiraSecretStore secr
             var token = secrets.ReadToken(connection.Id);
             if (string.IsNullOrWhiteSpace(token))
             {
-                await FinishAsync(delivery, "pending", "failed", "Reconnect Jira in Board settings, then post the update again.", null, cancellationToken);
+                waiting.Add(connection.Id);
                 continue;
             }
             if (!await store.SetJiraDeliveryAsync(delivery.Id, "pending", "sending", null, null, cancellationToken)) continue;
+            sends++;
             try
             {
                 var url = delivery.Url;
@@ -73,12 +92,26 @@ public sealed class JiraDeliveryService(IBoardStore store, IJiraSecretStore secr
                 var body = delivery.Kind == "comment" ? BoardJiraCommentPolicy.OutboundBody(delivery.Body, source?.Author) : delivery.Body;
                 var result = await client.AddCommentAsync(connection.SiteUrl, connection.Email, token, delivery.IssueId,
                     body, url is null ? [] : [url], cancellationToken);
-                // A 429 certainly posted nothing: the event waits for a later drain, and this drain
-                // sends nothing more, rather than failing every update in a burst for good.
-                await FinishAsync(delivery, "sending",
-                    result.Success ? "sent" : result.RateLimited ? "pending" : result.MayHavePosted ? "uncertain" : "failed",
-                    result.RateLimited ? "Jira rate limited this update. It is sent again shortly." : result.Message, url, cancellationToken);
-                if (result.RateLimited) return;
+                if (result.RateLimited)
+                {
+                    // A 429 posted nothing. This connection waits out its Retry-After; others go on.
+                    _backoff.RateLimited(connection.Id, result.RetryAfter, DateTime.UtcNow);
+                    waiting.Add(connection.Id);
+                    await FinishAsync(delivery, "sending", "pending", "Jira rate limited this update. It is sent again shortly.", url, cancellationToken);
+                    continue;
+                }
+                if (result.Refused)
+                {
+                    // A refused token posted nothing. Its updates wait for a new token instead of
+                    // failing one by one, and the connection shows Expired, as a pull would mark it.
+                    waiting.Add(connection.Id);
+                    await FinishAsync(delivery, "sending", "pending",
+                        "Jira refused the saved API token. Save a new one in Board settings; this update is sent then.", url, cancellationToken);
+                    await MarkExpiredAsync(connection, cancellationToken);
+                    continue;
+                }
+                await FinishAsync(delivery, "sending", result.Success ? "sent" : result.MayHavePosted ? "uncertain" : "failed",
+                    result.Message, url, cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
             catch (JiraConfigException ex)
@@ -91,6 +124,14 @@ public sealed class JiraDeliveryService(IBoardStore store, IJiraSecretStore secr
                     "Delivery could not be confirmed. Check Jira and Sharing links before posting again.", null, cancellationToken);
             }
         }
+    }
+
+    // Re-read under the lock this drain holds, so only the auth status changes.
+    private async Task MarkExpiredAsync(BoardJiraConnectionRecord connection, CancellationToken cancellationToken)
+    {
+        var current = await store.GetJiraConnectionAsync(connection.ProjectPath, connection.BoardId, cancellationToken);
+        if (current is not null && current.Id == connection.Id && current.AuthStatus != BoardJiraAuthStatus.Expired)
+            await store.SaveJiraConnectionAsync(current with { AuthStatus = BoardJiraAuthStatus.Expired }, cancellationToken);
     }
 
     private Task<bool> FinishAsync(BoardJiraDelivery delivery, string expected, string status, string message, string? url, CancellationToken ct) =>

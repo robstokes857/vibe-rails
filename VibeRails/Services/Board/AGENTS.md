@@ -1048,30 +1048,50 @@ Azure DevOps checks queried IDs before downloading work-item detail batches. Liv
 links remain distinct in pull counts, and neither is fetched or mapped again by ADO.
 
 Connection rules both trackers share (VIBE-423):
-- One connection per tracker source in a project. Links belong to a connection id, so Save
-  refuses a second connection to the same Jira board (or JQL) or Azure DevOps board (or query),
-  naming the board that has it; otherwise Connect from the board a connection moved away from, or
-  from New board, imported everything again. Unlink still drops the connection id, so connecting
-  the same source after an unlink imports again; the unlink dialog says so.
+- One connection per tracker source in a project. Links belong to a connection id, so a Save that
+  sets a source refuses a second connection to the same Jira board (or JQL) or Azure DevOps board
+  (or query), naming the board that has it; otherwise Connect from the board a connection moved
+  away from, or from New board, imported everything again. Editing a connection in place is never
+  refused, even where an older version left two on one source.
+- Unlink keeps the id: `RetireTrackerConnectionAsync` deletes the connection and records its source
+  (`board-tracker-reconnect/1`). Connecting that source again in the project reuses the id, and the
+  first writing pull after it (`ReplaceUntouchedImportsAfterReconnectAsync`, once) deletes the cards
+  nobody touched since import, with no tombstone, and imports them fresh; a card with anything new
+  (comment, edit, move, flag, pin, session, commit, link, research...) is kept as already imported,
+  and a card deleted in VibeRails stays deleted. Jira replaces at its first page; Azure DevOps reads
+  every batch (the live cards' items included) first, so a stopped pull still writes nothing.
 - The 15-minute switch is saved as sent, token or not; `PullDueAsync` skips a tokenless connection.
 - Save makes a dedicated board before Connect reads the source's name. Connect then replaces only
   the provisional label ("Jira · {board id}", "Azure DevOps · {project}") in the same transaction as
   the name check, so a user's rename is kept.
 - A person's Save, Test, Unlink, Pull now or explicit comment waits up to three seconds for the
-  tracker lock (`AcquireInteractiveAsync`); the drain and the scheduled pull only `TryAcquire`.
+  tracker lock (`AcquireInteractiveAsync`); the drain and the scheduled pull only `TryAcquire`. A
+  writing Pull now reads its connection and token only once it holds the lock.
 - A scheduled pull that throws records a `failed` LastReport instead of leaving the last good one.
 - A pull reads at most 2,000 items (40 Jira pages, 10 Azure DevOps batches) and says so in its
-  report when it stops there, since every pull starts again from the first page.
+  report when it stops there (with the issues it read), since every pull starts from the first page.
+- Oversized answers never stop every pull. A Jira page over 4 MiB is read again without
+  descriptions and each new issue's description alone (at most 100 per pull). An Azure DevOps batch
+  over it is split as described below. Either way an item too large alone is imported with a note,
+  and what a pull's budget does not reach waits, unlinked, for the next pull. A malformed Jira issue
+  is counted as failed; the rest of its page is read.
+- Delivery: a 429 backs off only its connection, for its Retry-After (`TrackerDeliveryBackoff`, a
+  minute when none, at most fifteen), and a refused or missing token holds that connection's
+  updates pending (a refusal also marks it Expired) until a token is saved. Held connections are
+  left out of the queue read, so they never crowd out another's updates.
 - Comment text a connection queues is "{AuthorLabel}: {Body}"; a person's comment is posted as
-  written (`BoardJiraCommentPolicy.OutboundBody`). A move that skips lane Automations writes its
-  explanation as a local-only comment, like `skip_lane_step`.
+  written (`BoardJiraCommentPolicy.OutboundBody`). A move that skips lane Automations, an attention
+  flag (`BoardAttention.CommentChanges`) and a merge note are local-only, like `skip_lane_step`.
+- A rejected JQL keeps the fixed wording and links the query in the site's issue search (API_SEC:
+  Jira's own text is never shown). Narrowing JQL with unbalanced parentheses or quotes is refused.
 
 ## Dedicated Azure DevOps boards (VIBE-167)
 
 `Services/AzureDevOps/` mirrors the Jira pull class for class (client, pull service, scheduler,
 field mapping), over the shared `Tracker/` helpers, with its own `.ado-pull.lock` and
-`ado-tokens.json`. Only `https://dev.azure.com` is accepted (`AdoBoardLink`): a team board or
-backlog link, or a saved query. Everything above under "Dedicated Jira boards" holds here too,
+`ado-tokens.json`. Only Azure DevOps Services is accepted (`AdoBoardLink`): a team board or
+backlog link, or a saved query, on `https://dev.azure.com` or an organization's older
+`{org}.visualstudio.com` address, which is saved and called as its dev.azure.com form. Everything above under "Dedicated Jira boards" holds here too,
 including **a pull only adds new items; it never changes a card after import** (an overflow
 comment names the work item `#id`), the report counts and deleted imports staying deleted.
 `BoardAdoLinks.Rev`, `ChangedDate` and `Mapping` are written at import for older versions and
@@ -1109,6 +1129,10 @@ Rules specific to Azure DevOps:
   holding pasted logs or images) is read again in halves; a lone item still over it is read
   without `AdoFields.LongText` and imported with a note, so it never stops a later pull.
 - Basic's Issue, like User Story, Product Backlog Item and Requirement, is a feature card.
+- A batch is read within a budget (`MaxDetailRequests`, `MaxRetainedChars`); each item becomes its
+  card description as it arrives (`AdoWorkItem.DescriptionText`), so no raw HTML is kept.
+- A saved query refused with a 400 is run once more in the project's default team context, which a
+  query using `@CurrentIteration` without naming a team needs, before the connection is disabled.
 - A new organization or project mints a new connection id. An organization change needs the PAT
   again; a project change in the same organization carries the saved PAT over.
 

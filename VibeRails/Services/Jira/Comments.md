@@ -44,8 +44,10 @@ Each event transitions pending → sending → sent/failed/uncertain. A public c
 locally before the Jira POST. Claims and retained outcomes prevent duplicate sends across roots
 and repeated attachments. An abandoned sending claim becomes uncertain when the next process
 acquires the lock; it is never blindly retried. Rejected requests remain failed with a readable
-reason. A 429 sent nothing: the event returns to pending and that drain stops sending, so a burst
-of updates waits for later drains instead of failing for good (VIBE-423). Card detail exposes bounded delivery statuses and the editor refreshes pending/failure
+reason. A 429 sent nothing: the event returns to pending and only that connection waits out its
+Retry-After (`TrackerDeliveryBackoff`), while other connections keep draining. A refused (401) or
+missing token holds the connection's updates pending, and marks it Expired, until a token is saved
+again; held connections are left out of the queue read (VIBE-423). Card detail exposes bounded delivery statuses and the editor refreshes pending/failure
 messages without replacing drafts. Inspect Jira and Sharing links before manually retrying an
 uncertain delivery. There is no exactly-once guarantee across a network failure.
 

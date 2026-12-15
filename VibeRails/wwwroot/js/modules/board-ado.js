@@ -29,8 +29,10 @@ const LEGACY_HOST = '.visualstudio.com';
 /**
  * What a typed link points at, close enough to AdoBoardLink.Parse to say so while typing; Connect
  * still decides. kind is 'empty', 'board' (a team board or backlog), 'query', 'organization' (a
- * dev.azure.com page that is neither), 'legacy' ({org}.visualstudio.com) or 'other'. The
- * organization is filled in whenever it is known, because it is all the token page needs.
+ * dev.azure.com page that is neither), 'legacy' (an {org}.visualstudio.com page that is neither) or
+ * 'other'. A board or query on the older {org}.visualstudio.com address is read as the same one on
+ * dev.azure.com and marked legacy: true (VIBE-423). The organization is filled in whenever it is
+ * known, because it is all the token page needs.
  */
 export function readAdoLink(link) {
     const text = String(link || '').trim();
@@ -42,43 +44,47 @@ export function readAdoLink(link) {
         return { kind: 'other', organization: '' };
     }
     const host = url.hostname.toLowerCase();
-    if (url.protocol === 'https:' && host.endsWith(LEGACY_HOST) && !url.username && !url.password) {
-        const organization = host.slice(0, -LEGACY_HOST.length);
-        return { kind: 'legacy', organization: ORGANIZATION.test(organization) ? organization : '' };
-    }
-    const organization = adoOrganization(text);
+    const legacy = url.protocol === 'https:' && host.endsWith(LEGACY_HOST) && !url.username && !url.password;
+    const organization = legacy ? host.slice(0, -LEGACY_HOST.length) : adoOrganization(text);
+    if (legacy && !ORGANIZATION.test(organization)) return { kind: 'legacy', organization: '' };
     if (!organization) return { kind: 'other', organization: '' };
+    const other = legacy ? { kind: 'legacy', organization } : { kind: 'organization', organization };
     let segments;
     try {
         segments = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
     } catch {
-        return { kind: 'organization', organization };
+        return other;
     }
-    const [, project = '', area, page, ...rest] = segments;
     const is = (segment, expected) => String(segment || '').toLowerCase() === expected;
+    // {org}.visualstudio.com/[DefaultCollection/]{project}/… is dev.azure.com/{org}/{project}/….
+    if (legacy) segments = [organization, ...(is(segments[0], 'defaultcollection') ? segments.slice(1) : segments)];
+    const mark = legacy ? { legacy: true } : {};
+    const [, project = '', area, page, ...rest] = segments;
     if (segments.length === 7 && is(area, '_boards') && is(page, 'board') && is(rest[0], 't'))
-        return { kind: 'board', organization, project, team: rest[1], level: rest[2] };
+        return { kind: 'board', organization, project, team: rest[1], level: rest[2], ...mark };
     if (segments.length === 6 && is(area, '_backlogs') && is(page, 'backlog'))
-        return { kind: 'board', organization, project, team: rest[0], level: rest[1] };
+        return { kind: 'board', organization, project, team: rest[0], level: rest[1], ...mark };
     if (segments.length === 5 && is(area, '_queries') && (is(page, 'query') || is(page, 'query-edit')) && QUERY_ID.test(rest[0]))
-        return { kind: 'query', organization, project };
-    return { kind: 'organization', organization };
+        return { kind: 'query', organization, project, ...mark };
+    return other;
 }
 
 /** The line under the link field for readAdoLink's result. Escaped. */
 export function adoLinkHelp(read) {
     const organization = escapeHtml(read?.organization || '');
+    const saved = read?.legacy ? ' It is saved as its dev.azure.com address.' : '';
     switch (read?.kind) {
         case 'board':
             return `<i class="fa-solid fa-circle-check text-success" aria-hidden="true"></i> Team <strong>${escapeHtml(read.team)}</strong>, `
-                + `<strong>${escapeHtml(read.level)}</strong> in ${escapeHtml(read.project)} (${organization}).`;
+                + `<strong>${escapeHtml(read.level)}</strong> in ${escapeHtml(read.project)} (${organization}).${saved}`;
         case 'query':
-            return `<i class="fa-solid fa-circle-check text-success" aria-hidden="true"></i> Saved query in ${escapeHtml(read.project)} (${organization}).`;
+            return `<i class="fa-solid fa-circle-check text-success" aria-hidden="true"></i> Saved query in ${escapeHtml(read.project)} (${organization}).${saved}`;
         case 'organization':
             return `Organization <strong>${organization}</strong>. To connect, open its team board, backlog or saved query and paste that address instead.`;
         case 'legacy':
-            return 'This is an older visualstudio.com address. Open the same board on dev.azure.com and paste that address instead'
-                + (organization ? `: it starts with https://dev.azure.com/${organization}/.` : '.');
+            return 'This is an older visualstudio.com address'
+                + (organization ? ` for https://dev.azure.com/${organization}/` : '')
+                + '. To connect, open its team board, backlog or saved query and paste that address instead.';
         case 'other':
             return 'Only https://dev.azure.com links work. Open the board in Azure DevOps and copy the address bar.';
         default:

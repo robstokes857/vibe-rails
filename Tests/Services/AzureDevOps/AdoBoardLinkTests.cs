@@ -45,7 +45,9 @@ public sealed class AdoBoardLinkTests
 
     [Theory]
     [InlineData("http://dev.azure.com/contoso/Web/_boards/board/t/Core/Stories")]
-    [InlineData("https://contoso.visualstudio.com/Web/_boards/board/t/Core/Stories")]
+    [InlineData("https://contoso.visualstudio.com:8443/Web/_boards/board/t/Core/Stories")]
+    [InlineData("https://a.contoso.visualstudio.com/Web/_boards/board/t/Core/Stories")]
+    [InlineData("https://-bad.visualstudio.com/Web/_boards/board/t/Core/Stories")]
     [InlineData("https://dev.azure.com.evil.example/contoso/Web/_boards/board/t/Core/Stories")]
     [InlineData("https://tfs.contoso.local/tfs/DefaultCollection/Web/_boards/board/t/Core/Stories")]
     [InlineData("https://user:secret@dev.azure.com/contoso/Web/_boards/board/t/Core/Stories")]
@@ -72,8 +74,28 @@ public sealed class AdoBoardLinkTests
     [Fact]
     public void AnotherHost_SaysOnlyDevAzureComIsSupported()
     {
-        var error = Assert.Throws<AdoConfigException>(() => AdoBoardLink.Parse("https://contoso.visualstudio.com/Web/_boards/board/t/Core/Stories"));
+        var error = Assert.Throws<AdoConfigException>(() => AdoBoardLink.Parse("https://tfs.contoso.local/Web/_boards/board/t/Core/Stories"));
         Assert.Contains("dev.azure.com", error.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// An organization's older {org}.visualstudio.com address (with or without DefaultCollection)
+    /// names the same board. It is saved, and called, as its dev.azure.com form, so the token only
+    /// ever goes to dev.azure.com (VIBE-423).
+    /// </summary>
+    [Theory]
+    [InlineData("https://contoso.visualstudio.com/Web/_boards/board/t/Core/Stories")]
+    [InlineData("https://Contoso.VisualStudio.com/DefaultCollection/Web/_boards/board/t/Core/Stories?a=1#x")]
+    [InlineData("https://contoso.visualstudio.com/Web/_backlogs/backlog/Core/Stories")]
+    public void AnOlderVisualStudioAddress_IsReadAsItsDevAzureComBoard(string url)
+    {
+        var link = AdoBoardLink.Parse(url);
+        Assert.Equal(("contoso", "Web", "Core", "Stories"), (link.Organization.ToLowerInvariant(), link.Project, link.Team, link.BacklogLevel));
+        Assert.StartsWith("https://dev.azure.com/", link.Link, StringComparison.Ordinal);
+        Assert.EndsWith("/Web/_boards/board/t/Core/Stories", link.Link, StringComparison.Ordinal);
+
+        var query = AdoBoardLink.Parse("https://contoso.visualstudio.com/Web/_queries/query/8a8c8212-15ca-41ed-97aa-1d6fbfbcd581/");
+        Assert.Equal("https://dev.azure.com/contoso/Web/_queries/query/8a8c8212-15ca-41ed-97aa-1d6fbfbcd581/", query.Link);
     }
 
     [Fact]

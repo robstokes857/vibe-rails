@@ -8,8 +8,10 @@ using VibeRails.Services.VCA;
 namespace VibeRails.Services.AzureDevOps;
 
 /// <summary>The outcome of one non-retried Azure DevOps comment POST, in the Jira comment result's shape.</summary>
-/// <param name="RateLimited">A 429, which posted nothing: delivery tries again later.</param>
-public sealed record AdoCommentResult(bool Success, bool MayHavePosted, string Message, string? CommentId = null, bool RateLimited = false);
+/// <param name="RateLimited">A 429, which posted nothing: delivery tries again after <paramref name="RetryAfter"/>.</param>
+/// <param name="Refused">The saved token was refused (401, the 203/302 sign-in answer, a non-JSON 2xx); nothing was posted.</param>
+public sealed record AdoCommentResult(bool Success, bool MayHavePosted, string Message, string? CommentId = null,
+    bool RateLimited = false, TimeSpan? RetryAfter = null, bool Refused = false);
 
 /// <summary>Posts comments to a work item in the saved organization using its saved token.</summary>
 public interface IAdoCommentClient
@@ -67,10 +69,12 @@ public sealed partial class AzureDevOpsClient
                     HttpStatusCode.TooManyRequests => "Azure DevOps rate limited the comment. Wait before trying again.",
                     _ => UnconfirmedComment
                 };
-                return new(false, message == UnconfirmedComment, message, RateLimited: response.StatusCode == HttpStatusCode.TooManyRequests);
+                var limited = response.StatusCode == HttpStatusCode.TooManyRequests;
+                return new(false, message == UnconfirmedComment, message, RateLimited: limited,
+                    RetryAfter: limited ? ReadRetryAfter(response) : null, Refused: message == RefusedComment);
             }
             if (!IsJson(response))
-                return new(false, false, RefusedComment);
+                return new(false, false, RefusedComment, Refused: true);
 
             var bytes = await SessionSharingService.ReadBoundedAsync(
                 await response.Content.ReadAsStreamAsync(deadline.Token), MaxCommentResponseBytes, deadline.Token);

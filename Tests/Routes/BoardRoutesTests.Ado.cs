@@ -138,7 +138,7 @@ public sealed partial class BoardRoutesTests
         using var unpulled = await SendAsync(HttpMethod.Post, $"/api/v1/board/boards/{boardId}/ado/pull", "test-session", "test-tab");
         Assert.Equal(HttpStatusCode.BadRequest, unpulled.StatusCode);
 
-        foreach (var link in new[] { "https://contoso.visualstudio.com/Web/_boards/board/t/Team/Stories", "http://dev.azure.com/contoso/Web/_boards/board/t/Team/Stories",
+        foreach (var link in new[] { "https://tfs.contoso.local/Web/_boards/board/t/Team/Stories", "http://dev.azure.com/contoso/Web/_boards/board/t/Team/Stories",
             "https://user:pass@dev.azure.com/contoso/Web/_boards/board/t/Team/Stories" })
         {
             using var refused = await SendJsonAsync(HttpMethod.Put, $"/api/v1/board/boards/{boardId}/ado", new SaveAdoConnectionRequest(link, AdoPat, true));

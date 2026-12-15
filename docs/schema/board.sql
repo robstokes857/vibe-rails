@@ -131,6 +131,9 @@ CREATE INDEX IX_BoardReviews_Session ON BoardReviews(json_extract(RecordJson, '$
 -- index IX_BoardSyncRebuilds_Pending
 CREATE UNIQUE INDEX IX_BoardSyncRebuilds_Pending ON BoardSyncRebuilds(BoardId) WHERE CompletedUTC IS NULL;
 
+-- index IX_BoardTrackerRetiredConnections_Source
+CREATE INDEX IX_BoardTrackerRetiredConnections_Source ON BoardTrackerRetiredConnections(Provider, Source, RetiredUTC);
+
 -- index IX_Boards_Project
 CREATE INDEX IX_Boards_Project ON Boards(ProjectPath, Position);
 
@@ -355,6 +358,9 @@ CREATE TABLE BoardSyncRejectedFields ( EntryId TEXT NOT NULL REFERENCES BoardCom
 
 -- table BoardSyncSkippedEntries
 CREATE TABLE BoardSyncSkippedEntries ( BoardId TEXT NOT NULL REFERENCES Boards(Id) ON DELETE CASCADE, EntryId TEXT NOT NULL, Seq INTEGER NOT NULL, CardKey TEXT NOT NULL, Kind TEXT NOT NULL, Reason TEXT NOT NULL, SkippedUTC TEXT NOT NULL, Version TEXT, PRIMARY KEY (BoardId, EntryId) );
+
+-- table BoardTrackerRetiredConnections
+CREATE TABLE BoardTrackerRetiredConnections ( Provider TEXT NOT NULL, ConnectionId TEXT NOT NULL, ProjectPath TEXT NOT NULL, Source TEXT NOT NULL, RetiredUTC TEXT NOT NULL, ReconnectedUTC TEXT, RefreshedUTC TEXT, PRIMARY KEY (Provider, ConnectionId) );
 
 -- table Boards
 CREATE TABLE Boards ( Id TEXT PRIMARY KEY, ProjectPath TEXT NOT NULL, Name TEXT NOT NULL, Position INTEGER NOT NULL, CreatedUTC TEXT NOT NULL, UpdatedUTC TEXT NOT NULL , DisplayPrefix TEXT, SyncEnabled INTEGER NOT NULL DEFAULT 1, DefaultColumnId TEXT NULL REFERENCES BoardColumns(Id) ON DELETE SET NULL);

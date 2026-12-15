@@ -1605,7 +1605,10 @@ and cookies disabled, a 30-second deadline covering headers and body, and a 4-Mi
 Error responses use fixed wording; remote error prose is never reflected or persisted.
 3xx is treated as failure: `/rest/api/3/myself`, `/rest/api/3/search/jql`,
 `/rest/api/3/filter/{id}`, `/rest/agile/1.0/board/{id}` and its `/configuration`, plus
-`/rest/software/1.0/board/{id}/issue` and `/issue/approximate-count`. Do not use the deprecated
+`/rest/software/1.0/board/{id}/issue` and `/issue/approximate-count`, and
+`/rest/api/3/issue/{numericId}?fields=description` for a page too large to read with descriptions
+(at most 100 per pull). A rejected JQL keeps the fixed wording and links the connection's own JQL
+in the saved origin's issue search, built locally; Jira's error body is not read (VIBE-423). Do not use the deprecated
 agile board-issue endpoint or forward a saved token to another host.
 
 Column mappings compare lane IDs only against the edited board's own lanes. The email suggestion
@@ -1642,8 +1645,11 @@ organization requires the token again, mints a new connection id and deletes the
 The PAT needs **Work Items: Read & write** plus **Project and Team: Read** for Connect's
 initial project-access check; Board Settings lists both scopes.
 
-- **Host:** exactly `https://dev.azure.com`, default port, no user info. Links on
-  `*.visualstudio.com`, Azure DevOps Server or any other host are refused before any request.
+- **Host:** every request goes to exactly `https://dev.azure.com`, default port, no user info. A
+  pasted link may also be an organization's older `https://{org}.visualstudio.com/[DefaultCollection/]`
+  address (default port, no user info, one valid organization label); it is rewritten to its
+  dev.azure.com form before it is saved, and nothing is ever sent to visualstudio.com (VIBE-423).
+  Links on Azure DevOps Server or any other host are refused before any request.
 - **Paths:** the organization is 1 to 50 letters, digits and hyphens, starting and ending with a
   letter or digit; project, team and backlog level are validated segments (at most 128
   characters; no `/`, `\`, controls, `%`, `?`, `#`, leading/trailing dot or space) that are then
@@ -1662,7 +1668,9 @@ initial project-access check; Board Settings lists both scopes.
 The complete outbound endpoint list (api-version 7.1, comments 7.1-preview.4):
 `GET {org}/_apis/projects/{project}`, `GET {org}/{project}/{team}/_apis/work/boards/{backlogLevel}`,
 `GET {org}/{project}/{team}/_apis/work/teamsettings/teamfieldvalues`, `GET {org}/_apis/wit/fields`,
-`POST {org}/{project}/{team}/_apis/wit/wiql`, `GET {org}/{project}/_apis/wit/wiql/{queryId}`,
+`POST {org}/{project}/{team}/_apis/wit/wiql`, `GET {org}/{project}/_apis/wit/wiql/{queryId}` (and,
+once, `GET {org}/{project}/{team}/_apis/wit/wiql/{queryId}` with the project's server-returned default
+team when the saved query is refused without a team context),
 `GET {org}/{project}/_apis/wit/queries/{queryId}` (the saved query's name, at Connect),
 `POST {org}/{project}/_apis/wit/workitemsbatch` and
 `POST {org}/{project}/_apis/wit/workItems/{id}/comments?format=html`. See

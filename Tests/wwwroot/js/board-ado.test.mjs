@@ -226,6 +226,15 @@ test('a typed link is read back as a board, backlog, query, organization, old ad
     }
 });
 
+test('an older visualstudio.com board or query link is read as its dev.azure.com one', () => {
+    assert.deepEqual(readAdoLink('https://contoso.visualstudio.com/DefaultCollection/Fabrikam%20Web/_boards/board/t/Fabrikam%20Team/Stories'),
+        { kind: 'board', organization: 'contoso', project: 'Fabrikam Web', team: 'Fabrikam Team', level: 'Stories', legacy: true });
+    assert.deepEqual(readAdoLink('https://contoso.visualstudio.com/Fabrikam%20Web/_queries/query/8a8c8212-15ca-41ed-97aa-1d6fbfbcd581/'),
+        { kind: 'query', organization: 'contoso', project: 'Fabrikam Web', legacy: true });
+    const help = adoLinkHelp(readAdoLink('https://contoso.visualstudio.com/Web/_boards/board/t/Core/Stories'));
+    assert.match(help, /Team <strong>Core<\/strong>, <strong>Stories<\/strong> in Web \(contoso\)\. It is saved as its dev\.azure\.com address\./);
+});
+
 test('the link help escapes every name it repeats', () => {
     const html = adoLinkHelp({ kind: 'board', organization: 'contoso', project: '<img src=x>', team: '<b>T</b>', level: '"L"' });
     assert.ok(!html.includes('<img') && !html.includes('<b>'), html);

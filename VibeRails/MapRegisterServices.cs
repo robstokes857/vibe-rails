@@ -252,6 +252,8 @@ namespace VibeRails
             serviceCollection.AddSingleton<Services.AzureDevOps.IAdoPullScheduler, Services.AzureDevOps.AdoPullScheduler>();
             serviceCollection.AddScoped<Services.AzureDevOps.IAdoSessionSharing, Services.AzureDevOps.AdoSessionSharing>();
             serviceCollection.AddScoped<Services.AzureDevOps.AdoDeliveryService>();
+            // Per-connection 429 waits outlive the scoped drains (VIBE-423); shared by both trackers.
+            serviceCollection.AddSingleton<Services.Board.Tracker.TrackerDeliveryBackoff>();
             // Board sync with viberails.ai (VB-51). Outbound only, HTTPS, X-Api-Key, redirects off;
             // every call uses the process's current key, which SavedAccountFollower keeps on the saved
             // account. Ticked every 60 s by the leased root job scheduler beside the Jira pull, and one

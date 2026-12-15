@@ -47,7 +47,7 @@ activity is delivered while a root backend is open.
 Before sending, the drain re-reads the live card, the work item link, the original connection in
 the card's project and the source comment or session. Deleted comments, removed session links,
 unlinked connections and a connection replaced by another organization are cancelled, not
-posted. A missing token fails with a reconnect message.
+posted. A missing or refused token holds the updates pending until a token is saved (VIBE-423).
 
 Each event moves pending → sending → sent, failed or uncertain. A session's public link is
 created and saved on the event before the POST, so a crash never re-creates or re-posts it. A
@@ -74,8 +74,10 @@ deadline and a 256-KiB response cap. The body is `{"text": html}`:
 
 A 200/201 JSON answer with a positive numeric `id` is sent. A 400, 403 or 404, and a refused
 token (401, or the 203/302 sign-in answer, or a 2xx that isn't JSON) certainly posted nothing and
-are failed with a fixed message. A 429 also posted nothing: the event returns to pending and that
-drain stops sending, so a burst waits for later drains instead of failing (VIBE-423). An agent's
+are failed with a fixed message, except that a refused token holds the connection's updates
+pending (and marks it Expired) until a token is saved, as a missing token does. A 429 also posted
+nothing: the event returns to pending and only its connection waits out the Retry-After, while
+other connections keep draining (VIBE-423). An agent's
 comment keeps its "Name: " prefix; a person's own comment is posted as written, never as "You: …". Anything else (5xx, network failure, missed deadline, oversized
 or unreadable success) may have posted and is uncertain. Tokens, response bodies, exception prose
 and sharing URLs are never logged or returned. No work item field, state or card position is

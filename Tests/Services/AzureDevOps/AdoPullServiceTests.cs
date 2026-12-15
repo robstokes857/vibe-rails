@@ -476,7 +476,8 @@ public sealed class AdoPullServiceTests : IDisposable
         await Assert.ThrowsAsync<AdoConfigException>(() => service.SaveAsync(_project, saved.BoardId,
             Save() with { PointsField = "Story Points" }, Pat, Ct));
         await Assert.ThrowsAsync<AdoConfigException>(() => service.SaveAsync(_project, saved.BoardId,
-            Save("https://contoso.visualstudio.com/Web/_boards/board/t/Core/Stories"), Pat, Ct));
+            // An on-premises server is still refused; {org}.visualstudio.com is accepted since VIBE-423.
+            Save("https://tfs.contoso.local/Web/_boards/board/t/Core/Stories"), Pat, Ct));
     }
 
     [Fact]
@@ -638,6 +639,106 @@ public sealed class AdoPullServiceTests : IDisposable
     }
 
     /// <summary>
+    /// The oversized fallback is bounded (review of 0f9d778): with every work item too large to read
+    /// in a batch, one pull makes at most <see cref="AdoPullService.MaxDetailRequests"/> detail
+    /// requests, imports what it read and leaves the rest, unlinked, to the next pull.
+    /// </summary>
+    [Fact]
+    public async Task ManyWorkItemsTooLargeToRead_AreSpreadOverPulls_WithinTheRequestBudget()
+    {
+        var service = Service();
+        var saved = await service.SaveAsync(_project, (await BoardWithLanes()).Id, Save(), Pat, Ct);
+        var items = Enumerable.Range(1, 300).Select(id => Item(id, "Item " + id, "Bug", "New")).ToArray();
+        _ado.Serve(items);
+        foreach (var item in items)
+            _ado.Oversized.Add(item.Id);
+
+        var first = await service.PullAsync(_project, saved.BoardId, dryRun: false, Ct);
+
+        Assert.InRange(_ado.BatchSizes.Count, 1, AdoPullService.MaxDetailRequests);
+        Assert.Equal("ok", first.Outcome);
+        Assert.InRange(first.Created, 1, 299);
+        Assert.Contains("wait for the next pull", first.Message, StringComparison.Ordinal);
+        var requests = _ado.BatchSizes.Count;
+        var second = await service.PullAsync(_project, saved.BoardId, dryRun: false, Ct);
+        Assert.InRange(_ado.BatchSizes.Count - requests, 1, AdoPullService.MaxDetailRequests);
+        Assert.Equal(first.Created, second.AlreadyImported);
+        Assert.True(second.Created > 0);
+    }
+
+    /// <summary>
+    /// VIBE-423: unlinking and connecting the same board again reuses the connection id. The first
+    /// pull then replaces cards nobody touched and keeps cards with local work, with no duplicates.
+    /// </summary>
+    [Fact]
+    public async Task ReconnectingAnUnlinkedBoard_ReplacesUntouchedCards_AndKeepsCardsWithWork()
+    {
+        var service = Service();
+        var first = await service.SaveAsync(_project, (await BoardWithLanes()).Id, Save(), Pat, Ct);
+        _ado.Serve(Item(1, "Untouched", "Bug", "New"), Item(2, "Commented", "Bug", "New"));
+        await service.PullAsync(_project, first.BoardId, dryRun: false, Ct);
+        var before = (await _store.GetCardsAsync(_project, Ct, first.BoardId)).ToDictionary(card => card.Title);
+        await _store.AddCommentAsync(_project, before["Commented"].Id, BoardAuthor.User(), "Local work", Ct);
+
+        Assert.True(await service.UnlinkAsync(_project, first.BoardId, Ct));
+        var again = await service.SaveAsync(_project, first.BoardId, Save(), Pat, Ct);
+        Assert.Equal(first.Id, again.Id);
+
+        var report = await service.PullAsync(_project, again.BoardId, dryRun: false, Ct);
+        Assert.Equal((1, 1), (report.Created, report.AlreadyImported));
+        Assert.Contains("Reconnected: 1 cards nothing had changed", report.Message, StringComparison.Ordinal);
+        var after = await _store.GetCardsAsync(_project, Ct, again.BoardId);
+        Assert.Equal(["Commented", "Untouched"], after.Select(card => card.Title).Order());
+        Assert.Equal(before["Commented"].Id, after.Single(card => card.Title == "Commented").Id);
+        Assert.NotEqual(before["Untouched"].Id, after.Single(card => card.Title == "Untouched").Id);
+        var next = await service.PullAsync(_project, again.BoardId, false, Ct);
+        Assert.Equal((0, 2), (next.Created, next.AlreadyImported));
+    }
+
+    /// <summary>
+    /// A saved link names no team, and a query using @CurrentIteration without naming one is refused
+    /// outside a team context. Before disabling the connection the pull runs it once more as the
+    /// project's default team (VIBE-423).
+    /// </summary>
+    [Fact]
+    public async Task ASavedQueryNeedingATeam_RunsAsTheProjectsDefaultTeam()
+    {
+        var service = Service();
+        var saved = await service.SaveAsync(_project, (await BoardWithLanes()).Id, new AdoConnectionSave(QueryLink, true), Pat, Ct);
+        _ado.SavedQueryNeedsTeam = true;
+        _ado.Serve(Item(1, "This sprint", "Bug", "New"));
+
+        var report = await service.PullAsync(_project, saved.BoardId, dryRun: false, Ct);
+
+        Assert.Equal(("ok", 1), (report.Outcome, report.Created));
+        Assert.Equal([null, "Fabrikam Team"], _ado.SavedQueryTeams);
+
+        _ado.DefaultTeam = null;
+        Assert.Equal("bad-query", (await service.PullAsync(_project, saved.BoardId, dryRun: false, Ct)).Outcome);
+    }
+
+    /// <summary>A writing pull that waited for the lock uses the token saved while it waited.</summary>
+    [Fact]
+    public async Task APullThatWaitedForTheLock_UsesTheTokenSavedMeanwhile()
+    {
+        var service = Service();
+        var saved = await service.SaveAsync(_project, (await BoardWithLanes()).Id, Save(), Pat, Ct);
+        _ado.Serve(Item(1, "Work", "Bug", "New"));
+
+        var held = CrossProcessFileLock.TryAcquire(LockPath);
+        Assert.NotNull(held);
+        var pulling = service.PullAsync(_project, saved.BoardId, dryRun: false, Ct);
+        await Task.Delay(200, Ct);
+        var used = _ado.Tokens.Count;
+        _secrets.SaveToken(saved.Id, "rotated-pat");
+        held.Dispose();
+
+        Assert.Equal(("ok", 1), ((await pulling).Outcome, (await pulling).Created));
+        Assert.All(_ado.Tokens.Skip(used), token => Assert.Equal("rotated-pat", token));
+        Assert.Equal(BoardAdoAuthStatus.Saved, (await service.GetAsync(_project, saved.BoardId, Ct))!.AuthStatus);
+    }
+
+    /// <summary>
     /// Links belong to a connection id, so connecting the same board again from the board the
     /// connection moved away from would import every work item a second time.
     /// </summary>
@@ -759,7 +860,7 @@ public sealed class AdoPullServiceTests : IDisposable
         {
             Tokens.Add(token);
             return Task.FromResult(TestOutcome == AdoCallOutcome.Ok
-                ? new AdoCallResult<AdoProject>(AdoCallOutcome.Ok, new AdoProject("p1", project), null, null)
+                ? new AdoCallResult<AdoProject>(AdoCallOutcome.Ok, new AdoProject("p1", project, DefaultTeam), null, null)
                 : new AdoCallResult<AdoProject>(TestOutcome, null, "Azure DevOps refused the personal access token.", null));
         }
 
@@ -800,13 +901,22 @@ public sealed class AdoPullServiceTests : IDisposable
         }
 
         public Task<AdoCallResult<AdoWorkItemIds>> RunSavedQueryAsync(
-            string organization, string project, string queryId, string token, CancellationToken cancellationToken)
+            string organization, string project, string queryId, string token, CancellationToken cancellationToken,
+            string? team = null)
         {
             SavedQueryRuns++;
+            SavedQueryTeams.Add(team);
             Assert.Equal(Query.Id, queryId);
             Tokens.Add(token);
+            // A query using @CurrentIteration without naming a team is refused outside a team context.
+            if (SavedQueryNeedsTeam && team is null)
+                return Task.FromResult(new AdoCallResult<AdoWorkItemIds>(AdoCallOutcome.BadQuery, null, "Azure DevOps rejected the query.", null));
             return Task.FromResult(Ids(project));
         }
+
+        public string? DefaultTeam { get; set; } = "Fabrikam Team";
+        public bool SavedQueryNeedsTeam { get; set; }
+        public List<string?> SavedQueryTeams { get; } = [];
 
         public Task<AdoCallResult<IReadOnlyList<AdoWorkItem>>> GetWorkItemsAsync(
             string organization, string project, IReadOnlyList<int> ids, IReadOnlyList<string> fields, string token,

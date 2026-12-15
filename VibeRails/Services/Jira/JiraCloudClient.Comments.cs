@@ -6,8 +6,13 @@ using VibeRails.Services.VCA;
 
 namespace VibeRails.Services.Jira;
 
-/// <summary>The outcome of one non-retried Jira comment POST. <paramref name="RateLimited"/>: a 429, which posted nothing.</summary>
-public sealed record JiraCommentResult(bool Success, bool MayHavePosted, string Message, string? CommentId = null, bool RateLimited = false);
+/// <summary>
+/// The outcome of one non-retried Jira comment POST. <paramref name="RateLimited"/>: a 429 (wait
+/// <paramref name="RetryAfter"/>); <paramref name="Refused"/>: a 401, the saved token was refused.
+/// Neither posted anything.
+/// </summary>
+public sealed record JiraCommentResult(bool Success, bool MayHavePosted, string Message, string? CommentId = null,
+    bool RateLimited = false, TimeSpan? RetryAfter = null, bool Refused = false);
 
 /// <summary>Posts comments to the saved Jira origin using its saved credentials.</summary>
 public interface IJiraCommentClient
@@ -50,7 +55,9 @@ public sealed partial class JiraCloudClient
                     HttpStatusCode.TooManyRequests => "Jira rate limited the comment. Wait before trying again.",
                     _ => UnconfirmedComment
                 };
-                return new(false, message == UnconfirmedComment, message, RateLimited: response.StatusCode == HttpStatusCode.TooManyRequests);
+                var limited = response.StatusCode == HttpStatusCode.TooManyRequests;
+                return new(false, message == UnconfirmedComment, message, RateLimited: limited,
+                    RetryAfter: limited ? ReadRetryAfter(response) : null, Refused: response.StatusCode == HttpStatusCode.Unauthorized);
             }
 
             var bytes = await SessionSharingService.ReadBoundedAsync(

@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using Moq;
 using VibeRails.Services.AzureDevOps;
 using VibeRails.Services.Board;
+using VibeRails.Services.Board.Tracker;
 using VibeRails.Services.Integrations.VibeCodeRemote;
 using Xunit;
 
@@ -39,7 +40,50 @@ public sealed class AdoDeliveryServiceTests : IDisposable
             .ReturnsAsync(new SessionShareResponse(true, "pending_upload", "Available after upload", ShareUrl));
     }
 
-    private AdoDeliveryService Service() => new(store, secrets.Object, client.Object, sharing.Object, new(Path.Combine(root, "ado.lock")));
+    private readonly TrackerDeliveryBackoff backoff = new();
+
+    // One backoff for every drain, as the host's singleton is.
+    private AdoDeliveryService Service() => new(store, secrets.Object, client.Object, sharing.Object, new(Path.Combine(root, "ado.lock")), backoff);
+
+    private async Task<BoardCardRecord> SecondOrganizationCardAsync()
+    {
+        var board = await store.CreateBoardAsync(Project, "Fabrikam", Ct);
+        var lane = (await store.GetColumnsAsync(Project, Ct, board.Id))[0];
+        var card = await store.CreateCardAsync(Project, new(lane.Id, "Other", "", null, "medium", null, [], false), Ct);
+        await store.SaveAdoConnectionAsync(new("ado_bbbbbbbbbbbb", Project, board.Id, "fabrikam", "Web", "Core", "Stories", null,
+            "https://dev.azure.com/fabrikam/Web/_boards/board/t/Core/Stories", "Stories", null, null, null, null,
+            true, BoardAdoAuthStatus.Saved, true, null, null, false, null, null, null), Ct);
+        await store.AddAdoLinkAsync(new(card.Id, "ado_bbbbbbbbbbbb", 77, 1, DateTime.UtcNow, null, DateTime.UtcNow), Ct);
+        secrets.Setup(s => s.ReadToken("ado_bbbbbbbbbbbb")).Returns("other-pat");
+        return card;
+    }
+
+    /// <summary>
+    /// A 429 holds back only its organization, for its Retry-After, across drains; the other
+    /// organization's updates keep going out (review of 0f9d778).
+    /// </summary>
+    [Fact]
+    public async Task ARateLimitedOrganizationWaitsOutItsRetryAfter_WhileAnotherKeepsSending()
+    {
+        var card = await CardAsync();
+        var other = await SecondOrganizationCardAsync();
+        await boards.AddCommentAsync(Project, card.Id, BoardAuthor.User(), "Throttled", Ct);
+        await boards.AddCommentAsync(Project, card.Id, BoardAuthor.User(), "Throttled too", Ct);
+        await boards.AddCommentAsync(Project, other.Id, BoardAuthor.User(), "Healthy", Ct);
+        client.Setup(c => c.AddCommentAsync("contoso", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(),
+            It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AdoCommentResult(false, false, "Azure DevOps rate limited the comment.", RateLimited: true, RetryAfter: TimeSpan.FromMinutes(10)));
+
+        for (var drain = 0; drain < 3; drain++)
+            await Service().DrainAsync(Ct);
+
+        client.Verify(c => c.AddCommentAsync("contoso", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(),
+            It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()), Times.Once);
+        Assert.All(await store.GetAdoDeliveriesAsync(Project, card.Id, Ct), delivery => Assert.Equal("pending", delivery.Status));
+        Assert.Equal("sent", Assert.Single(await store.GetAdoDeliveriesAsync(Project, other.Id, Ct)).Status);
+        Assert.Equal([ConnectionId], backoff.Waiting(DateTime.UtcNow));
+        Assert.Empty(backoff.Waiting(DateTime.UtcNow.AddMinutes(11)));
+    }
 
     private async Task<BoardCardRecord> CardAsync()
     {
@@ -75,7 +119,11 @@ public sealed class AdoDeliveryServiceTests : IDisposable
         client.Setup(c => c.AddCommentAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(),
             It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new AdoCommentResult(true, false, "Posted", "8"));
+        // The connection waits out its Retry-After (a minute when none is given): nothing is sent yet.
         await Service().DrainAsync(Ct);
+        Assert.All(await store.GetAdoDeliveriesAsync(Project, card.Id, Ct), delivery => Assert.Equal("pending", delivery.Status));
+        // Once it has passed (a fresh backoff stands in for the wait), both go out.
+        await new AdoDeliveryService(store, secrets.Object, client.Object, sharing.Object, new(Path.Combine(root, "ado.lock")), new TrackerDeliveryBackoff()).DrainAsync(Ct);
         Assert.All(await store.GetAdoDeliveriesAsync(Project, card.Id, Ct), delivery => Assert.Equal("sent", delivery.Status));
         // One refused attempt, then both sent; comments made in the same millisecond drain in either order.
         Assert.Equal(3, client.Invocations.Count);
@@ -160,7 +208,7 @@ public sealed class AdoDeliveryServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task AMissingTokenFailsWithoutPosting()
+    public async Task AMissingTokenHoldsUpdatesUntilATokenIsSaved()
     {
         var card = await CardAsync();
         await boards.AddCommentAsync(Project, card.Id, BoardAuthor.User(), "Update", Ct);
@@ -168,10 +216,45 @@ public sealed class AdoDeliveryServiceTests : IDisposable
 
         await Service().DrainAsync(Ct);
 
+        // Nothing posted and nothing lost: the update waits instead of failing for good (VIBE-423).
         Assert.Empty(client.Invocations);
-        var failed = Assert.Single(await store.GetAdoDeliveriesAsync(Project, card.Id, Ct));
-        Assert.Equal("failed", failed.Status);
-        Assert.Contains("Reconnect Azure DevOps", failed.Message);
+        Assert.Equal("pending", Assert.Single(await store.GetAdoDeliveriesAsync(Project, card.Id, Ct)).Status);
+
+        secrets.Setup(s => s.ReadToken(ConnectionId)).Returns("test-only-pat");
+        await Service().DrainAsync(Ct);
+        Assert.Single(client.Invocations);
+        Assert.Equal("sent", Assert.Single(await store.GetAdoDeliveriesAsync(Project, card.Id, Ct)).Status);
+    }
+
+    /// <summary>
+    /// A refused token posted nothing. The update waits for a new token, the connection shows
+    /// Expired, and later updates are not sent with the refused token one by one.
+    /// </summary>
+    [Fact]
+    public async Task ARefusedTokenHoldsUpdates_MarksTheConnectionExpired_AndANewTokenSendsThem()
+    {
+        var card = await CardAsync();
+        await boards.AddCommentAsync(Project, card.Id, BoardAuthor.User(), "First", Ct);
+        await boards.AddCommentAsync(Project, card.Id, BoardAuthor.User(), "Second", Ct);
+        client.Setup(c => c.AddCommentAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(),
+            It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AdoCommentResult(false, false, "Azure DevOps refused the saved personal access token.", Refused: true));
+
+        await Service().DrainAsync(Ct);
+        await Service().DrainAsync(Ct);
+
+        Assert.Single(client.Invocations);
+        Assert.All(await store.GetAdoDeliveriesAsync(Project, card.Id, Ct), delivery => Assert.Equal("pending", delivery.Status));
+        Assert.Equal(BoardAdoAuthStatus.Expired, (await store.GetAdoConnectionAsync(Project, card.BoardId, Ct))!.AuthStatus);
+
+        // Saving a new token marks the connection Saved again; both updates then go out.
+        var connection = (await store.GetAdoConnectionAsync(Project, card.BoardId, Ct))!;
+        await store.SaveAdoConnectionAsync(connection with { AuthStatus = BoardAdoAuthStatus.Saved }, Ct);
+        client.Setup(c => c.AddCommentAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(),
+            It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AdoCommentResult(true, false, "Posted", "9"));
+        await Service().DrainAsync(Ct);
+        Assert.All(await store.GetAdoDeliveriesAsync(Project, card.Id, Ct), delivery => Assert.Equal("sent", delivery.Status));
     }
 
     [Theory]

@@ -179,7 +179,9 @@ public sealed partial class BoardStore
         var after = target with { Description = description, UpdatedUtc = now };
         await LogCardChangedAsync(connection, transaction, target, after, null, null, BoardAuthor.User(), cancellationToken);
         await InsertLogEntryAsync(connection, transaction, target.Id, BoardAuthor.User(), BoardCommentKinds.Comment,
-            $"Merged {source.DisplayId} ({source.Key}) · {source.Title} into this card. Its description, comments, attachments, sessions, commits and card links were copied. Destination settings were kept.", null, now, cancellationToken);
+            $"Merged {source.DisplayId} ({source.Key}) · {source.Title} into this card. Its description, comments, attachments, sessions, commits and card links were copied. Destination settings were kept.",
+            // Local bookkeeping naming local cards: never posted to a linked Jira issue or work item (VIBE-423).
+            BoardJiraCommentPolicy.Changes(BoardAuthor.User(), syncToJira: false), now, cancellationToken);
         await LogCardDeletedAsync(connection, transaction, source.Id, BoardAuthor.User(), now, cancellationToken);
         await TouchCardAsync(connection, transaction, target.Id, cancellationToken);
         await RenumberColumnAsync(connection, transaction, source.ColumnId, cancellationToken);

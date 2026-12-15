@@ -151,7 +151,7 @@ public static class AdfReader
 
     private static void AppendList(StringBuilder builder, JsonElement node, ListKind kind)
     {
-        if (!node.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array)
+        if (!TryContent(node, out var content))
             return;
         var index = kind == ListKind.Ordered ? Int(node, "attrs", "order") ?? 1 : 1;
         var first = true;
@@ -167,7 +167,7 @@ public static class AdfReader
 
     private static void AppendChildren(StringBuilder builder, JsonElement node, Context context, string separator)
     {
-        if (!node.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array)
+        if (!TryContent(node, out var content))
             return;
         var first = true;
         foreach (var child in content.EnumerateArray())
@@ -189,16 +189,18 @@ public static class AdfReader
     private static void AppendTable(StringBuilder builder, JsonElement node)
     {
         var start = builder.Length;
-        if (node.TryGetProperty("content", out var rows) && rows.ValueKind == JsonValueKind.Array)
+        if (TryContent(node, out var rows))
         {
             foreach (var row in rows.EnumerateArray())
             {
-                if (!row.TryGetProperty("content", out var cells) || cells.ValueKind != JsonValueKind.Array)
+                if (!TryContent(row, out var cells))
                     continue;
                 var texts = new List<string>();
                 var header = true;
                 foreach (var cell in cells.EnumerateArray())
                 {
+                    if (cell.ValueKind != JsonValueKind.Object)
+                        continue;
                     var inner = new StringBuilder();
                     AppendChildren(inner, cell, new Context(ListKind.None, 0), "\n");
                     texts.Add(inner.ToString().Trim().ReplaceLineEndings(" ").Replace("|", "\\|"));
@@ -220,7 +222,7 @@ public static class AdfReader
 
     private static void AppendInline(StringBuilder builder, JsonElement node)
     {
-        if (!node.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array)
+        if (!TryContent(node, out var content))
             return;
         foreach (var child in content.EnumerateArray())
             AppendNode(builder, child, new Context(ListKind.None, 0));
@@ -256,6 +258,16 @@ public static class AdfReader
             builder.Append('*').Append(text).Append('*');
         else
             builder.Append(text);
+    }
+
+    // A node's child array, or false. Malformed documents (a null row, cell or child) are skipped:
+    // TryGetProperty throws on anything but an object, and one issue must never stop a pull.
+    private static bool TryContent(JsonElement node, out JsonElement content)
+    {
+        content = default;
+        return node.ValueKind == JsonValueKind.Object
+            && node.TryGetProperty("content", out content)
+            && content.ValueKind == JsonValueKind.Array;
     }
 
     private static bool HasMark(JsonElement node, string markType)

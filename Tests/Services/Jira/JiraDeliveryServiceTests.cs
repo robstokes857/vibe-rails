@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Moq;
 using VibeRails.Services.Board;
+using VibeRails.Services.Board.Tracker;
 using VibeRails.Services.Integrations.VibeCodeRemote;
 using VibeRails.Services.Jira;
 using Xunit;
@@ -33,7 +34,22 @@ public sealed class JiraDeliveryServiceTests : IDisposable
             .ReturnsAsync(new SessionShareResponse(true, "pending_upload", "Available after upload", ShareUrl));
     }
 
-    private JiraDeliveryService Service() => new(store, secrets.Object, client.Object, sharing.Object, new(Path.Combine(root, "jira.lock")));
+    private readonly TrackerDeliveryBackoff backoff = new();
+
+    // One backoff for every drain, as the host's singleton is.
+    private JiraDeliveryService Service() => new(store, secrets.Object, client.Object, sharing.Object, new(Path.Combine(root, "jira.lock")), backoff);
+
+    private async Task<BoardCardRecord> SecondSiteCardAsync()
+    {
+        var board = await store.CreateBoardAsync(Project, "Other site", Ct);
+        var lane = (await store.GetColumnsAsync(Project, Ct, board.Id))[0];
+        var card = await store.CreateCardAsync(Project, new(lane.Id, "Other", "", null, "medium", null, [], false), Ct);
+        await store.SaveJiraConnectionAsync(new("jira2", Project, board.Id, "https://other.example", "test@example.com",
+            true, "saved", null, "project = OTHER", true, null, null, null, null, null), Ct);
+        await store.AddJiraLinkAsync(new(card.Id, "jira2", "200", "OTHER-1", null, DateTime.UtcNow, DateTime.UtcNow), Ct);
+        secrets.Setup(s => s.ReadToken("jira2")).Returns("other-token");
+        return card;
+    }
 
     private async Task<BoardCardRecord> CardAsync()
     {
@@ -84,6 +100,81 @@ public sealed class JiraDeliveryServiceTests : IDisposable
     }
 
     /// <summary>
+    /// A 429 holds back only the connection that got it, for its Retry-After, and is left out of the
+    /// queue read meanwhile, so another site's updates keep going out (review of 0f9d778).
+    /// </summary>
+    [Fact]
+    public async Task ARateLimitedSiteWaitsOutItsRetryAfter_WhileAnotherSiteKeepsSending()
+    {
+        var card = await CardAsync();
+        var other = await SecondSiteCardAsync();
+        await boards.AddCommentAsync(Project, card.Id, BoardAuthor.User(), "Throttled", Ct);
+        await boards.AddCommentAsync(Project, other.Id, BoardAuthor.User(), "Healthy", Ct);
+        client.Setup(c => c.AddCommentAsync("https://jira.example", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new JiraCommentResult(false, false, "Jira rate limited the comment.", RateLimited: true, RetryAfter: TimeSpan.FromMinutes(10)));
+
+        await Service().DrainAsync(Ct);
+        await Service().DrainAsync(Ct);
+        await Service().DrainAsync(Ct);
+
+        client.Verify(c => c.AddCommentAsync("https://jira.example", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal("pending", Assert.Single(await store.GetJiraDeliveriesAsync(Project, card.Id, Ct)).Status);
+        Assert.Equal("sent", Assert.Single(await store.GetJiraDeliveriesAsync(Project, other.Id, Ct)).Status);
+        Assert.Equal(["jira"], backoff.Waiting(DateTime.UtcNow));
+    }
+
+    /// <summary>
+    /// A refused token posted nothing. Updates wait for a new token instead of failing one by one,
+    /// and the connection shows Expired as a pull would mark it.
+    /// </summary>
+    [Fact]
+    public async Task ARefusedTokenHoldsUpdates_UntilTheConnectionIsSavedAgain()
+    {
+        var card = await CardAsync();
+        await boards.AddCommentAsync(Project, card.Id, BoardAuthor.User(), "First", Ct);
+        await boards.AddCommentAsync(Project, card.Id, BoardAuthor.User(), "Second", Ct);
+        client.Setup(c => c.AddCommentAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new JiraCommentResult(false, false, "Jira refused the saved email and API token.", Refused: true));
+
+        await Service().DrainAsync(Ct);
+        await Service().DrainAsync(Ct);
+
+        Assert.Single(client.Invocations);
+        Assert.All(await store.GetJiraDeliveriesAsync(Project, card.Id, Ct), delivery => Assert.Equal("pending", delivery.Status));
+        var expired = (await store.GetJiraConnectionAsync(Project, card.BoardId, Ct))!;
+        Assert.Equal(BoardJiraAuthStatus.Expired, expired.AuthStatus);
+
+        await store.SaveJiraConnectionAsync(expired with { AuthStatus = BoardJiraAuthStatus.Saved }, Ct);
+        client.Setup(c => c.AddCommentAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new JiraCommentResult(true, false, "Posted", "125"));
+        await Service().DrainAsync(Ct);
+        Assert.All(await store.GetJiraDeliveriesAsync(Project, card.Id, Ct), delivery => Assert.Equal("sent", delivery.Status));
+    }
+
+    /// <summary>
+    /// The attention comment asks the VibeRails owner for a decision, and a merge note names local
+    /// cards: both stay off the linked issue (VIBE-423).
+    /// </summary>
+    [Fact]
+    public async Task AttentionAndMergeNotesStayOffJira()
+    {
+        var card = await CardAsync();
+        await store.UpdateCardAsync(Project, card.Id, new BoardCardPatch(Flagged: true, FlagReason: "Needs the owner to approve a breaking change."),
+            Ct, BoardAuthor.Agent("Codex", "codex", null));
+        var source = await store.CreateCardAsync(Project, new(null, "Duplicate", "", null, "medium", null, [], false), Ct);
+        await store.MergeCardsAsync(Project, source.Id, card.Id, Ct);
+
+        var discussion = (await boards.GetCardAsync(Project, card.Id, Ct))!.Comments;
+        Assert.Contains(discussion, comment => comment.Body.Contains("approve a breaking change", StringComparison.Ordinal));
+        Assert.Contains(discussion, comment => comment.Body.StartsWith("Merged ", StringComparison.Ordinal));
+        Assert.Empty(await store.GetPendingJiraDeliveriesAsync(Ct));
+    }
+
+    /// <summary>
     /// A 429 certainly posted nothing. The update waits for a later drain instead of failing for
     /// good, and the drain stops sending so a burst does not burn the rest of the queue.
     /// </summary>
@@ -107,7 +198,11 @@ public sealed class JiraDeliveryServiceTests : IDisposable
         client.Setup(c => c.AddCommentAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
             It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new JiraCommentResult(true, false, "Posted", "124"));
+        // The connection waits out its Retry-After (a minute when none is given): nothing is sent yet.
         await Service().DrainAsync(Ct);
+        Assert.All(await store.GetJiraDeliveriesAsync(Project, card.Id, Ct), delivery => Assert.Equal("pending", delivery.Status));
+        // Once it has passed (a fresh backoff stands in for the wait), both go out.
+        await new JiraDeliveryService(store, secrets.Object, client.Object, sharing.Object, new(Path.Combine(root, "jira.lock")), new TrackerDeliveryBackoff()).DrainAsync(Ct);
         Assert.All(await store.GetJiraDeliveriesAsync(Project, card.Id, Ct), delivery => Assert.Equal("sent", delivery.Status));
     }
 

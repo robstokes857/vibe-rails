@@ -26,7 +26,8 @@ public sealed class OutboundHttpHygieneTests
         using var http = Client(body, declaredLength: declaredLength);
         var result = await CallTracker(endpoint, http, TimeSpan.FromSeconds(5), Ct);
 
-        Assert.Equal("Failed", result.Outcome);
+        // TooLarge (VIBE-423), so a pull can ask again for less; still bounded and never parsed.
+        Assert.Equal("TooLarge", result.Outcome);
         Assert.Contains("4 MiB", result.Detail);
         Assert.Equal(declaredLength > 4 * 1024 * 1024 ? 0 : 4 * 1024 * 1024 + 1, body.BytesRead);
         Assert.True(body.Disposed);

@@ -24,9 +24,11 @@ public sealed record JiraIssue(
 /// Forbidden and NotFound come only from the board calls (VIBE-102): a board the account can't
 /// see, or a configuration Jira won't share. Search still reports 403 as Unauthorized.
 /// </summary>
-public enum JiraCallOutcome { Ok, Unauthorized, RateLimited, BadJql, Failed, Forbidden, NotFound }
+/// <remarks><see cref="TooLarge"/>: the answer was over the response cap, so a smaller request may still work.</remarks>
+public enum JiraCallOutcome { Ok, Unauthorized, RateLimited, BadJql, Failed, Forbidden, NotFound, TooLarge }
 
-public sealed record JiraSearchPage(IReadOnlyList<JiraIssue> Issues, string? NextPageToken);
+/// <param name="Unreadable">Issues in the page that could not be read, counted as failed by the pull.</param>
+public sealed record JiraSearchPage(IReadOnlyList<JiraIssue> Issues, string? NextPageToken, int Unreadable = 0);
 
 public sealed record JiraCallResult<T>(JiraCallOutcome Outcome, T? Value, string? Detail, TimeSpan? RetryAfter);
 
@@ -59,9 +61,10 @@ public sealed record JiraIssueCount(int Count);
 /// </summary>
 public interface IJiraCloudClient
 {
+    /// <param name="withDescriptions">False leaves descriptions out, for a page too large to read with them.</param>
     Task<JiraCallResult<JiraSearchPage>> SearchAsync(
         string siteUrl, string email, string apiToken, string jql, string? nextPageToken,
-        string? storyPointsFieldId, CancellationToken cancellationToken);
+        string? storyPointsFieldId, CancellationToken cancellationToken, bool withDescriptions = true);
 
     Task<JiraCallResult<string>> TestAsync(string siteUrl, string email, string apiToken, CancellationToken cancellationToken);
 
@@ -74,7 +77,12 @@ public interface IJiraCloudClient
     /// <summary>One page of the board's issues in rank order, narrowed by <paramref name="jql"/> when given.</summary>
     Task<JiraCallResult<JiraSearchPage>> SearchBoardAsync(
         string siteUrl, string email, string apiToken, string boardId, string? jql, string? nextPageToken,
-        string? storyPointsFieldId, CancellationToken cancellationToken);
+        string? storyPointsFieldId, CancellationToken cancellationToken, bool withDescriptions = true);
+
+    /// <summary>One issue's description as text (<c>GET /rest/api/3/issue/{id}?fields=description</c>).</summary>
+    Task<JiraCallResult<string>> GetIssueDescriptionAsync(
+        string siteUrl, string email, string apiToken, string issueId, CancellationToken cancellationToken) =>
+        Task.FromResult(new JiraCallResult<string>(JiraCallOutcome.Failed, null, "Not supported.", null));
 
     Task<JiraCallResult<JiraIssueCount>> CountBoardIssuesAsync(
         string siteUrl, string email, string apiToken, string boardId, string? jql, CancellationToken cancellationToken);
@@ -103,10 +111,10 @@ public sealed partial class JiraCloudClient(HttpClient http, TimeSpan? requestTi
 
     public Task<JiraCallResult<JiraSearchPage>> SearchAsync(
         string siteUrl, string email, string apiToken, string jql, string? nextPageToken,
-        string? storyPointsFieldId, CancellationToken cancellationToken)
+        string? storyPointsFieldId, CancellationToken cancellationToken, bool withDescriptions = true)
     {
         var site = JiraSite.Parse(siteUrl);
-        var fields = Fields(storyPointsFieldId);
+        var fields = Fields(storyPointsFieldId, withDescriptions);
         var query = new StringBuilder();
         query.Append("jql=").Append(Uri.EscapeDataString(jql));
         query.Append("&maxResults=").Append(PageSize.ToString(CultureInfo.InvariantCulture));
@@ -130,11 +138,11 @@ public sealed partial class JiraCloudClient(HttpClient http, TimeSpan? requestTi
 
     public async Task<JiraCallResult<JiraSearchPage>> SearchBoardAsync(
         string siteUrl, string email, string apiToken, string boardId, string? jql, string? nextPageToken,
-        string? storyPointsFieldId, CancellationToken cancellationToken)
+        string? storyPointsFieldId, CancellationToken cancellationToken, bool withDescriptions = true)
     {
         var query = new StringBuilder();
         query.Append("maxResults=").Append(PageSize.ToString(CultureInfo.InvariantCulture));
-        query.Append("&fields=").Append(Uri.EscapeDataString(Fields(storyPointsFieldId)));
+        query.Append("&fields=").Append(Uri.EscapeDataString(Fields(storyPointsFieldId, withDescriptions)));
         if (!string.IsNullOrWhiteSpace(jql))
             query.Append("&jql=").Append(Uri.EscapeDataString(jql));
         if (!string.IsNullOrEmpty(nextPageToken))
@@ -159,6 +167,19 @@ public sealed partial class JiraCloudClient(HttpClient http, TimeSpan? requestTi
                 ? new JiraIssueCount(value)
                 : null,
             cancellationToken);
+    }
+
+    public Task<JiraCallResult<string>> GetIssueDescriptionAsync(
+        string siteUrl, string email, string apiToken, string issueId, CancellationToken cancellationToken)
+    {
+        if (!JiraBoardLink.IsBoardId(issueId))
+            throw new JiraConfigException("A Jira issue id is a number.");
+        return GetJsonAsync<string>(JiraSite.Parse(siteUrl).Api("issue/" + issueId) + "?fields=description", email, apiToken,
+            $"description of issue {issueId}",
+            root => root.ValueKind == JsonValueKind.Object && root.TryGetProperty("fields", out var fields) && fields.ValueKind == JsonValueKind.Object
+                ? fields.TryGetProperty("description", out var description) ? AdfReader.ToText(description) : string.Empty
+                : null,
+            cancellationToken, forbiddenIsUnauthorized: false, badRequestIsJql: false);
     }
 
     public Task<JiraCallResult<string>> GetFilterJqlAsync(
@@ -191,7 +212,7 @@ public sealed partial class JiraCloudClient(HttpClient http, TimeSpan? requestTi
         }
         catch (InvalidDataException)
         {
-            return new(JiraCallOutcome.Failed, null, "Jira's response exceeded the 4 MiB limit.", null);
+            return new(JiraCallOutcome.TooLarge, null, $"Jira's answer for the {what} exceeded the 4 MiB limit.", null);
         }
         // HttpRequestException from the send; IOException when the connection drops while the
         // body is read, which would otherwise surface as a 500 or a silent scheduled failure.
@@ -240,21 +261,37 @@ public sealed partial class JiraCloudClient(HttpClient http, TimeSpan? requestTi
     private static string RequireBoardId(string boardId) =>
         JiraBoardLink.IsBoardId(boardId) ? boardId : throw new JiraConfigException("A Jira board id is a number.");
 
-    private static string Fields(string? storyPointsFieldId) => storyPointsFieldId is { Length: > 0 } field
-        ? string.Join(',', BaseFields.Append(field))
-        : string.Join(',', BaseFields);
+    private static string Fields(string? storyPointsFieldId, bool withDescriptions = true)
+    {
+        var fields = withDescriptions ? BaseFields : BaseFields.Where(field => field != "description");
+        return string.Join(',', storyPointsFieldId is { Length: > 0 } field ? fields.Append(field) : fields);
+    }
 
     internal static JiraSearchPage ReadPage(JsonElement root, string? storyPointsFieldId)
     {
         var issues = new List<JiraIssue>();
-        if (root.TryGetProperty("issues", out var array) && array.ValueKind == JsonValueKind.Array)
+        var unreadable = 0;
+        if (root.ValueKind == JsonValueKind.Object
+            && root.TryGetProperty("issues", out var array) && array.ValueKind == JsonValueKind.Array)
         {
             foreach (var element in array.EnumerateArray())
             {
-                if (TryReadIssue(element, storyPointsFieldId, out var issue))
-                    issues.Add(issue);
+                // One malformed issue is counted as failed; it never stops the rest of the page.
+                try
+                {
+                    if (TryReadIssue(element, storyPointsFieldId, out var issue))
+                        issues.Add(issue);
+                    else
+                        unreadable++;
+                }
+                catch (InvalidOperationException)
+                {
+                    unreadable++;
+                }
             }
         }
+        if (root.ValueKind != JsonValueKind.Object)
+            return new JiraSearchPage(issues, null, unreadable);
         var token = root.TryGetProperty("nextPageToken", out var tokenElement) && tokenElement.ValueKind == JsonValueKind.String
             ? tokenElement.GetString()
             : null;
@@ -262,7 +299,7 @@ public sealed partial class JiraCloudClient(HttpClient http, TimeSpan? requestTi
         if (string.IsNullOrEmpty(token)
             || (root.TryGetProperty("isLast", out var last) && last.ValueKind == JsonValueKind.True))
             token = null;
-        return new JiraSearchPage(issues, token);
+        return new JiraSearchPage(issues, token, unreadable);
     }
 
     internal static JiraBoard? ReadBoard(JsonElement root, string boardId)

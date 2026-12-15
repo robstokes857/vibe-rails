@@ -79,6 +79,8 @@ public sealed class JiraPullService(
     public const string OverflowLaneName = JiraFieldMapping.OverflowLaneName;
     /// <summary>The most search pages one pull reads (40 of 50 issues, Azure DevOps' 2,000 work items).</summary>
     public const int MaxPages = 40;
+    /// <summary>The most single-issue description reads one pull makes after pages too large to read whole.</summary>
+    public const int MaxDescriptionReads = 100;
     private static readonly BoardAuthor JiraAuthor = BoardAuthor.Agent("Jira", null, null);
 
     public async Task<BoardJiraConnectionRecord?> GetAsync(string projectPath, string boardId, CancellationToken cancellationToken)
@@ -131,7 +133,12 @@ public sealed class JiraPullService(
             && !string.Equals(existing.SiteUrl, source.Origin, StringComparison.OrdinalIgnoreCase);
         if (siteChanged && string.IsNullOrEmpty(token))
             throw new JiraConfigException("Changing the Jira site needs the API token again. The saved token is never sent to a different site.");
-        var id = existing is null || siteChanged ? "jira_" + Guid.NewGuid().ToString("N")[..12] : existing.Id;
+        // A source this project unlinked before gets its old id back (VIBE-423): its cards are then
+        // already imported, and the first pull replaces only the ones nobody touched.
+        var reconnected = existing is null || siteChanged
+            ? await store.FindRetiredTrackerConnectionAsync(TrackerProviders.Jira, projectPath, SourceKey(source), cancellationToken)
+            : null;
+        var id = existing is null || siteChanged ? reconnected ?? "jira_" + Guid.NewGuid().ToString("N")[..12] : existing.Id;
         var hasToken = !string.IsNullOrEmpty(token) || secrets.HasToken(id);
 
         // The row goes first and the token second, so a concurrent token prune (which reads the
@@ -146,11 +153,15 @@ public sealed class JiraPullService(
             existing?.OverflowColumnId,
             siteChanged ? null : existing?.LastTestedUtc,
             siteChanged ? null : existing?.LastPullUtc,
-            siteChanged
+            reconnected is not null
+                ? "Reconnected to a source this project unlinked before. Its cards with local work are kept; the next pull imports the others again."
+                : siteChanged
                 ? $"Site changed from {existing!.SiteUrl}. Cards pulled from that site stay on the board."
                 : existing?.LastReport,
             source.Link, source.JiraBoardId, source.JiraBoardName, columnMap, narrow, skipOldDone, existing?.DedicatedBoard ?? false), cancellationToken)
             ?? throw new JiraConfigException("That board no longer exists. Open the board again and retry.");
+        if (reconnected is not null)
+            await store.MarkTrackerReconnectedAsync(TrackerProviders.Jira, reconnected, cancellationToken);
         if (!string.IsNullOrEmpty(token))
             secrets.SaveToken(id, token);
         if (siteChanged)
@@ -170,9 +181,11 @@ public sealed class JiraPullService(
         if (connection is null) return true;
 
         // Forget the credential first: even a failed database write cannot leave syncing active.
-        // A retry can safely finish removing the connection without touching imported work.
+        // A retry can safely finish removing the connection without touching imported work. The
+        // store records which source the id pulled, so connecting it again reuses the id.
         secrets.DeleteToken(connection.Id);
-        if (!await store.DeleteJiraConnectionAsync(projectPath, boardId, connection.Id, cancellationToken))
+        if (!await store.RetireTrackerConnectionAsync(TrackerProviders.Jira, projectPath, boardId, connection.Id,
+                SourceKey(connection), cancellationToken))
             throw new JiraConfigException("The Jira connection changed. Reopen Board Settings and try again.");
         return true;
     }
@@ -180,25 +193,34 @@ public sealed class JiraPullService(
     private sealed record ConnectionSource(
         string Origin, string? Link, string? JiraBoardId, string? JiraBoardName, string Jql, bool SameBoard);
 
+    /// <summary>What a connection pulls: the site plus its board, or plus its JQL. Issue ids are per site.</summary>
+    private static string SourceKey(string origin, string? jiraBoardId, string jql) =>
+        origin.TrimEnd('/').ToLowerInvariant() + (jiraBoardId is not null ? "|board:" + jiraBoardId : "|jql:" + jql.Trim());
+
+    private static string SourceKey(ConnectionSource source) => SourceKey(source.Origin, source.JiraBoardId, source.Jql);
+
+    private static string SourceKey(BoardJiraConnectionRecord connection) =>
+        SourceKey(connection.SiteUrl, BoardIdOf(connection), connection.Jql);
+
     /// <summary>
     /// One connection per Jira source in a project. Links belong to a connection id, so a second
     /// connection to the same board (Connect again from the board it moved away from, or from New
-    /// board) would import every issue onto another board, and again on every pull.
+    /// board) would import every issue onto another board, and again on every pull. Checked only
+    /// when a save sets a source: editing a connection in place (its token, options, switch) is
+    /// always allowed, even where an older version left two connections on one source.
     /// </summary>
     private async Task RefuseSecondConnectionAsync(
         string projectPath, BoardJiraConnectionRecord? existing, ConnectionSource source, CancellationToken cancellationToken)
     {
+        var key = SourceKey(source);
+        if (existing is not null && SourceKey(existing) == key)
+            return;
         var project = BoardPaths.NormalizeProjectPath(projectPath);
         foreach (var other in await store.GetJiraConnectionsAsync(cancellationToken))
         {
             if (other.Id == existing?.Id
                 || !string.Equals(BoardPaths.NormalizeProjectPath(other.ProjectPath), project, BoardPaths.ProjectPathComparison)
-                || !string.Equals(other.SiteUrl, source.Origin, StringComparison.OrdinalIgnoreCase))
-                continue;
-            var same = source.JiraBoardId is { } jiraBoardId
-                ? BoardIdOf(other) == jiraBoardId
-                : BoardIdOf(other) is null && string.Equals(other.Jql.Trim(), source.Jql.Trim(), StringComparison.Ordinal);
-            if (!same)
+                || SourceKey(other) != key)
                 continue;
             var name = (await store.GetBoardAsync(other.ProjectPath, other.BoardId, cancellationToken))?.Name ?? "another board";
             throw new JiraConfigException(
@@ -329,16 +351,23 @@ public sealed class JiraPullService(
 
     public async Task<JiraPullReport> PullAsync(string projectPath, string boardId, bool dryRun, CancellationToken cancellationToken)
     {
-        var connection = await RequireReady(projectPath, boardId, requireSource: true, cancellationToken);
-        var token = secrets.ReadToken(connection.Id)
-            ?? throw new JiraConfigException("Save an API token before pulling.");
         if (dryRun)
-            return await PullConnectionAsync(connection, token, dryRun, cancellationToken);
+        {
+            var preview = await RequireReady(projectPath, boardId, requireSource: true, cancellationToken);
+            var previewToken = secrets.ReadToken(preview.Id)
+                ?? throw new JiraConfigException("Save an API token before pulling.");
+            return await PullConnectionAsync(preview, previewToken, dryRun, cancellationToken);
+        }
 
-        // One writing pull at a time across every VibeRails process on this machine.
+        // One writing pull at a time across every VibeRails process on this machine. The connection
+        // and its token are read once the lock is held: a Save that replaced the token while this
+        // pull waited must not see the old one used, and then marked expired, on its connection.
         using var held = await pullLock.AcquireInteractiveAsync(cancellationToken);
         if (held is null)
             return Report(dryRun, "busy", new TrackerPullCounts(), "Another Jira pull is running. Try again when it finishes.");
+        var connection = await RequireReady(projectPath, boardId, requireSource: true, cancellationToken);
+        var token = secrets.ReadToken(connection.Id)
+            ?? throw new JiraConfigException("Save an API token before pulling.");
         connection = await store.EnsureDedicatedJiraBoardAsync(projectPath, connection.Id, cancellationToken);
         var report = (await PullConnectionAsync(connection, token, dryRun, cancellationToken)) with { BoardId = connection.BoardId };
         await Remember(connection, report, cancellationToken);
@@ -401,6 +430,10 @@ public sealed class JiraPullService(
         var counts = new TrackerPullCounts();
         string? pageToken = null;
         var pages = 0;
+        var listed = 0;
+        var replaced = 0;
+        var descriptionReads = 0;
+        var deferred = 0;
 
         var plan = await PlanAsync(connection, token, lanes, cancellationToken);
         if (plan.Outcome != JiraCallOutcome.Ok)
@@ -408,22 +441,57 @@ public sealed class JiraPullService(
 
         while (true)
         {
-            var page = plan.JiraBoardId is { } jiraBoardId
-                ? await jira.SearchBoardAsync(connection.SiteUrl, connection.Email, token, jiraBoardId, plan.Jql,
-                    pageToken, plan.PointsField, cancellationToken)
-                : await jira.SearchAsync(connection.SiteUrl, connection.Email, token, plan.Jql ?? connection.Jql,
-                    pageToken, plan.PointsField, cancellationToken);
+            var page = await SearchPageAsync(connection, plan, token, pageToken, withDescriptions: true, cancellationToken);
+            // A page over the response cap (descriptions holding pasted logs) is read again without
+            // descriptions, and each new issue's description is then read on its own.
+            var described = page.Outcome != JiraCallOutcome.TooLarge;
+            if (!described)
+                page = await SearchPageAsync(connection, plan, token, pageToken, withDescriptions: false, cancellationToken);
             if (page.Outcome != JiraCallOutcome.Ok || page.Value is null)
                 return Stopped(page.Outcome, page.Detail);
+            // The first writing pull after a reconnect replaces the cards nobody touched, here,
+            // once Jira has answered, so this pull imports them again at once (VIBE-423).
+            if (pages == 0 && !dryRun)
+                replaced = await store.ReplaceUntouchedImportsAfterReconnectAsync(TrackerProviders.Jira,
+                    connection.ProjectPath, connection.Id, cancellationToken);
+            listed += page.Value.Issues.Count + page.Value.Unreadable;
+            for (var unreadable = 0; unreadable < page.Value.Unreadable; unreadable++)
+                counts.AddFailed();
 
             var imported = await store.GetJiraImportStatesAsync(connection.ProjectPath, connection.Id,
                 page.Value.Issues.Select(issue => issue.Id).ToArray(), cancellationToken);
-            foreach (var issue in page.Value.Issues)
+            foreach (var found in page.Value.Issues)
             {
-                if (imported.TryGetValue(issue.Id, out var live))
+                if (imported.TryGetValue(found.Id, out var live))
                 {
                     counts.Add(TrackerImport.Classify(true, live));
                     continue;
+                }
+                var issue = found;
+                if (!described && !dryRun)
+                {
+                    // Bounded: the rest wait for the next pull, which finds them still unlinked.
+                    if (descriptionReads >= MaxDescriptionReads)
+                    {
+                        deferred++;
+                        continue;
+                    }
+                    descriptionReads++;
+                    var text = await jira.GetIssueDescriptionAsync(connection.SiteUrl, connection.Email, token, issue.Id, cancellationToken);
+                    switch (text.Outcome)
+                    {
+                        case JiraCallOutcome.Ok:
+                            issue = issue with { DescriptionText = text.Value ?? string.Empty };
+                            break;
+                        case JiraCallOutcome.TooLarge:
+                            issue = issue with { DescriptionText = $"The description of {issue.Key} is too large to import (over 4 MiB). Open the issue in Jira to read it." };
+                            break;
+                        case JiraCallOutcome.Unauthorized or JiraCallOutcome.RateLimited:
+                            return Stopped(text.Outcome, text.Detail);
+                        default:
+                            counts.AddFailed();
+                            continue;
+                    }
                 }
                 try
                 {
@@ -451,11 +519,15 @@ public sealed class JiraPullService(
                 break;
         }
 
+        var message = counts.Message(dryRun);
+        if (replaced > 0)
+            message += $" Reconnected: {replaced} cards nothing had changed were replaced by fresh imports; cards with local work were kept.";
+        if (deferred > 0)
+            message += $" {deferred} issues with very long descriptions wait for the next pull.";
         // Every pull starts from the first page, so issues past the cap are never reached: say so,
         // as Azure DevOps does, rather than report a quiet "ok".
-        var message = counts.Message(dryRun);
         if (pageToken is not null)
-            message += $" Stopped after the first {MaxPages * JiraCloudClient.PageSize} issues; later ones are not imported."
+            message += $" Stopped after {MaxPages} pages ({listed} issues); later issues are not imported."
                 + " Narrow the issues under Board settings, Jira Cloud, Advanced to reach them.";
         return Report(dryRun, "ok", counts, message);
 
@@ -466,9 +538,31 @@ public sealed class JiraPullService(
             // (blocking saves, tests, unlinks and activity delivery) only to give up afterwards.
             JiraCallOutcome.RateLimited => Report(dryRun, "rate-limited", counts,
                 "Jira rate limited the pull. The next interval tries again."),
-            JiraCallOutcome.BadJql => Report(dryRun, "bad-jql", counts, detail),
+            JiraCallOutcome.BadJql => Report(dryRun, "bad-jql", counts, BadJqlMessage(connection, plan.Jql ?? connection.Jql, detail)),
             _ => Report(dryRun, "failed", counts, detail ?? "Jira did not return the issues.")
         };
+    }
+
+    private Task<JiraCallResult<JiraSearchPage>> SearchPageAsync(BoardJiraConnectionRecord connection, PullPlan plan,
+        string token, string? pageToken, bool withDescriptions, CancellationToken cancellationToken) =>
+        plan.JiraBoardId is { } jiraBoardId
+            ? jira.SearchBoardAsync(connection.SiteUrl, connection.Email, token, jiraBoardId, plan.Jql,
+                pageToken, plan.PointsField, cancellationToken, withDescriptions)
+            : jira.SearchAsync(connection.SiteUrl, connection.Email, token, plan.Jql ?? connection.Jql,
+                pageToken, plan.PointsField, cancellationToken, withDescriptions);
+
+    /// <summary>
+    /// Jira's own error text is never shown or saved (API_SEC.md). The report links the same JQL in
+    /// Jira's issue search instead, where Jira shows why, when the link fits the saved report.
+    /// </summary>
+    internal static string BadJqlMessage(BoardJiraConnectionRecord connection, string? jql, string? detail)
+    {
+        var message = detail ?? "Jira rejected the JQL.";
+        if (string.IsNullOrWhiteSpace(jql))
+            return message;
+        var link = JiraSite.Parse(connection.SiteUrl).Origin + "/issues/?jql=" + Uri.EscapeDataString(jql.Trim());
+        var withLink = $"{message} Open it in Jira's issue search to see why: {link}";
+        return withLink.Length <= ReportLimit ? withLink : message + " Paste the narrowing JQL into Jira's issue search to see why.";
     }
 
     /// <summary>
@@ -692,6 +786,9 @@ public sealed class JiraPullService(
 
     private static string? Trim(string? value) =>
         string.IsNullOrEmpty(value) ? value : value.Length <= 500 ? value : value[..500];
+
+    // A message that must survive Trim whole, with room for the "bad-jql: " outcome prefix.
+    private const int ReportLimit = 480;
 }
 
 /// <summary>Starts the pull about every 15 minutes from the root scheduler that holds the lease.</summary>

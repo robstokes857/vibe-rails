@@ -17,7 +17,8 @@ public enum AdoCallOutcome { Ok, Unauthorized, RateLimited, BadQuery, Failed, Fo
 public sealed record AdoCallResult<T>(AdoCallOutcome Outcome, T? Value, string? Detail, TimeSpan? RetryAfter);
 
 /// <summary><c>GET {org}/_apis/projects/{project}</c>: the project the token can read.</summary>
-public sealed record AdoProject(string Id, string Name);
+/// <param name="DefaultTeam">The project's default team, the team context a saved query falls back to.</param>
+public sealed record AdoProject(string Id, string Name, string? DefaultTeam = null);
 
 /// <summary>
 /// One board column in board order. <see cref="ColumnType"/> is <c>incoming</c>, <c>inProgress</c>
@@ -73,7 +74,14 @@ public sealed record AdoWorkItem(
     string? Tags,
     string? AssigneeDisplay,
     string? BoardColumn,
-    IReadOnlyDictionary<string, double> Estimates);
+    IReadOnlyDictionary<string, double> Estimates)
+{
+    /// <summary>
+    /// The card description already made from the HTML fields, which are then dropped: a pull
+    /// keeps every batch until it applies them, and raw HTML could hold megabytes per item.
+    /// </summary>
+    public string? DescriptionText { get; init; }
+}
 
 /// <summary>
 /// Azure DevOps Services REST (api-version 7.1) over HTTP basic with an empty user and the
@@ -101,7 +109,8 @@ public interface IAzureDevOpsClient
 
     /// <summary>Runs a saved query by id. Flat queries list work items; tree and one-hop queries list link targets.</summary>
     Task<AdoCallResult<AdoWorkItemIds>> RunSavedQueryAsync(
-        string organization, string project, string queryId, string token, CancellationToken cancellationToken);
+        string organization, string project, string queryId, string token, CancellationToken cancellationToken,
+        string? team = null);
 
     /// <summary>At most <see cref="AzureDevOpsClient.BatchSize"/> work items, with only <paramref name="fields"/>.
     /// Items that were deleted or can't be read are left out.</summary>
@@ -162,9 +171,13 @@ public sealed partial class AzureDevOpsClient(HttpClient http, TimeSpan? request
         return SendAsync(request, "board query", ReadIds, badRequestIsQuery: true, cancellationToken);
     }
 
+    /// <param name="team">Run in this team's context (<c>/{org}/{project}/{team}/_apis/wit/wiql/{id}</c>),
+    /// which a query using <c>@CurrentIteration</c> without naming a team needs.</param>
     public Task<AdoCallResult<AdoWorkItemIds>> RunSavedQueryAsync(
-        string organization, string project, string queryId, string token, CancellationToken cancellationToken) =>
-        SendAsync(Request(HttpMethod.Get, Project(organization, project) + "/_apis/wit/wiql/" + RequireQueryId(queryId), token,
+        string organization, string project, string queryId, string token, CancellationToken cancellationToken,
+        string? team = null) =>
+        SendAsync(Request(HttpMethod.Get, (team is null ? Project(organization, project) : Team(organization, project, team))
+                + "/_apis/wit/wiql/" + RequireQueryId(queryId), token,
                 "$top=" + MaxItems.ToString(CultureInfo.InvariantCulture)),
             $"saved query {queryId}", ReadIds, badRequestIsQuery: true, cancellationToken);
 
@@ -322,7 +335,9 @@ public sealed partial class AzureDevOpsClient(HttpClient http, TimeSpan? request
 
     internal static AdoProject? ReadProject(JsonElement root) =>
         ReadString(root, "id") is { Length: > 0 } id && ReadString(root, "name") is { Length: > 0 } name
-            ? new AdoProject(id, name)
+            ? new AdoProject(id, name,
+                root.TryGetProperty("defaultTeam", out var team) && ReadString(team, "name") is { Length: > 0 } teamName
+                    && AdoBoardLink.IsName(teamName) ? teamName : null)
             : null;
 
     internal static AdoBoardConfiguration? ReadBoard(JsonElement root)

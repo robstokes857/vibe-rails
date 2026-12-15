@@ -3605,12 +3605,17 @@ export class BoardController {
             const header = container.querySelector('.modal-header');
             header.classList.add('board-settings-header');
             const close = header.querySelector('[data-action="close-modal"]');
+            // The boards this dialog has shown: the opened one and any a connection made here moved
+            // to. Connecting Jira and then Azure DevOps follows both; a board the user switched to
+            // elsewhere is never replaced (VIBE-423).
+            const followed = new Set([board.id]);
             const trackers = [['jira', BoardJiraPanel], ['ado', BoardAdoPanel]].map(([provider, Panel]) => {
                 const root = editor.querySelector(`[data-${provider}-panel]`);
                 const panel = new Panel(this.app, root, board, (action, destination) => {
-                    if (this.state.boardId !== board.id && this.state.boardId !== destination) return;
+                    if (!followed.has(this.state.boardId) && this.state.boardId !== destination) return;
                     if (destination && destination !== this.state.boardId) {
                         this.state.boardId = destination;
+                        followed.add(destination);
                         this.persistBoardSelection();
                     }
                     // Keep the modal and its other sections' unsaved drafts. Only the tracker panel

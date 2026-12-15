@@ -1086,6 +1086,64 @@ test('Connect selects its dedicated Jira board and preserves other settings draf
     await expect(page.getByLabel('Sync this board with viberails.ai')).toHaveCount(0);
 });
 
+// VIBE-423: a second tracker connected in the same dialog used to be ignored, because the view had
+// already followed the first connection to its board. Both moves are followed now.
+test('connecting Jira and then Azure DevOps in one settings dialog follows both new boards', async ({ page }) => {
+    await openBoard(page);
+    let jira = false;
+    let ado = false;
+    const adoLink = 'https://dev.azure.com/contoso/Web/_boards/board/t/Core/Stories';
+    await page.route('**/api/v1/board/**', route => {
+        const path = new URL(route.request().url()).pathname;
+        const method = route.request().method();
+        const jiraConnection = { boardId: jira ? 'brd_jira' : 'brd_main', email: 'ada@example.com', hasToken: jira,
+            authStatus: jira ? 'saved' : 'none', boardLink: jira ? 'https://acme.atlassian.net/jira/software/projects/TEST/boards/1' : null,
+            columns: [], lanes: [] };
+        const adoConnection = { boardId: ado ? 'brd_ado' : 'brd_main', organization: ado ? 'contoso' : null, project: ado ? 'Web' : null,
+            team: ado ? 'Core' : null, backlogLevel: ado ? 'Stories' : null, boardLink: ado ? adoLink : null, hasToken: ado,
+            authStatus: ado ? 'saved' : 'none', enabled: true, columns: [], lanes: [] };
+        if (path.endsWith('/jira') && method === 'PUT') {
+            jira = true;
+            return route.fulfill({ json: { ...jiraConnection, boardId: 'brd_jira', hasToken: true, authStatus: 'saved' } });
+        }
+        if (path.endsWith('/jira')) return route.fulfill({ json: jiraConnection });
+        if (path.endsWith('/jira/test')) return route.fulfill({ json: { ok: true, account: 'Ada' } });
+        if (path.endsWith('/ado') && method === 'PUT') {
+            ado = true;
+            return route.fulfill({ json: { ...adoConnection, boardId: 'brd_ado', organization: 'contoso', project: 'Web',
+                team: 'Core', backlogLevel: 'Stories', boardLink: adoLink, hasToken: true, authStatus: 'saved' } });
+        }
+        if (path.endsWith('/ado')) return route.fulfill({ json: adoConnection });
+        if (path.endsWith('/ado/test')) return route.fulfill({ json: { ok: true, project: 'Web', boardId: 'brd_ado', board: {
+            name: 'Stories', team: 'Core', backlogLevel: 'Stories', queryId: null, queryType: null, workItemCount: 3,
+            countCapped: false, pointsField: null, columns: [], warnings: [] } } });
+        if (path.endsWith('/sync')) return route.fulfill({ json: { isJiraBoard: path.includes('/brd_jira/'), enabled: false, configured: true } });
+        if (path.endsWith('/context')) return route.fulfill({ json: { revision: 1, context: { defaultMessage: '', typeOverrides: [] } } });
+        if (path.endsWith('/boards')) return route.fulfill({ json: { boards: [
+            { id: 'brd_main', name: 'Main', position: 0, isJiraBoard: false },
+            ...(jira ? [{ id: 'brd_jira', name: 'Jira · TEST', position: 1, isJiraBoard: true, remoteProvider: 'jira' }] : []),
+            ...(ado ? [{ id: 'brd_ado', name: 'Azure DevOps · Core', position: 2, isJiraBoard: false, remoteProvider: 'ado' }] : [])
+        ] } });
+        if (path.endsWith('/columns')) return route.fulfill({ json: { columns: [] } });
+        return route.fulfill({ json: { cards: [] } });
+    });
+    await page.getByRole('button', { name: 'Board settings', exact: true }).click();
+    await page.getByRole('tab', { name: 'Jira Cloud', exact: true }).click();
+    const jiraPanel = page.locator('[data-jira-panel]');
+    await jiraPanel.getByLabel('Jira board link').fill('https://acme.atlassian.net/jira/software/projects/TEST/boards/1');
+    await jiraPanel.getByLabel('API token').fill('test-only');
+    await jiraPanel.getByRole('button', { name: 'Connect', exact: true }).click();
+    await expect(page.locator('[data-board-select]')).toHaveValue('brd_jira');
+
+    await page.getByRole('tab', { name: 'Azure DevOps', exact: true }).click();
+    const adoPanel = page.locator('[data-ado-panel]');
+    await adoPanel.getByLabel('Azure DevOps board or query link').fill(adoLink);
+    await adoPanel.getByLabel('Personal access token').fill('test-only');
+    await adoPanel.getByRole('button', { name: 'Connect', exact: true }).click();
+    await expect(page.locator('[data-board-select]')).toHaveValue('brd_ado');
+    await expect(adoPanel.locator('[data-ado-board]')).toHaveText('Azure DevOps · Core');
+});
+
 for (const width of [1440, 390]) {
     test(`Jira connection lives in Board Settings and saves independently at ${width}px`, async ({ page }, testInfo) => {
         await page.setViewportSize({ width, height: 950 });

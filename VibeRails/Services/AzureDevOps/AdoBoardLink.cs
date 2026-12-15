@@ -3,9 +3,11 @@ using System.Text.RegularExpressions;
 namespace VibeRails.Services.AzureDevOps;
 
 /// <summary>
-/// What a pasted Azure DevOps link points at. Pure: no network call. Only Azure DevOps Services
-/// on <c>https://dev.azure.com</c> is accepted (no <c>*.visualstudio.com</c>, no Server), and only a
-/// team board, a team backlog or a saved query. Segments are percent-decoded, because project and
+/// What a pasted Azure DevOps link points at. Pure: no network call. Only Azure DevOps Services is
+/// accepted (no Server): <c>https://dev.azure.com/{org}/…</c>, or the older
+/// <c>https://{org}.visualstudio.com/[DefaultCollection/]…</c>, which names the same organization and
+/// is saved, and called, as its dev.azure.com form (VIBE-423). Only a team board, a team backlog or
+/// a saved query. Segments are percent-decoded, because project and
 /// team names can contain spaces, and validated before they reach a REST path; the query string
 /// and fragment are display state, so they are ignored.
 /// </summary>
@@ -33,13 +35,17 @@ public sealed partial record AdoBoardLink(
             || !string.IsNullOrEmpty(uri.UserInfo))
             throw new AdoConfigException(
                 "Paste the https link of an Azure DevOps board, such as https://dev.azure.com/your-org/Project/_boards/board/t/Team/Stories.");
-        if (!string.Equals(uri.Host, Host, StringComparison.OrdinalIgnoreCase) || !uri.IsDefaultPort)
-            throw new AdoConfigException(
-                "Only Azure DevOps Services links on https://dev.azure.com are supported. Open the board on dev.azure.com and copy the address bar.");
-
-        var segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries)
+        var path = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries)
             .Select(Uri.UnescapeDataString)
             .ToArray();
+        string[] segments;
+        if (string.Equals(uri.Host, Host, StringComparison.OrdinalIgnoreCase) && uri.IsDefaultPort)
+            segments = path;
+        else if (LegacyOrganization(uri) is { } legacy)
+            segments = [legacy, .. path.Length > 0 && Is(path[0], "DefaultCollection") ? path[1..] : path];
+        else
+            throw new AdoConfigException(
+                "Only Azure DevOps Services links on https://dev.azure.com (or an organization's .visualstudio.com address) are supported. Open the board and copy the address bar.");
         if (segments.Length < 2)
             throw new AdoConfigException("Paste a board or query link, not just the organization. Open the board in Azure DevOps and copy the address bar.");
 
@@ -71,6 +77,17 @@ public sealed partial record AdoBoardLink(
         }
 
         throw Unrecognized();
+    }
+
+    /// <summary>The organization of an <c>https://{org}.visualstudio.com</c> link on the default port, or null.</summary>
+    private static string? LegacyOrganization(Uri uri)
+    {
+        if (!uri.IsDefaultPort)
+            return null;
+        var labels = uri.Host.Split('.');
+        return labels.Length == 3 && Is(labels[1], "visualstudio") && Is(labels[2], "com") && IsOrganization(labels[0])
+            ? labels[0]
+            : null;
     }
 
     /// <summary>An organization name: letters, digits and hyphens, starting and ending with a letter or digit.</summary>

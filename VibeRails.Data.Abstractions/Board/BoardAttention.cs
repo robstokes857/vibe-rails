@@ -6,7 +6,12 @@ namespace VibeRails.Services.Board;
 public static class BoardAttention
 {
     public const string ChangeField = "attention";
-    public const string CommentChanges = "{\"attention\":{\"to\":true}}";
+
+    /// <summary>
+    /// The attention comment's metadata. It asks the VibeRails owner for a decision, so it stays off
+    /// a linked Jira issue or Azure DevOps work item (<c>syncToJira.to=false</c>, VIBE-423).
+    /// </summary>
+    public const string CommentChanges = "{\"attention\":{\"to\":true},\"syncToJira\":{\"to\":false}}";
 
     /// <summary>Validate before any part of a flag update is saved.</summary>
     public static string? NormalizeReason(bool? flagged, string? reason, BoardAuthor? author)

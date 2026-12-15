@@ -157,7 +157,12 @@ public sealed class AdoPullService(
         var scopeChanged = organizationChanged || projectChanged;
         if (string.IsNullOrEmpty(secret) && projectChanged)
             secret = secrets.ReadToken(existing!.Id);
-        var id = existing is null || scopeChanged ? "ado_" + Guid.NewGuid().ToString("N")[..12] : existing.Id;
+        // A source this project unlinked before gets its old id back (VIBE-423): its cards are then
+        // already imported, and the first pull replaces only the ones nobody touched.
+        var reconnected = existing is null || scopeChanged
+            ? await store.FindRetiredTrackerConnectionAsync(TrackerProviders.Ado, projectPath, SourceKey(link), cancellationToken)
+            : null;
+        var id = existing is null || scopeChanged ? reconnected ?? "ado_" + Guid.NewGuid().ToString("N")[..12] : existing.Id;
         var hasToken = !string.IsNullOrEmpty(secret) || secrets.HasToken(id);
 
         // The row goes first and the token second, so a concurrent token prune (which reads the
@@ -172,10 +177,14 @@ public sealed class AdoPullService(
             existing?.OverflowColumnId, existing?.DedicatedBoard ?? false,
             scopeChanged ? null : existing?.LastTestedUtc,
             scopeChanged ? null : existing?.LastPullUtc,
-            scopeChanged
+            reconnected is not null
+                ? "Reconnected to a source this project unlinked before. Its cards with local work are kept; the next pull imports the others again."
+                : scopeChanged
                 ? $"Organization or project changed from {existing!.Organization}/{existing.Project}. Cards pulled from there stay on the board."
                 : existing?.LastReport), cancellationToken)
             ?? throw new AdoConfigException("That board no longer exists. Open the board again and retry.");
+        if (reconnected is not null)
+            await store.MarkTrackerReconnectedAsync(TrackerProviders.Ado, reconnected, cancellationToken);
         if (!string.IsNullOrEmpty(secret))
             secrets.SaveToken(id, secret);
         if (scopeChanged)
@@ -195,9 +204,11 @@ public sealed class AdoPullService(
         if (connection is null) return true;
 
         // Forget the credential first: even a failed database write cannot leave syncing active.
-        // A retry can safely finish removing the connection without touching imported work.
+        // A retry can safely finish removing the connection without touching imported work. The
+        // store records which source the id pulled, so connecting it again reuses the id.
         secrets.DeleteToken(connection.Id);
-        if (!await store.DeleteAdoConnectionAsync(projectPath, boardId, connection.Id, cancellationToken))
+        if (!await store.RetireTrackerConnectionAsync(TrackerProviders.Ado, projectPath, boardId, connection.Id,
+                SourceKey(LinkOf(connection)), cancellationToken))
             throw new AdoConfigException("The Azure DevOps connection changed. Reopen Board Settings and try again.");
         return true;
     }
@@ -206,11 +217,14 @@ public sealed class AdoPullService(
     /// One connection per Azure DevOps source in a project. Links belong to a connection id, so a
     /// second connection to the same board or query (Connect again from the board it moved away
     /// from, or from New board) would import every work item onto another board, and again on
-    /// every pull.
+    /// every pull. Checked only when a save sets a source: editing a connection in place (its token,
+    /// options, switch) is always allowed, even where an older version left two on one source.
     /// </summary>
     private async Task RefuseSecondConnectionAsync(
         string projectPath, BoardAdoConnectionRecord? existing, AdoBoardLink link, CancellationToken cancellationToken)
     {
+        if (existing is not null && SameSource(existing, link))
+            return;
         var project = BoardPaths.NormalizeProjectPath(projectPath);
         foreach (var other in await store.GetAdoConnectionsAsync(cancellationToken))
         {
@@ -327,16 +341,23 @@ public sealed class AdoPullService(
 
     public async Task<AdoPullReport> PullAsync(string projectPath, string boardId, bool dryRun, CancellationToken cancellationToken)
     {
-        var connection = await RequireReady(projectPath, boardId, cancellationToken);
-        var token = secrets.ReadToken(connection.Id)
-            ?? throw new AdoConfigException("Save a personal access token before pulling.");
         if (dryRun)
-            return await PullConnectionAsync(connection, token, dryRun, cancellationToken);
+        {
+            var preview = await RequireReady(projectPath, boardId, cancellationToken);
+            var previewToken = secrets.ReadToken(preview.Id)
+                ?? throw new AdoConfigException("Save a personal access token before pulling.");
+            return await PullConnectionAsync(preview, previewToken, dryRun, cancellationToken);
+        }
 
-        // One writing pull at a time across every VibeRails process on this machine.
+        // One writing pull at a time across every VibeRails process on this machine. The connection
+        // and its token are read once the lock is held: a Save that replaced the token while this
+        // pull waited must not see the old one used, and then marked expired, on its connection.
         using var held = await pullLock.AcquireInteractiveAsync(cancellationToken);
         if (held is null)
             return Report(dryRun, "busy", new TrackerPullCounts(), "Another Azure DevOps pull is running. Try again when it finishes.");
+        var connection = await RequireReady(projectPath, boardId, cancellationToken);
+        var token = secrets.ReadToken(connection.Id)
+            ?? throw new AdoConfigException("Save a personal access token before pulling.");
         connection = await store.EnsureDedicatedAdoBoardAsync(projectPath, connection.Id, cancellationToken);
         var report = (await PullConnectionAsync(connection, token, dryRun, cancellationToken)) with { BoardId = connection.BoardId };
         await Remember(connection, report, cancellationToken);
@@ -389,20 +410,46 @@ public sealed class AdoPullService(
         return true;
     }
 
+    /// <summary>The most work item detail requests one pull makes, splits included (normally at most 10).</summary>
+    public const int MaxDetailRequests = 40;
+
+    /// <summary>The most description text one pull keeps before applying it (about 40 MB as UTF-16).</summary>
+    public const long MaxRetainedChars = 20_000_000;
+
     /// <summary>
-    /// Reads one batch into <paramref name="items"/>. An answer over the response cap (descriptions
-    /// or repro steps holding pasted logs or images) is read again in halves. A single work item
-    /// still over it is read without its long text fields and imported with a note saying so, so it
-    /// is fetched once instead of stopping every later pull.
+    /// What one pull may still spend on work item detail. Past either bound the rest of the items
+    /// are deferred: not imported this pull, so the next one finds them still unlinked.
+    /// </summary>
+    private sealed class DetailBudget
+    {
+        public int Requests;
+        public long RetainedChars;
+        public int Deferred;
+        public bool Spent => Requests >= MaxDetailRequests || RetainedChars >= MaxRetainedChars;
+    }
+
+    /// <summary>
+    /// Reads one batch into <paramref name="items"/>, each made into its card description at once so
+    /// raw HTML is never kept. An answer over the response cap (descriptions or repro steps holding
+    /// pasted logs or images) is read again in halves. A single work item still over it is read
+    /// without its long text fields and imported with a note saying so, so it is fetched once
+    /// instead of stopping every later pull. Requests and kept text are bounded by
+    /// <paramref name="budget"/>; what does not fit is deferred, never failed.
     /// </summary>
     private async Task<(AdoCallOutcome Outcome, string? Detail)> ReadWorkItemsAsync(
         BoardAdoConnectionRecord connection, IReadOnlyList<int> ids, IReadOnlyList<string> fields, string token,
-        List<AdoWorkItem> items, CancellationToken cancellationToken)
+        List<AdoWorkItem> items, DetailBudget budget, CancellationToken cancellationToken)
     {
+        if (budget.Spent)
+        {
+            budget.Deferred += ids.Count;
+            return (AdoCallOutcome.Ok, null);
+        }
+        budget.Requests++;
         var page = await ado.GetWorkItemsAsync(connection.Organization, connection.Project, ids, fields, token, cancellationToken);
         if (page.Outcome == AdoCallOutcome.Ok && page.Value is not null)
         {
-            items.AddRange(page.Value);
+            Keep(page.Value, null);
             return (AdoCallOutcome.Ok, null);
         }
         if (page.Outcome != AdoCallOutcome.TooLarge)
@@ -410,22 +457,35 @@ public sealed class AdoPullService(
         if (ids.Count > 1)
         {
             var half = ids.Count / 2;
-            var first = await ReadWorkItemsAsync(connection, ids.Take(half).ToArray(), fields, token, items, cancellationToken);
+            var first = await ReadWorkItemsAsync(connection, ids.Take(half).ToArray(), fields, token, items, budget, cancellationToken);
             return first.Outcome != AdoCallOutcome.Ok
                 ? first
-                : await ReadWorkItemsAsync(connection, ids.Skip(half).ToArray(), fields, token, items, cancellationToken);
+                : await ReadWorkItemsAsync(connection, ids.Skip(half).ToArray(), fields, token, items, budget, cancellationToken);
         }
         var brief = fields.Where(field => !AdoFields.LongText.Contains(field, StringComparer.OrdinalIgnoreCase)).ToList();
         if (brief.Count == fields.Count)
             return (page.Outcome, page.Detail);
+        if (budget.Spent)
+        {
+            budget.Deferred += ids.Count;
+            return (AdoCallOutcome.Ok, null);
+        }
+        budget.Requests++;
         var single = await ado.GetWorkItemsAsync(connection.Organization, connection.Project, ids, brief, token, cancellationToken);
         if (single.Outcome != AdoCallOutcome.Ok || single.Value is null)
             return (single.Outcome, single.Detail);
-        items.AddRange(single.Value.Select(item => item with
-        {
-            DescriptionHtml = $"<p>The description of work item {item.Id} is too large to import (over 4 MiB with its other text). Open the work item in Azure DevOps to read it.</p>"
-        }));
+        Keep(single.Value, id => $"The description of work item {id} is too large to import (over 4 MiB with its other text). Open the work item in Azure DevOps to read it.");
         return (AdoCallOutcome.Ok, null);
+
+        void Keep(IEnumerable<AdoWorkItem> read, Func<int, string>? note)
+        {
+            foreach (var item in read)
+            {
+                var text = note?.Invoke(item.Id) ?? AdoFieldMapping.MapDescription(item);
+                budget.RetainedChars += text.Length + item.Title.Length;
+                items.Add(item with { DescriptionText = text, DescriptionHtml = null, ReproStepsHtml = null, AcceptanceCriteriaHtml = null });
+            }
+        }
     }
 
     private async Task<AdoPullReport> PullConnectionAsync(
@@ -442,18 +502,31 @@ public sealed class AdoPullService(
         if (ids.Outcome != AdoCallOutcome.Ok || ids.Value is null)
             return Stopped(ids.Outcome, ids.Detail);
 
-        // Every batch is read before anything is applied, so a pull that stops part way writes nothing.
+        // Every batch is read before anything is applied, so a pull that stops part way writes
+        // nothing. The first writing pull after a reconnect (VIBE-423) also reads the items its
+        // live cards hold, and replaces the cards nobody touched only once every batch is in.
         var queriedIds = ids.Value.Ids.Take(AzureDevOpsClient.MaxItems).Distinct().ToArray();
+        var refresh = !dryRun && await store.IsTrackerReconnectPendingAsync(TrackerProviders.Ado, connection.Id, cancellationToken);
         var imported = await store.GetAdoImportStatesAsync(connection.ProjectPath, connection.Id, queriedIds, cancellationToken);
-        foreach (var live in imported.Values) counts.Add(TrackerImport.Classify(true, live));
+        var toRead = queriedIds.Where(id => !imported.TryGetValue(id, out var live) || (refresh && live));
         var items = new List<AdoWorkItem>();
-        foreach (var batch in queriedIds.Where(id => !imported.ContainsKey(id)).Chunk(AzureDevOpsClient.BatchSize).Take(AzureDevOpsClient.MaxBatches))
+        var budget = new DetailBudget();
+        foreach (var batch in toRead.Chunk(AzureDevOpsClient.BatchSize).Take(AzureDevOpsClient.MaxBatches))
         {
-            var read = await ReadWorkItemsAsync(connection, batch, plan.Fields, token, items, cancellationToken);
+            var read = await ReadWorkItemsAsync(connection, batch, plan.Fields, token, items, budget, cancellationToken);
             if (read.Outcome != AdoCallOutcome.Ok)
                 return Stopped(read.Outcome, read.Detail);
         }
-        foreach (var item in items)
+        var replaced = 0;
+        // Only when every item was read, so each replaced card is imported again in this pull.
+        if (refresh && budget.Deferred == 0)
+        {
+            replaced = await store.ReplaceUntouchedImportsAfterReconnectAsync(TrackerProviders.Ado,
+                connection.ProjectPath, connection.Id, cancellationToken);
+            imported = await store.GetAdoImportStatesAsync(connection.ProjectPath, connection.Id, queriedIds, cancellationToken);
+        }
+        foreach (var live in imported.Values) counts.Add(TrackerImport.Classify(true, live));
+        foreach (var item in items.Where(item => !imported.ContainsKey(item.Id)))
         {
             try
             {
@@ -478,6 +551,10 @@ public sealed class AdoPullService(
         }
 
         var message = counts.Message(dryRun);
+        if (replaced > 0)
+            message += $" Reconnected: {replaced} cards nothing had changed were replaced by fresh imports; cards with local work were kept.";
+        if (budget.Deferred > 0)
+            message += $" {budget.Deferred} work items with very long text wait for the next pull.";
         if (ids.Value.Ids.Count >= AzureDevOpsClient.MaxItems)
             message += $" Only the {AzureDevOpsClient.MaxItems} most recently changed work items were read.";
         return Report(dryRun, "ok", counts, message);
@@ -595,11 +672,23 @@ public sealed class AdoPullService(
                 : (result.Detail ?? $"Azure DevOps did not return the {what}.") + " The next interval tries again.");
     }
 
-    private Task<AdoCallResult<AdoWorkItemIds>> QueryIdsAsync(
-        BoardAdoConnectionRecord connection, PullPlan plan, string token, CancellationToken cancellationToken) =>
-        connection.QueryId is { } queryId
-            ? ado.RunSavedQueryAsync(connection.Organization, connection.Project, queryId, token, cancellationToken)
-            : ado.QueryIdsAsync(connection.Organization, connection.Project, connection.Team!, plan.Wiql!, token, cancellationToken);
+    private async Task<AdoCallResult<AdoWorkItemIds>> QueryIdsAsync(
+        BoardAdoConnectionRecord connection, PullPlan plan, string token, CancellationToken cancellationToken)
+    {
+        if (connection.QueryId is not { } queryId)
+            return await ado.QueryIdsAsync(connection.Organization, connection.Project, connection.Team!, plan.Wiql!, token, cancellationToken);
+        var ids = await ado.RunSavedQueryAsync(connection.Organization, connection.Project, queryId, token, cancellationToken);
+        if (ids.Outcome != AdoCallOutcome.BadQuery)
+            return ids;
+        // A saved link names no team, and a query using @CurrentIteration without naming one needs
+        // a team context. Before the connection is disabled, run it once more as the project's
+        // default team, as the web portal would (VIBE-423).
+        var project = await ado.TestAsync(connection.Organization, connection.Project, token, cancellationToken);
+        if (project.Outcome != AdoCallOutcome.Ok || project.Value?.DefaultTeam is not { } team)
+            return ids;
+        var asTeam = await ado.RunSavedQueryAsync(connection.Organization, connection.Project, queryId, token, cancellationToken, team);
+        return asTeam.Outcome == AdoCallOutcome.Ok ? asTeam : ids;
+    }
 
     /// <summary>The fields a batch asks for: the ones every organization has, the optional ones this
     /// one has, and the points field (or, to detect it from the items, every estimate field it has).</summary>
@@ -783,6 +872,10 @@ public sealed class AdoPullService(
         && Same(connection.QueryId, link.QueryId);
 
     private static bool Same(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>What a connection pulls, compared as <see cref="SameSource"/> does: work item ids are per organization.</summary>
+    private static string SourceKey(AdoBoardLink link) =>
+        string.Join('|', link.Organization, link.Project, link.Team ?? "", link.BacklogLevel ?? "", link.QueryId ?? "").ToLowerInvariant();
 
     private BoardAdoConnectionRecord WithTokenFlag(BoardAdoConnectionRecord connection) =>
         connection with { HasToken = secrets.HasToken(connection.Id) };

@@ -102,7 +102,29 @@ public sealed partial class BoardStore
         await using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
         var card = await ReadCardForWriteAsync(connection, transaction, project, cardId, cancellationToken);
         if (card is null) return false;
-        author ??= BoardAuthor.User();
+        await DeleteCardInTransactionAsync(connection, transaction, project, card, author ?? BoardAuthor.User(),
+            trackerTombstones: true, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return true;
+    }
+
+    private const string TrackerTombstoneSql = """
+
+        INSERT OR IGNORE INTO BoardDeletedTrackerItems
+            SELECT 'jira', SiteId, IssueId, CardId, $project, $now FROM BoardJiraLinks WHERE CardId = $id;
+        INSERT OR IGNORE INTO BoardDeletedTrackerItems
+            SELECT 'ado', ConnectionId, CAST(WorkItemId AS TEXT), CardId, $project, $now FROM BoardAdoLinks WHERE CardId = $id;
+
+        """;
+
+    /// <summary>
+    /// The permanent delete inside the caller's transaction. <paramref name="trackerTombstones"/>
+    /// records the card's tracker items as deleted, so pulls never recreate them; only a reconnect
+    /// replacing an untouched import (VIBE-423) passes false, so the item is imported again.
+    /// </summary>
+    private static async Task DeleteCardInTransactionAsync(SqliteConnection connection, SqliteTransaction transaction,
+        string project, BoardCardRecord card, BoardAuthor author, bool trackerTombstones, CancellationToken cancellationToken)
+    {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
@@ -113,10 +135,7 @@ public sealed partial class BoardStore
                   AND EXISTS (SELECT 1 FROM BoardSyncLog WHERE CardId = $id AND Kind = 'created'
                     AND (SyncBoardId IS NULL OR SyncBoardId = $board) AND (RemoteSeq IS NULL OR RemoteSeq > 0))
                 THEN NULL ELSE 0 END, $managed);
-            INSERT OR IGNORE INTO BoardDeletedTrackerItems
-                SELECT 'jira', SiteId, IssueId, CardId, $project, $now FROM BoardJiraLinks WHERE CardId = $id;
-            INSERT OR IGNORE INTO BoardDeletedTrackerItems
-                SELECT 'ado', ConnectionId, CAST(WorkItemId AS TEXT), CardId, $project, $now FROM BoardAdoLinks WHERE CardId = $id;
+            """ + (trackerTombstones ? TrackerTombstoneSql : "") + """
             DELETE FROM BoardLaneStepReports WHERE EventKey IN (
                 SELECT s.EventKey FROM BoardLaneWorkflowSteps s JOIN BoardLaneWorkflows w ON w.Id = s.WorkflowId WHERE w.CardId = $id
                 UNION SELECT EventKey FROM BoardLaneAutomationDispatch WHERE CardId = $id
@@ -143,7 +162,5 @@ public sealed partial class BoardStore
         command.Parameters.AddWithValue("$cli", (object?)author.Cli ?? DBNull.Value);
         await command.ExecuteNonQueryAsync(cancellationToken);
         await RenumberColumnAsync(connection, transaction, card.ColumnId, cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
-        return true;
     }
 }

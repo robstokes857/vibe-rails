@@ -86,6 +86,8 @@ public static class AdoFieldMapping
     /// </summary>
     public static string MapDescription(AdoWorkItem item)
     {
+        if (item.DescriptionText is { } text)
+            return text;
         var description = AdoHtmlReader.ToText(item.DescriptionHtml);
         if (description.Length == 0 && string.Equals(item.WorkItemType.Trim(), "Bug", StringComparison.OrdinalIgnoreCase))
             description = AdoHtmlReader.ToText(item.ReproStepsHtml);
