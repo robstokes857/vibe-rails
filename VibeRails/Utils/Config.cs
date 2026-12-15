@@ -10,7 +10,7 @@ internal partial class ConfigJsonContext : JsonSerializerContext
 
 public class Settings : IJsonOnDeserialized, IJsonOnSerializing
 {
-    /// <summary>Preserves fields written by newer versions sharing this settings file.</summary>
+    /// <summary>Preserves unrecognized fields written by other versions sharing this settings file.</summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? AdditionalSettings { get; set; }
 
@@ -21,7 +21,6 @@ public class Settings : IJsonOnDeserialized, IJsonOnSerializing
     {
         AdditionalSettings?.Remove("TokenSaverStages");
         AdditionalSettings?.Remove("TokenSaverCaptureEnabled");
-        AdditionalSettings?.Remove("AutoUpdateHarness");
     }
 
     public string InstallDirName { get; set; } = PathConstants.DEFAULT_INSTALL_DIR_NAME;

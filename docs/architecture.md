@@ -85,10 +85,10 @@ keep `ENABLE_TOOL_SEARCH=true` only for api.anthropic.com or with `ClaudeGateway
 `llm-proxy` HttpClient alone uses `CreateLlmProxyHttpMessageHandler`, which offers the Windows
 account to an authenticating corporate proxy (NTLM/Negotiate/Kerberos, on challenge only).
 
-`Settings` preserves unknown JSON fields through source-generated extension data so future
-versions' settings survive a read/modify/save by this version. It ignores the retired
-`TokenSaverStages`, `TokenSaverCaptureEnabled` and `AutoUpdateHarness` keys and drops them
-on the next save. Older binaries can still drop unfamiliar fields.
+`Settings` preserves unknown JSON fields through source-generated extension data so other
+versions' settings survive a read/modify/save by this version. This includes the old
+`AutoUpdateHarness` preference, which this version ignores. The retired `TokenSaverStages`
+and `TokenSaverCaptureEnabled` keys are still discarded. Older binaries can still drop unfamiliar fields.
 
 Every eligible Codex or Claude Code tab watches for the CLI's own update notice during its
 first two minutes. [CLI update offers](../VibeRails/Services/Terminal/AGENTS.md#cli-update-notices)
