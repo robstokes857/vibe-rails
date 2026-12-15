@@ -6,8 +6,8 @@ using VibeRails.Services.VCA;
 
 namespace VibeRails.Services.Jira;
 
-/// <summary>The outcome of one non-retried Jira comment POST.</summary>
-public sealed record JiraCommentResult(bool Success, bool MayHavePosted, string Message, string? CommentId = null);
+/// <summary>The outcome of one non-retried Jira comment POST. <paramref name="RateLimited"/>: a 429, which posted nothing.</summary>
+public sealed record JiraCommentResult(bool Success, bool MayHavePosted, string Message, string? CommentId = null, bool RateLimited = false);
 
 /// <summary>Posts comments to the saved Jira origin using its saved credentials.</summary>
 public interface IJiraCommentClient
@@ -50,7 +50,7 @@ public sealed partial class JiraCloudClient
                     HttpStatusCode.TooManyRequests => "Jira rate limited the comment. Wait before trying again.",
                     _ => UnconfirmedComment
                 };
-                return new(false, message == UnconfirmedComment, message);
+                return new(false, message == UnconfirmedComment, message, RateLimited: response.StatusCode == HttpStatusCode.TooManyRequests);
             }
 
             var bytes = await SessionSharingService.ReadBoundedAsync(

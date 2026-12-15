@@ -32,9 +32,10 @@ public sealed class JiraDeliveryService(IBoardStore store, IJiraSecretStore secr
                 && string.Equals(BoardPaths.NormalizeProjectPath(c.ProjectPath), delivery.ProjectPath, BoardPaths.ProjectPathComparison));
             var card = await store.GetCardDetailAsync(delivery.ProjectPath, delivery.CardId, cancellationToken);
             var links = await store.GetJiraLinksForCardAsync(delivery.ProjectPath, delivery.CardId, cancellationToken);
+            var source = card?.Comments.Concat(card.Notes).FirstOrDefault(c => c.Id == delivery.SourceId);
             if (connection is null || card is null || !links.Any(l => l.SiteId == delivery.ConnectionId && l.IssueId == delivery.IssueId)
                 || (delivery.Kind == "session" && !card.Sessions.Any(s => s.SessionId == delivery.SourceId))
-                || (delivery.Kind == "comment" && !card.Comments.Concat(card.Notes).Any(c => c.Id == delivery.SourceId)))
+                || (delivery.Kind == "comment" && source is null))
             {
                 await FinishAsync(delivery, "pending", "cancelled", "The Jira connection or source activity is no longer linked.", null, cancellationToken);
                 continue;
@@ -69,10 +70,15 @@ public sealed class JiraDeliveryService(IBoardStore store, IJiraSecretStore secr
                     // Save the capability before posting. No blind re-creation or re-post after a crash.
                     await store.SetJiraDeliveryAsync(delivery.Id, "sending", "sending", null, url, cancellationToken);
                 }
+                var body = delivery.Kind == "comment" ? BoardJiraCommentPolicy.OutboundBody(delivery.Body, source?.Author) : delivery.Body;
                 var result = await client.AddCommentAsync(connection.SiteUrl, connection.Email, token, delivery.IssueId,
-                    delivery.Body, url is null ? [] : [url], cancellationToken);
-                await FinishAsync(delivery, "sending", result.Success ? "sent" : result.MayHavePosted ? "uncertain" : "failed",
-                    result.Message, url, cancellationToken);
+                    body, url is null ? [] : [url], cancellationToken);
+                // A 429 certainly posted nothing: the event waits for a later drain, and this drain
+                // sends nothing more, rather than failing every update in a burst for good.
+                await FinishAsync(delivery, "sending",
+                    result.Success ? "sent" : result.RateLimited ? "pending" : result.MayHavePosted ? "uncertain" : "failed",
+                    result.RateLimited ? "Jira rate limited this update. It is sent again shortly." : result.Message, url, cancellationToken);
+                if (result.RateLimited) return;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
             catch (JiraConfigException ex)

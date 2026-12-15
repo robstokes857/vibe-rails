@@ -94,7 +94,9 @@ public sealed partial class BoardService
         {
             // The skip leaves no pending row behind, so the card itself must say why no run
             // followed this entry. Best effort after the move commits, like other rail writes.
-            await store.AddCommentAsync(projectPath, existing.Id, move.Author, SkipComment(column.Name, automations, move.SkipReason), cancellationToken);
+            // A lane workflow note, like skip_lane_step's: it stays out of Jira and Azure DevOps.
+            await store.AddCommentAsync(projectPath, existing.Id, move.Author, SkipComment(column.Name, automations, move.SkipReason),
+                cancellationToken, syncToJira: false);
         }
         var card = await GetCardAsync(projectPath, moved.Id, cancellationToken);
         return card is null

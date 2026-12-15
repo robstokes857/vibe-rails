@@ -251,6 +251,11 @@ export class BoardAdoPanel {
         if (this._alive()) this._fill(connection);
     }
 
+    async _loadStatus() {
+        const connection = await BoardApi.getAdoConnectionAsync(this._board, { settings: true });
+        if (this._alive()) this._fillStatus(connection);
+    }
+
     async _run(action) {
         if (this._busy || !this._alive()) return;
         this._busy = true;
@@ -288,13 +293,6 @@ export class BoardAdoPanel {
             token.placeholder = connection.hasToken ? '•'.repeat(32) : 'Paste a personal access token';
         }
         this._tokenLink();
-        const badge = this._status;
-        if (badge) {
-            const status = connection.authStatus || 'none';
-            badge.textContent = status === 'saved' ? (connection.adoBoardName ? 'Connected' : 'Token saved')
-                : status === 'expired' ? 'Expired' : 'Not connected';
-            badge.className = 'badge ' + (status === 'saved' ? 'text-bg-success' : status === 'expired' ? 'text-bg-danger' : 'text-bg-secondary');
-        }
         if (Array.isArray(connection.columns)) {
             this._columns = connection.columns;
             this._lanes = connection.lanes || [];
@@ -305,6 +303,20 @@ export class BoardAdoPanel {
             this._summary(`${connection.queryId ? 'Saved query' : 'Azure DevOps board'} <strong>${escapeHtml(connection.adoBoardName)}</strong>`
                 + (this._columns.length ? `<br>${adoColumnSummary(this._columns)}` : ''));
         } else this._summary('');
+        this._fillStatus(connection);
+    }
+
+    // What a pull changes: the badge, the report and, after a rejected WIQL, the interval switch.
+    // The other fields keep what the user typed, a pasted token included.
+    _fillStatus(connection) {
+        const badge = this._status;
+        if (badge) {
+            const status = connection.authStatus || 'none';
+            badge.textContent = status === 'saved' ? (connection.adoBoardName ? 'Connected' : 'Token saved')
+                : status === 'expired' ? 'Expired' : 'Not connected';
+            badge.className = 'badge ' + (status === 'saved' ? 'text-bg-success' : status === 'expired' ? 'text-bg-danger' : 'text-bg-secondary');
+        }
+        if (connection.disabledReason) this._check('[data-ado-enabled]', false);
         this._report(connection.disabledReason || connection.lastReport || '');
     }
 
@@ -404,7 +416,7 @@ export class BoardAdoPanel {
         await this._run(async () => {
             const confirmed = await confirmDialog({
                 title: 'Unlink Azure DevOps board',
-                message: 'Stop syncing this board with Azure DevOps and forget its saved personal access token? The board, imported cards, comments, files and sessions stay in VibeRails. Nothing is changed in Azure DevOps.',
+                message: 'Stop syncing this board with Azure DevOps and forget its saved personal access token? The board, imported cards, comments, files and sessions stay in VibeRails. Nothing is changed in Azure DevOps. Connecting the same board again later imports its work items again as new cards.',
                 confirmLabel: 'Unlink Azure DevOps',
                 danger: true
             });
@@ -453,9 +465,11 @@ export class BoardAdoPanel {
             this._report(dryRun ? 'Dry run…' : 'Pulling…');
             const report = await BoardApi.pullAdoAsync(this._board, dryRun);
             if (!this._alive()) return;
-            this._follow(report.boardId);
+            const moved = this._follow(report.boardId);
             pulled = !dryRun;
-            if (!dryRun) await this._load();
+            // A pull that moved the connection to its dedicated board remapped its lane ids, so
+            // the whole form reloads. Otherwise only the status does: unsaved edits stay.
+            if (!dryRun) await (moved ? this._load() : this._loadStatus());
             if (!this._alive()) return;
             this._report(report.message || report.outcome);
         });

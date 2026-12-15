@@ -44,12 +44,15 @@ Each event transitions pending → sending → sent/failed/uncertain. A public c
 locally before the Jira POST. Claims and retained outcomes prevent duplicate sends across roots
 and repeated attachments. An abandoned sending claim becomes uncertain when the next process
 acquires the lock; it is never blindly retried. Rejected requests remain failed with a readable
-reason. Card detail exposes bounded delivery statuses and the editor refreshes pending/failure
+reason. A 429 sent nothing: the event returns to pending and that drain stops sending, so a burst
+of updates waits for later drains instead of failing for good (VIBE-423). Card detail exposes bounded delivery statuses and the editor refreshes pending/failure
 messages without replacing drafts. Inspect Jira and Sharing links before manually retrying an
 uncertain delivery. There is no exactly-once guarantee across a network failure.
 
 The client posts ADF literal text to the saved-origin numeric issue endpoint with redirects and
-cookies disabled, a 30-second deadline and 256-KiB response cap. Comments carry their Board author.
+cookies disabled, a 30-second deadline and 256-KiB response cap. An agent's or the system's comment
+carries its Board author ("Codex: …"); a person's own comment is posted as written, since it posts
+under their account (`BoardJiraCommentPolicy.OutboundBody` drops the queued "You: " prefix).
 The existing 20,000-character Jira request limit applies; longer Board comments remain saved and
 report failed delivery. Public replay links use explicit ADF link marks. Tokens, response bodies,
 exception prose and sharing URLs are never logged. No Jira status or card movement is performed.

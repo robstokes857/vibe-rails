@@ -4,9 +4,10 @@ using System.Text.Json;
 namespace VibeRails.Services.Jira;
 
 /// <summary>
-/// Flattens an Atlassian Document Format document to plain text. Phase 1 only reads: a lossy
-/// result is acceptable because the description is not pushed back. Unknown nodes are skipped.
-/// Media, mentions, panels, tables and inline cards become a one-line placeholder.
+/// Flattens an Atlassian Document Format document to plain text, once, when an issue is imported.
+/// The card never reads the issue again, so text inside containers (panels, expands, layouts,
+/// task and decision lists, table cells) is kept: teams put acceptance criteria there. Formatting
+/// is lossy and unknown nodes are skipped. Media becomes a placeholder, a link card its URL.
 /// </summary>
 public static class AdfReader
 {
@@ -93,18 +94,50 @@ public static class AdfReader
             case "media" or "mediaSingle" or "mediaGroup":
                 builder.Append("[image]");
                 break;
+            case "mediaInline":
+                builder.Append("[attachment]");
+                break;
             case "mention":
                 var mention = Text(node, "attrs", "text");
                 builder.Append(string.IsNullOrEmpty(mention) ? "@mention" : mention);
                 break;
             case "table":
-                builder.Append("[table]");
+                AppendTable(builder, node);
                 break;
-            case "panel":
-                builder.Append("[panel]");
+            // Block containers: their children are ordinary paragraphs, lists and headings.
+            case "panel" or "layoutSection" or "layoutColumn" or "bodiedExtension":
+                AppendChildren(builder, node, context, "\n\n");
+                break;
+            case "expand" or "nestedExpand":
+                var title = Text(node, "attrs", "title");
+                if (!string.IsNullOrWhiteSpace(title))
+                    builder.Append("**").Append(title.Trim()).Append("**\n\n");
+                AppendChildren(builder, node, context, "\n\n");
+                break;
+            case "taskList" or "decisionList":
+                AppendList(builder, node, ListKind.Bullet);
+                break;
+            case "taskItem":
+                builder.Append(Text(node, "attrs", "state") == "DONE" ? "- [x] " : "- [ ] ");
+                AppendInline(builder, node);
+                break;
+            case "decisionItem":
+                builder.Append("- ");
+                AppendInline(builder, node);
+                break;
+            case "status":
+                var status = Text(node, "attrs", "text");
+                if (!string.IsNullOrWhiteSpace(status))
+                    builder.Append('[').Append(status.Trim()).Append(']');
+                break;
+            case "date":
+                if (long.TryParse(Text(node, "attrs", "timestamp"), out var milliseconds)
+                    && milliseconds is >= -62135596800000 and <= 253402300799999)
+                    builder.Append(DateTimeOffset.FromUnixTimeMilliseconds(milliseconds).UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
                 break;
             case "inlineCard" or "blockCard" or "embedCard":
-                builder.Append("[link card]");
+                var url = Text(node, "attrs", "url");
+                builder.Append(string.IsNullOrWhiteSpace(url) ? "[link card]" : url.Trim());
                 break;
             case "emoji":
                 var emoji = Text(node, "attrs", "shortName") ?? Text(node, "attrs", "text");
@@ -147,6 +180,42 @@ public static class AdfReader
             if (builder.Length == start)
                 first = builder.Length == 0;
         }
+    }
+
+    /// <summary>
+    /// One line per row, cells between pipes, with a Markdown separator after a header row. A
+    /// cell's own line breaks become spaces so each row stays on one line.
+    /// </summary>
+    private static void AppendTable(StringBuilder builder, JsonElement node)
+    {
+        var start = builder.Length;
+        if (node.TryGetProperty("content", out var rows) && rows.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var row in rows.EnumerateArray())
+            {
+                if (!row.TryGetProperty("content", out var cells) || cells.ValueKind != JsonValueKind.Array)
+                    continue;
+                var texts = new List<string>();
+                var header = true;
+                foreach (var cell in cells.EnumerateArray())
+                {
+                    var inner = new StringBuilder();
+                    AppendChildren(inner, cell, new Context(ListKind.None, 0), "\n");
+                    texts.Add(inner.ToString().Trim().ReplaceLineEndings(" ").Replace("|", "\\|"));
+                    header &= Text(cell, "type") == "tableHeader";
+                }
+                if (texts.Count == 0)
+                    continue;
+                var firstRow = builder.Length == start;
+                if (!firstRow)
+                    builder.Append('\n');
+                builder.Append("| ").Append(string.Join(" | ", texts)).Append(" |");
+                if (firstRow && header)
+                    builder.Append('\n').Append('|').Append(string.Concat(Enumerable.Repeat(" --- |", texts.Count)));
+            }
+        }
+        if (builder.Length == start)
+            builder.Append("[table]");
     }
 
     private static void AppendInline(StringBuilder builder, JsonElement node)
@@ -232,7 +301,9 @@ public static class AdfReader
     {
         if (node.ValueKind != JsonValueKind.Object || !node.TryGetProperty(property, out var value) || value.ValueKind != JsonValueKind.Object)
             return null;
-        return value.TryGetProperty(nested, out var number) && number.TryGetInt32(out var parsed) ? parsed : null;
+        // TryGetInt32 throws for a non-number, and one malformed issue must not stop the whole pull.
+        return value.TryGetProperty(nested, out var number) && number.ValueKind == JsonValueKind.Number
+            && number.TryGetInt32(out var parsed) ? parsed : null;
     }
 
     private static bool EndsWith(StringBuilder builder, string suffix)

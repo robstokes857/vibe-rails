@@ -24,9 +24,32 @@ public sealed partial class BoardStore
             current = ReadJiraConnection(reader);
         }
         await RequireWritableBoardAsync(db, transaction, current.BoardId, cancellationToken);
-        if (current.DedicatedBoard) return current;
+        var name = DedicatedJiraBoardName(current);
+        if (current.DedicatedBoard)
+        {
+            // Save creates the board before Connect reads the Jira board's name, so a new board
+            // starts as "Jira · {board id}". Replace only that provisional label, in the same
+            // transaction as the name check, so a user's rename wins (as Azure DevOps does).
+            var provisional = DedicatedJiraBoardName(current with { JiraBoardName = null });
+            if (!string.IsNullOrWhiteSpace(current.JiraBoardName) && name != provisional)
+            {
+                await using var rename = db.CreateCommand();
+                rename.Transaction = transaction;
+                rename.CommandText = $"""
+                    UPDATE Boards SET Name = $name, UpdatedUTC = $now
+                    WHERE Id = $board AND ProjectPath = $project{ProjectPathCollation} AND Name = $provisional;
+                    """;
+                rename.Parameters.AddWithValue("$name", name);
+                rename.Parameters.AddWithValue("$now", ToDb(DateTime.UtcNow));
+                rename.Parameters.AddWithValue("$board", current.BoardId);
+                rename.Parameters.AddWithValue("$project", project);
+                rename.Parameters.AddWithValue("$provisional", provisional);
+                await rename.ExecuteNonQueryAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            }
+            return current;
+        }
 
-        var name = "Jira · " + (current.JiraBoardName ?? current.JiraBoardId ?? new Uri(current.SiteUrl).Host.Split('.')[0]);
         var target = await DedicateBoardAsync(db, transaction, project, current.BoardId, name,
             current.ColumnMap, current.OverflowColumnId,
             "EXISTS (SELECT 1 FROM BoardJiraLinks j WHERE j.CardId = c.Id AND j.SiteId = $connection)", current.Id,
@@ -50,5 +73,11 @@ public sealed partial class BoardStore
         {
             BoardId = target.BoardId, DedicatedBoard = true, ColumnMap = target.ColumnMap, OverflowColumnId = target.OverflowColumnId
         };
+    }
+
+    private static string DedicatedJiraBoardName(BoardJiraConnectionRecord connection)
+    {
+        var name = "Jira · " + (connection.JiraBoardName ?? connection.JiraBoardId ?? new Uri(connection.SiteUrl).Host.Split('.')[0]);
+        return name.Length <= MaxDedicatedBoardNameLength ? name : name[..MaxDedicatedBoardNameLength];
     }
 }

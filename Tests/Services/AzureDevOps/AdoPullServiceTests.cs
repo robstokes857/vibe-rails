@@ -610,6 +610,54 @@ public sealed class AdoPullServiceTests : IDisposable
         Assert.Equal("My triage", (await _store.GetBoardAsync(_project, first.BoardId, Ct))!.Name);
     }
 
+    /// <summary>
+    /// One work item whose HTML pushes a batch over the response cap used to fail every pull, with
+    /// nothing imported. The batch is read again in halves, and the lone item without its long
+    /// text, so everything is imported once and the next pull asks for nothing.
+    /// </summary>
+    [Fact]
+    public async Task AWorkItemTooLargeToRead_IsImportedWithoutItsText_AndNeverStopsThePull()
+    {
+        var service = Service();
+        var saved = await service.SaveAsync(_project, (await BoardWithLanes()).Id, Save(), Pat, Ct);
+        _ado.Serve(Enumerable.Range(1, 5).Select(id => Item(id, "Item " + id, "Bug", "New")).ToArray());
+        _ado.Oversized.Add(4);
+
+        var report = await service.PullAsync(_project, saved.BoardId, dryRun: false, Ct);
+
+        Assert.Equal(("ok", 5, 0), (report.Outcome, report.Created, report.Failed));
+        var cards = await _store.GetCardsAsync(_project, Ct, saved.BoardId);
+        Assert.Equal("body", Assert.Single(cards, card => card.Title == "Item 1").Description);
+        Assert.Contains("too large to import", Assert.Single(cards, card => card.Title == "Item 4").Description, StringComparison.Ordinal);
+        Assert.Contains(_ado.RequestedIds.Select((ids, index) => (Ids: ids, Fields: _ado.RequestedFields[index])),
+            request => request.Ids is [4] && !request.Fields.Contains(AdoFields.Description));
+
+        var batches = _ado.BatchSizes.Count;
+        Assert.Equal(5, (await service.PullAsync(_project, saved.BoardId, dryRun: false, Ct)).AlreadyImported);
+        Assert.Equal(batches, _ado.BatchSizes.Count);
+    }
+
+    /// <summary>
+    /// Links belong to a connection id, so connecting the same board again from the board the
+    /// connection moved away from would import every work item a second time.
+    /// </summary>
+    [Fact]
+    public async Task ConnectingTheSameSourceAgainFromAnotherBoard_IsRefused()
+    {
+        var service = Service();
+        var source = await BoardWithLanes();
+        var first = await service.SaveAsync(_project, source.Id, new AdoConnectionSave(BoardLink, true), Pat, Ct);
+        Assert.NotEqual(source.Id, first.BoardId);
+
+        var again = await Assert.ThrowsAsync<AdoConfigException>(() =>
+            service.SaveAsync(_project, source.Id, new AdoConnectionSave(BoardLink, true), Pat, Ct));
+        Assert.Contains("already connected to the board", again.Message, StringComparison.Ordinal);
+        Assert.Null(await _store.GetAdoConnectionAsync(_project, source.Id, Ct));
+
+        // Saving on the connection's own board is an ordinary update.
+        Assert.Equal(first.Id, (await service.SaveAsync(_project, first.BoardId, new AdoConnectionSave(BoardLink, false), null, Ct)).Id);
+    }
+
     private string LockPath => Path.Combine(_root, AdoPullLock.FileName);
 
     private AdoPullService Service() => new(_store, _board, _ado, _secrets, new AdoPullLock(LockPath));
@@ -686,6 +734,7 @@ public sealed class AdoPullServiceTests : IDisposable
         public AdoCallOutcome IdsOutcome { get; set; } = AdoCallOutcome.Ok;
         public string? IdsDetail { get; set; }
         public HashSet<string> FailingProjects { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<int> Oversized { get; } = [];
 
         public List<string> Wiql { get; } = [];
         public List<IReadOnlyList<string>> RequestedFields { get; } = [];
@@ -768,7 +817,12 @@ public sealed class AdoPullServiceTests : IDisposable
             RequestedIds.Add(ids.ToArray());
             RequestedFields.Add(fields);
             Tokens.Add(token);
-            IReadOnlyList<AdoWorkItem> items = ids.Where(_items.ContainsKey).Select(id => _items[id]).ToList();
+            // An item with megabytes of HTML makes any answer that carries its text too large.
+            if (ids.Any(Oversized.Contains) && fields.Any(field => AdoFields.LongText.Contains(field)))
+                return Task.FromResult(new AdoCallResult<IReadOnlyList<AdoWorkItem>>(AdoCallOutcome.TooLarge, null,
+                    "Azure DevOps's answer for the work items exceeded the 4 MiB limit.", null));
+            IReadOnlyList<AdoWorkItem> items = ids.Where(_items.ContainsKey)
+                .Select(id => fields.Contains(AdoFields.Description) ? _items[id] : _items[id] with { DescriptionHtml = null }).ToList();
             return Task.FromResult(new AdoCallResult<IReadOnlyList<AdoWorkItem>>(AdoCallOutcome.Ok, items, null, null));
         }
 

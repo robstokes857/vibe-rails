@@ -53,6 +53,36 @@ public sealed class AdoDeliveryServiceTests : IDisposable
         return card;
     }
 
+    /// <summary>
+    /// A 429 posted nothing: the update waits for a later drain (keeping its agent's name) instead
+    /// of failing for good, and the drain stops sending.
+    /// </summary>
+    [Fact]
+    public async Task ARateLimitedUpdateWaitsForALaterDrain_AndStopsThisOne()
+    {
+        var card = await CardAsync();
+        await boards.AddCommentAsync(Project, card.Id, BoardAuthor.Agent("Codex", "codex", null), "Tests pass", Ct);
+        await boards.AddCommentAsync(Project, card.Id, BoardAuthor.User(), "Second", Ct);
+        client.Setup(c => c.AddCommentAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(),
+            It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AdoCommentResult(false, false, "Azure DevOps rate limited the comment. Wait before trying again.", RateLimited: true));
+
+        await Service().DrainAsync(Ct);
+
+        Assert.Single(client.Invocations);
+        Assert.All(await store.GetAdoDeliveriesAsync(Project, card.Id, Ct), delivery => Assert.Equal("pending", delivery.Status));
+
+        client.Setup(c => c.AddCommentAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(),
+            It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AdoCommentResult(true, false, "Posted", "8"));
+        await Service().DrainAsync(Ct);
+        Assert.All(await store.GetAdoDeliveriesAsync(Project, card.Id, Ct), delivery => Assert.Equal("sent", delivery.Status));
+        // One refused attempt, then both sent; comments made in the same millisecond drain in either order.
+        Assert.Equal(3, client.Invocations.Count);
+        client.Verify(c => c.AddCommentAsync("contoso", "Web App", "test-only-pat", 42, "Codex: Tests pass",
+            It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+    }
+
     [Fact]
     public async Task CommentsQueueAtomically_InternalNotesAndHistoricalDiscussionStayOffAzureDevOps()
     {
@@ -67,7 +97,8 @@ public sealed class AdoDeliveryServiceTests : IDisposable
         await Service().DrainAsync(Ct);
         await Service().DrainAsync(Ct);
 
-        client.Verify(c => c.AddCommentAsync("contoso", "Web App", "test-only-pat", 42, "You: Ready for review",
+        // A person's comment goes out as written, never as "You: …" under their own account.
+        client.Verify(c => c.AddCommentAsync("contoso", "Web App", "test-only-pat", 42, "Ready for review",
             It.Is<IReadOnlyList<string>>(l => l.Count == 0), It.IsAny<CancellationToken>()), Times.Once);
         Assert.Single(client.Invocations);
         Assert.Empty(sharing.Invocations);

@@ -114,10 +114,11 @@ public sealed class AdoPullService(
     public async Task<BoardAdoConnectionRecord> SaveAsync(
         string projectPath, string boardId, AdoConnectionSave save, string? token, CancellationToken cancellationToken)
     {
-        using var held = pullLock.TryAcquire();
+        using var held = await pullLock.AcquireInteractiveAsync(cancellationToken);
         if (held is null) throw new AdoConfigException(Busy);
         var existing = await store.GetAdoConnectionAsync(projectPath, boardId, cancellationToken);
         var (link, sameSource) = ResolveSource(save, existing);
+        await RefuseSecondConnectionAsync(projectPath, existing, link, cancellationToken);
         var pointsField = string.IsNullOrWhiteSpace(save.PointsField) ? null : save.PointsField.Trim();
         if (pointsField is not null && !AdoWiql.IsFieldReference(pointsField))
             throw new AdoConfigException("Points field must be a field reference name such as Microsoft.VSTS.Scheduling.StoryPoints, or left blank.");
@@ -129,7 +130,7 @@ public sealed class AdoPullService(
         if (link.QueryId is not null)
         {
             if (AdoWiql.ValidateNarrowing(save.NarrowWiql) is not null)
-                throw new AdoConfigException("Narrowing WIQL applies to a team board link. Edit the saved query in Azure DevOps to narrow it.");
+                throw new AdoConfigException("Narrowing WIQL applies to a team board link. Clear Narrowing WIQL under Advanced, and edit the saved query in Azure DevOps to narrow it.");
         }
         else
         {
@@ -165,7 +166,9 @@ public sealed class AdoPullService(
             id, projectPath, boardId, link.Organization, link.Project, link.Team, link.BacklogLevel, link.QueryId, link.Link,
             sameSource ? existing!.AdoBoardName : null, columnMap, pointsField, narrow, skipOldDone,
             hasToken, hasToken ? BoardAdoAuthStatus.Saved : BoardAdoAuthStatus.None,
-            save.Enabled && hasToken, null,
+            // Saved as chosen: a Connect without the PAT used to save it off and leave pulls
+            // paused after the PAT was added. PullDueAsync skips a connection with no token.
+            save.Enabled, null,
             existing?.OverflowColumnId, existing?.DedicatedBoard ?? false,
             scopeChanged ? null : existing?.LastTestedUtc,
             scopeChanged ? null : existing?.LastPullUtc,
@@ -184,7 +187,7 @@ public sealed class AdoPullService(
     /// <inheritdoc />
     public async Task<bool> UnlinkAsync(string projectPath, string boardId, CancellationToken cancellationToken)
     {
-        using var held = pullLock.TryAcquire();
+        using var held = await pullLock.AcquireInteractiveAsync(cancellationToken);
         if (held is null) throw new AdoConfigException(Busy);
         if (await store.GetBoardAsync(projectPath, boardId, cancellationToken) is null)
             return false;
@@ -197,6 +200,28 @@ public sealed class AdoPullService(
         if (!await store.DeleteAdoConnectionAsync(projectPath, boardId, connection.Id, cancellationToken))
             throw new AdoConfigException("The Azure DevOps connection changed. Reopen Board Settings and try again.");
         return true;
+    }
+
+    /// <summary>
+    /// One connection per Azure DevOps source in a project. Links belong to a connection id, so a
+    /// second connection to the same board or query (Connect again from the board it moved away
+    /// from, or from New board) would import every work item onto another board, and again on
+    /// every pull.
+    /// </summary>
+    private async Task RefuseSecondConnectionAsync(
+        string projectPath, BoardAdoConnectionRecord? existing, AdoBoardLink link, CancellationToken cancellationToken)
+    {
+        var project = BoardPaths.NormalizeProjectPath(projectPath);
+        foreach (var other in await store.GetAdoConnectionsAsync(cancellationToken))
+        {
+            if (other.Id == existing?.Id
+                || !string.Equals(BoardPaths.NormalizeProjectPath(other.ProjectPath), project, BoardPaths.ProjectPathComparison)
+                || !SameSource(other, link))
+                continue;
+            var name = (await store.GetBoardAsync(other.ProjectPath, other.BoardId, cancellationToken))?.Name ?? "another board";
+            throw new AdoConfigException(
+                $"This Azure DevOps source is already connected to the board \"{name}\". Open that board's settings instead: a second connection would import every work item again.");
+        }
     }
 
     /// <summary>A pasted link, or (none given) the saved source.</summary>
@@ -215,7 +240,7 @@ public sealed class AdoPullService(
     public async Task<AdoTestReport> TestAsync(string projectPath, string boardId, CancellationToken cancellationToken)
     {
         // A late test result must never recreate a connection after Unlink completes.
-        using var held = pullLock.TryAcquire();
+        using var held = await pullLock.AcquireInteractiveAsync(cancellationToken);
         if (held is null) throw new AdoConfigException(Busy);
         var connection = await RequireReady(projectPath, boardId, cancellationToken);
         var token = secrets.ReadToken(connection.Id)
@@ -309,7 +334,7 @@ public sealed class AdoPullService(
             return await PullConnectionAsync(connection, token, dryRun, cancellationToken);
 
         // One writing pull at a time across every VibeRails process on this machine.
-        using var held = pullLock.TryAcquire();
+        using var held = await pullLock.AcquireInteractiveAsync(cancellationToken);
         if (held is null)
             return Report(dryRun, "busy", new TrackerPullCounts(), "Another Azure DevOps pull is running. Try again when it finishes.");
         connection = await store.EnsureDedicatedAdoBoardAsync(projectPath, connection.Id, cancellationToken);
@@ -339,9 +364,10 @@ public sealed class AdoPullService(
             var token = secrets.ReadToken(connection.Id);
             if (token is null)
                 continue;
+            BoardAdoConnectionRecord? dedicated = null;
             try
             {
-                var dedicated = await store.EnsureDedicatedAdoBoardAsync(connection.ProjectPath, connection.Id, cancellationToken);
+                dedicated = await store.EnsureDedicatedAdoBoardAsync(connection.ProjectPath, connection.Id, cancellationToken);
                 var report = await PullConnectionAsync(dedicated, token, dryRun: false, cancellationToken);
                 await Remember(dedicated, report, cancellationToken);
             }
@@ -349,12 +375,57 @@ public sealed class AdoPullService(
             {
                 throw;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                // One board's pull never sinks the scheduler cycle. The next interval tries again.
+                // One board's pull never sinks the scheduler cycle. The next interval tries again,
+                // and the report says this one failed instead of showing the last good pull.
+                var message = ex is AdoConfigException or BoardValidationException
+                    ? ex.Message
+                    : "The scheduled pull stopped on an unexpected error. The next interval tries again.";
+                try { await Remember(dedicated ?? connection, Report(false, "failed", new TrackerPullCounts(), message), cancellationToken); }
+                catch (Exception) when (!cancellationToken.IsCancellationRequested) { }
             }
         }
         return true;
+    }
+
+    /// <summary>
+    /// Reads one batch into <paramref name="items"/>. An answer over the response cap (descriptions
+    /// or repro steps holding pasted logs or images) is read again in halves. A single work item
+    /// still over it is read without its long text fields and imported with a note saying so, so it
+    /// is fetched once instead of stopping every later pull.
+    /// </summary>
+    private async Task<(AdoCallOutcome Outcome, string? Detail)> ReadWorkItemsAsync(
+        BoardAdoConnectionRecord connection, IReadOnlyList<int> ids, IReadOnlyList<string> fields, string token,
+        List<AdoWorkItem> items, CancellationToken cancellationToken)
+    {
+        var page = await ado.GetWorkItemsAsync(connection.Organization, connection.Project, ids, fields, token, cancellationToken);
+        if (page.Outcome == AdoCallOutcome.Ok && page.Value is not null)
+        {
+            items.AddRange(page.Value);
+            return (AdoCallOutcome.Ok, null);
+        }
+        if (page.Outcome != AdoCallOutcome.TooLarge)
+            return (page.Outcome, page.Detail);
+        if (ids.Count > 1)
+        {
+            var half = ids.Count / 2;
+            var first = await ReadWorkItemsAsync(connection, ids.Take(half).ToArray(), fields, token, items, cancellationToken);
+            return first.Outcome != AdoCallOutcome.Ok
+                ? first
+                : await ReadWorkItemsAsync(connection, ids.Skip(half).ToArray(), fields, token, items, cancellationToken);
+        }
+        var brief = fields.Where(field => !AdoFields.LongText.Contains(field, StringComparer.OrdinalIgnoreCase)).ToList();
+        if (brief.Count == fields.Count)
+            return (page.Outcome, page.Detail);
+        var single = await ado.GetWorkItemsAsync(connection.Organization, connection.Project, ids, brief, token, cancellationToken);
+        if (single.Outcome != AdoCallOutcome.Ok || single.Value is null)
+            return (single.Outcome, single.Detail);
+        items.AddRange(single.Value.Select(item => item with
+        {
+            DescriptionHtml = $"<p>The description of work item {item.Id} is too large to import (over 4 MiB with its other text). Open the work item in Azure DevOps to read it.</p>"
+        }));
+        return (AdoCallOutcome.Ok, null);
     }
 
     private async Task<AdoPullReport> PullConnectionAsync(
@@ -378,10 +449,9 @@ public sealed class AdoPullService(
         var items = new List<AdoWorkItem>();
         foreach (var batch in queriedIds.Where(id => !imported.ContainsKey(id)).Chunk(AzureDevOpsClient.BatchSize).Take(AzureDevOpsClient.MaxBatches))
         {
-            var page = await ado.GetWorkItemsAsync(connection.Organization, connection.Project, batch, plan.Fields, token, cancellationToken);
-            if (page.Outcome != AdoCallOutcome.Ok || page.Value is null)
-                return Stopped(page.Outcome, page.Detail);
-            items.AddRange(page.Value);
+            var read = await ReadWorkItemsAsync(connection, batch, plan.Fields, token, items, cancellationToken);
+            if (read.Outcome != AdoCallOutcome.Ok)
+                return Stopped(read.Outcome, read.Detail);
         }
         foreach (var item in items)
         {

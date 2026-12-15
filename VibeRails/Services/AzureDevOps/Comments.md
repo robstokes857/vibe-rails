@@ -39,7 +39,9 @@ excluded. Persistence stays behind `IBoardStore`.
 `AdoPullScheduler` starts `AdoDeliveryService.DrainAsync` every 5 seconds on the leased root
 scheduler, beside the 15-minute pull and never while a pull runs. Each drain sends at most 20
 events under `.ado-pull.lock`, which also serializes connection edits, unlinking, pulls and
-`add_ado_comment`. No daemon, listener or stdio background worker is introduced: pending
+`add_ado_comment`. Those actions, when a person or agent starts them, wait up to three seconds for
+the lock (`TrackerPullLock.AcquireInteractiveAsync`) instead of failing as busy while a drain holds
+it; the drain and the scheduled pull never wait. No daemon, listener or stdio background worker is introduced: pending
 activity is delivered while a root backend is open.
 
 Before sending, the drain re-reads the live card, the work item link, the original connection in
@@ -70,9 +72,11 @@ deadline and a 256-KiB response cap. The body is `{"text": html}`:
   its own maximum; the encoded HTML can be longer than the text, and a rejection is reported as a
   failed delivery while the Board comment stays saved.
 
-A 200/201 JSON answer with a positive numeric `id` is sent. A 400, 403, 404 or 429, and a refused
+A 200/201 JSON answer with a positive numeric `id` is sent. A 400, 403 or 404, and a refused
 token (401, or the 203/302 sign-in answer, or a 2xx that isn't JSON) certainly posted nothing and
-are failed with a fixed message. Anything else (5xx, network failure, missed deadline, oversized
+are failed with a fixed message. A 429 also posted nothing: the event returns to pending and that
+drain stops sending, so a burst waits for later drains instead of failing (VIBE-423). An agent's
+comment keeps its "Name: " prefix; a person's own comment is posted as written, never as "You: …". Anything else (5xx, network failure, missed deadline, oversized
 or unreadable success) may have posted and is uncertain. Tokens, response bodies, exception prose
 and sharing URLs are never logged or returned. No work item field, state or card position is
 changed.

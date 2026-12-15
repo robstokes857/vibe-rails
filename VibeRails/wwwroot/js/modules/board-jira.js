@@ -165,6 +165,11 @@ export class BoardJiraPanel {
         if (this._alive()) this._fill(connection);
     }
 
+    async _loadStatus() {
+        const connection = await BoardApi.getJiraConnectionAsync(this._board, { settings: true });
+        if (this._alive()) this._fillStatus(connection);
+    }
+
     async _run(action) {
         if (this._busy || !this._alive()) return;
         this._busy = true;
@@ -208,13 +213,6 @@ export class BoardJiraPanel {
                 ? `This board pulls a saved JQL filter on ${connection.siteUrl || 'Jira'}: ${connection.jql}. Paste a board link to use the board's own issues and columns instead.`
                 : 'Open the board in Jira and copy the address bar.';
         }
-        const badge = this._status;
-        if (badge) {
-            const status = connection.authStatus || 'none';
-            badge.textContent = status === 'saved' ? (connection.jiraBoardName ? 'Connected' : 'Token saved')
-                : status === 'expired' ? 'Expired' : 'Not connected';
-            badge.className = 'badge ' + (status === 'saved' ? 'text-bg-success' : status === 'expired' ? 'text-bg-danger' : 'text-bg-secondary');
-        }
         if (Array.isArray(connection.columns)) {
             this._columns = connection.columns;
             this._lanes = connection.lanes || [];
@@ -225,6 +223,20 @@ export class BoardJiraPanel {
             this._summary(`Jira board <strong>${escapeHtml(connection.jiraBoardName)}</strong>`
                 + (this._columns.length ? `<br>${jiraColumnSummary(this._columns)}` : ''));
         } else this._summary('');
+        this._fillStatus(connection);
+    }
+
+    // What a pull changes: the badge, the report and, after a rejected JQL, the interval switch.
+    // The other fields keep what the user typed, a pasted token included.
+    _fillStatus(connection) {
+        const badge = this._status;
+        if (badge) {
+            const status = connection.authStatus || 'none';
+            badge.textContent = status === 'saved' ? (connection.jiraBoardName ? 'Connected' : 'Token saved')
+                : status === 'expired' ? 'Expired' : 'Not connected';
+            badge.className = 'badge ' + (status === 'saved' ? 'text-bg-success' : status === 'expired' ? 'text-bg-danger' : 'text-bg-secondary');
+        }
+        if (connection.disabledReason) this._check('[data-jira-enabled]', false);
         this._report(connection.disabledReason || connection.lastReport || '');
     }
 
@@ -310,7 +322,7 @@ export class BoardJiraPanel {
         await this._run(async () => {
             const confirmed = await confirmDialog({
                 title: 'Unlink Jira board',
-                message: 'Stop syncing this board with Jira and forget its saved API token? The board, imported cards, comments, files and sessions stay in VibeRails. Nothing is changed in Jira.',
+                message: 'Stop syncing this board with Jira and forget its saved API token? The board, imported cards, comments, files and sessions stay in VibeRails. Nothing is changed in Jira. Connecting the same Jira board again later imports its issues again as new cards.',
                 confirmLabel: 'Unlink Jira',
                 danger: true
             });
@@ -357,9 +369,12 @@ export class BoardJiraPanel {
             this._report(dryRun ? 'Dry run…' : 'Pulling…');
             const report = await BoardApi.pullJiraAsync(this._board, dryRun);
             if (!this._alive()) return;
+            const moved = !!report.boardId && report.boardId !== this._board;
             if (report.boardId) this._board = report.boardId;
             pulled = !dryRun;
-            if (!dryRun) await this._load();
+            // A pull that moved the connection to its dedicated board remapped its lane ids, so
+            // the whole form reloads. Otherwise only the status does: unsaved edits stay.
+            if (!dryRun) await (moved ? this._load() : this._loadStatus());
             if (!this._alive()) return;
             this._report(report.message || report.outcome);
         });

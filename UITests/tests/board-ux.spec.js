@@ -1399,8 +1399,8 @@ for (const width of [1440, 390]) {
         await expect(page.locator('[data-board-select]')).toHaveValue('brd_ado');
         await expect(page.locator('.modal-title')).toHaveText('Board · Azure DevOps · Fabrikam Team');
         await expect(page.locator('.modal-title img')).toHaveAttribute('src', 'assets/img/azure-devops.svg');
-        // The pull reloads the saved connection, as Pull now does.
-        await expect(panel.locator('[data-ado-summary]')).toContainText('Azure DevOps board Stories');
+        // The pull refreshes only the status, as Pull now does, so Connect's board summary stays.
+        await expect(panel.locator('[data-ado-summary]')).toContainText('Stories (Fabrikam Team) · about 7 work items');
         await expect(page.locator('.modal-header [data-ado-status]')).toHaveText('Connected');
         await expect(panel.getByLabel('Personal access token')).toHaveValue('');
         await page.screenshot({ path: testInfo.outputPath(`board-new-ado-connected-${width}.png`) });

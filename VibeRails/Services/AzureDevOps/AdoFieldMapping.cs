@@ -29,6 +29,9 @@ public static class AdoFields
     /// <summary>Requested only when field discovery finds them: an unknown field fails the whole batch.</summary>
     public static readonly string[] Optional = [BoardColumn, Priority, ReproSteps, AcceptanceCriteria];
 
+    /// <summary>The HTML text fields, which can hold pasted logs and images: left out of a lone item too large to read.</summary>
+    public static readonly string[] LongText = [Description, ReproSteps, AcceptanceCriteria];
+
     /// <summary>The process estimate fields: Agile, Scrum and Basic, CMMI.</summary>
     public static readonly string[] Estimates = [StoryPoints, Effort, Size];
 
@@ -92,11 +95,17 @@ public static class AdoFieldMapping
         return description.Length <= MaxDescriptionLength ? description : description[..MaxDescriptionLength];
     }
 
+    /// <summary>
+    /// The backlog item of each process is a feature card: User Story (Agile), Product Backlog Item
+    /// (Scrum), Requirement (CMMI) and Issue (Basic, the default for new projects), as
+    /// <see cref="DetectPointsField"/> treats them. A CMMI Issue, which is not a backlog item, maps
+    /// the same way.
+    /// </summary>
     public static string MapType(string? workItemType)
     {
         return workItemType?.Trim().ToLowerInvariant() switch
         {
-            "user story" or "product backlog item" or "requirement" or "feature" or "epic" => BoardCardTypes.Feature,
+            "user story" or "product backlog item" or "requirement" or "issue" or "feature" or "epic" => BoardCardTypes.Feature,
             "bug" => BoardCardTypes.Bug,
             "spike" => BoardCardTypes.ResearchSpike,
             _ => BoardCardTypes.Task

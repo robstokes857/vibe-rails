@@ -64,6 +64,75 @@ public sealed class JiraDeliveryServiceTests : IDisposable
         Assert.Equal("https://jira.example/browse/TEST-1", (await boards.GetCardAsync(Project, card.Id, Ct))!.JiraIssueUrl);
     }
 
+    /// <summary>
+    /// The queue stores "{author}: {text}". An agent keeps its name, but a person's own comment
+    /// used to reach the issue as "You: …" under their own Jira account.
+    /// </summary>
+    [Fact]
+    public async Task APersonsCommentIsPostedAsWritten_AnAgentsKeepsItsName()
+    {
+        var card = await CardAsync();
+        await boards.AddCommentAsync(Project, card.Id, BoardAuthor.User(), "Fixed in build 42", Ct);
+        await boards.AddCommentAsync(Project, card.Id, BoardAuthor.Agent("Codex", "codex", null), "Tests pass", Ct);
+        await boards.AddCommentAsync(Project, card.Id, BoardAuthor.User(), "You: quoting myself", Ct);
+
+        await Service().DrainAsync(Ct);
+
+        // Comments made in the same millisecond may drain in either order.
+        var bodies = client.Invocations.Select(call => (string)call.Arguments[4]).Order(StringComparer.Ordinal).ToList();
+        Assert.Equal(["Codex: Tests pass", "Fixed in build 42", "You: quoting myself"], bodies);
+    }
+
+    /// <summary>
+    /// A 429 certainly posted nothing. The update waits for a later drain instead of failing for
+    /// good, and the drain stops sending so a burst does not burn the rest of the queue.
+    /// </summary>
+    [Fact]
+    public async Task ARateLimitedUpdateWaitsForALaterDrain_AndStopsThisOne()
+    {
+        var card = await CardAsync();
+        await boards.AddCommentAsync(Project, card.Id, BoardAuthor.User(), "First", Ct);
+        await boards.AddCommentAsync(Project, card.Id, BoardAuthor.User(), "Second", Ct);
+        client.Setup(c => c.AddCommentAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new JiraCommentResult(false, false, "Jira rate limited the comment. Wait before trying again.", RateLimited: true));
+
+        await Service().DrainAsync(Ct);
+
+        Assert.Single(client.Invocations);
+        var waiting = await store.GetJiraDeliveriesAsync(Project, card.Id, Ct);
+        Assert.All(waiting, delivery => Assert.Equal("pending", delivery.Status));
+        Assert.Contains(waiting, delivery => delivery.Message == "Jira rate limited this update. It is sent again shortly.");
+
+        client.Setup(c => c.AddCommentAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new JiraCommentResult(true, false, "Posted", "124"));
+        await Service().DrainAsync(Ct);
+        Assert.All(await store.GetJiraDeliveriesAsync(Project, card.Id, Ct), delivery => Assert.Equal("sent", delivery.Status));
+    }
+
+    /// <summary>
+    /// Moving a card past its lane's Automations records why no run followed. That is local lane
+    /// bookkeeping, like skip_lane_step's note, and must not be posted to the issue.
+    /// </summary>
+    [Fact]
+    public async Task ALaneEntrySkipNoteStaysOffJira()
+    {
+        var card = await CardAsync();
+        var review = (await store.GetColumnsAsync(Project, Ct, card.BoardId)).First(lane => lane.Id != card.ColumnId);
+        await store.SaveLaunchLaneAsync(Project, review.Id, new([new("preset_saved", "preset")], 0), Ct);
+        Assert.Empty(await store.GetPendingJiraDeliveriesAsync(Ct));
+
+        var moved = await boards.MoveCardAsync(Project, card.Id, new BoardCardMoveRequest(review.Id, SkipLaneAutomations: true,
+            Author: BoardAuthor.Agent("Codex", "codex", null), SkipReason: "The review lane's preset does not apply to this card."), Ct);
+
+        Assert.NotNull(moved);
+        var skip = Assert.Single((await boards.GetCardAsync(Project, card.Id, Ct))!.Comments, c => c.Body.Contains("lane Automations skipped"));
+        Assert.False(skip.SyncToJira);
+        Assert.Empty(await store.GetPendingJiraDeliveriesAsync(Ct));
+        Assert.Empty(await store.GetPendingAdoDeliveriesAsync(Ct));
+    }
+
     [Fact]
     public async Task SessionAttachmentCreatesOneShareAndPostsItToTheOriginalIssueAfterAMove()
     {

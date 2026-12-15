@@ -15,4 +15,24 @@ public class TrackerPullLock(string path)
         CrossProcessFileLock.BesideStateDatabase(ParserConfigs.GetStatePath(), fileName);
 
     internal CrossProcessFileLock? TryAcquire() => CrossProcessFileLock.TryAcquire(path);
+
+    /// <summary>How long a person's save, test, unlink, pull or explicit comment waits for the lock.</summary>
+    public static readonly TimeSpan InteractiveWait = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// Waits up to <see cref="InteractiveWait"/> for the lock, or null. The activity drain takes it
+    /// every five seconds, usually for milliseconds, so an action someone started waits that out
+    /// instead of failing as busy. Scheduled work keeps <see cref="TryAcquire"/> and never waits.
+    /// </summary>
+    internal async Task<CrossProcessFileLock?> AcquireInteractiveAsync(CancellationToken cancellationToken)
+    {
+        var deadline = DateTime.UtcNow + InteractiveWait;
+        while (true)
+        {
+            var held = TryAcquire();
+            if (held is not null || DateTime.UtcNow >= deadline)
+                return held;
+            await Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken);
+        }
+    }
 }

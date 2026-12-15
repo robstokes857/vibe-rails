@@ -11,7 +11,7 @@ public sealed class JiraCommentService(IBoardStore store, IJiraSecretStore secre
         string project, string cardId, string body, IReadOnlyList<string>? sessionLinks, CancellationToken cancellationToken)
     {
         var content = JiraCloudClient.ValidateComment(body, sessionLinks);
-        using var held = jiraLock.TryAcquire()
+        using var held = await jiraLock.AcquireInteractiveAsync(cancellationToken)
             ?? throw new JiraConfigException("Jira is busy connecting or pulling. No comment was posted; try again when it finishes.");
         var links = await store.GetJiraLinksForCardAsync(project, cardId, cancellationToken);
         var connections = await store.GetJiraConnectionsAsync(cancellationToken);

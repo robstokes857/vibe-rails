@@ -40,10 +40,11 @@ public sealed class AdoDeliveryService(IBoardStore store, IAdoSecretStore secret
                 && string.Equals(BoardPaths.NormalizeProjectPath(c.ProjectPath), delivery.ProjectPath, BoardPaths.ProjectPathComparison));
             var card = await store.GetCardDetailAsync(delivery.ProjectPath, delivery.CardId, cancellationToken);
             var links = await store.GetAdoLinksForCardAsync(delivery.ProjectPath, delivery.CardId, cancellationToken);
+            var source = card?.Comments.Concat(card.Notes).FirstOrDefault(c => c.Id == delivery.SourceId);
             if (connection is null || card is null
                 || !links.Any(l => l.ConnectionId == delivery.ConnectionId && l.WorkItemId == delivery.WorkItemId)
                 || (delivery.Kind == "session" && !card.Sessions.Any(s => s.SessionId == delivery.SourceId))
-                || (delivery.Kind == "comment" && !card.Comments.Concat(card.Notes).Any(c => c.Id == delivery.SourceId)))
+                || (delivery.Kind == "comment" && source is null))
             {
                 await FinishAsync(delivery, "pending", "cancelled", "The Azure DevOps connection or source activity is no longer linked.", null, cancellationToken);
                 continue;
@@ -78,10 +79,15 @@ public sealed class AdoDeliveryService(IBoardStore store, IAdoSecretStore secret
                     // Save the capability before posting. No blind re-creation or re-post after a crash.
                     await store.SetAdoDeliveryAsync(delivery.Id, "sending", "sending", null, url, cancellationToken);
                 }
+                var body = delivery.Kind == "comment" ? BoardJiraCommentPolicy.OutboundBody(delivery.Body, source?.Author) : delivery.Body;
                 var result = await client.AddCommentAsync(connection.Organization, connection.Project, token, delivery.WorkItemId,
-                    delivery.Body, url is null ? [] : [url], cancellationToken);
-                await FinishAsync(delivery, "sending", result.Success ? "sent" : result.MayHavePosted ? "uncertain" : "failed",
-                    result.Message, url, cancellationToken);
+                    body, url is null ? [] : [url], cancellationToken);
+                // A 429 certainly posted nothing: the event waits for a later drain, and this drain
+                // sends nothing more, rather than failing every update in a burst for good.
+                await FinishAsync(delivery, "sending",
+                    result.Success ? "sent" : result.RateLimited ? "pending" : result.MayHavePosted ? "uncertain" : "failed",
+                    result.RateLimited ? "Azure DevOps rate limited this update. It is sent again shortly." : result.Message, url, cancellationToken);
+                if (result.RateLimited) return;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
             catch (AdoConfigException ex)
@@ -111,7 +117,7 @@ public sealed class AdoCommentService(IBoardStore store, IAdoSecretStore secrets
         string project, string cardId, string body, IReadOnlyList<string>? sessionLinks, CancellationToken cancellationToken)
     {
         var content = AzureDevOpsClient.ValidateComment(body, sessionLinks);
-        using var held = pullLock.TryAcquire()
+        using var held = await pullLock.AcquireInteractiveAsync(cancellationToken)
             ?? throw new AdoConfigException("Azure DevOps is busy connecting or pulling. No comment was posted; try again when it finishes.");
         var links = await store.GetAdoLinksForCardAsync(project, cardId, cancellationToken);
         var connections = await store.GetAdoConnectionsAsync(cancellationToken);

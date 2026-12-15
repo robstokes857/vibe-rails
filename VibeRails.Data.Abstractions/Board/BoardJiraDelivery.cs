@@ -14,6 +14,20 @@ public sealed record BoardJiraDelivery(string Id, string CardId, string ProjectP
 /// </summary>
 public static class BoardJiraCommentPolicy
 {
+    /// <summary>
+    /// The text a queued comment posts. The queue triggers (every binary's) store
+    /// "{AuthorLabel}: {Body}", which credits an agent usefully but turns a person's comment into
+    /// "You: …" under their own tracker account. A person's comment is posted as written.
+    /// </summary>
+    public static string OutboundBody(string queuedBody, BoardAuthor? author)
+    {
+        if (author is not { Kind: BoardAuthor.UserKind }) return queuedBody;
+        var prefix = author.Label + ": ";
+        return queuedBody.StartsWith(prefix, StringComparison.Ordinal) && queuedBody.Length > prefix.Length
+            ? queuedBody[prefix.Length..]
+            : queuedBody;
+    }
+
     public static string? Changes(BoardAuthor author, bool syncToJira)
     {
         var purpose = BoardCommentPurpose.Changes(author);

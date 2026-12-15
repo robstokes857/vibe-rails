@@ -45,7 +45,9 @@ public sealed class AdfReaderTests
                   {"type": "text", "text": " owns the "},
                   {"type": "table"},
                   {"type": "text", "text": " "},
-                  {"type": "inlineCard", "attrs": {"url": "https://example.com"}}
+                  {"type": "inlineCard", "attrs": {"url": "https://example.com/card"}},
+                  {"type": "text", "text": " "},
+                  {"type": "inlineCard"}
                 ]},
                 {"type": "futureNode", "content": [{"type": "text", "text": "ignored"}]}
               ]
@@ -64,9 +66,78 @@ public sealed class AdfReaderTests
         Assert.Contains("[image]", text);
         Assert.Contains("@Ada", text);
         Assert.Contains("[table]", text);
+        Assert.Contains("https://example.com/card", text);
         Assert.Contains("[link card]", text);
         Assert.DoesNotContain("ignored", text);
         Assert.DoesNotContain("futureNode", text);
+    }
+
+    /// <summary>
+    /// An issue is read once, at import, so text inside containers must survive: acceptance
+    /// criteria commonly live in panels, expands, layouts, task lists and tables.
+    /// </summary>
+    [Fact]
+    public void KeepsTextInsideContainers()
+    {
+        const string json = """
+            {
+              "type": "doc",
+              "content": [
+                {"type": "panel", "attrs": {"panelType": "info"}, "content": [
+                  {"type": "paragraph", "content": [{"type": "text", "text": "Panel text"}]}
+                ]},
+                {"type": "expand", "attrs": {"title": "Details"}, "content": [
+                  {"type": "paragraph", "content": [{"type": "text", "text": "Hidden text"}]}
+                ]},
+                {"type": "layoutSection", "content": [
+                  {"type": "layoutColumn", "attrs": {"width": 50}, "content": [
+                    {"type": "paragraph", "content": [{"type": "text", "text": "Left"}]}]},
+                  {"type": "layoutColumn", "attrs": {"width": 50}, "content": [
+                    {"type": "paragraph", "content": [{"type": "text", "text": "Right"}]}]}
+                ]},
+                {"type": "taskList", "attrs": {"localId": "t"}, "content": [
+                  {"type": "taskItem", "attrs": {"localId": "1", "state": "DONE"}, "content": [{"type": "text", "text": "Done step"}]},
+                  {"type": "taskItem", "attrs": {"localId": "2", "state": "TODO"}, "content": [{"type": "text", "text": "Open step"}]}
+                ]},
+                {"type": "decisionList", "content": [
+                  {"type": "decisionItem", "attrs": {"state": "DECIDED"}, "content": [{"type": "text", "text": "Use SQLite"}]}
+                ]},
+                {"type": "table", "content": [
+                  {"type": "tableRow", "content": [
+                    {"type": "tableHeader", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Given"}]}]},
+                    {"type": "tableHeader", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Then"}]}]}
+                  ]},
+                  {"type": "tableRow", "content": [
+                    {"type": "tableCell", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "a|b"}]}]},
+                    {"type": "tableCell", "content": [
+                      {"type": "paragraph", "content": [{"type": "text", "text": "line one"}]},
+                      {"type": "paragraph", "content": [{"type": "text", "text": "line two"}]}
+                    ]}
+                  ]}
+                ]},
+                {"type": "paragraph", "content": [
+                  {"type": "status", "attrs": {"text": "IN PROGRESS", "color": "blue"}},
+                  {"type": "text", "text": " by "},
+                  {"type": "date", "attrs": {"timestamp": "1767225600000"}},
+                  {"type": "text", "text": " "},
+                  {"type": "date", "attrs": {"timestamp": "not a number"}}
+                ]},
+                {"type": "heading", "attrs": {"level": "2"}, "content": [{"type": "text", "text": "Odd level"}]}
+              ]
+            }
+            """;
+
+        var text = AdfReader.ToText(json);
+
+        Assert.Contains("Panel text", text);
+        Assert.Contains("**Details**\n\nHidden text", text);
+        Assert.Contains("Left\n\nRight", text);
+        Assert.Contains("- [x] Done step\n- [ ] Open step", text);
+        Assert.Contains("- Use SQLite", text);
+        Assert.Contains("| Given | Then |\n| --- | --- |\n| a\\|b | line one line two |", text);
+        Assert.Contains("[IN PROGRESS] by 2026-01-01", text);
+        Assert.Contains("# Odd level", text);
+        Assert.DoesNotContain("[panel]", text);
     }
 
     [Fact]

@@ -8,7 +8,8 @@ using VibeRails.Services.VCA;
 namespace VibeRails.Services.AzureDevOps;
 
 /// <summary>The outcome of one non-retried Azure DevOps comment POST, in the Jira comment result's shape.</summary>
-public sealed record AdoCommentResult(bool Success, bool MayHavePosted, string Message, string? CommentId = null);
+/// <param name="RateLimited">A 429, which posted nothing: delivery tries again later.</param>
+public sealed record AdoCommentResult(bool Success, bool MayHavePosted, string Message, string? CommentId = null, bool RateLimited = false);
 
 /// <summary>Posts comments to a work item in the saved organization using its saved token.</summary>
 public interface IAdoCommentClient
@@ -66,7 +67,7 @@ public sealed partial class AzureDevOpsClient
                     HttpStatusCode.TooManyRequests => "Azure DevOps rate limited the comment. Wait before trying again.",
                     _ => UnconfirmedComment
                 };
-                return new(false, message == UnconfirmedComment, message);
+                return new(false, message == UnconfirmedComment, message, RateLimited: response.StatusCode == HttpStatusCode.TooManyRequests);
             }
             if (!IsJson(response))
                 return new(false, false, RefusedComment);

@@ -56,7 +56,7 @@ public sealed class AdoFieldMappingTests
     [InlineData("Bug", "bug")]
     [InlineData("Spike", "research-spike")]
     [InlineData("Task", "task")]
-    [InlineData("Issue", "task")]
+    [InlineData("Issue", "feature")]
     [InlineData("Test Case", "task")]
     [InlineData(null, "task")]
     public void MapsWorkItemTypes(string? type, string expected) =>

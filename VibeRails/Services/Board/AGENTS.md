@@ -1047,6 +1047,25 @@ Import classification is batched behind `IBoardStore`: Jira checks each search p
 Azure DevOps checks queried IDs before downloading work-item detail batches. Live and deleted
 links remain distinct in pull counts, and neither is fetched or mapped again by ADO.
 
+Connection rules both trackers share (VIBE-423):
+- One connection per tracker source in a project. Links belong to a connection id, so Save
+  refuses a second connection to the same Jira board (or JQL) or Azure DevOps board (or query),
+  naming the board that has it; otherwise Connect from the board a connection moved away from, or
+  from New board, imported everything again. Unlink still drops the connection id, so connecting
+  the same source after an unlink imports again; the unlink dialog says so.
+- The 15-minute switch is saved as sent, token or not; `PullDueAsync` skips a tokenless connection.
+- Save makes a dedicated board before Connect reads the source's name. Connect then replaces only
+  the provisional label ("Jira · {board id}", "Azure DevOps · {project}") in the same transaction as
+  the name check, so a user's rename is kept.
+- A person's Save, Test, Unlink, Pull now or explicit comment waits up to three seconds for the
+  tracker lock (`AcquireInteractiveAsync`); the drain and the scheduled pull only `TryAcquire`.
+- A scheduled pull that throws records a `failed` LastReport instead of leaving the last good one.
+- A pull reads at most 2,000 items (40 Jira pages, 10 Azure DevOps batches) and says so in its
+  report when it stops there, since every pull starts again from the first page.
+- Comment text a connection queues is "{AuthorLabel}: {Body}"; a person's comment is posted as
+  written (`BoardJiraCommentPolicy.OutboundBody`). A move that skips lane Automations writes its
+  explanation as a local-only comment, like `skip_lane_step`.
+
 ## Dedicated Azure DevOps boards (VIBE-167)
 
 `Services/AzureDevOps/` mirrors the Jira pull class for class (client, pull service, scheduler,
@@ -1086,7 +1105,10 @@ Rules specific to Azure DevOps:
   that can span processes, each work item gets its own: its type's field, else the estimate field
   it has a value in. An item with neither is imported without points.
 - Every batch (at most 10 × 200) is read before anything is applied. A pull that stops part way
-  writes nothing.
+  writes nothing. A batch over the 4 MiB response cap (`AdoCallOutcome.TooLarge`: HTML fields
+  holding pasted logs or images) is read again in halves; a lone item still over it is read
+  without `AdoFields.LongText` and imported with a note, so it never stops a later pull.
+- Basic's Issue, like User Story, Product Backlog Item and Requirement, is a feature card.
 - A new organization or project mints a new connection id. An organization change needs the PAT
   again; a project change in the same organization carries the saved PAT over.
 

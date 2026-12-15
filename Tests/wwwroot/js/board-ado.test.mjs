@@ -440,6 +440,20 @@ test('pull now reports the server text and reloads the connection', async () => 
     assert.equal(calls.filter(call => String(call[0]).endsWith('?settings=true')).length, 2);
 });
 
+test('pull now refreshes only the status, so unsaved edits and a pasted token stay', async () => {
+    const { panel, fields } = createHarness();
+    await panel.activate();
+    fields.get('[data-ado-token]').value = 'typed-secret';
+    fields.get('[data-ado-narrow]').value = "[System.Tags] CONTAINS 'typed'";
+    fields.get('[data-ado-enabled]').checked = false;
+    await panel._pull(false);
+    assert.equal(fields.get('[data-ado-token]').value, 'typed-secret');
+    assert.equal(fields.get('[data-ado-narrow]').value, "[System.Tags] CONTAINS 'typed'");
+    assert.equal(fields.get('[data-ado-enabled]').checked, false);
+    assert.equal(fields.get('[data-ado-status]').textContent, 'Connected');
+    assert.match(fields.get('[data-ado-report]').textContent, /already imported/);
+});
+
 test('column names and lane names are escaped in the lane map', () => {
     const html = adoLaneRows([{ name: '<script>', laneId: null, laneName: null, automatic: true }], [{ id: '"x', name: '<i>' }]);
     assert.ok(!html.includes('<script>'));

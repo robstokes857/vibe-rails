@@ -77,6 +77,8 @@ public sealed class JiraPullService(
     JiraPullLock pullLock) : IJiraPullService
 {
     public const string OverflowLaneName = JiraFieldMapping.OverflowLaneName;
+    /// <summary>The most search pages one pull reads (40 of 50 issues, Azure DevOps' 2,000 work items).</summary>
+    public const int MaxPages = 40;
     private static readonly BoardAuthor JiraAuthor = BoardAuthor.Agent("Jira", null, null);
 
     public async Task<BoardJiraConnectionRecord?> GetAsync(string projectPath, string boardId, CancellationToken cancellationToken)
@@ -100,10 +102,11 @@ public sealed class JiraPullService(
     public async Task<BoardJiraConnectionRecord> SaveAsync(
         string projectPath, string boardId, BoardJiraConnectionSave save, string? apiToken, CancellationToken cancellationToken)
     {
-        using var held = pullLock.TryAcquire();
+        using var held = await pullLock.AcquireInteractiveAsync(cancellationToken);
         if (held is null) throw new JiraConfigException("Another Jira operation is running. Try again when it finishes.");
         var existing = await store.GetJiraConnectionAsync(projectPath, boardId, cancellationToken);
         var source = ResolveSource(save, existing);
+        await RefuseSecondConnectionAsync(projectPath, existing, source, cancellationToken);
         var email = save.Email.Trim();
         if (email.Length == 0 || !email.Contains('@'))
             throw new JiraConfigException("Email is the Atlassian account the API token belongs to.");
@@ -136,7 +139,10 @@ public sealed class JiraPullService(
         var saved = await store.SaveJiraConnectionAsync(new BoardJiraConnectionRecord(
             id, projectPath, boardId, source.Origin, email, hasToken,
             hasToken ? BoardJiraAuthStatus.Saved : BoardJiraAuthStatus.None,
-            field, source.Jql, save.Enabled && hasToken, null,
+            // The interval switch is saved as chosen. A Connect without the token used to save it
+            // off, and the form then showed it off, so adding the token left pulls paused.
+            // PullDueAsync skips a connection with no token anyway.
+            field, source.Jql, save.Enabled, null,
             existing?.OverflowColumnId,
             siteChanged ? null : existing?.LastTestedUtc,
             siteChanged ? null : existing?.LastPullUtc,
@@ -156,7 +162,7 @@ public sealed class JiraPullService(
     /// <inheritdoc />
     public async Task<bool> UnlinkAsync(string projectPath, string boardId, CancellationToken cancellationToken)
     {
-        using var held = pullLock.TryAcquire();
+        using var held = await pullLock.AcquireInteractiveAsync(cancellationToken);
         if (held is null) throw new JiraConfigException("Another Jira operation is running. Try again when it finishes.");
         if (await store.GetBoardAsync(projectPath, boardId, cancellationToken) is null)
             return false;
@@ -173,6 +179,32 @@ public sealed class JiraPullService(
 
     private sealed record ConnectionSource(
         string Origin, string? Link, string? JiraBoardId, string? JiraBoardName, string Jql, bool SameBoard);
+
+    /// <summary>
+    /// One connection per Jira source in a project. Links belong to a connection id, so a second
+    /// connection to the same board (Connect again from the board it moved away from, or from New
+    /// board) would import every issue onto another board, and again on every pull.
+    /// </summary>
+    private async Task RefuseSecondConnectionAsync(
+        string projectPath, BoardJiraConnectionRecord? existing, ConnectionSource source, CancellationToken cancellationToken)
+    {
+        var project = BoardPaths.NormalizeProjectPath(projectPath);
+        foreach (var other in await store.GetJiraConnectionsAsync(cancellationToken))
+        {
+            if (other.Id == existing?.Id
+                || !string.Equals(BoardPaths.NormalizeProjectPath(other.ProjectPath), project, BoardPaths.ProjectPathComparison)
+                || !string.Equals(other.SiteUrl, source.Origin, StringComparison.OrdinalIgnoreCase))
+                continue;
+            var same = source.JiraBoardId is { } jiraBoardId
+                ? BoardIdOf(other) == jiraBoardId
+                : BoardIdOf(other) is null && string.Equals(other.Jql.Trim(), source.Jql.Trim(), StringComparison.Ordinal);
+            if (!same)
+                continue;
+            var name = (await store.GetBoardAsync(other.ProjectPath, other.BoardId, cancellationToken))?.Name ?? "another board";
+            throw new JiraConfigException(
+                $"This Jira source is already connected to the board \"{name}\". Open that board's settings instead: a second connection would import every issue again.");
+        }
+    }
 
     /// <summary>
     /// Where the issues come from: a pasted link, the VB-40 site plus JQL, or (neither given) the
@@ -208,7 +240,7 @@ public sealed class JiraPullService(
     public async Task<JiraTestReport> TestAsync(string projectPath, string boardId, CancellationToken cancellationToken)
     {
         // A late test result must never recreate a connection after Unlink completes.
-        using var held = pullLock.TryAcquire();
+        using var held = await pullLock.AcquireInteractiveAsync(cancellationToken);
         if (held is null) throw new JiraConfigException("Another Jira operation is running. Try again when it finishes.");
         var connection = await RequireReady(projectPath, boardId, requireSource: false, cancellationToken);
         var token = secrets.ReadToken(connection.Id)
@@ -238,6 +270,10 @@ public sealed class JiraPullService(
                 Jql = sameBoard && board!.Jql is { } jql ? jql : current.Jql,
                 ColumnMap = sameBoard && board!.ColumnMap is { } map ? map : current.ColumnMap
             }, cancellationToken);
+            // The dedicated board was made before the name was known: replace its provisional
+            // "Jira · {board id}" label now (a name the user gave it is kept).
+            if (sameBoard && current.DedicatedBoard && !string.IsNullOrWhiteSpace(board!.Name))
+                await store.EnsureDedicatedJiraBoardAsync(projectPath, current.Id, cancellationToken);
         }
         return new JiraTestReport(error is null, result.Value, error, board?.Summary);
     }
@@ -300,7 +336,7 @@ public sealed class JiraPullService(
             return await PullConnectionAsync(connection, token, dryRun, cancellationToken);
 
         // One writing pull at a time across every VibeRails process on this machine.
-        using var held = pullLock.TryAcquire();
+        using var held = await pullLock.AcquireInteractiveAsync(cancellationToken);
         if (held is null)
             return Report(dryRun, "busy", new TrackerPullCounts(), "Another Jira pull is running. Try again when it finishes.");
         connection = await store.EnsureDedicatedJiraBoardAsync(projectPath, connection.Id, cancellationToken);
@@ -332,9 +368,10 @@ public sealed class JiraPullService(
             var token = secrets.ReadToken(connection.Id);
             if (token is null)
                 continue;
+            BoardJiraConnectionRecord? dedicated = null;
             try
             {
-                var dedicated = await store.EnsureDedicatedJiraBoardAsync(connection.ProjectPath, connection.Id, cancellationToken);
+                dedicated = await store.EnsureDedicatedJiraBoardAsync(connection.ProjectPath, connection.Id, cancellationToken);
                 var report = await PullConnectionAsync(dedicated, token, dryRun: false, cancellationToken);
                 await Remember(dedicated, report, cancellationToken);
             }
@@ -342,9 +379,15 @@ public sealed class JiraPullService(
             {
                 throw;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                // One board's pull never sinks the scheduler cycle. The next interval tries again.
+                // One board's pull never sinks the scheduler cycle. The next interval tries again,
+                // and the report says this one failed instead of showing the last good pull.
+                var message = ex is JiraConfigException or BoardValidationException
+                    ? ex.Message
+                    : "The scheduled pull stopped on an unexpected error. The next interval tries again.";
+                try { await Remember(dedicated ?? connection, Report(false, "failed", new TrackerPullCounts(), message), cancellationToken); }
+                catch (Exception) when (!cancellationToken.IsCancellationRequested) { }
             }
         }
         return true;
@@ -404,11 +447,17 @@ public sealed class JiraPullService(
 
             pageToken = page.Value.NextPageToken;
             pages++;
-            if (pageToken is null || pages >= 40)
+            if (pageToken is null || pages >= MaxPages)
                 break;
         }
 
-        return Report(dryRun, "ok", counts, counts.Message(dryRun));
+        // Every pull starts from the first page, so issues past the cap are never reached: say so,
+        // as Azure DevOps does, rather than report a quiet "ok".
+        var message = counts.Message(dryRun);
+        if (pageToken is not null)
+            message += $" Stopped after the first {MaxPages * JiraCloudClient.PageSize} issues; later ones are not imported."
+                + " Narrow the issues under Board settings, Jira Cloud, Advanced to reach them.";
+        return Report(dryRun, "ok", counts, message);
 
         JiraPullReport Stopped(JiraCallOutcome outcome, string? detail) => outcome switch
         {

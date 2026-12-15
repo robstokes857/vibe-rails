@@ -58,6 +58,30 @@ public sealed class JiraPullServiceTests : IDisposable
         Assert.Null(await _store.FindCardAsync(_project, deleted.CardId, Ct));
     }
 
+    /// <summary>
+    /// Every pull starts from the first page, so issues past the page cap are never reached. The
+    /// report has to say so instead of a quiet "ok", as the Azure DevOps pull does.
+    /// </summary>
+    [Fact]
+    public async Task APullThatStopsAtThePageCap_SaysLaterIssuesWereNotImported()
+    {
+        var service = Service();
+        var connection = await service.SaveAsync(_project, (await BoardWithLanes()).Id, Save("secret-token"), "secret-token", Ct);
+        for (var page = 0; page < JiraPullService.MaxPages; page++)
+            _jira.Pages.Enqueue(new JiraSearchPage(
+                [Issue((1000 + page).ToString(), $"PROJ-{page + 1}", "2026-09-01T00:00:00.000Z", "Work", "Task", "Medium", "Backlog")],
+                "next-" + page));
+
+        var report = await service.PullAsync(_project, connection.BoardId, dryRun: true, Ct);
+
+        Assert.Equal(JiraPullService.MaxPages, _jira.Searches);
+        Assert.Equal(JiraPullService.MaxPages, report.Created);
+        Assert.Contains("Stopped after the first 2000 issues", report.Message);
+
+        _jira.Pages.Enqueue(Page(Issue("1", "PROJ-1", "2026-09-01T00:00:00.000Z", "Work", "Task", "Medium", "Backlog")));
+        Assert.DoesNotContain("Stopped after", (await service.PullAsync(_project, connection.BoardId, dryRun: true, Ct)).Message);
+    }
+
     [Fact]
     public async Task AnIssueImportedWithoutADescription_IsNotRepairedByALaterPull()
     {
@@ -142,7 +166,8 @@ public sealed class JiraPullServiceTests : IDisposable
         await service.PullAsync(_project, saved.BoardId, false, Ct);
         var card = Assert.Single(await _store.GetCardsAsync(_project, Ct, saved.BoardId));
         await _store.AddCommentAsync(_project, card.Id, BoardAuthor.User(), "Keep this note", Ct);
-        var other = await service.SaveAsync(_project, source.Id, Save("other-token"), "other-token", Ct);
+        // Another source: the same one is refused while the first connection holds it.
+        var other = await service.SaveAsync(_project, source.Id, Save("other-token") with { Jql = "project = OPS" }, "other-token", Ct);
 
         Assert.False(await service.UnlinkAsync(_project + "-foreign", saved.BoardId, Ct));
         Assert.False(await _store.DeleteJiraConnectionAsync(_project + "-foreign", saved.BoardId, saved.Id, Ct));
@@ -299,7 +324,7 @@ public sealed class JiraPullServiceTests : IDisposable
         Assert.Equal("Jira work", (await _store.GetBoardAsync(_project, empty.Id, Ct))!.Name);
 
         var template = await _store.CreateBoardAsync(_project, "Template", Ct);
-        var copied = await service.SaveAsync(_project, template.Id, Save("secret-token") with { NewBoard = true }, "secret-token", Ct);
+        var copied = await service.SaveAsync(_project, template.Id, Save("secret-token") with { NewBoard = true, Jql = "project = OPS" }, "secret-token", Ct);
         Assert.NotEqual(template.Id, copied.BoardId);
         Assert.True(copied.DedicatedBoard);
         Assert.Null(await _store.GetJiraConnectionAsync(_project, template.Id, Ct));
@@ -661,6 +686,31 @@ public sealed class JiraPullServiceTests : IDisposable
         Assert.Equal(1, (await service.PullAsync(_project, board.Id, dryRun: false, Ct)).Created);
     }
 
+    /// <summary>
+    /// The activity drain takes the lock every five seconds, usually for milliseconds. A person's
+    /// Pull now that lands on it waits that out instead of reporting busy; the scheduled pull
+    /// still never waits.
+    /// </summary>
+    [Fact]
+    public async Task APersonsPullWaitsOutABriefHold_TheSchedulerDoesNot()
+    {
+        var service = Service();
+        var board = await BoardWithLanes();
+        board = board with { Id = (await service.SaveAsync(_project, board.Id, Save("secret-token"), "secret-token", Ct)).BoardId };
+        _jira.Pages.Enqueue(Page(Issue("100", "PROJ-1", "2026-09-01T00:00:00.000Z", "After a short hold", "Task", "Medium", "Backlog")));
+
+        var held = CrossProcessFileLock.TryAcquire(LockPath);
+        Assert.NotNull(held);
+        Assert.False(await service.PullDueAsync(Ct));
+        var pulling = service.PullAsync(_project, board.Id, dryRun: false, Ct);
+        await Task.Delay(300, Ct);
+        Assert.False(pulling.IsCompleted);
+        held.Dispose();
+
+        var report = await pulling;
+        Assert.Equal(("ok", 1), (report.Outcome, report.Created));
+    }
+
     [Fact]
     public void SiteUrlRejectsAnythingButAnHttpsOrigin()
     {
@@ -714,6 +764,80 @@ public sealed class JiraPullServiceTests : IDisposable
         var site = await Assert.ThrowsAsync<JiraConfigException>(() =>
             service.SaveAsync(_project, board.Id, LinkSave("https://robstokes857.atlassian.net/"), null, Ct));
         Assert.Contains("not just the site", site.Message);
+    }
+
+    /// <summary>
+    /// Save makes the dedicated board before Connect reads the Jira board, so it starts as
+    /// "Jira · 1". Connect replaces that provisional label once it knows the name; a name the user
+    /// gave the board is never replaced.
+    /// </summary>
+    [Fact]
+    public async Task ConnectNamesTheNewBoardAfterTheJiraBoard_ButKeepsAUsersRename()
+    {
+        var service = Service();
+        var source = await BoardWithLanes();
+        var saved = await service.SaveAsync(_project, source.Id, LinkSave(), "secret-token", Ct);
+        Assert.NotEqual(source.Id, saved.BoardId);
+        Assert.Equal("Jira · 1", (await _store.GetBoardAsync(_project, saved.BoardId, Ct))!.Name);
+
+        Assert.True((await service.TestAsync(_project, saved.BoardId, Ct)).Ok);
+        Assert.Equal("Jira · SCRUM board", (await _store.GetBoardAsync(_project, saved.BoardId, Ct))!.Name);
+
+        await _store.RenameBoardAsync(_project, saved.BoardId, "Sprint work", null, Ct);
+        _jira.Board = _jira.Board with { Name = "Renamed in Jira" };
+        Assert.True((await service.TestAsync(_project, saved.BoardId, Ct)).Ok);
+        _jira.Pages.Enqueue(Page());
+        await service.PullAsync(_project, saved.BoardId, false, Ct);
+        Assert.Equal("Sprint work", (await _store.GetBoardAsync(_project, saved.BoardId, Ct))!.Name);
+    }
+
+    /// <summary>
+    /// Links belong to a connection id, so connecting the same Jira board again (from the board the
+    /// connection moved away from, or from New board) would import every issue a second time.
+    /// Another Jira board in the same project is fine.
+    /// </summary>
+    [Fact]
+    public async Task ConnectingTheSameJiraBoardAgainFromAnotherBoard_IsRefused()
+    {
+        var service = Service();
+        var source = await BoardWithLanes();
+        var first = await service.SaveAsync(_project, source.Id, LinkSave(), "secret-token", Ct);
+        Assert.NotEqual(source.Id, first.BoardId);
+
+        var again = await Assert.ThrowsAsync<JiraConfigException>(() =>
+            service.SaveAsync(_project, source.Id, LinkSave() with { NewBoard = true }, "secret-token", Ct));
+        Assert.Contains("already connected to the board \"Jira · 1\"", again.Message, StringComparison.Ordinal);
+        Assert.Null(await _store.GetJiraConnectionAsync(_project, source.Id, Ct));
+
+        var other = await service.SaveAsync(_project, source.Id,
+            LinkSave("https://robstokes857.atlassian.net/jira/software/projects/OPS/boards/7"), "secret-token", Ct);
+        Assert.NotEqual(first.Id, other.Id);
+        Assert.Equal(first.Id, (await service.SaveAsync(_project, first.BoardId, LinkSave(), null, Ct)).Id);
+    }
+
+    /// <summary>
+    /// A Connect without the token used to save the 15-minute switch off, and the form then showed
+    /// it off, so adding the token left pulls paused. The switch is saved as chosen; the scheduler
+    /// skips a connection that has no token.
+    /// </summary>
+    [Fact]
+    public async Task AConnectWithoutTheTokenKeepsTheIntervalSwitch_AndTheSchedulerWaitsForTheToken()
+    {
+        var service = Service();
+        var board = await BoardWithLanes();
+        var saved = await service.SaveAsync(_project, board.Id, LinkSave(), null, Ct);
+        Assert.True(saved.Enabled);
+        Assert.False(saved.HasToken);
+
+        Assert.True(await service.PullDueAsync(Ct));
+        Assert.Equal(0, _jira.Searches);
+
+        saved = await service.SaveAsync(_project, saved.BoardId, LinkSave(), "secret-token", Ct);
+        Assert.True(saved.Enabled);
+        Assert.True(saved.HasToken);
+        _jira.Pages.Enqueue(Page());
+        Assert.True(await service.PullDueAsync(Ct));
+        Assert.Equal(1, _jira.Searches);
     }
 
     [Fact]

@@ -235,6 +235,31 @@ test('pull now reports the server text and reloads the connection', async () => 
     assert.match(fields.get('[data-jira-report]').textContent, /already imported/);
 });
 
+test('pull now refreshes only the status, so unsaved edits and a pasted token stay', async () => {
+    const { panel, fields } = createHarness();
+    await panel.activate();
+    fields.get('[data-jira-token]').value = 'typed-secret';
+    fields.get('[data-jira-narrow]').value = 'labels = typed';
+    fields.get('[data-jira-points]').value = 'customfield_10099';
+    await panel._pull(false);
+    assert.equal(fields.get('[data-jira-token]').value, 'typed-secret');
+    assert.equal(fields.get('[data-jira-narrow]').value, 'labels = typed');
+    assert.equal(fields.get('[data-jira-points]').value, 'customfield_10099');
+    assert.match(fields.get('[data-jira-report]').textContent, /already imported/);
+});
+
+test('a pull that disabled the connection unchecks the interval switch and says why', async () => {
+    const { panel, fields } = createHarness();
+    await panel.activate();
+    assert.equal(fields.get('[data-jira-enabled]').checked, true);
+    panel.app.apiCall = async (path) => String(path).includes('/jira/pull')
+        ? { outcome: 'bad-jql', message: 'Jira rejected the JQL.' }
+        : savedConnection({ enabled: false, disabledReason: 'Jira rejected the JQL.' });
+    await panel._pull(false);
+    assert.equal(fields.get('[data-jira-enabled]').checked, false);
+    assert.match(fields.get('[data-jira-report]').textContent, /rejected the JQL/);
+});
+
 test('column names and lane names are escaped in the lane map', () => {
     const html = jiraLaneRows([{ name: '<script>', laneId: null, laneName: null, automatic: true }], [{ id: '"x', name: '<i>' }]);
     assert.ok(!html.includes('<script>'));

@@ -189,13 +189,15 @@ public sealed partial class JiraCloudClient(HttpClient http, TimeSpan? requestTi
         {
             return new(JiraCallOutcome.Failed, null, $"Jira did not answer within {_timeout.TotalSeconds:0} seconds for the {what}.", null);
         }
-        catch (HttpRequestException)
-        {
-            return new(JiraCallOutcome.Failed, null, $"Jira could not be reached for the {what}.", null);
-        }
         catch (InvalidDataException)
         {
             return new(JiraCallOutcome.Failed, null, "Jira's response exceeded the 4 MiB limit.", null);
+        }
+        // HttpRequestException from the send; IOException when the connection drops while the
+        // body is read, which would otherwise surface as a 500 or a silent scheduled failure.
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
+        {
+            return new(JiraCallOutcome.Failed, null, $"Jira could not be reached for the {what}.", null);
         }
         catch (JsonException)
         {
