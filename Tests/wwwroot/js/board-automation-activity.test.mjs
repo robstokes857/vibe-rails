@@ -255,6 +255,30 @@ test('activity refresh preserves loaded pages and ignores results after a board 
     } finally { globalThis.document = original; }
 });
 
+test('research polls only pending tiles without rereading the editor or disturbing a live session', async t => {
+    const editor = openEditor(t);
+    const { controller, requests } = harness();
+    const observed = [];
+    editor._boardResearch = { observeProgress: progress => observed.push(progress) };
+    controller.state.cards[0].activeTabId = 'keep';
+    controller.state.cards.push({ id: 'idle' }, { id: 'retry' });
+    controller.researchTiles.update(controller.root, [
+        { id: 'card', researchProgress: { state: 'running' } },
+        { id: 'retry', researchProgress: { state: 'queued', retry: true } }
+    ]);
+    const pending = controller.refreshSessionActivity({ researchOnly: true });
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, '/api/v1/board/cards/activity');
+    assert.deepEqual(requests[0].body.cardIds, ['card', 'retry']);
+    requests[0].resolve({ cards: [{ id: 'card', researchProgress: { state: 'failed' } }] });
+    await pending;
+    assert.deepEqual(observed, [{ state: 'failed' }]);
+    assert.equal(controller.state.cards[0].activeTabId, 'keep');
+    assert.equal(controller.researchTiles.polling, false, 'removed cards stop polling too');
+    await controller.refreshSessionActivity({ researchOnly: true });
+    assert.equal(requests.length, 1);
+});
+
 test('activity refresh batches only loaded IDs and stops batching after navigation', async () => {
     const original = globalThis.document;
     globalThis.document = { querySelector: () => null };

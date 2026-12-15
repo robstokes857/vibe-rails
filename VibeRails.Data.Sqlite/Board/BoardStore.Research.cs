@@ -233,30 +233,39 @@ public sealed partial class BoardStore
             (state, reason) = ("failed", "interrupted");
         if (!eligible) return new(state ?? "off", Reason: reason);
 
-        var described = row.GetBoolean(row.GetOrdinal("Described"));
+        if (state == "queued") return QueuedResearch(reason, null); // An older version's explicit Retry.
+        if (state == "running") return new(state, Reason: reason) { Progress = new(state) };
         var working = row.GetBoolean(row.GetOrdinal("Working"));
-        DateTime? ended = row["EndedUTC"] is string at ? ParseDb(at) : null;
-        var quietUntil = ParseDb((string)row["UpdatedUTC"]) + ResearchQuiet;
-        static BoardResearchStatus Queued(string? why, DateTime? due) =>
-            new("queued", Reason: why) { Progress = new("queued", due, Retry: why == "retry") };
+        var described = row.GetBoolean(row.GetOrdinal("Described"));
         if (state is null)
-            return working ? new("skipped") : described ? Queued(null, quietUntil) : new("waiting", Reason: "description");
-        if (state == "queued") return Queued(reason, null); // An older version's explicit Retry.
-        if (described && !working && state is "complete" or "failed" or "stale")
         {
-            // ResearchTry gives a large change its own round even during the retry delay.
-            if (row["Basis"] is string basis && BoardResearchChange.IsLarge(basis, (string)row["Description"]))
-                return Queued("changed", quietUntil);
-            if (state == "failed" && row["Tries"] is 1L)
-            {
-                var retry = ended + ResearchRetryDelay;
-                return Queued("retry", retry > quietUntil ? retry : quietUntil);
-            }
+            if (working) return new("skipped");
+            return described ? QueuedResearch(null, QuietUntil(row)) : new("waiting", Reason: "description");
         }
+
+        DateTime? ended = row["EndedUTC"] is string at ? ParseDb(at) : null;
+        if (!working && described && NextResearchAttempt(row, state, ended) is { } next) return next;
         return new(state, Reason: reason)
         {
-            Progress = state is "running" or "complete" or "failed" ? new(state, EndedUtc: ended) : null
+            Progress = state is "complete" or "failed" ? new(state, EndedUtc: ended) : null
         };
+    }
+
+    private static BoardResearchStatus QueuedResearch(string? reason, DateTime? due) =>
+        new("queued", Reason: reason) { Progress = new("queued", due, Retry: reason == "retry") };
+
+    private static DateTime QuietUntil(SqliteDataReader row) => ParseDb((string)row["UpdatedUTC"]) + ResearchQuiet;
+
+    // A large change gets a fresh round even during the retry delay, just as in ResearchTry.
+    private static BoardResearchStatus? NextResearchAttempt(SqliteDataReader row, string state, DateTime? ended)
+    {
+        if (state is not ("complete" or "failed" or "stale")) return null;
+        if (row["Basis"] is string basis && BoardResearchChange.IsLarge(basis, (string)row["Description"]))
+            return QueuedResearch("changed", QuietUntil(row));
+        if (state != "failed" || row["Tries"] is not 1L) return null;
+        var quietUntil = QuietUntil(row);
+        var retry = ended + ResearchRetryDelay;
+        return QueuedResearch("retry", retry > quietUntil ? retry : quietUntil);
     }
 
     // One scoped read for the loaded tiles, independent of how many live sessions each has.

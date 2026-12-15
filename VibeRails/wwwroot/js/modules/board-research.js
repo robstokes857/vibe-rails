@@ -130,6 +130,15 @@ export function mountCardResearch(app, root, card, { onFindings = null, onProgre
         const text = researchStatusText(last, view() || (arriving ? 'findings' : '')) + usageText(last);
         if (status.textContent !== text) status.textContent = text;
     }
+    function showStatus(value) {
+        const saved = lastBrief !== undefined && Boolean(value.brief) && value.brief !== lastBrief;
+        lastBrief = value.brief ?? null;
+        last = value;
+        arriving = saved && Boolean(onFindings);
+        onProgress?.(value.progress);
+        render();
+        if (saved) onFindings?.();
+    }
     async function refresh() {
         if (!live() || refreshing) return;
         refreshing = true;
@@ -137,13 +146,7 @@ export function mountCardResearch(app, root, card, { onFindings = null, onProgre
         try {
             const value = await app.apiCall(url, 'GET', null, options(abort.signal));
             if (!live()) return;
-            const saved = lastBrief !== undefined && Boolean(value.brief) && value.brief !== lastBrief;
-            lastBrief = value.brief ?? null;
-            last = value;
-            arriving = saved && Boolean(onFindings);
-            onProgress?.(value.progress);
-            render();
-            if (saved) onFindings?.();
+            showStatus(value);
             // Pending attempts change within seconds; a waiting card changes when its description is saved.
             if (value.state === 'queued' || value.state === 'running') timer = setTimeout(refresh, 2000);
             else if (value.state === 'waiting') timer = setTimeout(refresh, 5000);

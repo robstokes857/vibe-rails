@@ -424,6 +424,35 @@ export class BoardController {
         }
     }
 
+    // Full polls include the editor even if its tile isn't loaded. The faster research poll
+    // follows only pending tiles. Neither reads the unloaded remainder of a completed lane.
+    async readActivityBatches(activityCards, { boardId, cardId, researchOnly, current, signal }) {
+        const empty = { cards: [], columnIds: [], changeToken: null };
+        if (!boardId) return empty;
+        const loaded = new Set(activityCards.map(card => card.id));
+        if (!researchOnly && cardId) loaded.add(cardId);
+        const ids = researchOnly ? [...loaded].filter(id => this.researchTiles.pending(id)) : [...loaded];
+        if (researchOnly && !ids.length) return { ...empty, requestedIds: [] };
+        const cards = [];
+        let columnIds = [], changeToken = null;
+        for (let offset = 0; offset < Math.max(1, ids.length); offset += 100) {
+            if (!current() || signal.aborted) return empty;
+            const activity = await BoardApi.getBoardCardActivityAsync(boardId, ids.slice(offset, offset + 100), { signal });
+            // The first read's token is the oldest: everything read after it is at least as new.
+            if (offset === 0) changeToken = activity.changeToken;
+            cards.push(...activity.cards);
+            columnIds = activity.activeAutomationColumnIds;
+        }
+        return { cards, columnIds, changeToken, requestedIds: researchOnly ? ids : null };
+    }
+
+    updateResearchProgress(activity, editor, cardId) {
+        this.researchTiles.update(this.root, activity.cards, activity.requestedIds);
+        if (!cardId || !editor?.isConnected || editor.dataset.cardId !== cardId) return;
+        const card = activity.cards.find(item => item.id === cardId);
+        if (card) editor._boardResearch?.observeProgress(card.researchProgress);
+    }
+
     // Returns the Board change token of this round's first activity read, if it read any (VIBE-322).
     async refreshSessionActivity({ forceDetail = false, researchOnly = false } = {}) {
         if (this.app.isUiHidden()) return;
@@ -446,32 +475,14 @@ export class BoardController {
         const searchCards = onBoard ? this.boardSearch?.cards?.filter(card =>
             card.isCurrentProject && card.boardId === boardId) || [] : [];
         const activityCards = [...this.state.cards, ...searchCards];
-        const loadedIds = [...new Set(activityCards.map(card => card.id))];
-        // The editor's card rides along even when its tile is not loaded, so its stamp is known.
-        const activityIds = researchOnly ? loadedIds.filter(id => this.researchTiles.pending(id))
-            : onBoard && cardId && !loadedIds.includes(cardId) ? [...loadedIds, cardId] : loadedIds;
-        const readActivity = async () => {
-            if (!onBoard || (researchOnly && !activityIds.length)) return { cards: [], columnIds: [], changeToken: null };
-            const cards = [];
-            let columnIds = [], changeToken = null;
-            // Bound every request and never fetch the unloaded remainder of a completed lane.
-            for (let offset = 0; offset < Math.max(1, activityIds.length); offset += 100) {
-                if (!current() || abort.signal.aborted) return { cards: [], columnIds: [], changeToken: null };
-                const activity = await BoardApi.getBoardCardActivityAsync(boardId,
-                    activityIds.slice(offset, offset + 100), { signal: abort.signal });
-                // The first read's token is the oldest: everything read after it is at least as new.
-                if (offset === 0) changeToken = activity.changeToken;
-                cards.push(...activity.cards);
-                columnIds = activity.activeAutomationColumnIds;
-            }
-            return { cards, columnIds, changeToken };
-        };
+        const activityRead = this.readActivityBatches(activityCards, {
+            boardId: onBoard ? boardId : null, cardId, researchOnly, current, signal: abort.signal
+        });
         // With a stamp seen for this editor, read the activity first and fetch the card only when
         // its stamp moved, or once a minute (VIBE-322). Without one (a new editor, a session event)
         // the card is read alongside the activity, and the next round records its stamp.
         const seen = onBoard && cardId && !forceDetail && editor._boardDetailSeen?.cardId === cardId ? editor._boardDetailSeen : null;
         let detailStamp = null, detailSkipped = false;
-        const activityRead = readActivity();
         const detailRead = !cardId || researchOnly ? null : !seen ? BoardApi.getBoardCardAsync(cardId, { signal: abort.signal })
             : activityRead.then(activity => {
                 detailStamp = activity.cards.find(card => card.id === cardId)?.stamp || null;
@@ -483,13 +494,7 @@ export class BoardController {
             const [activity, detail] = await Promise.all([activityRead, detailRead]);
             if (!current()) return;
             const { cards, columnIds } = activity;
-            if (onBoard) {
-                this.researchTiles.update(root, cards, researchOnly ? activityIds : null);
-                if (cardId && editor?.isConnected && editor.dataset.cardId === cardId) {
-                    const activityCard = cards.find(item => item.id === cardId);
-                    if (activityCard) editor._boardResearch?.observeProgress(activityCard.researchProgress);
-                }
-            }
+            if (onBoard) this.updateResearchProgress(activity, editor, cardId);
             if (researchOnly) return;
             if (onBoard) {
                 this._activeAutomationColumnIds = columnIds;
