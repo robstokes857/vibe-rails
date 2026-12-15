@@ -122,9 +122,18 @@ State that uncommitted files are excluded. Preserve the original description.
 Saved cards show a **Research** section directly under the description. It has one
 plain-language status line (waiting for a description, queued, researching, completed, outdated or
 failed) and no Retry or Cancel. Research waits until the description has at least 20 characters
-and the card has been unchanged for a minute. Starting agent work on the card is never blocked by
+and the card has been unchanged for 15 seconds. Starting agent work on the card is never blocked by
 research and stops any further research on that card; an attempt already running still saves its
 findings. Keep an accessible live status and dispose requests when the editor closes.
+
+In the desktop Board, put a compact status badge at the upper right of the tile and the open
+card, clear of existing controls. Show a neutral clock and **Research in 15s** counting down
+from the last saved change, then **Research queued** until the desktop starts the attempt.
+Only **Researching card** gets an active spinner. Use a static icon for reduced motion.
+Briefly show **Research complete** in the success tone when an attempt finishes. Show
+**Research failed** in the danger tone for a final failure. The one automatic retry waits
+a minute and shows its own countdown. Keep the ticking seconds out of live announcements.
+Hide the badge for cards that need a longer description, have been skipped or have research off.
 
 Findings are shown once (VIBE-409). The Research section draws the current research as a comment
 entry: the mark and name of whoever last changed it (**Card research** for the automatic

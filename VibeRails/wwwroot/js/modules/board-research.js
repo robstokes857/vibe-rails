@@ -3,7 +3,7 @@ const options = signal => ({ signal, showLoading: false, preferErrorResponseMess
 
 export const researchSettingsMarkup = () => `<section class="mt-3 mb-3" data-research-settings>
     <h3 class="board-editor-label">Card research</h3>
-    <p class="board-editor-muted" id="board-research-disclosure">Research sends selected card details, related-card discussion and committed text files through viberails.ai to OpenAI. viberails.ai retains these exchanges. Uncommitted files are excluded. Applies to new cards you create, cards created on viberails.ai after sync and items pulled from Jira or Azure DevOps, while this desktop is open. A card is researched once its description has at least 20 characters and it has been unchanged for a minute, and again if the description later changes by more than half. Once agent work starts, no new research starts. Research already running can finish. Cards made by agents are not researched. Your original description stays unchanged, and findings are not posted to Jira or Azure DevOps.</p>
+    <p class="board-editor-muted" id="board-research-disclosure">Research sends selected card details, related-card discussion and committed text files through viberails.ai to OpenAI. viberails.ai retains these exchanges. Uncommitted files are excluded. Applies to new cards you create, cards created on viberails.ai after sync and items pulled from Jira or Azure DevOps, while this desktop is open. Research queues after 15 seconds without changes once the description has at least 20 characters. It runs again if more than half the description changes. Once agent work starts, no new research starts. Research already running can finish. Cards made by agents are not researched. Your original description stays unchanged, and findings are not posted to Jira or Azure DevOps.</p>
     <div class="form-check form-switch"><input class="form-check-input me-2" type="checkbox" id="board-research-enabled" aria-describedby="board-research-disclosure" disabled>
     <label class="form-check-label" for="board-research-enabled">Automatically research new cards</label></div>
     <p class="board-editor-muted" role="status" aria-live="polite" data-research-message>Loading research settings…</p>
@@ -80,9 +80,14 @@ const ATTEMPT = { running: 'Researching…',
     stale: 'The description changed a lot during research, so its findings were not saved.',
     failed: 'Research did not finish. Your card is unchanged.' };
 
-const queuedText = reason => reason === 'retry' ? 'Research did not finish. Trying once more in about a minute. Keep this desktop open.'
-    : reason === 'changed' ? 'The description changed a lot, so research will run again once the card has been unchanged for a minute.'
-    : 'Research starts once the card has been unchanged for a minute. Keep this desktop open.';
+function queuedText({ reason, progress }) {
+    if (progress && !(Date.parse(progress.dueUtc) > Date.now()))
+        return 'Research is queued. Keep this desktop open.';
+    if (reason === 'retry') return 'Research did not finish. Trying once more a minute after the first attempt. Keep this desktop open.';
+    return reason === 'changed'
+        ? 'The description changed a lot, so research will run again after 15 seconds without changes.'
+        : 'Research queues after 15 seconds without changes. Keep this desktop open.';
+}
 
 // Status only (owner decision, VIBE-402): research starts, retries and stops by itself, so the
 // section has no Retry or Cancel. Starting agent work on the card ends further research.
@@ -91,7 +96,7 @@ export function researchStatusText(value, view = '') {
     if (value.reason === 'account_required') return 'Link your viberails.ai account to research cards.';
     if (value.state === 'stale' && value.reason === 'research_changed')
         return 'Research changed while the check was running. The newer version was kept.';
-    if (value.state === 'queued') return queuedText(value.reason);
+    if (value.state === 'queued') return queuedText(value);
     if (ATTEMPT[value.state]) return ATTEMPT[value.state];
     // Complete, skipped or off: nothing is in flight, so the line is about what is drawn below it.
     if (view === 'findings') return 'Check these findings against your current working files.';
@@ -108,13 +113,13 @@ const usageText = value => value.inputTokens || value.outputTokens
  * records what it drew in the section's `data-research-view` and calls `render()`; `onFindings` fires
  * when an attempt saves new findings while the editor is open, so the owner can read the card again.
  */
-export function mountCardResearch(app, root, card, { onFindings = null } = {}) {
+export function mountCardResearch(app, root, card, { onFindings = null, onProgress = null } = {}) {
     if (!root || !card?.id) return null;
     const abort = new AbortController();
     const status = root.querySelector('[data-research-status]');
     // `arriving`: findings were just saved and the owner is reading the card again to draw them. Until it
     // has, the line must not say they are missing from the card.
-    let timer, last = null, lastBrief, arriving = false;
+    let timer, last = null, lastBrief, arriving = false, refreshing = false;
     const live = () => !abort.signal.aborted && root.isConnected;
     const view = () => root.dataset.researchView || '';
     const url = `${base}/cards/${encodeURIComponent(card.id)}/research`;
@@ -122,9 +127,12 @@ export function mountCardResearch(app, root, card, { onFindings = null } = {}) {
         if (!last || !live()) return;
         const pending = ['waiting', 'queued', 'running'].includes(last.state);
         root.hidden = !view() && (last.state === 'off' || (root.dataset.researchOwnerRemoved === 'true' && !pending));
-        status.textContent = researchStatusText(last, view() || (arriving ? 'findings' : '')) + usageText(last);
+        const text = researchStatusText(last, view() || (arriving ? 'findings' : '')) + usageText(last);
+        if (status.textContent !== text) status.textContent = text;
     }
     async function refresh() {
+        if (!live() || refreshing) return;
+        refreshing = true;
         clearTimeout(timer);
         try {
             const value = await app.apiCall(url, 'GET', null, options(abort.signal));
@@ -133,6 +141,7 @@ export function mountCardResearch(app, root, card, { onFindings = null } = {}) {
             lastBrief = value.brief ?? null;
             last = value;
             arriving = saved && Boolean(onFindings);
+            onProgress?.(value.progress);
             render();
             if (saved) onFindings?.();
             // Pending attempts change within seconds; a waiting card changes when its description is saved.
@@ -140,12 +149,21 @@ export function mountCardResearch(app, root, card, { onFindings = null } = {}) {
             else if (value.state === 'waiting') timer = setTimeout(refresh, 5000);
         } catch {
             if (!live()) return;
+            onProgress?.(null);
             root.hidden = root.dataset.researchOwnerRemoved === 'true';
             status.textContent = 'Could not load research status.';
-        }
+            timer = setTimeout(refresh, 5000);
+        } finally { refreshing = false; }
     }
     void refresh();
+    // An edit elsewhere can start another round after the dialog has stopped polling.
+    // The activity batch is only a hint. Read the scoped status for the actual detail.
+    function observeProgress(progress) {
+        if (!last || ['waiting', 'queued', 'running'].includes(last.state)) return;
+        if (progress?.state !== last.progress?.state || progress?.endedUtc !== last.progress?.endedUtc)
+            void refresh();
+    }
     // The owner renders after it has drawn the discussion, so from then on the section speaks for itself.
     const drawn = () => { arriving = false; render(); };
-    return { render: drawn, dispose: () => { clearTimeout(timer); abort.abort(); } };
+    return { render: drawn, observeProgress, dispose: () => { clearTimeout(timer); abort.abort(); } };
 }

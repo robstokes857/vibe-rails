@@ -40,20 +40,37 @@ for (const width of [1440, 390]) {
         await expect(status).toHaveText('Research starts once the description has at least 20 characters.');
         // Research runs by itself: no Retry or Cancel (VIBE-402).
         await expect(editor.locator('[data-card-research] button')).toHaveCount(0);
-        research = { state: 'queued' };
-        await expect(status).toContainText('unchanged for a minute', { timeout: 8000 }); // a waiting card polls every 5 s
-        research = { state: 'running' };
+        const badge = page.locator('.modal-header [data-research-badge]');
+        await expect(badge).toHaveCount(0);
+        research = { state: 'queued', progress: { state: 'queued', dueUtc: new Date(Date.now() + 15000).toISOString() } };
+        await expect(status).toContainText('15 seconds without changes', { timeout: 8000 }); // a waiting card polls every 5 s
+        await expect(badge).toHaveText(/^Research in \d+s$/);
+        await expect(badge.locator('.vb-spinner')).toHaveCount(0);
+        research = { state: 'running', progress: { state: 'running' } };
         await expect(status).toHaveText('Researching…');
+        await expect(badge).toHaveText('Researching card');
+        await expect(badge.locator('.vb-spinner')).toBeVisible();
+        const header = page.locator('.board-card-modal-dialog .modal-header');
+        for (const size of width === 390 ? [320, 375, 390] : [768, 1024, 1440]) {
+            await page.setViewportSize({ width: size, height: 950 });
+            const [bar, close, progress] = await Promise.all([header.boundingBox(), header.locator('.btn-close').boundingBox(), badge.boundingBox()]);
+            expect(close.y - bar.y).toBeLessThanOrEqual(10);
+            expect(progress.x + progress.width).toBeLessThanOrEqual(size);
+            expect(progress.x).toBeGreaterThanOrEqual(bar.x);
+            await header.screenshot({ path: testInfo.outputPath(`research-header-${size}.png`) });
+        }
         // The card reports its research as the newest version (VIBE-410); the server leaves the Research
         // comment out of the discussion. The section draws it once (VIBE-409): no second copy in the
         // thread, no repeated "Research" heading, and no History while there is a single version.
         const brief = '## Findings\n\n**Verified**\n- Findings from @src/example.cs:1.\n- A second finding.\n\n## Starting points\n\nStart with the helper.\n<script>window.researchXss=1</script>';
         saved.research = { versions: 1, latest: { id: 'comment_research', author: { kind: 'system', label: 'Card research' },
             text: brief, createdAt: '2026-12-10T15:41:00Z' } };
-        research = { state: 'complete', brief, inputTokens: 200, outputTokens: 40 };
+        research = { state: 'complete', brief, inputTokens: 200, outputTokens: 40,
+            progress: { state: 'complete', endedUtc: new Date().toISOString() } };
         const section = editor.locator('[data-card-research]');
         const findings = section.locator('[data-research-findings] .board-comment');
         await expect(findings).toHaveCount(1); // the editor reads the card again when new findings are saved
+        await expect(badge).toHaveText('Research complete');
         await expect(status).toHaveText('Check these findings against your current working files. Used 200 input and 40 output tokens.');
         await expect(findings.locator('.board-comment-author')).toHaveText('Card research');
         await expect(section.locator('[data-research-history]')).toBeHidden();
@@ -81,10 +98,48 @@ for (const width of [1440, 390]) {
         expect(await page.evaluate(() => window.researchXss)).toBeUndefined();
         expect(new Set(methods)).toEqual(new Set(['GET']));
         await page.screenshot({ path: testInfo.outputPath(`research-result-${width}.png`) });
+        await expect(badge).toHaveCount(0, { timeout: 6000 });
         await page.evaluate(() => window.app.closeModal());
         const stopped = reads;
         await page.waitForTimeout(2200);
         expect(reads).toBe(stopped);
+    });
+}
+
+for (const [width, provider] of [[1440, 'jira'], [390, 'ado']]) {
+    test(`card research tile counts down and follows ${provider} activity at ${width}px`, async ({ page }, testInfo) => {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ reducedMotion: width < 400 ? 'reduce' : 'no-preference' });
+        let saved;
+        const requests = await openBoard(page, { onCard: card => {
+            saved = card;
+            card.displayId = 'VIBE-424';
+            card.remoteProvider = provider;
+            card.remoteIssueKey = provider === 'jira' ? 'DEMO-42' : '42';
+            card.researchProgress = { state: 'queued', dueUtc: new Date(Date.now() + 15000).toISOString() };
+        } });
+        const tile = page.locator('.board-card[data-card-id="card_test"]');
+        const badge = tile.locator('[data-research-badge]');
+        await expect(badge).toHaveText(/^Research in \d+s$/);
+        const initial = await badge.textContent();
+        await expect(badge).not.toHaveText(initial);
+        await expect(badge.locator('.vb-spinner')).toHaveCount(0);
+        await tile.screenshot({ path: testInfo.outputPath(`countdown-${width}.png`) });
+        saved.researchProgress = { state: 'queued', dueUtc: new Date(Date.now() - 1000).toISOString() };
+        await expect(badge).toHaveText('Research queued');
+        saved.researchProgress = { state: 'running' };
+        await expect(badge).toHaveText('Researching card');
+        const spinner = badge.locator('.vb-spinner');
+        await expect(spinner).toBeVisible();
+        expect(await spinner.evaluate(el => getComputedStyle(el, '::before').animationName))
+            .toBe(width < 400 ? 'none' : 'vb-spinner-orbit');
+        const pin = await tile.locator('.board-card-pin').boundingBox();
+        const box = await badge.boundingBox();
+        expect(box.x + box.width).toBeLessThanOrEqual(pin.x);
+        await tile.screenshot({ path: testInfo.outputPath(`running-${width}.png`) });
+        saved.researchProgress = { state: 'failed' };
+        await expect(badge).toHaveText('Research failed');
+        expect(requests.filter(r => r.path === '/api/v1/board/cards/card_test/research')).toEqual([]);
     });
 }
 
@@ -2522,7 +2577,7 @@ async function openBoard(page, { active = false, assignee = null, relatedCards =
             expect(cardIds.length).toBeLessThanOrEqual(100);
             return route.fulfill({ json: { cards: [card, ...related]
                 .filter(item => item.boardId === boardId && cardIds.includes(item.id))
-                .map(item => ({ id: item.id,
+                .map(item => ({ id: item.id, researchProgress: item.researchProgress,
                     activeSessionId: item.activeSessionId, activeTabId: item.activeTabId,
                     hasActiveAutomation: Boolean(item.hasActiveAutomation),
                     hasActiveDesktopAgent: Boolean(item.hasActiveDesktopAgent), desktopAppName: item.desktopAppName })) } });

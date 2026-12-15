@@ -64,11 +64,11 @@ public sealed partial class BoardStore
         """;
 
     // When an automatic attempt starts (owner decisions, VIBE-402, 2026-12-10). There is no Retry or
-    // Cancel: a card waits for a real description and a quiet minute, a failure is tried once more after
+    // Cancel: a card waits for a real description and 15 quiet seconds, a failure is tried once more after
     // a minute, and a description that changes by more than half (BoardResearchChange) is researched again.
     /// <summary>A shorter description waits: research needs something to go on.</summary>
     internal const int ResearchMinimumDescription = 20;
-    private static readonly TimeSpan ResearchQuiet = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan ResearchQuiet = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan ResearchRetryDelay = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan ResearchExpiry = TimeSpan.FromMinutes(5);
 
@@ -90,13 +90,17 @@ public sealed partial class BoardStore
         (r.Tries = 1 AND ((r.State = 'failed' AND r.EndedUTC <= $retry) OR (r.State = 'running' AND r.StartedUTC <= $expired)))
         """;
 
+    private const string ResearchCompareSql = """
+        r.Basis IS NOT NULL AND c.UpdatedUTC > COALESCE(r.CheckedUTC, '') AND c.Description <> r.Basis
+        """;
+
     // An automatic attempt may be due (r is the card's BoardResearchRuns row; 'queued' is an older
     // version's Retry). The claim judges how much the description changed; CheckedUTC skips an edit
     // already judged small, so it is not read again every pass.
     private static readonly string ResearchDueSql = $"""
         {ResearchEligibleSql} AND (r.State = 'queued' OR ({ResearchDescribedSql} AND c.UpdatedUTC <= $quiet
             AND NOT {ResearchWorkStartedSql} AND (r.CardId IS NULL OR {ResearchRetrySql}
-                OR (r.Basis IS NOT NULL AND c.Description <> r.Basis AND c.UpdatedUTC > COALESCE(r.CheckedUTC, '')
+                OR ({ResearchCompareSql}
                     AND (r.State IN ('complete', 'failed', 'stale') OR (r.State = 'running' AND r.StartedUTC <= $expired))))))
         """;
 
@@ -189,51 +193,95 @@ public sealed partial class BoardStore
         if (card is null) return null;
         await ReconcileResearchAsync(db, null, projectPath, card.Id, ct);
         await using var cmd = db.CreateCommand();
-        // The agent table has no round columns; its rows read as they were stored.
         cmd.CommandText = $"""
-            SELECT r.State, r.Brief,
-                COALESCE((SELECT SUM(InputTokens) FROM BoardResearchUsage WHERE CardId = c.Id), 0),
-                COALESCE((SELECT SUM(OutputTokens) FROM BoardResearchUsage WHERE CardId = c.Id), 0),
-                r.Reason, r.StartedUTC, {(card.AgentMade ? "NULL, NULL" : "r.Basis, r.Tries")},
+            SELECT {ResearchStatusColumns(card.AgentMade)}, r.Brief,
+                COALESCE((SELECT SUM(InputTokens) FROM BoardResearchUsage WHERE CardId = c.Id), 0) AS InputTokens,
+                COALESCE((SELECT SUM(OutputTokens) FROM BoardResearchUsage WHERE CardId = c.Id), 0) AS OutputTokens,
                 EXISTS (SELECT 1 FROM BoardColumns k JOIN BoardResearchSettings s ON s.BoardId = k.BoardId
-                    WHERE k.Id = c.ColumnId AND {ResearchEligibleSql}),
-                {ResearchDescribedSql}, {ResearchWorkStartedSql}
+                    WHERE k.Id = c.ColumnId AND {ResearchEligibleSql}) AS Eligible
             FROM BoardCards c LEFT JOIN {ResearchRunTable(card.AgentMade)} r ON r.CardId = c.Id WHERE c.Id = $id;
             """;
         cmd.Parameters.AddWithValue("$id", card.Id);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) return new("off");
-        var row = ResearchRow.Read(reader);
-        return row.State is null ? UnstartedResearchStatus(row) : NextResearchStatus(row, StoredResearchStatus(row), card.Description);
+        var status = ReadResearchStatus(reader, reader.GetBoolean(reader.GetOrdinal("Eligible")));
+        return status with
+        {
+            Brief = status.Pending ? null : reader["Brief"] as string,
+            InputTokens = reader.GetInt32(reader.GetOrdinal("InputTokens")),
+            OutputTokens = reader.GetInt32(reader.GetOrdinal("OutputTokens"))
+        };
     }
 
-    /// <summary>The columns <see cref="GetResearchStatusAsync"/> reads, in order.</summary>
-    private sealed record ResearchRow(string? State, string? Brief, int Input, int Output, string? Reason, string? Started,
-        string? Basis, int? Tries, bool Eligible, bool Described, bool Working)
-    {
-        public static ResearchRow Read(SqliteDataReader r) => new(Text(r, 0), Text(r, 1), r.GetInt32(2), r.GetInt32(3),
-            Text(r, 4), Text(r, 5), Text(r, 6), r.IsDBNull(7) ? null : r.GetInt32(7), r.GetBoolean(8), r.GetBoolean(9), r.GetBoolean(10));
+    // The dialog and the activity batch share the same decision. Only materialize the two texts
+    // for a changed description the worker hasn't already judged small. Legacy agent rows have
+    // no round columns and never start another attempt.
+    private static string ResearchStatusColumns(bool agentMade) => $"""
+        r.State, r.Reason, r.StartedUTC, c.UpdatedUTC, {ResearchDescribedSql} AS Described, {ResearchWorkStartedSql} AS Working,
+        {(agentMade ? "NULL AS EndedUTC" : $"""
+            r.EndedUTC, CASE WHEN r.Basis IS NOT NULL THEN r.Tries END AS Tries,
+            CASE WHEN {ResearchCompareSql} THEN r.Basis END AS Basis,
+            CASE WHEN {ResearchCompareSql} THEN c.Description END AS Description
+            """)}
+        """;
 
-        private static string? Text(SqliteDataReader r, int column) => r.IsDBNull(column) ? null : r.GetString(column);
+    private static BoardResearchStatus ReadResearchStatus(SqliteDataReader row, bool eligible)
+    {
+        var state = row["State"] as string;
+        var reason = row["Reason"] as string;
+        if (state == "running" && ParseDb((string)row["StartedUTC"]) <= DateTime.UtcNow - ResearchExpiry)
+            (state, reason) = ("failed", "interrupted");
+        if (!eligible) return new(state ?? "off", Reason: reason);
+
+        var described = row.GetBoolean(row.GetOrdinal("Described"));
+        var working = row.GetBoolean(row.GetOrdinal("Working"));
+        DateTime? ended = row["EndedUTC"] is string at ? ParseDb(at) : null;
+        var quietUntil = ParseDb((string)row["UpdatedUTC"]) + ResearchQuiet;
+        static BoardResearchStatus Queued(string? why, DateTime? due) =>
+            new("queued", Reason: why) { Progress = new("queued", due, Retry: why == "retry") };
+        if (state is null)
+            return working ? new("skipped") : described ? Queued(null, quietUntil) : new("waiting", Reason: "description");
+        if (state == "queued") return Queued(reason, null); // An older version's explicit Retry.
+        if (described && !working && state is "complete" or "failed" or "stale")
+        {
+            // ResearchTry gives a large change its own round even during the retry delay.
+            if (row["Basis"] is string basis && BoardResearchChange.IsLarge(basis, (string)row["Description"]))
+                return Queued("changed", quietUntil);
+            if (state == "failed" && row["Tries"] is 1L)
+            {
+                var retry = ended + ResearchRetryDelay;
+                return Queued("retry", retry > quietUntil ? retry : quietUntil);
+            }
+        }
+        return new(state, Reason: reason)
+        {
+            Progress = state is "running" or "complete" or "failed" ? new(state, EndedUtc: ended) : null
+        };
     }
 
-    // No attempt yet: off, 'skipped' when agent work started first, 'waiting' for a description, or due.
-    private static BoardResearchStatus UnstartedResearchStatus(ResearchRow row) =>
-        !row.Eligible ? new("off") : row.Working ? new("skipped") : row.Described ? new("queued") : new("waiting", Reason: "description");
-
-    // The stored attempt, with one whose backend died while it ran read as failed.
-    private static BoardResearchStatus StoredResearchStatus(ResearchRow row) =>
-        row.State == "running" && ParseDb(row.Started!) < DateTime.UtcNow - ResearchExpiry
-            ? new("failed", row.Brief, row.Input, row.Output, "interrupted")
-            : new(row.State!, row.Brief, row.Input, row.Output, row.Reason);
-
-    // 'queued' when another automatic attempt is due after an ended one: the retry, or a large change.
-    private static BoardResearchStatus NextResearchStatus(ResearchRow row, BoardResearchStatus stored, string description)
+    // One scoped read for the loaded tiles, independent of how many live sessions each has.
+    // Skip the brief, usage ledger and all ineligible cards. Only the worker/detail reconciles runs.
+    private static async Task<Dictionary<string, BoardResearchProgress>> ReadResearchActivityAsync(
+        SqliteConnection db, string project, string boardId, string cardIdsJson, CancellationToken ct)
     {
-        var automatic = row.Eligible && row.Described && !row.Working && row.Basis is not null;
-        if (!automatic || stored.State is not ("complete" or "failed" or "stale")) return stored;
-        if (stored.State == "failed" && row.Tries == 1) return stored with { State = "queued", Brief = null, Reason = "retry" };
-        return BoardResearchChange.IsLarge(row.Basis, description) ? stored with { State = "queued", Brief = null, Reason = "changed" } : stored;
+        await using var cmd = db.CreateCommand();
+        cmd.CommandText = $"""
+            SELECT {ResearchStatusColumns(false)}, c.Id
+            FROM BoardCards c JOIN BoardColumns k ON k.Id = c.ColumnId AND k.ProjectPath = c.ProjectPath
+            JOIN BoardResearchSettings s ON s.BoardId = k.BoardId
+            LEFT JOIN BoardResearchRuns r ON r.CardId = c.Id
+            WHERE k.BoardId = $board AND c.ProjectPath = $project{ProjectPathCollation}
+                AND c.Id IN (SELECT value FROM json_each($cards)) AND {ResearchEligibleSql};
+            """;
+        cmd.Parameters.AddWithValue("$project", project);
+        cmd.Parameters.AddWithValue("$board", boardId);
+        cmd.Parameters.AddWithValue("$cards", cardIdsJson);
+        var result = new Dictionary<string, BoardResearchProgress>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            if (ReadResearchStatus(reader, eligible: true).Progress is { } progress)
+                result.Add((string)reader["Id"], progress);
+        return result;
     }
 
     /// <inheritdoc />

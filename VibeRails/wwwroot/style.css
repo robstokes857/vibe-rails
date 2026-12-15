@@ -20075,6 +20075,30 @@ body.performance-mode .brand-text-sm {
 .board-card-id-status:not(.visually-hidden) { flex-basis: 100%; color: var(--feedback-error-fg, var(--tone-danger-fg)); white-space: normal; }
 .board-card-header-extras, .board-card-header-actions { display: inline-flex; flex: none; align-items: center; gap: var(--space-2); }
 .board-card-header-extras:empty, .board-card-header-actions:empty { display: none; }
+.board-research-slot { display: inline-flex; flex: none; margin-left: auto; }
+.board-research-slot:empty,
+.board-card-header-extras:has(> .board-research-slot:only-child:empty) { display: none; }
+.board-card-top .board-research-slot:not(:empty) + .board-card-pin { margin-left: 0; }
+.board-research-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    font-variant-numeric: tabular-nums;
+    color: var(--tone-neutral-fg);
+    background: var(--tone-neutral-bg);
+}
+.board-research-badge[data-research-badge="running"] { color: var(--tone-active-fg); background: var(--tone-active-bg); }
+.board-research-badge[data-research-badge="complete"] { color: var(--tone-success-fg); background: var(--tone-success-bg); }
+.board-research-badge[data-research-badge="failed"] { color: var(--tone-danger-fg); background: var(--tone-danger-bg); }
+@media (prefers-reduced-motion: reduce) {
+    .board-research-badge .vb-spinner::before, .board-research-badge .vb-spinner::after { animation: none; }
+}
+@media (max-width: 600px) {
+    /* Keep More and Close beside the title. Share the ID row when there is room for the badge. */
+    .board-card-modal-dialog .modal-header:has(.board-research-badge) .modal-title { flex-basis: 40%; }
+    .board-card-header-tools:has(.board-research-badge) .board-card-identifiers { flex-basis: auto; }
+    .board-card-header-extras:has(.board-research-badge) { order: 5; flex: 1 1 auto; flex-wrap: wrap; justify-content: flex-end; }
+}
 /* The name needs the room more than the labels do; the copy buttons keep their names. */
 @media (max-width: 1199px) {
     .board-card-id-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

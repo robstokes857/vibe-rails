@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import {
     mountCardResearch, mountResearchSettings, researchSectionMarkup, researchSettingsMarkup, researchStamp, researchStatusText, researchView
 } from '../../../VibeRails/wwwroot/js/modules/board-research.js';
+import { researchBadgeHtml, researchBadgeLabel, ResearchTiles } from '../../../VibeRails/wwwroot/js/modules/board-research-progress.js';
 
 const turn = () => new Promise(resolve => setImmediate(resolve));
 const research = (text, author = { kind: 'system', label: 'Card research' }, versions = 1) =>
@@ -59,12 +60,47 @@ test('status says what the section shows without sending the reader to Comments'
     assert.equal(researchStatusText({ state: 'running' }), 'Researching…');
     assert.match(researchStatusText({ state: 'queued', reason: 'retry' }), /Trying once more/);
     assert.match(researchStatusText({ state: 'queued', reason: 'changed' }), /research will run again/);
-    assert.match(researchStatusText({ state: 'queued' }), /unchanged for a minute/);
+    assert.match(researchStatusText({ state: 'queued' }), /15 seconds without changes/);
+    assert.match(researchSettingsMarkup(), /15 seconds without changes/);
+    assert.match(researchStatusText({ state: 'queued', progress: { dueUtc: '2000-01-01T00:00:00Z' } }), /is queued/);
     assert.match(researchStatusText({ state: 'waiting' }), /at least 20 characters/);
     assert.equal(researchStatusText({ state: 'off' }), 'Automatic research is off for this card.');
     assert.equal(researchStatusText({ state: 'skipped' }), 'Not researched: agent work started on this card first.');
     for (const state of ['complete', 'running', 'queued', 'waiting', 'skipped', 'cancelled', 'stale', 'failed', 'off'])
         assert.doesNotMatch(researchStatusText({ state }, 'findings'), /saved in Comments/);
+});
+
+test('badges count down to eligibility and wait for the server to report a running attempt', () => {
+    const dueUtc = '2026-12-15T08:00:15Z';
+    const due = Date.parse(dueUtc);
+    const queued = { state: 'queued', dueUtc };
+    assert.equal(researchBadgeLabel(queued, due - 15000), 'Research in 15s');
+    assert.equal(researchBadgeLabel(queued, due - 1), 'Research in 1s');
+    assert.equal(researchBadgeLabel(queued, due), 'Research queued');
+    assert.equal(researchBadgeLabel(queued, due + 90000), 'Research queued');
+    assert.equal(researchBadgeLabel({ ...queued, retry: true }, due - 59001), 'Research retry in 60s');
+    assert.doesNotMatch(researchBadgeHtml(queued), /vb-spinner|aria-live/);
+    assert.match(researchBadgeHtml({ state: 'running' }), /vb-spinner.*Researching card/);
+    assert.match(researchBadgeHtml({ state: 'failed' }), /Research failed/);
+    assert.equal(researchBadgeLabel({ state: 'complete', endedUtc: dueUtc }, due + 1200), 'Research complete');
+    assert.equal(researchBadgeLabel({ state: 'complete', endedUtc: dueUtc }, due + 5000), '');
+    for (const state of ['skipped', 'off', 'waiting', 'cancelled', 'stale', 'complete', '<script>'])
+        assert.equal(researchBadgeHtml({ state }), '');
+});
+
+test('a partial activity read updates only pending tiles and a full read drops missing cards', () => {
+    const tiles = new ResearchTiles();
+    tiles.update(null, [{ id: 'a', researchProgress: { state: 'queued' } }, { id: 'b', researchProgress: { state: 'failed' } }]);
+    assert.equal(tiles.polling, true);
+    assert.equal(tiles.pending('b'), false);
+    tiles.update(null, [{ id: 'a', researchProgress: { state: 'running' } }], ['a']);
+    assert.match(tiles.html('a'), /Researching card/);
+    assert.match(tiles.html('b'), /Research failed/);
+    tiles.update(null, [], ['a']);
+    assert.equal(tiles.polling, false);
+    assert.equal(tiles.html('a'), '');
+    tiles.update(null, []);
+    assert.equal(tiles.html('b'), '');
 });
 
 test('research an agent saved reads as findings even where automatic research never ran', () => {
@@ -147,6 +183,29 @@ test('the status line follows the read, with usage, and stays visible for resear
     assert.equal(none.root.hidden, true);
     assert.equal(mountCardResearch(app, null, { id: 'c' }), null);
     assert.equal(mountCardResearch(app, none.root, { id: null }), null);
+});
+
+test('another round wakes an idle dialog and drops late responses on close', async () => {
+    const updates = [];
+    const completed = { state: 'complete', endedUtc: '2026-12-15T10:00:00Z' };
+    let value = { state: 'complete', progress: completed };
+    let reads = 0;
+    const { root } = section('findings');
+    const control = mountCardResearch({ apiCall: async () => { reads++; return value; } }, root, { id: 'card' },
+        { onProgress: progress => updates.push(progress) });
+    await turn();
+    control.observeProgress(completed);
+    assert.equal(reads, 1);
+    const queued = { state: 'queued', dueUtc: '2026-12-15T10:10:00Z' };
+    value = { state: 'queued', progress: queued };
+    control.observeProgress(queued);
+    control.observeProgress(queued);
+    await turn();
+    assert.equal(reads, 2);
+    assert.deepEqual(updates, [completed, queued]);
+    control.dispose();
+    control.observeProgress({ state: 'running' });
+    assert.equal(reads, 2);
 });
 
 test('new findings saved while the editor is open ask the owner to read the card again, once', async () => {

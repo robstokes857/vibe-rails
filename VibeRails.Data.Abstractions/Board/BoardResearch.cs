@@ -5,6 +5,8 @@ namespace VibeRails.Services.Board;
 
 /// <summary>Local, explicit permission to research future human-created cards on this board.</summary>
 public sealed record BoardResearchSettings(bool Enabled = false, DateTime? EnabledUtc = null);
+/// <summary>Desktop-only badge state. DueUtc is the earliest possible start, including any retry delay.</summary>
+public sealed record BoardResearchProgress(string State, DateTime? DueUtc = null, DateTime? EndedUtc = null, bool Retry = false);
 /// <summary>
 /// Current research attempt; the brief is also saved as an ordinary, syncable comment. Besides the
 /// stored states, <c>queued</c> means an automatic attempt is due, <c>waiting</c> that the description
@@ -13,6 +15,9 @@ public sealed record BoardResearchSettings(bool Enabled = false, DateTime? Enabl
 public sealed record BoardResearchStatus(string State, string? Brief = null, int InputTokens = 0,
     int OutputTokens = 0, string? Reason = null)
 {
+    /// <summary>Same progress as the tile. No badge for excluded, waiting or skipped cards.</summary>
+    public BoardResearchProgress? Progress { get; init; }
+
     /// <summary>Whether an attempt is running or will start by itself. Launches never wait for it.</summary>
     public bool Pending => State is "queued" or "running";
 }

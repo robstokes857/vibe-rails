@@ -31,7 +31,7 @@ public sealed partial class BoardToolTests
         {
             await db.OpenAsync(Ct);
             await using var settle = db.CreateCommand();
-            // Created after research was switched on, and unchanged for longer than the quiet minute.
+            // Created after research was switched on, and unchanged for longer than 15 seconds.
             settle.CommandText = "UPDATE BoardCards SET CreatedUTC = $now, UpdatedUTC = $quiet WHERE Id = $id";
             settle.Parameters.AddWithValue("$now", DateTime.UtcNow.AddSeconds(5).ToString("O", System.Globalization.CultureInfo.InvariantCulture));
             settle.Parameters.AddWithValue("$quiet", DateTime.UtcNow.AddMinutes(-2).ToString("O", System.Globalization.CultureInfo.InvariantCulture));

@@ -51,7 +51,8 @@ public sealed partial class BoardService
                 automationRows.Count > 0 || runningCards.Contains(group.Key), waiting.Contains(group.Key))
             {
                 HasActiveDesktopAgent = desktop?.IsActive == true,
-                DesktopAppName = desktop?.AppName
+                DesktopAppName = desktop?.AppName,
+                ResearchProgress = group.First().ResearchProgress
             };
             return card with { Stamp = CardStamp(changeToken, card, liveRows.Select(a => $"{a.SessionId}={live[a.SessionId!]}")) };
         }).ToList())

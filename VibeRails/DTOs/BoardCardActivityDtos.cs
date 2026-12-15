@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using VibeRails.Services.Board;
 
 namespace VibeRails.DTOs;
 
@@ -14,6 +15,10 @@ public sealed record BoardCardActivityResponse(string Id, string? ActiveSessionI
     /// <summary>The desktop app recorded on the card, including after its activity ends.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DesktopAppName { get; init; }
+
+    /// <summary>Local research badge state, independent of the editor's change stamp.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BoardResearchProgress? ResearchProgress { get; init; }
 
     /// <summary>
     /// Moves when anything the card editor's refresh shows for this card may have changed: the Board

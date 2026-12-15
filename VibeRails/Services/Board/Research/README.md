@@ -31,14 +31,14 @@ Non-Git projects are supported; their file tools have no committed sources to re
 Owner decisions, 2026-12-10: research is automatic. There is no Retry or Cancel button or route.
 
 - **Start.** A qualifying card is researched once its description has at least 20 characters
-  (ignoring surrounding whitespace) and the card has been unchanged for a minute. A shorter one
+  (ignoring surrounding whitespace) and the card has been unchanged for 15 seconds. A shorter one
   shows "waiting" and starts by itself once it is long enough.
 - **A large change.** More than half of the description the attempt read differs
   (`BoardResearchChange.IsLarge`: drop the text both share at the start and end, and compare what
   is left of the longer one with the researched length; any text after an empty description
   counts). A smaller edit, a title edit, a comment or a lane move keeps a running attempt and its
-  findings. A large change ends it (`stale`), and the card is researched again after another quiet
-  minute. A large change after saved findings or a failed attempt researches it again, too.
+  findings. A large change ends it (`stale`), and the card is researched again after another
+  15 quiet seconds. A large change after saved findings or a failed attempt starts a new round, too.
 - **Failure.** A failed attempt (unavailable, interrupted, out of budget, or a backend that closed
   or died mid-run) is tried once more a minute after it ended. After that only a large change
   starts it again. A provider call is never replayed within an attempt.
@@ -60,7 +60,7 @@ or researched again. An older version's queued Retry is still honoured.
 Before sending any card or file content, each attempt makes a bodyless, authenticated
 `GET https://viberails.ai/private/api/v1/board-research/check`. Only `{ "enabled": true }`
 allows the attempt to continue. Disabled, failed or invalid checks end it without a provider
-call and release pending launches. A user may explicitly retry later.
+call. The usual automatic retry rule applies.
 
 Each root caches successful, disabled and failed check results for fifteen minutes, with one
 refresh in flight per current account. There is no idle polling and no check per tool call.
@@ -124,6 +124,14 @@ The original description is untouched. The comment follows normal hosted Board a
 its `syncToJira=false` metadata prevents automatic tracker delivery. Research status and controls
 remain local. Sources actually read are listed separately from model-written findings. That
 comment is the first version of the card's research; see [Research versions](#research-versions-agents-keep-it-current-vibe-410).
+
+The tile and the open card show the same desktop-only progress. The activity batch carries
+`researchProgress` and the card's research status carries `progress`. Both use the store's
+eligibility rules. The countdown ends at `dueUtc`, the earliest claim time, including the
+one-minute retry delay if applicable. The badge stays queued until the worker claims the card.
+The five-second worker cadence and time spent on other cards can delay that claim. Only a
+running attempt shows a spinner. Completion clears five seconds after `endedUtc`. A final
+failure remains visible. No extra research state is stored or synced.
 
 The card editor's Research section sits directly under the description. It has one status line
 and shows the card's current research once (VIBE-409): the newest version, drawn as a comment

@@ -3,6 +3,13 @@
 `board-research.js` mounts the opt-in Board setting and the saved card's Research section.
 It uses the shared request helper, preserves editor drafts and aborts its polling on disposal.
 The desktop owns the status; the same final Research comment syncs to the hosted Board.
+`board-research-progress.js` renders the badge in the tile's key row and the saved card's
+header extras. Count down locally to the server's `dueUtc` (15 seconds after a saved change
+or the later retry deadline), then wait for an actual `running` state before spinning.
+The normal activity batch discovers new attempts. Between polls only pending tiles refresh
+every two seconds in batches of up to 100. The dialog uses its existing status request.
+Keep the ticking seconds out of the section's live region and the Board snapshot.
+
 Research is shown once (VIBE-409), in a section directly under the description. The card response
 carries it as `card.research` (`latest`: the newest version with its author, time, text and
 one-line summary; `versions`: how many there are), and never as a comment (VIBE-410).

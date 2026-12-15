@@ -62,6 +62,7 @@ import { requestReviewSection, bindRequestReview, commitApprovalBadge } from './
 import { cardReviewsSection, bindCardReviews } from './board-card-reviews.js';
 import { contextSectionMarkup, bindCardContext } from './board-card-context.js';
 import { researchSettingsMarkup, mountResearchSettings, researchSectionMarkup, mountCardResearch, researchView, researchStamp } from './board-research.js';
+import { mountResearchBadge, ResearchTiles } from './board-research-progress.js';
 import { ResearchSection } from './board-research-view.js';
 import { cardDisplayId, cardLabel } from './board-card-label.js';
 import { agentMadeSummary, bindAgentProvenance } from './board-agent-provenance.js';
@@ -170,6 +171,7 @@ export class BoardController {
         this.cardPage = null;
         this._activityDisposers = [];
         this._activityGeneration = 0;
+        this.researchTiles = new ResearchTiles();
         this._startingCards = new Map();
         this.cardSelection = new BoardCardSelection(this);
         this.collapsedLaneIds = this.readCollapsedLaneIds();
@@ -318,11 +320,22 @@ export class BoardController {
         refresh();
         // Also catches launches in another root and a final event missed during a reconnect.
         this._activityPoll = setInterval(() => void this.refreshVisibleBoard(), 10000);
+        // Seconds advance locally. Between normal activity reads, poll only cards in flight.
+        let seconds = 0;
+        this._researchClock = setInterval(() => {
+            if (this.app.isUiHidden() || !this.root?.isConnected) return;
+            if (this.researchTiles.ticking) this.researchTiles.tick(this.root);
+            if (++seconds % 2 === 0 && this.researchTiles.polling)
+                void this.refreshSessionActivity({ researchOnly: true });
+        }, 1000);
         this._activityDisposers.push(this.app.onUiVisible(() => void this.refreshVisibleBoard()));
     }
 
     disposeSessionActivity() {
         clearInterval(this._activityPoll);
+        this._activityPoll = null;
+        clearInterval(this._researchClock);
+        this.researchTiles.clear();
         this._activityAbort?.abort();
         this._boardPollAbort?.abort();
         for (const dispose of this._activityDisposers) dispose();
@@ -412,7 +425,7 @@ export class BoardController {
     }
 
     // Returns the Board change token of this round's first activity read, if it read any (VIBE-322).
-    async refreshSessionActivity({ forceDetail = false } = {}) {
+    async refreshSessionActivity({ forceDetail = false, researchOnly = false } = {}) {
         if (this.app.isUiHidden()) return;
         const root = this.root;
         const editor = document.querySelector('[data-board-card-editor]');
@@ -435,9 +448,10 @@ export class BoardController {
         const activityCards = [...this.state.cards, ...searchCards];
         const loadedIds = [...new Set(activityCards.map(card => card.id))];
         // The editor's card rides along even when its tile is not loaded, so its stamp is known.
-        const activityIds = onBoard && cardId && !loadedIds.includes(cardId) ? [...loadedIds, cardId] : loadedIds;
+        const activityIds = researchOnly ? loadedIds.filter(id => this.researchTiles.pending(id))
+            : onBoard && cardId && !loadedIds.includes(cardId) ? [...loadedIds, cardId] : loadedIds;
         const readActivity = async () => {
-            if (!onBoard) return { cards: [], columnIds: [], changeToken: null };
+            if (!onBoard || (researchOnly && !activityIds.length)) return { cards: [], columnIds: [], changeToken: null };
             const cards = [];
             let columnIds = [], changeToken = null;
             // Bound every request and never fetch the unloaded remainder of a completed lane.
@@ -458,7 +472,7 @@ export class BoardController {
         const seen = onBoard && cardId && !forceDetail && editor._boardDetailSeen?.cardId === cardId ? editor._boardDetailSeen : null;
         let detailStamp = null, detailSkipped = false;
         const activityRead = readActivity();
-        const detailRead = !cardId ? null : !seen ? BoardApi.getBoardCardAsync(cardId, { signal: abort.signal })
+        const detailRead = !cardId || researchOnly ? null : !seen ? BoardApi.getBoardCardAsync(cardId, { signal: abort.signal })
             : activityRead.then(activity => {
                 detailStamp = activity.cards.find(card => card.id === cardId)?.stamp || null;
                 if (!current() || abort.signal.aborted) return null;
@@ -469,6 +483,14 @@ export class BoardController {
             const [activity, detail] = await Promise.all([activityRead, detailRead]);
             if (!current()) return;
             const { cards, columnIds } = activity;
+            if (onBoard) {
+                this.researchTiles.update(root, cards, researchOnly ? activityIds : null);
+                if (cardId && editor?.isConnected && editor.dataset.cardId === cardId) {
+                    const activityCard = cards.find(item => item.id === cardId);
+                    if (activityCard) editor._boardResearch?.observeProgress(activityCard.researchProgress);
+                }
+            }
+            if (researchOnly) return;
             if (onBoard) {
                 this._activeAutomationColumnIds = columnIds;
                 this.laneAgents.updateActivity(columnIds);
@@ -1191,6 +1213,7 @@ export class BoardController {
                     ${search ? '' : this.cardSelection?.cardControl(card) || ''}
                     <div class="board-card-top">
                         <span class="board-key${ghost ? ' has-ghost' : ''}"${ghost ? ` title="${escapeHtml(ghost)}"` : ''}>${ghostKeyHtml(`${card.flagged ? '<i class="fa-solid fa-flag board-attention-flag" title="Needs your attention" aria-hidden="true"></i> ' : ''}${card.agentMade ? `<i class="fa-solid fa-robot board-agent-mark" title="${escapeHtml(agentMadeSummary(card))}" aria-label="${escapeHtml(agentMadeSummary(card))}"></i> ` : ''}${text(displayId)}`, card)}</span>
+                        <span class="board-research-slot">${readOnly ? '' : this.researchTiles.html(card.id)}</span>
                         ${pin}
                     </div>
                     ${search ? searchCardLocationHtml(card) : ''}
@@ -1577,6 +1600,7 @@ export class BoardController {
         this.setBusy(true);
         if (requestedBoardId !== this._loadedBoardId) {
             // The picker already names the new board. Old lanes must not remain actionable.
+            this.researchTiles.clear();
             this.state.columns = [];
             this.state.cards = [];
             this._activeAutomationColumnIds = [];
@@ -1604,6 +1628,8 @@ export class BoardController {
             this._loadedBoardId = boardId;
             this.persistBoardSelection();
             this.renderAll();
+            // Include newly saved or imported cards immediately, even with the editor closed.
+            if (this._activityPoll) void this.refreshSessionActivity();
         } catch (error) {
             if (isCurrent()) this.app.showToast('Board', error?.message || 'Failed to refresh the board.', 'error');
         } finally {
@@ -2203,7 +2229,6 @@ export class BoardController {
         const cardContext = bindCardContext(editor, card);
         editor._boardContext = cardContext;
         this.cardContextDispose = cardContext ? () => cardContext.dispose() : null;
-        this.mountResearch(editor, card);
         editor.querySelector('[data-board-add-files]')?.addEventListener('click', () => editor.querySelector('[data-board-files]')?.click());
         editor.querySelector('[data-board-files]')?.addEventListener('change', event => {
             const files = Array.from(event.target.files || []);
@@ -2251,6 +2276,7 @@ export class BoardController {
             (sessionId, seekToUtc) => this.openSessionReplay({ id: sessionId }, { seekToUtc }));
         editor.querySelector('[data-board-recheck-ghost]')?.addEventListener('click', () => void this.recheckCardGhost(editor));
         this.composerDisposers.push(this.mountCardHeader(editor, card));
+        this.mountResearch(editor, card);
         this.cardAutomations = bindCardAutomations(editor, card, {
             app: this.app,
             onQueued: () => void this.refreshSessionActivity(),
@@ -2523,14 +2549,17 @@ export class BoardController {
     // research. renderCardDiscussion draws it again whenever the card is read.
     mountResearch(editor, card) {
         const root = editor.querySelector('[data-card-research]');
+        const header = editor.closest('.modal-content')?.querySelector('.modal-header');
+        const badge = root && card?.id ? mountResearchBadge(cardHeaderSlot(header)) : null;
         const research = mountCardResearch(this.app, root, card, {
+            onProgress: progress => badge?.update(progress),
             onFindings: () => void this.refreshCardDiscussion(editor)
         });
         editor._boardResearch = research;
         if (!research) return;
         const section = new ResearchSection(root, this.researchHost(editor));
         editor._boardResearchSection = section;
-        this.composerDisposers.push(() => { section.dispose(); research.dispose(); });
+        this.composerDisposers.push(() => { section.dispose(); research.dispose(); badge?.dispose(); });
         this.renderResearch(editor, card, boardTextOptions(card));
     }
 

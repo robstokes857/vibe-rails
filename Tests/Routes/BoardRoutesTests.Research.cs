@@ -9,6 +9,31 @@ namespace Tests.Routes;
 public sealed partial class BoardRoutesTests
 {
     [Fact]
+    public async Task ResearchProgressIsScopedAndMatchesTheDialogWithoutSendingCardText()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = _app.Services.GetRequiredService<IBoardStore>();
+        await store.EnsureDefaultColumnsAsync(_project, ct);
+        var boardId = (await store.GetBoardsAsync(_project, ct))[0].Id;
+        await store.SaveResearchSettingsAsync(_project, boardId, true, ct);
+        var card = await store.CreateCardAsync(_project, new(null, "Test", "A private description with details", null, "medium", null, [], false), ct);
+        var other = await store.CreateBoardAsync(_project, "Other board", ct);
+        var outside = await store.CreateCardAsync(_project, new(null, "Other", "Excluded from this request", null, "medium", null, [], false, BoardId: other.Id), ct);
+        using var response = await PostJsonAsync("/api/v1/board/cards/activity", new { boardId, cardIds = new[] { card.Id, outside.Id } });
+        response.EnsureSuccessStatusCode();
+        using var activity = await ReadJsonAsync(response);
+        var tile = Assert.Single(activity.RootElement.GetProperty("cards").EnumerateArray()).GetProperty("researchProgress");
+        Assert.Equal("queued", tile.GetProperty("state").GetString());
+        Assert.Equal(card.UpdatedUtc.AddSeconds(15), tile.GetProperty("dueUtc").GetDateTime());
+        Assert.DoesNotContain("private description", activity.RootElement.GetRawText());
+        Assert.False(tile.TryGetProperty("brief", out _));
+        using var detail = await SendAsync(HttpMethod.Get, $"/api/v1/board/cards/{card.Id}/research", "test-session", "test-tab");
+        detail.EnsureSuccessStatusCode();
+        using var status = await ReadJsonAsync(detail);
+        Assert.Equal(tile.GetRawText(), status.RootElement.GetProperty("progress").GetRawText());
+    }
+
+    [Fact]
     public async Task ResearchRoutesRequireBothCredentialsAndScopeEveryReadAndWrite()
     {
         var ct = TestContext.Current.CancellationToken;

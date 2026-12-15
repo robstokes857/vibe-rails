@@ -20,7 +20,7 @@ public sealed class BoardResearchTests : IDisposable
     }
     private const string Request = "Original request with enough detail";
 
-    /// <summary>A card due for research: described, and unchanged for longer than the quiet minute.</summary>
+    /// <summary>A card due for research: described, and unchanged for longer than the quiet period.</summary>
     private async Task<BoardCardRecord> CardAsync(bool enable = true, bool agent = false, string description = Request)
     {
         await store.EnsureDefaultColumnsAsync(root, Ct);
@@ -44,9 +44,46 @@ public sealed class BoardResearchTests : IDisposable
 
     private static string Ago(TimeSpan time) => (DateTime.UtcNow - time).ToString("O", System.Globalization.CultureInfo.InvariantCulture);
 
-    /// <summary>Moves a card's last change two minutes back, past the quiet minute.</summary>
+    /// <summary>Past the 15-second quiet period, still inside the separate retry delay.</summary>
     private Task SettleAsync(string cardId) =>
-        SqlAsync("UPDATE BoardCards SET UpdatedUTC = $at WHERE Id = $id", ("$at", Ago(TimeSpan.FromMinutes(2))), ("$id", cardId));
+        SqlAsync("UPDATE BoardCards SET UpdatedUTC = $at WHERE Id = $id", ("$at", Ago(TimeSpan.FromSeconds(20))), ("$id", cardId));
+
+    private async Task<BoardResearchProgress?> ProgressAsync(BoardCardRecord card)
+    {
+        var tile = Assert.Single(await store.GetCardActivityAsync(root, card.BoardId, [card.Id], [], Ct));
+        Assert.Equal((await store.GetResearchStatusAsync(root, card.Id, Ct))!.Progress, tile.ResearchProgress);
+        return tile.ResearchProgress;
+    }
+
+    [Fact]
+    public async Task TileAndDialogUseTheSameFifteenSecondDeadlineAndIndependentRetry()
+    {
+        var card = await CardAsync();
+        var updated = DateTime.UtcNow.AddSeconds(-10);
+        await SqlAsync("UPDATE BoardCards SET UpdatedUTC = $at WHERE Id = $id", ("$at", updated.ToString("O")), ("$id", card.Id));
+        Assert.Equal(new BoardResearchProgress("queued", updated.AddSeconds(15)), await ProgressAsync(card));
+        Assert.Empty(await store.GetResearchCandidatesAsync(root, Ct));
+        Assert.Null(await store.ClaimResearchAsync(root, card.Id, Ct));
+
+        await store.UpdateCardAsync(root, card.Id, new(Title: "Reset the clock"), Ct);
+        var edited = (await store.GetCardDetailAsync(root, card.Id, Ct))!.Card;
+        Assert.Equal(edited.UpdatedUtc.AddSeconds(15), (await ProgressAsync(card))!.DueUtc);
+        await SettleAsync(card.Id);
+        Assert.Equal([card.Id], await store.GetResearchCandidatesAsync(root, Ct));
+        var claim = (await store.ClaimResearchAsync(root, card.Id, Ct))!;
+        Assert.Equal("running", (await ProgressAsync(card))!.State);
+        await store.FinishResearchAsync(claim, "failed", null, [], 0, 0, "unavailable", Ct);
+        var ended = DateTime.UtcNow.AddSeconds(-25);
+        await SqlAsync("UPDATE BoardResearchRuns SET EndedUTC = $at WHERE CardId = $id", ("$at", ended.ToString("O")), ("$id", card.Id));
+        Assert.Equal(new BoardResearchProgress("queued", ended.AddMinutes(1), Retry: true), await ProgressAsync(card));
+        Assert.Null(await store.ClaimResearchAsync(root, card.Id, Ct));
+        await EditAsync(card.Id, "A wholly different request starts a new round of research");
+        Assert.Equal(new BoardResearchProgress("queued", (await store.GetCardDetailAsync(root, card.Id, Ct))!.Card.UpdatedUtc.AddSeconds(15)),
+            await ProgressAsync(card));
+        Assert.NotNull(await store.ClaimResearchAsync(root, card.Id, Ct));
+        await store.SaveResearchSettingsAsync(root, card.BoardId, false, Ct);
+        Assert.Null(await ProgressAsync(card));
+    }
 
     /// <summary>Moves the end of the card's last attempt two minutes back, past the retry delay.</summary>
     private Task EndedLongAgoAsync(string cardId) =>
@@ -140,10 +177,14 @@ public sealed class BoardResearchTests : IDisposable
 
         Assert.Equal([jira.Id, ado.Id], await store.GetResearchCandidatesAsync(root, Ct));
         Assert.Equal("off", (await store.GetResearchStatusAsync(root, earlier.Id, Ct))!.State);
+        Assert.Null(await ProgressAsync(earlier));
         foreach (var card in new[] { jira, ado })
         {
+            Assert.Equal("queued", (await ProgressAsync(card))!.State);
             var claim = (await store.ClaimResearchAsync(root, card.Id, Ct))!;
+            Assert.Equal("running", (await ProgressAsync(card))!.State);
             Assert.True(await store.FinishResearchAsync(claim, "complete", "Findings for " + card.Title, [], 10, 2, null, Ct));
+            Assert.True(await ProgressAsync(card) is { State: "complete", EndedUtc: not null });
             Assert.Contains((await store.GetCardDetailAsync(root, card.Id, Ct))!.Comments, c => c.Body.Contains("Findings for " + card.Title));
             await store.AddCommentAsync(root, card.Id, BoardAuthor.User(), "Posted to " + card.Title, Ct);
         }
@@ -277,7 +318,7 @@ public sealed class BoardResearchTests : IDisposable
 
         await store.UpdateCardAsync(root, card.Id, new(Description: "Now the card says what it needs"), Ct);
         Assert.Equal("queued", (await store.GetResearchStatusAsync(root, card.Id, Ct))!.State);
-        Assert.Empty(await store.GetResearchCandidatesAsync(root, Ct)); // edited less than a minute ago
+        Assert.Empty(await store.GetResearchCandidatesAsync(root, Ct)); // edited less than 15 seconds ago
         Assert.Null(await store.ClaimResearchAsync(root, card.Id, Ct));
 
         await SettleAsync(card.Id);
@@ -332,7 +373,7 @@ public sealed class BoardResearchTests : IDisposable
     }
 
     [Fact]
-    public async Task LargeChangeDuringResearchStartsAgainAfterAQuietMinute()
+    public async Task LargeChangeDuringResearchStartsAgainAfterFifteenQuietSeconds()
     {
         var card = await CardAsync();
         var claim = (await store.ClaimResearchAsync(root, card.Id, Ct))!;

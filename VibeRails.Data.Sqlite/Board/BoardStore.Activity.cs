@@ -33,15 +33,19 @@ public sealed partial class BoardStore
               AND c.Id IN (SELECT value FROM json_each($cards))
             ORDER BY c.Id, s.CreatedUTC, s.SessionId;
             """;
-        command.Parameters.AddWithValue("$project", NormalizeProjectPath(projectPath));
+        var project = NormalizeProjectPath(projectPath);
+        var cards = JsonSerializer.Serialize(cardIds.ToList(), StorageJsonSerializerContext.Default.ListString);
+        var research = await ReadResearchActivityAsync(connection, project, boardId, cards, cancellationToken);
+        command.Parameters.AddWithValue("$project", project);
         command.Parameters.AddWithValue("$board", boardId);
-        command.Parameters.AddWithValue("$cards", JsonSerializer.Serialize(cardIds.ToList(), StorageJsonSerializerContext.Default.ListString));
+        command.Parameters.AddWithValue("$cards", cards);
         command.Parameters.AddWithValue("$live", JsonSerializer.Serialize(liveSessionIds.ToList(), StorageJsonSerializerContext.Default.ListString));
         var result = new List<BoardCardActivityRecord>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
             result.Add(new(reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1),
-                reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetString(3)));
+                reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetString(3))
+                { ResearchProgress = research.GetValueOrDefault(reader.GetString(0)) });
         return result;
     }
 }
