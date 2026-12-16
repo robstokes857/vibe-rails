@@ -197,9 +197,17 @@ public sealed class ConversationTitleClient
 
         // A missing or malformed optional field must not cost the conversation its short title.
         var field = result.Summary.ValueKind == JsonValueKind.Undefined ? result.TaskSummary : result.Summary;
-        var summary = field.ValueKind == JsonValueKind.String
-            ? ValidateLabel(field.GetString(), MaxSummaryChars, settings.ApiKey) : null;
-        return new(title, TimeSpan.Zero) { Summary = summary, Outcome = "title_received" };
+        return new(title, TimeSpan.Zero) { Summary = ReadSummary(field, settings.ApiKey), Outcome = "title_received" };
+    }
+
+    private static string? ReadSummary(JsonElement field, string apiKey)
+    {
+        if (field.ValueKind != JsonValueKind.String) return null;
+        // JsonElement defers decoding escaped surrogate pairs until GetString().
+        string? text;
+        try { text = field.GetString(); }
+        catch (InvalidOperationException) { return null; }
+        return ValidateLabel(text, MaxSummaryChars, apiKey);
     }
 
     private static bool IsUnsafeLabelCharacter(char c) => char.IsControl(c)

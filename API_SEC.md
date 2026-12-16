@@ -724,7 +724,8 @@ sessions; newer stateless clients supply it per request. Board writes require ag
 neither attribution nor `Mcp-Session-Id` replaces the two credentials.
 
 `list_active_agents` reads local session metadata across repositories for the current OS user.
-User-only process handles verify terminal and stdio presence. Only an inherited live stdio
+User-only process handles verify terminal and stdio presence. A per-launch file records
+connection and exit signals by length. The file alone can never establish presence. Only an inherited live stdio
 session can identify itself, with no caller-supplied ID or authority over peers. The response
 excludes paths, input previews, terminal output and credentials. No new listener, Board grant
 or outbound request is involved. See [agent discovery](VibeRails/Services/Mcp/AGENTS.md#list_active_agents-vibe-425).

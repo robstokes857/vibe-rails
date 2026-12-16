@@ -279,11 +279,13 @@ public class TerminalRunner
             var label = new AgentLaunchLabel(llm, launchProject ?? workDir,
                 launch?.Run.Snapshot.Preset?.Name ?? envName, handoff is null ? title : null);
             presence = await AgentSessionPresence.LaunchAsync(_repository, sessionId, label, ct);
+            if (!spawnCliDirectly) presence?.PrepareShell(preparedSession.Environment);
             if (spawnCliDirectly || spawnInteractiveMac)
             {
                 var (app, argv) = spawnCliDirectly
                     ? CliSpawnCommandBuilder.Build(preparedSession.Executable!, preparedSession.Argv ?? [], preparedSession.SetupCommands)
-                    : CliSpawnCommandBuilder.BuildInteractivePosix(preparedSession.Executable!, preparedSession.Argv ?? [], preparedSession.SetupCommands);
+                    : CliSpawnCommandBuilder.BuildInteractivePosix(preparedSession.Executable!, preparedSession.Argv ?? [],
+                        preparedSession.SetupCommands, trackAgent: presence is not null);
                 terminal = await Terminal.CreateAsync(
                     workDir,
                     preparedSession.Environment,
@@ -362,7 +364,11 @@ public class TerminalRunner
             // so we leave the shell at its prompt rather than typing a stray newline.
             // Direct-spawn sessions already ARE the CLI — there is no shell to type into.
             if (!spawnCliDirectly && !spawnInteractiveMac && !string.IsNullOrWhiteSpace(preparedSession.Command))
-                await terminal.SendCommandAsync(preparedSession.Command, ct);
+            {
+                var command = presence is null ? preparedSession.Command
+                    : AgentLaunchLifetime.TrackCommand(preparedSession.Command, OperatingSystem.IsWindows());
+                await terminal.SendCommandAsync(command, ct);
+            }
 
             // Both native and tab launches come through here. Quick Launches and ordinary
             // interactive terminals stay open; only a snapshotted Agent owns an idle deadline, and a

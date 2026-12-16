@@ -456,11 +456,13 @@ work completion or approval.
 
 Discovery covers this OS user on this machine, across projects and windows running a build with
 discovery. `IAgentSessionStore` reads open candidates from state.db without opening recordings.
-The terminal holds a user-only named handle for its own lifetime. After the first stdio connection
-the last disconnect hides that agent even if the shell stays open. A reconnect restores the same
-ID. Closing a viewer leaves the running terminal alone. The stdio host records the first connection
-without initializing the full repository or running migrations. A desktop Board activity mark
-has no VibeRails terminal ID and cannot create an entry.
+The terminal holds a user-only named handle for its own lifetime. An interactive shell signals
+the CLI's exit even when stdio never started. Stdio registers before its transport starts, so
+the last disconnect hides an agent even if the database is busy. Reconnecting while that CLI is
+alive restores the same ID. Closing a viewer leaves the running terminal alone. See the
+[terminal guide](../Terminal/AGENTS.md#agent-discovery-lifetime) for the launch signal.
+The stdio host records the first connection without initializing the full repository or running
+migrations. A desktop Board activity mark has no VibeRails terminal ID and cannot create an entry.
 
 ### `get_session_handoff` — original Send to text (VIBE-365)
 

@@ -245,7 +245,9 @@ without touching these columns, so discovery also checks the generation. Resume 
 in `ChatSummary`.
 
 `session-agents/1` adds `SessionAgents` keyed by `Sessions.Id` and a partial index on open sessions.
-The row holds the launch name, repository name, compact label and whether stdio ever connected.
+The row holds the launch name, repository name, compact label and a best-effort `McpSeen` hint.
+The [launch signal](../../VibeRails/Services/Terminal/AGENTS.md#agent-discovery-lifetime) also
+records first connection so a busy writer cannot hide a subsequent disconnect.
 An explicit history rename updates the label in the rename transaction. Discovery never returns
 the transcript parser's automatic input preview. Only a live local terminal can turn an open
 candidate into an active agent. Both changes are additive and automatic with no backfill.

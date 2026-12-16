@@ -12,6 +12,31 @@ namespace Tests.Services.LlmClis;
 public class MacCliLaunchTests
 {
     [Fact]
+    public async Task InteractivePosixExitSignalDoesNotChangeTheCliResultOrReadThePrompt()
+    {
+        var shell = OperatingSystem.IsWindows()
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "bin", "bash.exe")
+            : ShellDefaults.GetUnixCommandShellPath();
+        Assert.SkipUnless(File.Exists(shell), "Requires a POSIX shell.");
+        var file = Path.GetTempFileName();
+        try
+        {
+            var info = new ProcessStartInfo(shell)
+            {
+                UseShellExecute = false, CreateNoWindow = true,
+                ArgumentList = { "-c", AgentLaunchLifetime.TrackCommand("exit 42", windows: false) }
+            };
+            info.Environment[AgentLaunchLifetime.Variable] = ToShellPath(file);
+            info.Environment.Remove("BASH_ENV");
+            using var child = Process.Start(info)!;
+            await child.WaitForExitAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(42, child.ExitCode);
+            Assert.Equal(2, new FileInfo(file).Length);
+        }
+        finally { File.Delete(file); }
+    }
+
+    [Fact]
     public void PromptAndExecutableAreArgvNotShellProgram()
     {
         const string executable = "/Applications/Codex CLI/codex";
@@ -76,7 +101,9 @@ public class MacCliLaunchTests
                 + "$(touch '" + ToShellPath(marker) + "') `touch '" + ToShellPath(marker) + "'` "
                 + new string('x', 6_000)
         ];
-        var (_, argv) = CliSpawnCommandBuilder.BuildInteractivePosix(stubPath, arguments, [setup]);
+        var lifetime = Path.Combine(directory, "agent.live");
+        File.WriteAllBytes(lifetime, []);
+        var (_, argv) = CliSpawnCommandBuilder.BuildInteractivePosix(stubPath, arguments, [setup], trackAgent: true);
         var start = new ProcessStartInfo(shell)
         {
             UseShellExecute = false, RedirectStandardInput = true,
@@ -87,6 +114,7 @@ public class MacCliLaunchTests
         start.Environment["VIBERAILS_SETUP_CAPTURE"] = ToShellPath(setupCapture);
         start.Environment["VIBERAILS_REGISTRATION_EXIT"] = registrationExit.ToString();
         start.Environment["VIBERAILS_CLI_EXIT"] = cliExit.ToString();
+        start.Environment[AgentLaunchLifetime.Variable] = ToShellPath(lifetime);
         // Prevent personal profiles from affecting the probe. Production loads the real profile.
         start.Environment["HOME"] = ToShellPath(directory);
         start.Environment["ZDOTDIR"] = ToShellPath(directory);
@@ -115,6 +143,7 @@ public class MacCliLaunchTests
                 {
                     Assert.Fail("The interactive shell did not become ready. PTY output: " + consumer.Output);
                 }
+                Assert.Equal(2, new FileInfo(lifetime).Length);
                 Assert.Equal(arguments, ReadArgv(capture));
                 Assert.Equal(setupArgs, ReadArgv(setupCapture));
                 Assert.False(File.Exists(marker));
@@ -135,6 +164,7 @@ public class MacCliLaunchTests
                 var stdout = await output;
                 var stderr = await error;
                 Assert.Contains("STUB_CODEX_STARTED", stdout);
+                Assert.Equal(2, new FileInfo(lifetime).Length);
                 Assert.Equal(arguments, ReadArgv(capture));
                 Assert.Equal(setupArgs, ReadArgv(setupCapture));
                 Assert.False(File.Exists(marker), "A prompt was evaluated by the shell.");

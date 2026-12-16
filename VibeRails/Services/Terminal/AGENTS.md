@@ -706,11 +706,26 @@ gate state); the Claude/Codex proxy URL/auth env vars are built inside `CommandS
    - after any other resize, sends a viewer that asked (`__cmd__:resize-snapshots`) the screen at the new size (see below)
    - tracks remote connection in `TerminalStateService`
 
+#### Agent discovery lifetime
+
 For [local agent discovery](../Mcp/AGENTS.md#list_active_agents-vibe-425), the runner registers an
-agent after pre-launch steps and before spawning a CLI that might immediately start stdio. The
-terminal closes its user-only presence handle on consumer closure or startup rollback. Discovery
-ignores output and viewer connections. Plain shells never register. A Send to launch omits the
-source title because it can contain a first-message preview.
+agent after pre-launch steps and before spawning a CLI that might immediately start stdio. Plain
+shells never register. A Send to launch omits the source title because it can contain a first-message
+preview. Discovery ignores terminal output and viewer connections.
+
+The terminal holds a user-only named handle and a delete-on-close file named
+`agent-<session GUID>.live` beside `state.db`. Closure and startup rollback release both.
+A leftover file cannot establish presence by itself. Only its length matters.
+
+- Zero bytes means the launched CLI can run without stdio, even when idle.
+- Stdio writes at offset zero before starting its transport. Once connected, at least one live
+  stdio handle is required. The last disconnect works even if the `McpSeen` write fails.
+- On CLI exit the interactive shell extends the file to at least two bytes. This takes precedence
+  over a lingering stdio child. PowerShell uses `finally`, bash uses a subshell exit trap, and
+  the macOS login shell signals before returning to an interactive prompt. Direct launches
+  already exit with their CLI.
+
+#### Remote viewers
 
 **Remote viewer after a desktop resize (VIBE-172).** VibeRails-Front's HTML viewer takes its grid only
 from snapshots, so a resize made here (the local web viewer, the native console) used to reach it only

@@ -28,6 +28,15 @@ public sealed class ConversationTitleClientTests
         Assert.Null(wrong.Summary);
         Assert.Equal("session_mismatch", wrong.Outcome);
 
+        foreach (var invalid in new[] { """{"title":"Sign in","summary":"\uD800"}""",
+            """{"title":"Sign in","taskSummary":"\uDC00"}""" })
+        {
+            var result = await Generate(invalid);
+            Assert.Equal("Sign in", result.Title);
+            Assert.Equal("title_received", result.Outcome);
+            Assert.Null(result.Summary);
+        }
+
         foreach (var summary in new object?[] { null, false, "   ", "password=do-not-keep", "synthetic-api-key",
             "fake\nagent", "\u202efake", "\u001b[31m", new string('s', ConversationTitleClient.MaxSummaryChars + 1) })
         {

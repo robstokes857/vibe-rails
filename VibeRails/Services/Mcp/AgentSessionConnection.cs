@@ -12,29 +12,35 @@ namespace VibeRails.Services.Mcp;
 /// </summary>
 internal sealed class AgentSessionConnection(IAgentSessionStore store, AgentCaller caller) : BackgroundService
 {
+    private Mutex? connection;
+
+    public override Task StartAsync(CancellationToken cancellationToken)
+    {
+        // Register before the transport starts, including a connect/disconnect in one scheduler turn.
+        if (!Guid.TryParseExact(caller.SessionId, "D", out var id)) return Task.CompletedTask;
+        try { connection = AgentSessionPresence.Connect(id); }
+        catch (Exception) { Log.Warning("[Agents] Could not track local stdio connection"); }
+        return connection is null ? Task.CompletedTask : base.StartAsync(cancellationToken);
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!Guid.TryParseExact(caller.SessionId, "D", out var id)) return;
-        try
-        {
-            using var connection = AgentSessionPresence.Connect(id);
-            if (connection is null) return;
-            while (!stoppingToken.IsCancellationRequested)
-            {
-                try
-                {
-                    await store.MarkConnectedAsync(caller.SessionId, stoppingToken);
-                    break;
-                }
-                catch (Exception) when (!stoppingToken.IsCancellationRequested)
-                {
-                    // A busy state database should neither block the MCP handshake nor lose the disconnect.
-                    await Task.Delay(TimeSpan.FromSeconds(10), stoppingToken);
-                }
-            }
-            await Task.Delay(Timeout.InfiniteTimeSpan, stoppingToken);
-        }
+        // Older readers use the durable hint. Current readers also have the synchronous launch
+        // signal, so SQLite contention cannot delay the handshake or lose the last disconnect.
+        try { await store.MarkConnectedAsync(caller.SessionId!, stoppingToken); }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
-        catch (Exception) { Log.Warning("[Agents] Could not track local stdio connection"); }
+        catch (Exception) { Log.Warning("[Agents] Could not record stdio connection in session metadata"); }
+    }
+
+    public override Task StopAsync(CancellationToken cancellationToken)
+    {
+        connection?.Dispose();
+        return base.StopAsync(cancellationToken);
+    }
+
+    public override void Dispose()
+    {
+        connection?.Dispose();
+        base.Dispose();
     }
 }

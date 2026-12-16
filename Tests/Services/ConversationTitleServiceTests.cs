@@ -9,9 +9,12 @@ using VibeRails.Data.Sqlite;
 using VibeRails.DB;
 using VibeRails.DTOs;
 using VibeRails.Interfaces;
+using VibeRails.Services;
 using VibeRails.Services.Board;
 using VibeRails.Services.Diagnostics;
 using VibeRails.Services.Integrations.VibeCodeRemote;
+using VibeRails.Services.Mcp.Tools;
+using VibeRails.Services.Terminal;
 using Xunit;
 
 namespace Tests.Services;
@@ -126,19 +129,30 @@ public sealed class ConversationTitleServiceTests : IDisposable
     public async Task EachTitleRequestNamesTheSessionItIsFor()
     {
         // VIBE-178: the same id TerminalStateService registers with the relay, so the web can match them.
-        var repository = await Seed();
+        var id = Guid.NewGuid().ToString();
+        var repository = await Seed(id);
+        using var terminal = await AgentSessionPresence.LaunchAsync(repository, id, new(LLM.Codex, "client"), Ct);
         string? sentSessionId = null;
         var handler = new Handler(async (request, ct) =>
         {
             using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
             sentSessionId = json.RootElement.GetProperty("sessionId").GetString();
-            return Reply("Fix login after refresh");
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new { sessionId = sentSessionId,
+                    title = "Fix login after refresh", summary = "Preserve the user's login across page refreshes." }))
+            };
         });
 
         await Service(repository, EmptyBoard(), handler).ProcessOneAsync(Ct);
 
-        Assert.Equal("session", sentSessionId);
-        Assert.Equal("Fix login after refresh", (await repository.GetSessionDisplayInfoAsync("session")).DisplayName);
+        Assert.Equal(id, sentSessionId);
+        Assert.Equal("Fix login after refresh", (await repository.GetSessionDisplayInfoAsync(id)).DisplayName);
+        var tool = new AgentDiscoveryTool(new AgentSessionStore(Connection), new(null));
+        var list = JsonSerializer.Deserialize(await tool.ListActiveAgents(Ct), AgentDiscoveryJson.Default.AgentList);
+        var agent = Assert.Single(list!.Agents);
+        Assert.Equal((id, "Fix login after refresh", "Preserve the user's login across page refreshes."),
+            (agent.SessionId, agent.Title, agent.Summary));
     }
 
     [Fact]
@@ -419,11 +433,11 @@ public sealed class ConversationTitleServiceTests : IDisposable
         return command.ExecuteScalar();
     }
 
-    private async Task<Repository> Seed()
+    private async Task<Repository> Seed(string sessionId = "session")
     {
         var repository = new Repository(Connection);
-        await repository.CreateSessionAsync("session", "codex", null, ".", 1);
-        await repository.InsertUserInputAsync("session", 1, new string('a', 300), null);
+        await repository.CreateSessionAsync(sessionId, "codex", null, ".", 1);
+        await repository.InsertUserInputAsync(sessionId, 1, new string('a', 300), null);
         return repository;
     }
 

@@ -17,8 +17,15 @@ internal sealed class AgentSessionPresence : ITerminalConsumer, IDisposable
 {
     private static readonly NamedWaitHandleOptions Options = new() { CurrentUserOnly = true, CurrentSessionOnly = false };
     private readonly Mutex marker;
+    private readonly AgentLaunchLifetime lifetime;
 
-    private AgentSessionPresence(Guid id, string kind) => marker = new Mutex(false, Name(id, kind), Options);
+    private AgentSessionPresence(Guid id)
+    {
+        lifetime = new(id);
+        try { marker = new Mutex(false, Name(id, "terminal"), Options); }
+        catch { lifetime.Dispose(); throw; }
+    }
+
     private static string Name(Guid id, string kind) => $"VibeRails.Agent.{id:N}.{kind}";
 
     internal static async Task<AgentSessionPresence?> LaunchAsync(ISessionStore store, string sessionId,
@@ -30,7 +37,7 @@ internal sealed class AgentSessionPresence : ITerminalConsumer, IDisposable
             var name = Label(launch.Name, 100, LlmParser.ToWireName(launch.Cli));
             var repository = Label(Path.GetFileName(Path.TrimEndingDirectorySeparator(launch.Project)), 160, "Unknown");
             await store.RecordAgentLaunchAsync(sessionId, name, repository, Label(launch.Title, 160, name), ct);
-            return new(id, "terminal");
+            return new(id);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception)
@@ -40,6 +47,8 @@ internal sealed class AgentSessionPresence : ITerminalConsumer, IDisposable
             return null;
         }
     }
+
+    internal void PrepareShell(IDictionary<string, string> environment) => lifetime.PrepareShell(environment);
 
     internal void Attach(Terminal terminal)
     {
@@ -54,12 +63,33 @@ internal sealed class AgentSessionPresence : ITerminalConsumer, IDisposable
         return label.Length == 0 ? fallback : label;
     }
 
-    internal static AgentSessionPresence? Connect(Guid id) =>
-        Exists(id, "terminal") ? new(id, "stdio") : null;
+    internal static Mutex? Connect(Guid id)
+    {
+        if (!Exists(id, "terminal")) return null;
+        var connection = new Mutex(false, Name(id, "stdio"), Options);
+        try { AgentLaunchLifetime.MarkConnected(id); }
+        catch (FileNotFoundException) { } // Older terminal. Its reader relies on McpSeen.
+        catch (Exception) { connection.Dispose(); throw; }
+        return connection;
+    }
 
-    internal static bool IsLive(AgentSessionCandidate session) =>
-        Guid.TryParseExact(session.SessionId, "D", out var id) && Exists(id, "terminal")
-            && (!session.McpSeen || Exists(id, "stdio"));
+    internal static bool HasConnection(Guid id) => Exists(id, "stdio");
+
+    internal static bool IsLive(AgentSessionCandidate session)
+    {
+        if (!Guid.TryParseExact(session.SessionId, "D", out var id) || !Exists(id, "terminal")) return false;
+        try
+        {
+            return AgentLaunchLifetime.Read(id) switch
+            {
+                AgentLaunchLifetime.Phase.Exited => false,
+                AgentLaunchLifetime.Phase.BeforeStdio when !session.McpSeen => true,
+                _ => HasConnection(id)
+            };
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
 
     private static bool Exists(Guid id, string kind)
     {
@@ -75,5 +105,9 @@ internal sealed class AgentSessionPresence : ITerminalConsumer, IDisposable
 
     public void OnOutput(ReadOnlyMemory<byte> data) { }
     public void OnClosed() => Dispose();
-    public void Dispose() => marker.Dispose();
+    public void Dispose()
+    {
+        marker.Dispose();
+        lifetime.Dispose();
+    }
 }

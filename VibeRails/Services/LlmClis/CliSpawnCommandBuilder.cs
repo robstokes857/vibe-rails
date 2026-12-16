@@ -1,4 +1,5 @@
 using System.Text;
+using VibeRails.Services.Terminal;
 using VibeRails.Utils;
 
 namespace VibeRails.Services.LlmClis;
@@ -43,13 +44,15 @@ internal static class CliSpawnCommandBuilder
     internal static (string App, string[] Argv) BuildInteractivePosix(
         string cliExecutable,
         IReadOnlyList<string> argv,
-        IReadOnlyList<string> setupCommands)
+        IReadOnlyList<string> setupCommands,
+        bool trackAgent = false)
     {
         var shell = ShellDefaults.GetUnixCommandShellPath();
         var program = new StringBuilder();
         foreach (var setupCommand in setupCommands)
             program.Append(RequireSingleStatement(setupCommand)).Append("; ");
         program.Append("\"$@\"; _viberails_cli_exit=$?; ");
+        if (trackAgent) program.Append(AgentLaunchLifetime.PosixExit).Append("; ");
         program.Append("if [ \"$_viberails_cli_exit\" -ne 0 ]; then printf '[VibeRails] CLI exited (exit %s).\\n' \"$_viberails_cli_exit\" >&2; fi; ");
         program.Append("exec ").Append(QuotePosixSingleQuoted(shell)).Append(" -i");
         return (shell, ["-lic", program.ToString(), "viberails-cli", cliExecutable, .. argv]);

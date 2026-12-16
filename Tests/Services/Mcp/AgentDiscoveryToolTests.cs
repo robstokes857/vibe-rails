@@ -5,10 +5,14 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
+using Moq;
 using VibeRails.Data.Sqlite;
 using VibeRails.DB;
+using VibeRails.Interfaces;
 using VibeRails.Services;
 using VibeRails.Services.AgentTools;
+using VibeRails.Services.Environments.Steps;
+using VibeRails.Services.LlmProxy;
 using VibeRails.Services.Mcp;
 using VibeRails.Services.Mcp.Tools;
 using VibeRails.Services.Terminal;
@@ -134,6 +138,7 @@ public sealed class AgentDiscoveryToolTests
         var file = Path.GetFullPath(Environment.GetEnvironmentVariable(WorkerVariable)!);
         Assert.StartsWith(Path.Combine(Path.GetTempPath(), "viberails-tests-state") + Path.DirectorySeparatorChar, file);
         Assert.True(Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "N", out _));
+        ParserConfigs.SetStatePath(file);
         var third = Guid.NewGuid().ToString();
         using var terminal = await LaunchAsync(file, third, new(LLM.Claude, "server", "Reviewer"), SessionStart.CommandLine);
         Environment.SetEnvironmentVariable(LocalToolApiContext.CurrentSessionIdVariable, third);
@@ -172,6 +177,73 @@ public sealed class AgentDiscoveryToolTests
         Assert.Equal(id, Assert.Single((await ListAsync(tool)).Agents).SessionId);
         terminal.OnClosed();
         Assert.Empty((await ListAsync(tool)).Agents);
+    }
+
+    [Fact]
+    public async Task LastDisconnectIsVisibleWhileSqliteWriterIsBusyBeforeRegistration()
+    {
+        var id = Guid.NewGuid().ToString();
+        using var terminal = await LaunchAsync(path, id, new(LLM.Codex, "client"));
+        var store = new AgentSessionStore(Connection(path));
+        var tool = new AgentDiscoveryTool(store, new(null));
+        using var writer = SqliteConnectionFactory.Open(Connection(path));
+        using var transaction = writer.BeginTransaction(deferred: false);
+        using var connection = new AgentSessionConnection(store, new(id));
+        await connection.StartAsync(Ct);
+        Assert.True(AgentSessionPresence.HasConnection(Guid.Parse(id)));
+        Assert.False(Assert.Single(await store.GetOpenAsync(Ct)).McpSeen);
+        Assert.Equal(id, Assert.Single((await ListAsync(tool)).Agents).SessionId);
+
+        // Stop during contention, before the metadata hint can be committed. The shell lives on.
+        var stopping = connection.StopAsync(Ct);
+        Assert.Empty((await ListAsync(tool)).Agents);
+        await stopping.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        transaction.Rollback();
+        Assert.False(Assert.Single(await store.GetOpenAsync(Ct)).McpSeen);
+        Assert.Empty((await ListAsync(tool)).Agents);
+        using var reconnected = AgentSessionPresence.Connect(Guid.Parse(id));
+        Assert.Equal(id, Assert.Single((await ListAsync(tool)).Agents).SessionId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InteractiveCliExitBeforeStdioHidesAgentWhileItsShellRemainsOpen(bool native)
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Exercises the interactive PowerShell PTY.");
+        var id = Guid.NewGuid().ToString();
+        var repo = new Repository(Connection(path));
+        var directory = Path.GetDirectoryName(path)!;
+        await repo.CreateSessionAsync(id, "Codex", null, directory, Environment.ProcessId);
+        var state = new Mock<ITerminalStateService>();
+        state.Setup(s => s.CreateSessionAsync("Codex", directory, null, false, Ct, null, null,
+            It.IsAny<int>(), It.IsAny<int>(), It.IsAny<string?>(), null)).ReturnsAsync(id);
+        var tools = new Mock<ILocalToolApiContext>();
+        tools.Setup(t => t.BuildEnvironment(id)).Returns(new Dictionary<string, string>());
+        var commands = new Mock<ICommandService>();
+        var ready = path + ".ready";
+        const string command = """
+            & "$PSHOME\pwsh.exe" -NoProfile -Command '[IO.File]::WriteAllText($env:TEST_READY, ""); for ($i=0; $i -lt 500 -and [IO.File]::Exists($env:TEST_READY); $i++) { Start-Sleep -Milliseconds 50 }; exit 42'
+            """;
+        commands.Setup(c => c.PrepareSessionAsync(LLM.Codex, null, null, null, null, id, false, null))
+            .ReturnsAsync(new PreparedTerminalSession(command, "fixture", [], new() { ["TEST_READY"] = ready }));
+        var runner = new TerminalRunner(state.Object, commands.Object, tools.Object,
+            Mock.Of<ILlmProxySessionState>(), Mock.Of<IAutomationConsumer>(), repo,
+            Mock.Of<IEnvironmentStepRunner>(), Mock.Of<IAppEventBus>(), loadSettings: () => new());
+        var launched = await runner.CreateSessionAsync(LLM.Codex, directory, null, null, Ct,
+            keepLocal: true, isNativeCli: native);
+        await using var terminal = launched.terminal;
+        terminal.StartReadLoop();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        while (!File.Exists(ready)) await Task.Delay(30, timeout.Token);
+        var store = new AgentSessionStore(Connection(path));
+        var tool = new AgentDiscoveryTool(store, new(null));
+        Assert.Equal(id, Assert.Single((await ListAsync(tool)).Agents).SessionId);
+        File.Delete(ready);
+        while ((await ListAsync(tool)).Agents.Count > 0) await Task.Delay(30, timeout.Token);
+        Assert.False(terminal.HasExited);
+        Assert.False(Assert.Single(await store.GetOpenAsync(Ct)).McpSeen);
     }
 
     [Fact]
