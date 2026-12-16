@@ -50,11 +50,12 @@ public sealed class AgentMessageToolTests
             await db.CreateSessionAsync(peer.Id, "Codex", null, Path.Combine(root, repository), Environment.ProcessId,
                 start: board ? SessionStart.Board("work") : SessionStart.TerminalCli);
             peer.Terminal = Assert.IsType<AgentSessionPresence>(await AgentSessionPresence.LaunchAsync(db, peer.Id,
-                new(LLM.Codex, repository, "Writer", title), Ct, peer.Store, peer.Bus, new Dictionary<string, string>
-                {
-                    [LocalToolApiContext.SessionTokenVariable] = peer.Contact.Session,
-                    [LocalToolApiContext.TabTokenVariable] = peer.Contact.Tab
-                }));
+                new(LLM.Codex, repository, "Writer", title), Ct));
+            peer.Terminal.StartMessaging(peer.Store, peer.Bus, new Dictionary<string, string>
+            {
+                [LocalToolApiContext.SessionTokenVariable] = peer.Contact.Session,
+                [LocalToolApiContext.TabTokenVariable] = peer.Contact.Tab
+            });
             await peer.Reconnect();
             return peer;
         }

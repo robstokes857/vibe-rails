@@ -281,8 +281,8 @@ public class TerminalRunner
             // A Send to title may be the source chat's first input preview.
             var label = new AgentLaunchLabel(llm, launchProject ?? workDir,
                 launch?.Run.Snapshot.Preset?.Name ?? envName, handoff is null ? title : null);
-            presence = await AgentSessionPresence.LaunchAsync(_repository, sessionId, label, ct,
-                _messages, _appEventBus, preparedSession.Environment);
+            presence = await AgentSessionPresence.LaunchAsync(_repository, sessionId, label, ct);
+            if (_messages is not null) presence?.StartMessaging(_messages, _appEventBus, preparedSession.Environment);
             var shellCommand = PrepareShellCommand(preparedSession, presence, spawnCliDirectly, spawnInteractiveMac);
             if (spawnCliDirectly || spawnInteractiveMac)
             {

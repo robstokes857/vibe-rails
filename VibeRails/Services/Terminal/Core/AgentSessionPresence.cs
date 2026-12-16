@@ -19,10 +19,12 @@ internal sealed class AgentSessionPresence : ITerminalConsumer, IDisposable, IAs
     internal static readonly NamedWaitHandleOptions Options = new() { CurrentUserOnly = true, CurrentSessionOnly = false };
     private readonly Mutex marker;
     private readonly AgentLaunchLifetime lifetime;
+    private readonly AgentSender sender;
     private AgentBroadcasts? broadcasts;
 
-    private AgentSessionPresence(Guid id)
+    private AgentSessionPresence(Guid id, AgentSender sender)
     {
+        this.sender = sender;
         lifetime = new(id);
         try { marker = new Mutex(false, Name(id, "terminal"), Options); }
         catch { lifetime.Dispose(); throw; }
@@ -31,8 +33,7 @@ internal sealed class AgentSessionPresence : ITerminalConsumer, IDisposable, IAs
     private static string Name(Guid id, string kind) => $"VibeRails.Agent.{id:N}.{kind}";
 
     internal static async Task<AgentSessionPresence?> LaunchAsync(ISessionStore store, string sessionId,
-        AgentLaunchLabel launch, CancellationToken ct, IAgentMessageStore? messages = null,
-        IAppEventBus? events = null, IReadOnlyDictionary<string, string>? environment = null)
+        AgentLaunchLabel launch, CancellationToken ct)
     {
         if (launch.Cli is LLM.NotSet or LLM.Shell || !Guid.TryParseExact(sessionId, "D", out var id)) return null;
         try
@@ -41,10 +42,7 @@ internal sealed class AgentSessionPresence : ITerminalConsumer, IDisposable, IAs
             var repository = Label(Path.GetFileName(Path.TrimEndingDirectorySeparator(launch.Project)), 160, "Unknown");
             var title = Label(launch.Title, 160, name);
             await store.RecordAgentLaunchAsync(sessionId, name, repository, title, ct);
-            var presence = new AgentSessionPresence(id);
-            if (messages is not null && events is not null && environment is not null)
-                presence.broadcasts = AgentBroadcasts.Start(new(sessionId, name, repository, title), messages, events, environment);
-            return presence;
+            return new(id, new(sessionId, name, repository, title));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception)
@@ -54,6 +52,9 @@ internal sealed class AgentSessionPresence : ITerminalConsumer, IDisposable, IAs
             return null;
         }
     }
+
+    internal void StartMessaging(IAgentMessageStore messages, IAppEventBus events, IReadOnlyDictionary<string, string> environment)
+        => broadcasts ??= AgentBroadcasts.Start(sender, messages, events, environment);
 
     internal void PrepareShell(IDictionary<string, string> environment) => lifetime.PrepareShell(environment);
 

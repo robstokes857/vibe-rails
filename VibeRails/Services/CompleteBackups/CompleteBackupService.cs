@@ -105,37 +105,21 @@ public sealed class CompleteBackupService
                 string? fingerprint = null;
                 async Task<string> FingerprintAsync() => fingerprint ??= dataset == "configuration"
                     ? BackupFiles.Fingerprint(sources ??= await files(ct)) : DatabaseFingerprint(dataset);
-                int? accountId = null;
+                if (state.PendingVersion is null && await DeferredAsync(dataset, state, FingerprintAsync) is { } deferred)
+                {
+                    Save(deferred);
+                    return;
+                }
+
+                // Authenticate before preparing any files and again on each resumed delivery.
+                var accountId = await transport.AccountAsync(credential, ct);
+                accounts?.RecordKey(credential, new HostedAccount(DataExportEndpointConfiguration.Host, accountId));
+                if (key() != credential) return;
+                if (messages is not null) CheckMessageOwner(messages, accountId, state);
                 if (state.PendingVersion is null)
                 {
-                    if (dataset != "configuration" && !File.Exists(DatabasePath(dataset)))
-                    {
-                        Save(state with { Status = "absent", Error = "No local database exists; checked again automatically." });
-                        return;
-                    }
-                    var age = state.Receipt is null ? TimeSpan.MaxValue : now() - state.Receipt.SourceStartedUtc;
-                    var interval = dataset == "board" ? TimeSpan.FromMinutes(15) : dataset is "configuration" or BackupFormat.Messages ? TimeSpan.FromHours(1) : TimeSpan.FromHours(24);
-                    if (state.Receipt is not null && age >= TimeSpan.Zero && age < interval && state.Status != "failed")
-                    {
-                        // Configuration is not walked again until its interval elapses; its status is as of the last walk.
-                        if (dataset == "configuration") { Save(state with { Status = state.Status == "preparing" ? "pending" : state.Status, Error = null }); return; }
-                        Save(state with { Status = await FingerprintAsync() == state.SourceFingerprint && state.CoverageIssues.Count == 0 ? "current" : "pending", Error = null });
-                        return;
-                    }
-                    // A forced daily version also catches edits by tools which preserve file timestamps.
-                    if (await FingerprintAsync() == state.SourceFingerprint && age >= TimeSpan.Zero && age < TimeSpan.FromHours(24) && state.CoverageIssues.Count == 0 && state.Status != "failed")
-                    { Save(state with { Status = "current", Error = null }); return; }
-                    // The account service is contacted before anything is staged: a rejected key or a server without
-                    // complete backups must not leave multi-gigabyte archives behind that nothing will accept.
-                    accountId = await transport.AccountAsync(credential, ct);
-                    accounts?.RecordKey(credential, new HostedAccount(DataExportEndpointConfiguration.Host, accountId.Value));
-                    if (key() != credential) return;
-                    if (messages is not null)
-                    {
-                        CheckOwner(accountId.Value);
-                        // The first owner binding itself changes the WAL.
-                        fingerprint = DatabaseFingerprint(dataset);
-                    }
+                    // The first owner binding itself changes the WAL.
+                    if (messages is not null) fingerprint = DatabaseFingerprint(dataset);
                     // The version is recorded before staging, so a crash after its manifest is written resumes delivery
                     // instead of orphaning a complete archive that neither reclaim path would touch.
                     var version = Guid.NewGuid().ToString("N");
@@ -154,14 +138,6 @@ public sealed class CompleteBackupService
                 var (manifestBytes, pending) = await ReadPendingManifestAsync(versionPath, ct);
                 if (pending is null || !BackupFormat.IsValid(pending) || pending.Dataset != dataset || pending.Version != state.PendingVersion || state.NextPart > pending.Parts.Count)
                     throw new InvalidDataException("Backup staging manifest is invalid; it has been preserved.");
-                if (accountId is null)
-                {
-                    accountId = await transport.AccountAsync(credential, ct);
-                    // A staged archive stays pinned even if the source database has been replaced.
-                    if (messages is not null && state.PendingMessageOwner != accountId)
-                        throw new InvalidDataException("The pending message archive belongs to another account.");
-                    CheckOwner(accountId.Value);
-                }
                 var end = Math.Min(pending.Parts.Count, state.NextPart + PartsPerTick);
                 var deliveryStarted = System.Diagnostics.Stopwatch.GetTimestamp();
                 for (var i = state.NextPart; i < end; i++)
@@ -175,7 +151,7 @@ public sealed class CompleteBackupService
                 }
                 if (state.NextPart < pending.Parts.Count || key() != credential) return;
                 var latest = await FingerprintAsync();
-                var receipt = await transport.CommitAsync(credential, accountId.Value, pending, manifestBytes, ct);
+                var receipt = await transport.CommitAsync(credential, accountId, pending, manifestBytes, ct);
                 // Persist the validated receipt before removing any transport staging file.
                 AtomicFile.WriteAllText(Path.Combine(versionPath, "receipt.json"), JsonSerializer.Serialize(receipt, BackupJson.Default.BackupReceipt));
                 // Fingerprint and coverage come from the delivered manifest: a resumed version may not share them with the checkpoint.
@@ -203,18 +179,42 @@ public sealed class CompleteBackupService
                 log.Write("data-upload", "failed", $"Complete backup for {dataset} will retry ({e.GetType().Name}).", state.PendingVersion, "Complete backup", "failed", LogLevel.Warning);
             }
 
-            void CheckOwner(int owner)
-            {
-                if (messages is null) return;
-                if ((File.GetAttributes(DatabasePath(dataset)) & FileAttributes.ReparsePoint) != 0)
-                    throw new InvalidDataException("Message backups cannot follow file links.");
-                if (!messages.BindBackupOwner(owner))
-                    throw new InvalidDataException("Message backups belong to another account. Link the original account to resume.");
-            }
-
             void Save(BackupCheckpoint current) { state = current; WriteState(account, dataset, current); }
         }
         finally { Gate.Release(); }
+    }
+
+    private void CheckMessageOwner(IAgentMessageStore messages, int owner, BackupCheckpoint state)
+    {
+        // A staged archive stays pinned even if the source database has been replaced.
+        if (state.PendingVersion is not null && state.PendingMessageOwner != owner)
+            throw new InvalidDataException("The pending message archive belongs to another account.");
+        if ((File.GetAttributes(DatabasePath(BackupFormat.Messages)) & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException("Message backups cannot follow file links.");
+        if (!messages.BindBackupOwner(owner))
+            throw new InvalidDataException("Message backups belong to another account. Link the original account to resume.");
+    }
+
+    // A null result means capture is due. Avoid walking the configuration tree until its interval elapses.
+    private async Task<BackupCheckpoint?> DeferredAsync(string dataset, BackupCheckpoint state, Func<Task<string>> fingerprint)
+    {
+        if (dataset != "configuration" && !File.Exists(DatabasePath(dataset)))
+            return state with { Status = "absent", Error = "No local database exists; checked again automatically." };
+        var age = state.Receipt is null ? TimeSpan.MaxValue : now() - state.Receipt.SourceStartedUtc;
+        var interval = dataset switch
+        {
+            "board" => TimeSpan.FromMinutes(15),
+            "configuration" or BackupFormat.Messages => TimeSpan.FromHours(1),
+            _ => TimeSpan.FromDays(1)
+        };
+        var recent = age >= TimeSpan.Zero && age < interval && state.Status != "failed";
+        if (recent && dataset == "configuration")
+            return state with { Status = state.Status == "preparing" ? "pending" : state.Status, Error = null };
+        var current = await fingerprint() == state.SourceFingerprint && state.CoverageIssues.Count == 0;
+        if (recent) return state with { Status = current ? "current" : "pending", Error = null };
+        // A forced daily version also catches edits by tools which preserve file timestamps.
+        return current && age >= TimeSpan.Zero && age < TimeSpan.FromDays(1) && state.Status != "failed"
+            ? state with { Status = "current", Error = null } : null;
     }
 
     private async Task<BackupManifest> PrepareAsync(string directory, string dataset, string version, string fingerprint,

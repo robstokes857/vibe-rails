@@ -72,15 +72,14 @@ internal sealed class AgentMessageStore(string path) : IAgentMessageStore
         return cmd;
     }
 
-    private static long Append(SqliteConnection db, SqliteTransaction tx, string id, string kind,
-        string? destination = null, string? text = null, long? replyTo = null, string? title = null)
+    private static long Append(SqliteTransaction tx, string id, string kind, AgentDirectMessage? direct = null)
     {
-        using var insert = Command(db, tx, """
+        using var insert = Command(tx.Connection!, tx, """
             INSERT INTO AgentMessages(Kind,SessionId,AgentName,Repository,Title,Status,TimestampUtc,Destination,Text,ReplyTo)
             SELECT $kind,SessionId,AgentName,Repository,COALESCE($title,Title),Status,$now,$destination,$text,$reply
             FROM AgentChannels WHERE SessionId=$id RETURNING Id
             """, ("$id", id), ("$kind", kind), ("$now", DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture)),
-            ("$destination", destination), ("$text", text), ("$reply", replyTo), ("$title", title));
+            ("$destination", direct?.Destination), ("$text", direct?.Text), ("$reply", direct?.ReplyTo), ("$title", direct?.Title));
         return (long)insert.ExecuteScalar()!;
     }
 
@@ -94,7 +93,7 @@ internal sealed class AgentMessageStore(string path) : IAgentMessageStore
             """, ("$id", sender.SessionId), ("$name", sender.AgentName), ("$repo", sender.Repository), ("$title", sender.Title));
         if (start.ExecuteNonQuery() == 0) return;
         // Discovery supplies the current snapshot. Only subsequent broadcasts go to this inbox.
-        var first = Append(db, tx, sender.SessionId, "started");
+        var first = Append(tx, sender.SessionId, "started");
         using var cursor = Command(db, tx, "UPDATE AgentChannels SET ReadThrough=$first WHERE SessionId=$id",
             ("$first", first), ("$id", sender.SessionId));
         cursor.ExecuteNonQuery();
@@ -123,7 +122,7 @@ internal sealed class AgentMessageStore(string path) : IAgentMessageStore
         using var change = Command(db, tx, "UPDATE AgentChannels SET Status=$status, Activity=$activity WHERE SessionId=$id",
             ("$status", status), ("$activity", activity), ("$id", sessionId));
         change.ExecuteNonQuery();
-        if (previous != status) Append(db, tx, sessionId, status == "Stopped" ? "stopped" : "status");
+        if (previous != status) Append(tx, sessionId, status == "Stopped" ? "stopped" : "status");
         tx.Commit();
     }
 
@@ -138,7 +137,7 @@ internal sealed class AgentMessageStore(string path) : IAgentMessageStore
         return result;
     }
 
-    public long? Send(AgentSender sender, string destination, string text, long? replyTo, Func<string, bool> available)
+    public long? Send(AgentDirectMessage message, Func<string, bool> available)
     {
         using var db = Open();
         using var tx = db.BeginTransaction();
@@ -146,9 +145,9 @@ internal sealed class AgentMessageStore(string path) : IAgentMessageStore
             SELECT COUNT(*) FROM AgentChannels WHERE SessionId IN ($from,$to) AND Status NOT IN ('Disconnected','Stopped')
             AND ($reply IS NULL OR EXISTS (
                 SELECT 1 FROM AgentMessages WHERE Id=$reply AND SessionId=$to AND Destination=$from))
-            """, ("$from", sender.SessionId), ("$to", destination), ("$reply", replyTo));
-        if ((long)pair.ExecuteScalar()! != 2 || !available(sender.SessionId) || !available(destination)) return null;
-        var id = Append(db, tx, sender.SessionId, "direct", destination, text, replyTo, sender.Title);
+            """, ("$from", message.SenderId), ("$to", message.Destination), ("$reply", message.ReplyTo));
+        if ((long)pair.ExecuteScalar()! != 2 || !available(message.SenderId) || !available(message.Destination)) return null;
+        var id = Append(tx, message.SenderId, "direct", message);
         tx.Commit();
         return id;
     }

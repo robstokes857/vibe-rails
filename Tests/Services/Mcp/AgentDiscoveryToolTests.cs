@@ -69,8 +69,7 @@ public sealed class AgentDiscoveryToolTests
 
         var messages = new AgentMessageStore(new SqliteStoragePaths(path).AgentMessagesDatabasePath);
         var contact = new AgentCredentialService().ForTools(first);
-        using var broadcast = AgentBroadcasts.Start(new(first, "Codex", "client", "Editor"), messages,
-            new AppEventBus(), Credentials(contact));
+        one.StartMessaging(messages, new AppEventBus(), Credentials(contact));
         using var connection = new AgentSessionConnection(new(first), messages);
         await connection.StartAsync(contact.Session, contact.Tab);
         var inbox = new AgentMessageTool(new AgentSessionStore(Connection(path)), messages, connection);
@@ -183,8 +182,8 @@ public sealed class AgentDiscoveryToolTests
         var third = Guid.NewGuid().ToString();
         using var terminal = await LaunchAsync(file, third, new(LLM.Claude, "server", "Reviewer"), SessionStart.CommandLine);
         var credentials = Credentials(new AgentCredentialService().ForTools(third));
-        using var broadcast = AgentBroadcasts.Start(new(third, "Reviewer", "server", "Reviewer"),
-            new AgentMessageStore(new SqliteStoragePaths(file).AgentMessagesDatabasePath), new AppEventBus(), credentials);
+        terminal.StartMessaging(new AgentMessageStore(new SqliteStoragePaths(file).AgentMessagesDatabasePath),
+            new AppEventBus(), credentials);
         foreach (var (name, value) in credentials) Environment.SetEnvironmentVariable(name, value);
         Environment.SetEnvironmentVariable(LocalToolApiContext.CurrentSessionIdVariable, third);
         var builder = Host.CreateApplicationBuilder();

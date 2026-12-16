@@ -36,8 +36,7 @@ internal sealed class AgentMessageTool(IAgentSessionStore agents, IAgentMessageS
             if (row is null) return Denied;
             if (!open.Any(x => x.SessionId == destination)) return Unavailable;
             var title = AgentSessionPresence.Label(row.Title, 160, "Agent");
-            var queued = messages.Send(new(self, row.AgentName, row.Repository, title), destination, text, replyTo,
-                AgentBroadcasts.Available);
+            var queued = messages.Send(new(self, title, destination, text, replyTo), AgentBroadcasts.Available);
             return queued is null ? Unavailable : $"Queued direct message {queued}.";
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
