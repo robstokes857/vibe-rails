@@ -279,7 +279,7 @@ public class TerminalRunner
             var label = new AgentLaunchLabel(llm, launchProject ?? workDir,
                 launch?.Run.Snapshot.Preset?.Name ?? envName, handoff is null ? title : null);
             presence = await AgentSessionPresence.LaunchAsync(_repository, sessionId, label, ct);
-            if (!spawnCliDirectly) presence?.PrepareShell(preparedSession.Environment);
+            var shellCommand = PrepareShellCommand(preparedSession, presence, spawnCliDirectly, spawnInteractiveMac);
             if (spawnCliDirectly || spawnInteractiveMac)
             {
                 var (app, argv) = spawnCliDirectly
@@ -360,15 +360,8 @@ public class TerminalRunner
                 }
             }
 
-            // Send the CLI command to the shell. Plain shell sessions have no command,
-            // so we leave the shell at its prompt rather than typing a stray newline.
-            // Direct-spawn sessions already ARE the CLI — there is no shell to type into.
-            if (!spawnCliDirectly && !spawnInteractiveMac && !string.IsNullOrWhiteSpace(preparedSession.Command))
-            {
-                var command = presence is null ? preparedSession.Command
-                    : AgentLaunchLifetime.TrackCommand(preparedSession.Command, OperatingSystem.IsWindows());
-                await terminal.SendCommandAsync(command, ct);
-            }
+            if (shellCommand is not null)
+                await terminal.SendCommandAsync(shellCommand, ct);
 
             // Both native and tab launches come through here. Quick Launches and ordinary
             // interactive terminals stay open; only a snapshotted Agent owns an idle deadline, and a
@@ -418,6 +411,18 @@ public class TerminalRunner
             await VibeRails.Services.Launches.LaunchExecution.CompleteSessionAsync(sessionId, -1);
             throw;
         }
+    }
+
+    // Only typed launches need PTY input. The macOS login shell receives argv at spawn and
+    // shares the interactive exit signal. A direct launch ends with its CLI.
+    private static string? PrepareShellCommand(PreparedTerminalSession session, AgentSessionPresence? presence,
+        bool spawnCliDirectly, bool spawnInteractiveMac)
+    {
+        if (spawnCliDirectly) return null;
+        presence?.PrepareShell(session.Environment);
+        if (spawnInteractiveMac || string.IsNullOrWhiteSpace(session.Command)) return null;
+        return presence is null ? session.Command
+            : AgentLaunchLifetime.TrackCommand(session.Command, OperatingSystem.IsWindows());
     }
 
     /// <summary>
