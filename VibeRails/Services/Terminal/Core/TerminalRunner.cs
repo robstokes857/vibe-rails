@@ -68,6 +68,7 @@ public class TerminalRunner
     private readonly VibeRails.Services.Board.IBoardStore? _boardStore;
     private readonly VibeRails.Services.Integrations.VibeCodeRemote.IAccountEntitlements? _entitlements;
     private readonly VibeRails.Services.Decoys.IDecoyService? _decoys;
+    private readonly IAgentMessageStore? _messages;
     // Read when a terminal starts, never cached: the console host choice follows the shared
     // settings file, which another window may have changed since this process started.
     private readonly Func<Settings> _loadSettings;
@@ -86,9 +87,11 @@ public class TerminalRunner
         VibeRails.Services.Board.IBoardStore? boardStore = null,
         VibeRails.Services.Integrations.VibeCodeRemote.IAccountEntitlements? entitlements = null,
         Func<Settings>? loadSettings = null,
-        VibeRails.Services.Decoys.IDecoyService? decoys = null)
+        VibeRails.Services.Decoys.IDecoyService? decoys = null,
+        IAgentMessageStore? messages = null)
     {
         _loadSettings = loadSettings ?? Config.LoadFresh;
+        _messages = messages;
         _stateService = stateService;
         _commandService = commandService;
         _toolApiContext = toolApiContext;
@@ -278,7 +281,8 @@ public class TerminalRunner
             // A Send to title may be the source chat's first input preview.
             var label = new AgentLaunchLabel(llm, launchProject ?? workDir,
                 launch?.Run.Snapshot.Preset?.Name ?? envName, handoff is null ? title : null);
-            presence = await AgentSessionPresence.LaunchAsync(_repository, sessionId, label, ct);
+            presence = await AgentSessionPresence.LaunchAsync(_repository, sessionId, label, ct,
+                _messages, _appEventBus, preparedSession.Environment);
             var shellCommand = PrepareShellCommand(preparedSession, presence, spawnCliDirectly, spawnInteractiveMac);
             if (spawnCliDirectly || spawnInteractiveMac)
             {

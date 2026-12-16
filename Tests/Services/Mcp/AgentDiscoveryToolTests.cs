@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using Moq;
+using VibeRails.Auth;
 using VibeRails.Data.Sqlite;
 using VibeRails.DB;
 using VibeRails.Interfaces;
@@ -66,7 +67,14 @@ public sealed class AgentDiscoveryToolTests
         Assert.Equal("private-input", (await repo.GetSessionDisplayInfoAsync(second)).DisplayName);
         var tool = new AgentDiscoveryTool(new AgentSessionStore(Connection(path)), new(first));
 
-        await VerifyOtherWindowAsync(tool, first, second);
+        var messages = new AgentMessageStore(new SqliteStoragePaths(path).AgentMessagesDatabasePath);
+        var contact = new AgentCredentialService().ForTools(first);
+        using var broadcast = AgentBroadcasts.Start(new(first, "Codex", "client", "Editor"), messages,
+            new AppEventBus(), Credentials(contact));
+        using var connection = new AgentSessionConnection(new(first), messages);
+        await connection.StartAsync(contact.Session, contact.Tab);
+        var inbox = new AgentMessageTool(new AgentSessionStore(Connection(path)), messages, connection);
+        await VerifyOtherWindowAsync(tool, first, second, inbox);
         Assert.Equal(3, (await new AgentSessionStore(Connection(path)).GetOpenAsync(Ct)).Count);
         // Wait for the OS to finish releasing process handles after an abrupt termination.
         var released = Stopwatch.StartNew();
@@ -76,6 +84,8 @@ public sealed class AgentDiscoveryToolTests
             await Task.Delay(30, Ct);
         }
         Assert.Equal(2, (await ListAsync(tool)).Agents.Count);
+        new AgentPresenceMonitor(messages).Check();
+        Assert.Equal("stopped", messages.Receive(first, 10).Last().Kind);
         Assert.True(await repo.UpdateChatHistorySessionNameAsync(first, "My new label", Ct));
         var renamed = Assert.Single((await ListAsync(tool)).Agents, a => a.IsCaller);
         Assert.Equal(("My new label", "My new label"), (renamed.Title, renamed.Summary));
@@ -87,7 +97,13 @@ public sealed class AgentDiscoveryToolTests
         Assert.Empty((await ListAsync(tool)).Agents);
     }
 
-    private async Task VerifyOtherWindowAsync(AgentDiscoveryTool tool, string first, string second)
+    private static Dictionary<string, string> Credentials(AgentCredentialService.Contact contact) => new()
+    {
+        [LocalToolApiContext.SessionTokenVariable] = contact.Session,
+        [LocalToolApiContext.TabTokenVariable] = contact.Tab
+    };
+
+    private async Task VerifyOtherWindowAsync(AgentDiscoveryTool tool, string first, string second, AgentMessageTool inbox)
     {
         var info = new ProcessStartInfo(PathExecutable.Resolve("dotnet"))
         {
@@ -136,6 +152,16 @@ public sealed class AgentDiscoveryToolTests
                 }
                 await Task.Delay(20, deadline.Token);
             }
+            Assert.StartsWith("Queued", await inbox.SendAgentMessage(other.SessionId, "check tests", null, deadline.Token));
+            var received = await client.CallToolAsync("receive_agent_messages", cancellationToken: deadline.Token);
+            var entry = Assert.Single(JsonSerializer.Deserialize(Assert.Single(received.Content.OfType<TextContentBlock>()).Text!,
+                AgentInboxJson.Default.AgentInbox)!.Entries);
+            Assert.Equal(("check tests", first), (entry.Text, entry.Origin.SessionId));
+            await client.CallToolAsync("send_agent_message", new Dictionary<string, object?>
+                { ["sessionId"] = first, ["text"] = "on it", ["replyTo"] = entry.Id }, cancellationToken: deadline.Token);
+            var replyEntry = Assert.Single(JsonSerializer.Deserialize(inbox.ReceiveAgentMessages(),
+                AgentInboxJson.Default.AgentInbox)!.Entries, x => x.Kind == "direct");
+            Assert.Equal(("on it", other.SessionId, entry.Id), (replyEntry.Text, replyEntry.Origin.SessionId, replyEntry.ReplyTo));
         }
         finally
         {
@@ -156,6 +182,10 @@ public sealed class AgentDiscoveryToolTests
         ParserConfigs.SetStatePath(file);
         var third = Guid.NewGuid().ToString();
         using var terminal = await LaunchAsync(file, third, new(LLM.Claude, "server", "Reviewer"), SessionStart.CommandLine);
+        var credentials = Credentials(new AgentCredentialService().ForTools(third));
+        using var broadcast = AgentBroadcasts.Start(new(third, "Reviewer", "server", "Reviewer"),
+            new AgentMessageStore(new SqliteStoragePaths(file).AgentMessagesDatabasePath), new AppEventBus(), credentials);
+        foreach (var (name, value) in credentials) Environment.SetEnvironmentVariable(name, value);
         Environment.SetEnvironmentVariable(LocalToolApiContext.CurrentSessionIdVariable, third);
         var builder = Host.CreateApplicationBuilder();
         builder.Logging.ClearProviders();

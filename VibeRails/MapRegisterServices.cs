@@ -425,6 +425,7 @@ namespace VibeRails
                 serviceCollection.AddTokenSaverMcp();
                 serviceCollection.AddSqliteMcpUsage(sp => sp.GetRequiredService<SqliteStoragePaths>().StatePath);
                 serviceCollection.AddAgentSessionMcp();
+                serviceCollection.AddHostedService<AgentPresenceMonitor>();
                 serviceCollection.AddSessionSharingMcp();
                 serviceCollection.AddSessionHandoffMcp();
                 serviceCollection.AddReviewRequestMcp();
@@ -554,6 +555,7 @@ namespace VibeRails
                     serviceCollection.AddHostedService<TokenSavingsPublishJob>();
                     serviceCollection.AddHostedService<SessionDataDrainJob>();
                     serviceCollection.AddHostedService<BoardDataBackupJob>();
+                    serviceCollection.AddHostedService<AgentMessageBackupJob>();
                     // Full snapshot scheduling retired; session drain and Board content sync remain active.
                     serviceCollection.AddHostedService<DataRetentionJob>();
                     serviceCollection.AddHostedService<SearchIndexMaintenanceJob>();

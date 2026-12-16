@@ -1,5 +1,24 @@
 # Automatic complete backups
 
+## Private agent messages (VIBE-426)
+
+An active root with a linked account runs `AgentMessageBackupJob`. It checks once a minute
+and takes an online snapshot of `agent_messages.db` on first capture, at most hourly
+for changes and daily as a fallback. The `agent_messages` dataset uses the existing
+owner-only Azure archive transport and `sqlite.br` format. Deploy hosted dataset support first.
+Private staging and receipts live in `agent-message-backups/`. The job never schedules
+the four legacy datasets, walks configuration trees or reads terminal recordings.
+
+The first verified backup account is recorded in the database before capture. Both new
+captures and resumed uploads check this owner. A new key for that account works.
+A different account receives no message parts. Owner-authenticated recovery verifies the
+receipt, part hashes, SQLite integrity and embedded account ID before publishing a private
+directory. A restored archive contains the committed journal, reply links, status and
+read cursors. Local live handles are still required for discovery and messaging.
+Message text can contain sensitive data. Keep downloads private.
+
+## Legacy complete backups
+
 > **Retired October 20, 2026 (VB-ZXF0B-18):** automatic full-snapshot scheduling is
 > removed from `MapRegisterServices`. `CompleteBackupJob` is no longer hosted. Existing
 > archives, staging/checkpoints and read-only coverage remain; coverage explicitly returns

@@ -1,5 +1,6 @@
 using Serilog;
 using VibeRails.DB;
+using VibeRails.Interfaces;
 using VibeRails.Security;
 using VibeRails.Services.Board;
 
@@ -13,11 +14,12 @@ internal sealed record AgentLaunchLabel(LLM Cli, string Project, string? Name = 
 /// thread. Closing the PTY, losing the stdio pipe or killing the process releases its handle without
 /// a heartbeat, PID reuse, idle timeout or a write from a terminal exit callback.
 /// </summary>
-internal sealed class AgentSessionPresence : ITerminalConsumer, IDisposable
+internal sealed class AgentSessionPresence : ITerminalConsumer, IDisposable, IAsyncDisposable
 {
-    private static readonly NamedWaitHandleOptions Options = new() { CurrentUserOnly = true, CurrentSessionOnly = false };
+    internal static readonly NamedWaitHandleOptions Options = new() { CurrentUserOnly = true, CurrentSessionOnly = false };
     private readonly Mutex marker;
     private readonly AgentLaunchLifetime lifetime;
+    private AgentBroadcasts? broadcasts;
 
     private AgentSessionPresence(Guid id)
     {
@@ -29,15 +31,20 @@ internal sealed class AgentSessionPresence : ITerminalConsumer, IDisposable
     private static string Name(Guid id, string kind) => $"VibeRails.Agent.{id:N}.{kind}";
 
     internal static async Task<AgentSessionPresence?> LaunchAsync(ISessionStore store, string sessionId,
-        AgentLaunchLabel launch, CancellationToken ct)
+        AgentLaunchLabel launch, CancellationToken ct, IAgentMessageStore? messages = null,
+        IAppEventBus? events = null, IReadOnlyDictionary<string, string>? environment = null)
     {
         if (launch.Cli is LLM.NotSet or LLM.Shell || !Guid.TryParseExact(sessionId, "D", out var id)) return null;
         try
         {
             var name = Label(launch.Name, 100, LlmParser.ToWireName(launch.Cli));
             var repository = Label(Path.GetFileName(Path.TrimEndingDirectorySeparator(launch.Project)), 160, "Unknown");
-            await store.RecordAgentLaunchAsync(sessionId, name, repository, Label(launch.Title, 160, name), ct);
-            return new(id);
+            var title = Label(launch.Title, 160, name);
+            await store.RecordAgentLaunchAsync(sessionId, name, repository, title, ct);
+            var presence = new AgentSessionPresence(id);
+            if (messages is not null && events is not null && environment is not null)
+                presence.broadcasts = AgentBroadcasts.Start(new(sessionId, name, repository, title), messages, events, environment);
+            return presence;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception)
@@ -77,20 +84,22 @@ internal sealed class AgentSessionPresence : ITerminalConsumer, IDisposable
 
     internal static bool HasConnection(Guid id) => Exists(id, "stdio");
 
-    internal static bool IsLive(string sessionId)
+    internal static bool IsLive(string sessionId) => Link(sessionId) == AgentLink.Running;
+
+    internal static AgentLink Link(string sessionId)
     {
-        if (!Guid.TryParseExact(sessionId, "D", out var id) || !Exists(id, "terminal")) return false;
+        if (!Guid.TryParseExact(sessionId, "D", out var id) || !Exists(id, "terminal")) return AgentLink.Stopped;
         try
         {
             return AgentLaunchLifetime.Read(id) switch
             {
-                AgentLaunchLifetime.Phase.Exited => false,
-                AgentLaunchLifetime.Phase.BeforeStdio => true,
-                _ => HasConnection(id)
+                AgentLaunchLifetime.Phase.Exited => AgentLink.Stopped,
+                AgentLaunchLifetime.Phase.BeforeStdio => AgentLink.Running,
+                _ => HasConnection(id) ? AgentLink.Running : AgentLink.Disconnected
             };
         }
-        catch (IOException) { return false; }
-        catch (UnauthorizedAccessException) { return false; }
+        catch (IOException) { return AgentLink.Disconnected; }
+        catch (UnauthorizedAccessException) { return AgentLink.Disconnected; }
     }
 
     private static bool Exists(Guid id, string kind)
@@ -107,9 +116,17 @@ internal sealed class AgentSessionPresence : ITerminalConsumer, IDisposable
 
     public void OnOutput(ReadOnlyMemory<byte> data) { }
     public void OnClosed() => Dispose();
+    public async ValueTask DisposeAsync()
+    {
+        var completion = broadcasts?.Completion;
+        Dispose();
+        if (completion is not null) await completion;
+    }
+
     public void Dispose()
     {
         marker.Dispose();
         lifetime.Dispose();
+        Interlocked.Exchange(ref broadcasts, null)?.Dispose();
     }
 }

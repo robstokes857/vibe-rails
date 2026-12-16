@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using VibeRails.Data.Abstractions;
+using VibeRails.DB;
 using VibeRails.Services.Diagnostics;
 using VibeRails.Services.Integrations.VibeCodeRemote;
 using VibeRails.Utils;
@@ -36,17 +37,17 @@ public sealed class CompleteBackupService
         this.log = log ?? NullFeatureLog.Instance; this.accounts = accounts;
     }
 
-    private string Spool => Path.Combine(root(), "complete-backups");
-    private string AccountDirectory(string credential) => Path.Combine(Spool, BackupFormat.Hash(Encoding.UTF8.GetBytes(credential)));
+    private string Spool(bool messaging) => Path.Combine(root(), messaging ? "agent-message-backups" : "complete-backups");
+    private static string AccountDirectory(string spool, string credential) => Path.Combine(spool, BackupFormat.Hash(Encoding.UTF8.GetBytes(credential)));
 
     /// <summary>Reads small atomic checkpoint files only. No payload or credential is returned.</summary>
     public BackupCoverage GetCoverage()
     {
         var credential = key();
         if (string.IsNullOrWhiteSpace(credential)) return new(false, [], BackupFiles.Exclusions);
-        var account = AccountDirectory(credential);
         return new(true, BackupFormat.Datasets.Select(dataset =>
         {
+            var account = AccountDirectory(Spool(dataset == BackupFormat.Messages), credential);
             BackupCheckpoint state;
             try { state = ReadState(account, dataset); }
             catch (Exception e) when (e is IOException or InvalidDataException or JsonException or UnauthorizedAccessException) { state = new() { Status = "failed", Error = "Backup checkpoint could not be read." }; }
@@ -57,22 +58,28 @@ public sealed class CompleteBackupService
     }
 
     /// <summary>One dataset per tick, at most 64 MiB of delivery. Independent of session/Board sync gates.</summary>
-    public async Task TickAsync(CancellationToken ct)
+    public Task TickAsync(CancellationToken ct) => TickAsync(null, ct);
+
+    /// <summary>Only the message archive is scheduled. Legacy capture and its staging remain dormant.</summary>
+    internal Task TickAgentMessagesAsync(IAgentMessageStore messages, CancellationToken ct) => TickAsync(messages, ct);
+
+    private async Task TickAsync(IAgentMessageStore? messages, CancellationToken ct)
     {
         var credential = key();
         if (string.IsNullOrWhiteSpace(credential) || !await Gate.WaitAsync(0, ct)) return;
         try
         {
-            PrivateFilePermissions.EnsureDirectory(Spool);
-            using var machineLock = CrossProcessFileLock.TryAcquire(Path.Combine(Spool, ".backup.lock"));
+            var spool = Spool(messages is not null);
+            PrivateFilePermissions.EnsureDirectory(spool);
+            using var machineLock = CrossProcessFileLock.TryAcquire(Path.Combine(spool, ".backup.lock"));
             if (machineLock is null) return;
-            var account = AccountDirectory(credential);
+            var account = AccountDirectory(spool, credential);
             // The same account linked again continues its earlier folder rather than starting over (VIBE-377).
             if (accounts is not null && !Directory.Exists(account)) await accounts.ResolveAsync(credential, ct);
-            AccountSpool.Adopt(Spool, credential, accounts, HasReceipt);
+            AccountSpool.Adopt(spool, credential, accounts, HasReceipt);
             PrivateFilePermissions.EnsureDirectory(account);
             var candidates = new List<(string Dataset, BackupCheckpoint State)>();
-            foreach (var candidate in BackupFormat.Datasets)
+            foreach (var candidate in messages is null ? BackupFormat.LegacyDatasets : [BackupFormat.Messages])
                 if (TryRecoverState(account, candidate) is { } recovered) candidates.Add((candidate, recovered));
             var selected = candidates
                 .Where(x => x.State.NextAttemptUtc <= now() || x.State.NextAttemptUtc > now().AddHours(6))
@@ -107,7 +114,7 @@ public sealed class CompleteBackupService
                         return;
                     }
                     var age = state.Receipt is null ? TimeSpan.MaxValue : now() - state.Receipt.SourceStartedUtc;
-                    var interval = dataset == "board" ? TimeSpan.FromMinutes(15) : dataset == "configuration" ? TimeSpan.FromHours(1) : TimeSpan.FromHours(24);
+                    var interval = dataset == "board" ? TimeSpan.FromMinutes(15) : dataset is "configuration" or BackupFormat.Messages ? TimeSpan.FromHours(1) : TimeSpan.FromHours(24);
                     if (state.Receipt is not null && age >= TimeSpan.Zero && age < interval && state.Status != "failed")
                     {
                         // Configuration is not walked again until its interval elapses; its status is as of the last walk.
@@ -123,10 +130,17 @@ public sealed class CompleteBackupService
                     accountId = await transport.AccountAsync(credential, ct);
                     accounts?.RecordKey(credential, new HostedAccount(DataExportEndpointConfiguration.Host, accountId.Value));
                     if (key() != credential) return;
+                    if (messages is not null)
+                    {
+                        CheckOwner(accountId.Value);
+                        // The first owner binding itself changes the WAL.
+                        fingerprint = DatabaseFingerprint(dataset);
+                    }
                     // The version is recorded before staging, so a crash after its manifest is written resumes delivery
                     // instead of orphaning a complete archive that neither reclaim path would touch.
                     var version = Guid.NewGuid().ToString("N");
-                    Save(state with { Status = "preparing", PendingVersion = version, NextPart = 0, Error = null });
+                    Save(state with { Status = "preparing", PendingVersion = version, NextPart = 0, Error = null,
+                        PendingMessageOwner = messages is null ? null : accountId });
                     preparing = true;
                     using var captureTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     captureTimeout.CancelAfter(TimeSpan.FromMinutes(30));
@@ -140,7 +154,14 @@ public sealed class CompleteBackupService
                 var (manifestBytes, pending) = await ReadPendingManifestAsync(versionPath, ct);
                 if (pending is null || !BackupFormat.IsValid(pending) || pending.Dataset != dataset || pending.Version != state.PendingVersion || state.NextPart > pending.Parts.Count)
                     throw new InvalidDataException("Backup staging manifest is invalid; it has been preserved.");
-                accountId ??= await transport.AccountAsync(credential, ct);
+                if (accountId is null)
+                {
+                    accountId = await transport.AccountAsync(credential, ct);
+                    // A staged archive stays pinned even if the source database has been replaced.
+                    if (messages is not null && state.PendingMessageOwner != accountId)
+                        throw new InvalidDataException("The pending message archive belongs to another account.");
+                    CheckOwner(accountId.Value);
+                }
                 var end = Math.Min(pending.Parts.Count, state.NextPart + PartsPerTick);
                 var deliveryStarted = System.Diagnostics.Stopwatch.GetTimestamp();
                 for (var i = state.NextPart; i < end; i++)
@@ -158,7 +179,7 @@ public sealed class CompleteBackupService
                 // Persist the validated receipt before removing any transport staging file.
                 AtomicFile.WriteAllText(Path.Combine(versionPath, "receipt.json"), JsonSerializer.Serialize(receipt, BackupJson.Default.BackupReceipt));
                 // Fingerprint and coverage come from the delivered manifest: a resumed version may not share them with the checkpoint.
-                state = state with { Receipt = receipt, PendingVersion = null, NextPart = 0, Attempts = 0, NextAttemptUtc = default,
+                state = state with { Receipt = receipt, PendingVersion = null, PendingMessageOwner = null, NextPart = 0, Attempts = 0, NextAttemptUtc = default,
                     SourceFingerprint = pending.SourceFingerprint, CoverageIssues = pending.CoverageIssues,
                     Status = pending.CoverageIssues.Count == 0 && latest == pending.SourceFingerprint ? "current" : "pending", Error = null };
                 Save(state);
@@ -180,6 +201,15 @@ public sealed class CompleteBackupService
                     NextPart = corrupt || preparing || e is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Conflict } ? 0 : state.NextPart };
                 Save(state);
                 log.Write("data-upload", "failed", $"Complete backup for {dataset} will retry ({e.GetType().Name}).", state.PendingVersion, "Complete backup", "failed", LogLevel.Warning);
+            }
+
+            void CheckOwner(int owner)
+            {
+                if (messages is null) return;
+                if ((File.GetAttributes(DatabasePath(dataset)) & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidDataException("Message backups cannot follow file links.");
+                if (!messages.BindBackupOwner(owner))
+                    throw new InvalidDataException("Message backups belong to another account. Link the original account to resume.");
             }
 
             void Save(BackupCheckpoint current) { state = current; WriteState(account, dataset, current); }
@@ -214,7 +244,7 @@ public sealed class CompleteBackupService
         }
         else issues = await BackupFiles.WriteZipAsync(parts, sources, snapshots, work, ct);
         parts.Finish();
-        var machineFile = Path.Combine(Spool, "computer-id");
+        var machineFile = Path.Combine(Spool(dataset == BackupFormat.Messages), "computer-id");
         var machine = File.Exists(machineFile) ? AtomicFile.ReadAllText(machineFile) : Guid.NewGuid().ToString("N");
         if (!Guid.TryParseExact(machine, "N", out _)) throw new IOException("Backup computer identity is invalid.");
         if (!File.Exists(machineFile)) AtomicFile.WriteAllText(machineFile, machine);
@@ -297,7 +327,12 @@ public sealed class CompleteBackupService
         }
     }
 
-    private string DatabasePath(string dataset) => Path.Combine(root(), dataset switch { "board" => "board.db", "state" => "state.db", "proxy" => "proxy_exchanges.db", _ => throw new ArgumentException("Unknown database.") });
+    private string DatabasePath(string dataset) => Path.Combine(root(), dataset switch
+    {
+        "board" => "board.db", "state" => "state.db", "proxy" => "proxy_exchanges.db",
+        BackupFormat.Messages => "agent_messages.db",
+        _ => throw new ArgumentException("Unknown database.")
+    });
     private static async Task<(byte[] Bytes, BackupManifest? Manifest)> ReadPendingManifestAsync(string directory, CancellationToken ct)
     {
         try

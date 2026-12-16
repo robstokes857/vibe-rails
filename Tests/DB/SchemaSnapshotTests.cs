@@ -37,6 +37,7 @@ public sealed class SchemaSnapshotTests
             AssertSnapshot(root, "launches.sql", Dump(Path.Combine(directory, "launches.db")));
             AssertSnapshot(root, "proxy_exchanges.sql", Dump(proxyPath));
             AssertSnapshot(root, "mcp_usage.sql", Dump(Path.Combine(directory, "mcp_usage.db")));
+            AssertSnapshot(root, "agent_messages.sql", Dump(Path.Combine(directory, "agent_messages.db")));
             AssertSnapshot(root, "search.sql", Dump(Path.Combine(directory, "search.db")));
         }
         finally

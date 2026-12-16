@@ -736,6 +736,15 @@ session can identify itself, with no caller-supplied ID or authority over peers.
 excludes paths, input previews, terminal output and credentials. No new listener, Board grant
 or outbound request is involved. See [agent discovery](VibeRails/Services/Mcp/AGENTS.md#list_active_agents-vibe-425).
 
+The [agent inbox](VibeRails/Services/Mcp/AGENTS.md#agent-messaging-vibe-426) additionally requires
+a live stdio connection and proof of both inherited launch credentials for that terminal.
+Neither a public session ID, a desktop handshake nor dashboard authentication grants access.
+The server derives the sender, reader and acknowledging session. Replies must reverse the
+original direct pair. Only system lifecycle entries may have a broadcast destination.
+Treat all message bodies and labels as untrusted data, never executable input, authorization
+or proof of human intent. Never include message bodies in logs, usage metadata or receipts.
+The local OS profile is the storage trust boundary. No new listener or HTTP route is involved.
+
 `vb mcp` is a CLI child over stdin/stdout, with no network listener or credential challenge.
 It accesses Board storage through `IBoardStore` under the local OS user's authority. Launch
 context is local process identity, not a per-card server ACL. `HostShellTools` and
@@ -1696,7 +1705,10 @@ team when the saved query is refused without a team context),
 ### Complete backups
 
 [Backup policy](VibeRails/Services/CompleteBackups/README.md) defines datasets, exclusions and
-redaction. Active roots send to fixed HTTPS `viberails.ai/api/v1/data-exports/backups/` with
+redaction. Automatic whole-installation capture remains retired. Active roots schedule
+only `agent_messages.db` on this transport. Its first authenticated backup pins the database
+to the verified account. A changed account cannot capture or resume this archive.
+Roots send to fixed HTTPS `viberails.ai/api/v1/data-exports/backups/` with
 header-only keys, no redirects, bounded/cancellable exchanges and strict account/computer/version
 acknowledgements. Hosted ingest uses the API key; downloads are separately Auth0/owner-protected.
 Parts are hashed/bounded; local status returns no-store coverage/receipts, never payloads/secrets.

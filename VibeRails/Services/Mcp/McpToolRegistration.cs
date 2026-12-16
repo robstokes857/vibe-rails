@@ -29,6 +29,7 @@ public static class McpToolRegistration
         .WithTools<TokenSaverTool>(SerializerOptions)
         .WithTools<AgentSessionTool>(SerializerOptions)
         .WithTools<AgentDiscoveryTool>(SerializerOptions)
+        .WithTools<AgentMessageTool>(SerializerOptions)
         .WithTools<SessionSharingTool>(SerializerOptions)
         .WithTools<SessionHandoffTool>(SerializerOptions)
         .WithTools<ReviewRequestTool>(SerializerOptions)
@@ -78,6 +79,7 @@ public static class McpToolRegistration
             services.AddHostedService(provider => provider.GetRequiredService<AgentSessionConnection>());
         }
         services.AddScoped<AgentDiscoveryTool>();
+        services.AddScoped<AgentMessageTool>();
         return services;
     }
 

@@ -49,6 +49,7 @@ public class McpServerHttpTests : IAsyncLifetime
         "create_session_share_link",
         "get_session_handoff",
         "list_active_agents",
+        "send_agent_message", "receive_agent_messages", "acknowledge_agent_messages",
         "request_review",
         "add_jira_comment",
         "add_ado_comment",
@@ -326,6 +327,26 @@ public class McpServerHttpTests : IAsyncLifetime
         Assert.Empty(tool.JsonSchema.GetProperty("properties").EnumerateObject());
         var result = await client.CallToolAsync("list_active_agents", [], ct);
         Assert.Equal("""{"callerSessionId":null,"agents":[]}""", result.Text);
+    }
+
+    [Fact]
+    public async Task DashboardCannotSelectOrOperateAnAgentInbox()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var client = await ConnectAsync(ct);
+        var tools = await client.GetAvailableToolsAsync(ct);
+        foreach (var name in new[] { "receive_agent_messages", "acknowledge_agent_messages", "send_agent_message" })
+        {
+            var schema = Assert.Single(tools, t => t.Name == name).JsonSchema.GetProperty("properties");
+            Assert.False(schema.TryGetProperty("callerSessionId", out _));
+            var result = await client.CallToolAsync(name, name switch
+            {
+                "send_agent_message" => new() { ["sessionId"] = Guid.NewGuid().ToString(), ["text"] = "hello" },
+                "acknowledge_agent_messages" => new() { ["through"] = 1 },
+                _ => new()
+            }, ct);
+            Assert.Contains("requires this agent's live", result.Text);
+        }
     }
 
     [Fact]

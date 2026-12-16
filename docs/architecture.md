@@ -161,6 +161,8 @@ retrieval budgets, incremental indexing and launch behavior.
 Automatic whole-installation Azure snapshots were retired on October 20; existing archives
 and their [read/restore contract](../VibeRails/Services/CompleteBackups/README.md) remain.
 Session exports and the hosted Board UI sync continue independently.
+VIBE-426 schedules only the private agent messaging database through the existing archive
+transport. Its spool, ownership binding and restore checks are independent of legacy snapshots.
 
 `BoardDataBackupJob` now captures every retained Board table through `IBoardStore` and
 uploads queryable row revisions plus deduplicated full-content parts to the independent
@@ -1332,7 +1334,9 @@ Live agent discovery uses terminal and connection signals independently of tool 
 `search_history` (semantic + keyword search over captured agent history via the real
 `IUnifiedSearchService` — BGE/sqlite-vec/RRF),
 [`list_active_agents`](../VibeRails/Services/Mcp/AGENTS.md#list_active_agents-vibe-425)
-(current user's live terminal agents across local windows and repositories), and the token-saver controls
+(current user's live terminal agents across local windows and repositories), the
+[agent messaging tools](../VibeRails/Services/Mcp/AGENTS.md#agent-messaging-vibe-426)
+(`send_agent_message`, `receive_agent_messages`, `acknowledge_agent_messages`) and the token-saver controls
 `pause_token_saver`, `resume_token_saver`, `get_token_saver_status`.
 
 Host shell command jobs (`run_shell_command`, `get_shell_command_status`, `cancel_shell_command`) and

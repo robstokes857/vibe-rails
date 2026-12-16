@@ -726,6 +726,13 @@ A leftover file cannot establish presence by itself. Only its length matters.
   the macOS login shell signals before returning to an interactive prompt. Direct launches
   already exit with their CLI.
 
+For [agent messaging](../Mcp/AGENTS.md#agent-messaging-vibe-426), the same lifetime owns a
+separate user-only handle derived from both launch credentials and the session ID. Only
+a matching stdio child can mark the inbox ready. The terminal subscribes to structured
+idle, busy, waiting and submit events and queues their status changes in order. The
+output and exit callbacks never wait on the message database. A root reconciles lifetime
+signals even if no agent is polling.
+
 #### Remote viewers
 
 **Remote viewer after a desktop resize (VIBE-172).** VibeRails-Front's HTML viewer takes its grid only

@@ -1,0 +1,36 @@
+namespace VibeRails.DB;
+
+/// <summary>Public discovery labels, never the terminal recording or a launch credential.</summary>
+public sealed record AgentSender(string SessionId, string AgentName, string Repository, string Title);
+
+/// <summary>An immutable inbox entry. Only the system can write a broadcast (null destination).</summary>
+public sealed record AgentMessage(long Id, string Kind, AgentSender Origin, string Status, DateTime TimestampUtc,
+    string? Destination, string? Text, long? ReplyTo);
+
+/// <summary>Transport liveness, independent of recent keyboard activity.</summary>
+public enum AgentLink { Running, Disconnected, Stopped }
+
+/// <summary>Local, per-user inboxes. Delivery and acknowledgements share no writer with terminal logging.</summary>
+public interface IAgentMessageStore
+{
+    /// <summary>Registers a new session and publishes its start atomically.</summary>
+    void Start(AgentSender sender);
+
+    /// <summary>Rechecks presence under the writer lock and publishes only actual transitions.</summary>
+    void Update(string sessionId, Func<string, AgentLink> presence, string? activity = null);
+
+    /// <summary>Current non-terminal statuses keyed by stable session ID.</summary>
+    IReadOnlyDictionary<string, string> Current();
+
+    /// <summary>Queues a direct message if both ends remain available and any reply matches the original pair.</summary>
+    long? Send(AgentSender sender, string destination, string text, long? replyTo, Func<string, bool> available);
+
+    /// <summary>Reads unacknowledged entries, in order, for exactly one recipient.</summary>
+    List<AgentMessage> Receive(string sessionId, int limit);
+
+    /// <summary>Advances the caller's cursor only through a visible entry. Safe to repeat.</summary>
+    bool Acknowledge(string sessionId, long through);
+
+    /// <summary>Pins the private archive to its first verified hosted owner, including after restoration.</summary>
+    bool BindBackupOwner(int accountId);
+}

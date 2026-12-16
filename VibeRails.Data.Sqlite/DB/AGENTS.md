@@ -253,6 +253,21 @@ An explicit history rename updates the label in the rename transaction. Discover
 the transcript parser's automatic input preview. Only a live local terminal can turn an open
 candidate into an active agent. Both changes are additive and automatic with no backfill.
 
+## Agent messaging (VIBE-426)
+
+`agent-messages/1` creates the dedicated per-user WAL file `agent_messages.db` beside
+`state.db`. See the [schema](../../docs/schema/agent_messages.sql). Each launch gets one
+`AgentChannels` row with activity, connection status and its private delivery cursor.
+`AgentMessages` contains ordered system broadcasts (NULL destination) and single-recipient
+messages with an optional reference to an earlier incoming message. The initial cursor
+and start event commit together. Concurrent roots recheck liveness inside a write transaction
+so only one publishes each transition. Acknowledgement moves only the reader's cursor.
+There is no automatic expiry. Acknowledged messages remain available for replies.
+
+Discovery metadata stays in `state.db`. No message, cursor or connection signal writes to
+that file. `AgentBackupOwner` pins the [private archive](../../VibeRails/Services/CompleteBackups/README.md)
+to the verified account. The database contains no transport credentials.
+
 ## MCP tool usage (VIBE-429)
 
 `~/.vibe_rails/mcp_usage.db` is a dedicated per-user WAL database in all builds.

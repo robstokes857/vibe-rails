@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using VibeRails.Data.Sqlite;
+using Tests.Services.Mcp;
 using VibeRails.Services.Backups;
 using VibeRails.Services.Board;
 using VibeRails.Services.Integrations.VibeCodeRemote;
@@ -28,6 +29,76 @@ public sealed class CompleteBackupTests : IDisposable
     private BackupCheckpoint State(CompleteBackupService service, string dataset) => service.GetCoverage().Datasets.Single(d => d.Dataset == dataset).State;
     private Task WriteCheckpoint(string dataset, BackupCheckpoint state) => File.WriteAllTextAsync(Path.Combine(DatasetPath(dataset), "checkpoint.json"),
         JsonSerializer.Serialize(state, BackupJson.Default.BackupCheckpoint), Ct);
+
+    [Fact]
+    public async Task MessageJobAloneRestoresLiveWalAndCursorAndRejectsAnotherAccount()
+    {
+        await using var a = await AgentMessageToolTests.Peer.Launch(root);
+        await using var b = await AgentMessageToolTests.Peer.Launch(root, "server");
+        var service = Service();
+        await a.Send(b, "private request");
+        var request = Assert.Single(b.Inbox().Entries);
+        await b.Send(a, "private reply", request.Id);
+        await using (var c = await AgentMessageToolTests.Peer.Launch(root))
+            c.Connection.Dispose();
+        var stopped = b.Inbox().Entries.Last();
+        Assert.Equal("stopped", stopped.Kind);
+        b.Ack(stopped.Id);
+        await a.Send(b, "unread");
+        var before = a.Inbox().Entries;
+        Assert.Equal(["started", "direct", "started", "status", "stopped"], before.Select(x => x.Kind));
+        Assert.Equal(request.Id, before[1].ReplyTo);
+        using var active = Open(Path.Combine(root, "agent_messages.db"));
+        Execute(active, "PRAGMA wal_autocheckpoint=0");
+        await b.Send(a, "committed in WAL");
+        Assert.True(new FileInfo(Path.Combine(root, "agent_messages.db-wal")).Length > 0);
+        await service.TickAgentMessagesAsync(a.Store, Ct);
+        var archive = Assert.Single(cloud.Manifests.Values);
+        Assert.Equal("agent_messages", archive.Dataset);
+        Assert.Equal(1, State(service, archive.Dataset).Receipt!.AccountId);
+        Assert.DoesNotContain("private request", Encoding.UTF8.GetString(cloud.ManifestBytes[archive.Version]));
+        Assert.False(Directory.Exists(Path.Combine(root, "complete-backups")));
+        var output = Environment.GetEnvironmentVariable("VIBE_MESSAGE_RECOVERY_OUTPUT");
+        if (!string.IsNullOrEmpty(output)) await SaveBundle(archive, output);
+        await a.Send(b, "after capture");
+        var restored = new AgentMessageStore(await RestoreDatabase(archive));
+        Assert.Equal("unread", Assert.Single(restored.Receive(b.Id, 10)).Text);
+        var replies = restored.Receive(a.Id, 10);
+        Assert.Equal(before, replies.Take(before.Count));
+        Assert.Equal("committed in WAL", replies.Last().Text);
+        Assert.True(restored.BindBackupOwner(1));
+        Assert.False(restored.BindBackupOwner(2));
+        key = "account-b";
+        await service.TickAgentMessagesAsync(a.Store, Ct);
+        Assert.Equal("failed", State(service, archive.Dataset).Status);
+        Assert.DoesNotContain(cloud.Parts.Keys, x => x.Account == 2);
+        Assert.Single(cloud.Manifests);
+        key = "account-a-relinked";
+        await service.TickAgentMessagesAsync(a.Store, Ct);
+        Assert.Equal(1, State(service, archive.Dataset).Receipt!.AccountId);
+    }
+
+    [Fact]
+    public async Task PendingMessageArchiveRequiresTheOriginalVerifiedOwnerOnRetry()
+    {
+        await using var peer = await AgentMessageToolTests.Peer.Launch(root);
+        var service = Service();
+        cloud.DeliveryOffline = true;
+        await service.TickAgentMessagesAsync(peer.Store, Ct);
+        var pending = State(service, "agent_messages");
+        Assert.NotNull(pending.PendingVersion);
+        Assert.Equal(1, pending.PendingMessageOwner);
+        cloud.DeliveryOffline = false;
+        cloud.AccountOverride = 2;
+        now = now.AddHours(1);
+        await Service().TickAgentMessagesAsync(peer.Store, Ct);
+        Assert.Empty(cloud.Parts);
+        Assert.Empty(cloud.Manifests);
+        cloud.AccountOverride = null;
+        now = now.AddHours(1);
+        await Service().TickAgentMessagesAsync(peer.Store, Ct);
+        Assert.Equal(pending.PendingVersion, Assert.Single(cloud.Manifests.Values).Version);
+    }
 
     [Fact]
     public async Task BoardRestoresAllBoardsHistoryRelationshipsAndUnboundedOriginalContent()
@@ -446,7 +517,7 @@ public sealed class CompleteBackupTests : IDisposable
         Directory.CreateDirectory(directory);
         var bytes = cloud.ManifestBytes[m.Version];
         await File.WriteAllTextAsync(Path.Combine(directory, "manifest.sha256"), BackupFormat.Hash(bytes), Ct);
-        using var zip = ZipFile.Open(Path.Combine(directory, "board.backup.zip"), ZipArchiveMode.Create);
+        using var zip = ZipFile.Open(Path.Combine(directory, m.Dataset + ".backup.zip"), ZipArchiveMode.Create);
         await using (var s = zip.CreateEntry("manifest.json").Open()) await s.WriteAsync(bytes, Ct);
         await using (var s = zip.CreateEntry("manifest.sha256").Open()) await s.WriteAsync(Encoding.ASCII.GetBytes(BackupFormat.Hash(bytes)), Ct);
         foreach (var part in m.Parts.DistinctBy(p => p.Sha256))
@@ -462,11 +533,12 @@ public sealed class CompleteBackupTests : IDisposable
         // DeliveryOffline: the account check answers, every part upload and commit fails.
         public bool DeliveryOffline, WrongReceipt, LoseCommitOnce;
         public HttpStatusCode? AccountStatus;
+        public int? AccountOverride;
         public int FailPartOnce, PartRequests;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             // "account-a-..." keys are the same account linked again (VIBE-377).
-            var account = request.Headers.GetValues("X-Api-Key").Single().StartsWith("account-a", StringComparison.Ordinal) ? 1 : 2;
+            var account = AccountOverride ?? (request.Headers.GetValues("X-Api-Key").Single().StartsWith("account-a", StringComparison.Ordinal) ? 1 : 2);
             var path = request.RequestUri!.AbsolutePath;
             if (path.EndsWith("/account"))
                 return AccountStatus is { } status ? new HttpResponseMessage(status) : Json(new BackupAccount(account), BackupJson.Default.BackupAccount);
