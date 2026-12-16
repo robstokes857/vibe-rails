@@ -711,7 +711,7 @@ public class McpServerHttpTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ToolCancellationIsRecordedOnceWithoutTheExceptionMessage()
+    public async Task InternalToolTimeoutIsRecordedAsAnExceptionWithoutTheMessage()
     {
         var ct = TestContext.Current.CancellationToken;
         List<McpInvocation> calls = [];
@@ -719,12 +719,48 @@ public class McpServerHttpTests : IAsyncLifetime
             .Setup(s => s.Append(It.IsAny<IReadOnlyList<McpInvocation>>()))
             .Callback<IReadOnlyList<McpInvocation>>(calls.AddRange);
         await using var client = await ConnectAsync(ct);
-        var result = await client.CallToolAsync("search_history", new() { ["query"] = "cancel-fixture" }, ct);
+        var result = await client.CallToolAsync("search_history", new() { ["query"] = "timeout-fixture" }, ct);
         Assert.True(result.IsError);
         await _app.Services.GetRequiredService<McpUsageRecorder>().StopAsync(ct);
         var call = Assert.Single(calls);
-        Assert.Equal("cancelled", call.Outcome);
+        Assert.Equal("exception", call.Outcome);
         Assert.DoesNotContain("private", call.ToString());
+    }
+
+    [Fact]
+    public async Task CancellingAnInFlightClientRequestRecordsOneCancellation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var recorded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        List<McpInvocation> calls = [];
+        Mock.Get(_app.Services.GetRequiredService<IAgentSessionStore>())
+            .Setup(s => s.GetOpenAsync(It.IsAny<CancellationToken>()))
+            .Returns(async (CancellationToken requestToken) =>
+            {
+                started.TrySetResult();
+                await Task.Delay(TimeSpan.FromSeconds(15), requestToken);
+                return Array.Empty<AgentSessionCandidate>();
+            });
+        Mock.Get(_app.Services.GetRequiredService<IMcpUsageStore>())
+            .Setup(s => s.Append(It.IsAny<IReadOnlyList<McpInvocation>>()))
+            .Callback<IReadOnlyList<McpInvocation>>(batch =>
+            {
+                calls.AddRange(batch);
+                recorded.TrySetResult();
+            });
+
+        await using var client = await ConnectAsync(ct);
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var pending = client.CallToolAsync("list_active_agents", new(), request.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        await request.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(5), ct));
+        // The client can stop waiting before the server observes its cancellation.
+        await recorded.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        await _app.Services.GetRequiredService<McpUsageRecorder>().StopAsync(ct);
+        var call = Assert.Single(calls);
+        Assert.Equal(("list_active_agents", "cancelled"), (call.ToolName, call.Outcome));
     }
 
     [Theory]
@@ -766,7 +802,7 @@ public class McpServerHttpTests : IAsyncLifetime
     {
         public UnifiedSearchResponse Search(string query, int topK, float[]? queryEmbedding = null)
         {
-            if (query == "cancel-fixture") throw new OperationCanceledException("private cancellation details");
+            if (query == "timeout-fixture") throw new TaskCanceledException("private timeout details", new TimeoutException());
             var hit = new BertSearchHitResponse(
                 DocumentId: "doc-1",
                 SessionId: "sess-abc",

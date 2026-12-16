@@ -36,7 +36,8 @@ internal sealed class McpUsageRecorder(IMcpUsageStore store, IAgentSessionStore 
             outcome = result.IsError == true ? "tool_error" : "success";
             return result;
         }
-        catch (OperationCanceledException)
+        // The SDK treats a tool's own timeout as an exception while the request is still live.
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             outcome = "cancelled";
             throw;

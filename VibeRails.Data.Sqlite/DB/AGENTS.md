@@ -261,6 +261,10 @@ holds invocation metadata and the migration ledger. There are no cross-file fore
 usage writes to session or messaging databases, or backfills from proxy captures. Unavailable
 attribution stays NULL. Only stdio can supply a terminal session ID.
 
+Invocation history has no automatic expiry. Each recorded call adds a row and index entries.
+Clearing terminal history does not clear these records. A time range in a count query limits
+what it reads and leaves older calls available for other reports.
+
 `IDatabaseSnapshotStore.CreateMcpUsageSnapshotAsync` produces a standalone SQLite file from
 one committed read snapshot, including committed WAL changes. It copies only invocation
 columns into a fresh schema and omits machine and process details from the new migration

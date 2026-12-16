@@ -219,7 +219,8 @@ redacted handshake label when available. Caller metadata has no authorization ro
 
 The outcome describes the SDK call at the filter. A tool that returns `IsError` records
 `tool_error`. An exception while binding arguments or invoking a tool records `exception`,
-even if the SDK then presents it as an error result. Cancellation records `cancelled`.
+even if the SDK then presents it as an error result. This includes a timeout inside a tool.
+An `OperationCanceledException` records `cancelled` only when the MCP request token is cancelled.
 Ordinary returns record `success`, including domain failures reported as plain text.
 
 Each process has a bounded queue of 4,096 metadata records. A single background worker commits
