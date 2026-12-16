@@ -264,6 +264,10 @@ excerpt-hash refresh remains retired; `LastExcerptHash` stays unused. Explicit r
 automatic titles; failures preserve the last title and retain the existing retry limits. The sidebar shows a
 generated title ahead of the card label, and the card keeps its own row.
 
+The optional task summary from the same response stays separate from the tab title and
+the Send to recap. Discovery pairs it with the session and title generation that accepted it.
+Title-only responses continue to work.
+
 Title diagnostics use the bounded `IFeatureLog` journal under `conversation-titles`: request
 start, numeric HTTP status, elapsed time, safe outcome code, retry delay/scope, and whether the
 title was applied or discarded. Each attempt shares an operation ID and its session ID as the
@@ -1324,7 +1328,9 @@ separate process. Full design: [VibeRails/Services/Mcp/AGENTS.md](../VibeRails/S
 
 **Tools** (snake_case wire names): `validate_vca` (staged-file vc.rules.md rule validation),
 `search_history` (semantic + keyword search over captured agent history via the real
-`IUnifiedSearchService` — BGE/sqlite-vec/RRF), and the token-saver controls
+`IUnifiedSearchService` — BGE/sqlite-vec/RRF),
+[`list_active_agents`](../VibeRails/Services/Mcp/AGENTS.md#list_active_agents-vibe-425)
+(current user's live terminal agents across local windows and repositories), and the token-saver controls
 `pause_token_saver`, `resume_token_saver`, `get_token_saver_status`.
 
 Host shell command jobs (`run_shell_command`, `get_shell_command_status`, `cancel_shell_command`) and

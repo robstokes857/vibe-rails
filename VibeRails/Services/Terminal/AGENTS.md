@@ -706,6 +706,12 @@ gate state); the Claude/Codex proxy URL/auth env vars are built inside `CommandS
    - after any other resize, sends a viewer that asked (`__cmd__:resize-snapshots`) the screen at the new size (see below)
    - tracks remote connection in `TerminalStateService`
 
+For [local agent discovery](../Mcp/AGENTS.md#list_active_agents-vibe-425), the runner registers an
+agent after pre-launch steps and before spawning a CLI that might immediately start stdio. The
+terminal closes its user-only presence handle on consumer closure or startup rollback. Discovery
+ignores output and viewer connections. Plain shells never register. A Send to launch omits the
+source title because it can contain a first-message preview.
+
 **Remote viewer after a desktop resize (VIBE-172).** VibeRails-Front's HTML viewer takes its grid only
 from snapshots, so a resize made here (the local web viewer, the native console) used to reach it only
 at the next replay or unlock, and lines drawn for a wider grid wrapped there until then.

@@ -27,6 +27,7 @@ public static class McpToolRegistration
         .WithTools<SessionSearchTool>(SerializerOptions)
         .WithTools<TokenSaverTool>(SerializerOptions)
         .WithTools<AgentSessionTool>(SerializerOptions)
+        .WithTools<AgentDiscoveryTool>(SerializerOptions)
         .WithTools<SessionSharingTool>(SerializerOptions)
         .WithTools<SessionHandoffTool>(SerializerOptions)
         .WithTools<ReviewRequestTool>(SerializerOptions)
@@ -57,11 +58,17 @@ public static class McpToolRegistration
     }
 
     /// <summary>Local control credentials must never follow redirects to another destination.</summary>
-    public static IServiceCollection AddAgentSessionMcp(this IServiceCollection services)
+    public static IServiceCollection AddAgentSessionMcp(this IServiceCollection services, bool stdio = false)
     {
         services.AddHttpClient(AgentSessionTool.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(10))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false });
         services.AddScoped<AgentSessionTool>();
+        // A dashboard can itself inherit a terminal environment. Only its stdio child is a caller.
+        var inherited = stdio ? Environment.GetEnvironmentVariable(AgentTools.LocalToolApiContext.CurrentSessionIdVariable) : null;
+        services.AddSingleton(new AgentCaller(Guid.TryParseExact(inherited, "D", out var id) && id != Guid.Empty
+            ? id.ToString("D") : null));
+        if (stdio) services.AddHostedService<AgentSessionConnection>();
+        services.AddScoped<AgentDiscoveryTool>();
         return services;
     }
 

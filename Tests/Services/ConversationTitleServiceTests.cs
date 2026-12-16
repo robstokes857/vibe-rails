@@ -38,7 +38,10 @@ public sealed class ConversationTitleServiceTests : IDisposable
         {
             await writer.StartAsync(Ct);
             var service = Service(repository, board.Object,
-                new Handler((_, _) => Task.FromResult(Reply("Private generated title"))), log: writer);
+                new Handler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"title":"Private generated title","summary":"Private task summary"}""")
+                })), log: writer);
             await service.ProcessOneAsync(Ct);
             await service.ProcessOneAsync(Ct); // Idle ticks do not flood the journal.
             await writer.StopAsync(Ct);
@@ -59,8 +62,11 @@ public sealed class ConversationTitleServiceTests : IDisposable
         Assert.Matches(@"elapsedMs=\d+", page.Entries[1].Message);
         var serialized = JsonSerializer.Serialize(page);
         foreach (var content in new[] { "private-user-message", "private-password", "private-story-title",
-                     "private-story-description", "Private generated title", "synthetic-key" })
+                     "private-story-description", "Private generated title", "Private task summary", "synthetic-key" })
             Assert.DoesNotContain(content, serialized);
+        Assert.Equal("Private generated title", (await repository.GetSessionDisplayInfoAsync("session")).DisplayName);
+        Assert.Equal("Private task summary", Scalar("SELECT LastSummary FROM ConversationTitleRequests WHERE SessionId='session'"));
+        Assert.Equal(1L, Scalar("SELECT SummaryGeneration FROM ConversationTitleRequests WHERE SessionId='session'"));
     }
 
     [Theory]

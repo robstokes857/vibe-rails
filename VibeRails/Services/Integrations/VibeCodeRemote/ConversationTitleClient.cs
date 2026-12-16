@@ -30,6 +30,9 @@ public sealed record ConversationTitleSettings(bool Enabled, string ApiKey)
 public sealed record ConversationTitleResult(string? Title, TimeSpan RetryAfter, bool Permanent = false,
     bool KeyWide = false)
 {
+    /// <summary>Optional task description for agent discovery. Never used as the tab label.</summary>
+    public string? Summary { get; init; }
+
     // Only fixed diagnostic codes and the numeric status leave the transport. Never retain
     // remote error text or exception messages for the feature journal.
     internal string Outcome { get; init; } = "unknown";
@@ -45,6 +48,7 @@ public sealed class ConversationTitleClient
     internal const string HttpClientName = "conversation-titles";
     internal const string Endpoint = "https://viberails.ai/api/v1/conversation-title";
     internal const int MaxResponseBytes = 8192;
+    internal const int MaxSummaryChars = 600;
     /// <summary>
     /// The user's own messages, not the screen transcript: launch prompts such as the story-tracking
     /// nudge are never captured as input, and agent output cannot crowd out what the user asked.
@@ -152,17 +156,21 @@ public sealed class ConversationTitleClient
                 return Result(new(null, TimeSpan.FromMinutes(5)), "response_too_large");
             var result = JsonSerializer.Deserialize(bytes.AsSpan(0, length),
                 ConversationTitleJsonContext.Default.ConversationTitleResponse);
-            var title = result?.Title?.Trim();
-            if (string.IsNullOrWhiteSpace(title) || title.Length > 160
-                || title.Any(c => char.IsControl(c) || c is >= '\u202a' and <= '\u202e' or >= '\u2066' and <= '\u2069')
-                || CredentialRedactor.RedactTranscript(title, settings.ApiKey) != title)
+            if (result?.SessionId is { } echoed && !string.Equals(echoed, sessionId, StringComparison.Ordinal))
+                return Result(new(null, TimeSpan.FromMinutes(5)), "session_mismatch");
+            var title = ValidateLabel(result?.Title, 160, settings.ApiKey);
+            if (title is null)
                 return Result(new(null, TimeSpan.FromMinutes(5)), "invalid_title");
             if (settings != readSettings())
                 return Result(new(null, TimeSpan.FromMinutes(5)), "settings_changed_or_disabled");
             // The API found no meaningful topic; stop without replacing any existing title.
             if (string.Equals(title, FallbackTitle, StringComparison.OrdinalIgnoreCase))
                 return Result(new(null, TimeSpan.Zero, Permanent: true), "no_topic");
-            return Result(new(title, TimeSpan.Zero), "title_received");
+            // A missing or malformed optional field must not cost the conversation its short title.
+            var field = result!.Summary.ValueKind == JsonValueKind.Undefined ? result.TaskSummary : result.Summary;
+            var summary = field.ValueKind == JsonValueKind.String
+                ? ValidateLabel(field.GetString(), MaxSummaryChars, settings.ApiKey) : null;
+            return Result(new(title, TimeSpan.Zero) { Summary = summary }, "title_received");
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (OperationCanceledException)
@@ -193,6 +201,14 @@ public sealed class ConversationTitleClient
             await monitorStop.CancelAsync();
             await monitor;
         }
+    }
+
+    private static string? ValidateLabel(string? value, int maximum, string apiKey)
+    {
+        var text = value?.Trim();
+        return string.IsNullOrEmpty(text) || text.Length > maximum
+            || text.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029' or >= '\u202a' and <= '\u202e' or >= '\u2066' and <= '\u2069')
+            || CredentialRedactor.RedactTranscript(text, apiKey) != text ? null : text;
     }
 
     /// <summary>
@@ -266,7 +282,8 @@ public sealed class ConversationTitleClient
 // Left out when null, so a request without a session is byte for byte what it was before VIBE-178.
 internal sealed record ConversationTitleRequest(string Text,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SessionId = null);
-internal sealed record ConversationTitleResponse(string? Title);
+internal sealed record ConversationTitleResponse(string? Title, JsonElement Summary = default,
+    JsonElement TaskSummary = default, string? SessionId = null);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, MaxDepth = 8)]
 [JsonSerializable(typeof(ConversationTitleRequest))]

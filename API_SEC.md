@@ -723,6 +723,12 @@ HTTP `/mcp` is absent from terminal-tab children; its DI and mapping gates must 
 sessions; newer stateless clients supply it per request. Board writes require agent attribution;
 neither attribution nor `Mcp-Session-Id` replaces the two credentials.
 
+`list_active_agents` reads local session metadata across repositories for the current OS user.
+User-only process handles verify terminal and stdio presence. Only an inherited live stdio
+session can identify itself, with no caller-supplied ID or authority over peers. The response
+excludes paths, input previews, terminal output and credentials. No new listener, Board grant
+or outbound request is involved. See [agent discovery](VibeRails/Services/Mcp/AGENTS.md#list_active_agents-vibe-425).
+
 `vb mcp` is a CLI child over stdin/stdout, with no network listener or credential challenge.
 It accesses Board storage through `IBoardStore` under the local OS user's authority. Launch
 context is local process identity, not a per-card server ACL. `HostShellTools` and
@@ -1128,6 +1134,9 @@ The local `conversation-titles` feature journal records only session/attempt ide
 HTTP status, elapsed time, fixed outcome codes and retry/application decisions. It never logs
 user or story text, generated titles, credentials, remote bodies or exception messages.
 Requests have a 20-second deadline and 8-KiB response bound; titles are validated before saving.
+An optional task summary of up to 600 characters passes the same control-character and credential
+checks as the short title. An invalid summary is ignored. A conflicting echoed session ID rejects
+the response. The summary is stored with the claimed title generation and excluded from logs.
 Fresh settings are checked before sending and applying, with cancellation when they change.
 Durable two-minute claims coordinate open roots. Rejected keys, rate limits, unavailable
 endpoints and network failures back off every request for the key; a failure that belongs to one

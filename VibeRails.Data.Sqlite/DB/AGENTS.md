@@ -235,6 +235,21 @@ fresh saved settings and bounded HTTP; no input-path network call is made. The p
 for the request. Generated titles take precedence over card labels in the sidebar. Resume summaries
 and explicit live-tab/Board session labels are separate.
 
+### Local agent discovery (VIBE-425)
+
+`conversation-titles/6` adds nullable `LastSummary` and `SummaryGeneration` to the request for
+each session. The same guarded transaction saves the short title and its optional summary.
+A pending or failed refresh falls back to the short title. A title-only success clears the
+previous summary. An older writer can refresh the same title
+without touching these columns, so discovery also checks the generation. Resume summaries stay
+in `ChatSummary`.
+
+`session-agents/1` adds `SessionAgents` keyed by `Sessions.Id` and a partial index on open sessions.
+The row holds the launch name, repository name, compact label and whether stdio ever connected.
+An explicit history rename updates the label in the rename transaction. Discovery never returns
+the transcript parser's automatic input preview. Only a live local terminal can turn an open
+candidate into an active agent. Both changes are additive and automatic with no backfill.
+
 ## Shared search component (VIBE-55)
 
 Current search documents, FTS, sqlite-vec chunks, result metadata, reconciliation cursors,

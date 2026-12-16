@@ -61,6 +61,7 @@ public class TerminalRunner
     private readonly ILlmProxySessionState _llmProxySessionState;
     private readonly IAutomationConsumer _automationConsumer;
     private readonly IRepository _repository;
+    private readonly IAgentSessionStore? _agentSessions;
     private readonly IEnvironmentStepRunner _stepRunner;
     private readonly IAppEventBus _appEventBus;
     private readonly IManagedWorktreeService? _worktrees;
@@ -86,7 +87,8 @@ public class TerminalRunner
         VibeRails.Services.Board.IBoardStore? boardStore = null,
         VibeRails.Services.Integrations.VibeCodeRemote.IAccountEntitlements? entitlements = null,
         Func<Settings>? loadSettings = null,
-        VibeRails.Services.Decoys.IDecoyService? decoys = null)
+        VibeRails.Services.Decoys.IDecoyService? decoys = null,
+        IAgentSessionStore? agentSessions = null)
     {
         _loadSettings = loadSettings ?? Config.LoadFresh;
         _stateService = stateService;
@@ -95,6 +97,7 @@ public class TerminalRunner
         _llmProxySessionState = llmProxySessionState;
         _automationConsumer = automationConsumer;
         _repository = repository;
+        _agentSessions = agentSessions;
         _stepRunner = stepRunner;
         _appEventBus = appEventBus;
         _worktrees = worktrees;
@@ -175,6 +178,7 @@ public class TerminalRunner
             consoleHost: bundledConsoleHostPath is null ? null : TerminalSessionService.BundledConsoleHostWireName,
             start: start);
         Terminal? terminal = null;
+        AgentSessionPresence? presence = null;
         IRemoteTerminalConnection? activeRemoteConn = null;
         IDisposable? openCodeProxyLease = null;
 
@@ -194,6 +198,7 @@ public class TerminalRunner
             }
 
             var sessionTitle = ResolveSessionTitle(workDir, title);
+            var launchProject = contextProjectPath ?? launch?.Run.Snapshot.Context.Root;
             _agentCredentials?.BeginSession(sessionId);
             var boardProject = contextProjectPath;
             if (string.IsNullOrWhiteSpace(boardProject)) boardProject = ParserConfigs.GetRootPath();
@@ -202,6 +207,7 @@ public class TerminalRunner
                 ? null : async nudge =>
                 {
                     var project = contextProjectPath ?? await ContextLevels.FindLaunchRepositoryAsync(workDir, ct);
+                    launchProject ??= project;
                     return await ContextLevels.ResolveForLaunchAsync(_boardStore, project, contextBoardId, nudge, ct, boardProject);
                 };
             var preparedSession = launch is null
@@ -271,6 +277,10 @@ public class TerminalRunner
             // the real argv at spawn instead. Jobs retain their exit-with-CLI semantics, while
             // ordinary macOS tabs return to an interactive shell as before.
             var spawnInteractiveMac = OperatingSystem.IsMacOS() && preparedSession.Executable is not null;
+            // Direct launches can start their stdio child before Terminal.CreateAsync returns.
+            // A Send to title may be the source chat's first input preview.
+            presence = await AgentSessionPresence.LaunchAsync(_agentSessions, sessionId, llm,
+                launch?.Run.Snapshot.Preset?.Name ?? envName, launchProject ?? workDir, handoff is null ? title : null, ct);
             if (spawnCliDirectly || spawnInteractiveMac)
             {
                 var (app, argv) = spawnCliDirectly
@@ -297,6 +307,11 @@ public class TerminalRunner
                     title: sessionTitle,
                     ct: ct,
                     bundledConsoleHostPath: bundledConsoleHostPath);
+            }
+            if (presence is not null)
+            {
+                terminal.Subscribe(presence);
+                if (terminal.HasExited) presence.Dispose();
             }
             terminal.EncodeBareLineFeedAsWin32ShiftEnter = CodexWindowsInputRewriter.ShouldRewrite(llm);
             terminal.Exited += (_, _) => _agentCredentials?.Revoke(sessionId);
@@ -368,6 +383,7 @@ public class TerminalRunner
         {
             // The session never started, so its post-exit steps must not fire when the DB session
             // is closed a few lines below.
+            presence?.Dispose();
             s_postStepContexts.TryRemove(sessionId, out _);
 
             if (activeRemoteConn != null)

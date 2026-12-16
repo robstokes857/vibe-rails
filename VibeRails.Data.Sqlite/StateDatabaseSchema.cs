@@ -243,6 +243,24 @@ internal static class StateDatabaseSchema
                 CREATE INDEX idx_conversation_titles_queued ON ConversationTitleRequests(RetryAfterUTC,UserInputId)
                     WHERE Cancelled=0;
                 """));
+        // An older root can refresh the title without writing a summary, even to the same title.
+        // Only a summary from the current generation still describes that milestone.
+        SqliteMigrationRunner.Apply(connection, "conversation-titles", 6, MigrationKind.Additive, (db, transaction) =>
+        {
+            SqliteSchema.AdoptStatement(db, transaction, "ALTER TABLE ConversationTitleRequests ADD COLUMN LastSummary TEXT");
+            SqliteSchema.AdoptStatement(db, transaction, "ALTER TABLE ConversationTitleRequests ADD COLUMN SummaryGeneration INTEGER");
+        });
+        SqliteMigrationRunner.Apply(connection, "session-agents", 1, MigrationKind.Additive, (db, transaction) =>
+            SqliteSchema.Execute(db, transaction, """
+                CREATE TABLE SessionAgents (
+                    SessionId TEXT PRIMARY KEY NOT NULL REFERENCES Sessions(Id) ON DELETE CASCADE,
+                    AgentName TEXT NOT NULL,
+                    Repository TEXT NOT NULL,
+                    TabTitle TEXT NOT NULL,
+                    McpSeen INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE INDEX idx_sessions_open ON Sessions(StartedUTC, Id) WHERE EndedUTC IS NULL;
+                """));
         SqliteMigrationRunner.Apply(connection, "managed-worktrees", 1, MigrationKind.Additive, (db, transaction) =>
             SqliteSchema.Execute(db, transaction, """
                 CREATE TABLE ManagedWorktrees (

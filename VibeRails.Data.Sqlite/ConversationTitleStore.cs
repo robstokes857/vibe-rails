@@ -100,7 +100,7 @@ public sealed class ConversationTitleStore : IConversationTitleStore
         return await claim.ExecuteNonQueryAsync(ct) == 1 ? work : null;
     }
 
-    public async Task<bool> CompleteAsync(ConversationTitleWork work, string? title, DateTime now, CancellationToken ct)
+    public async Task<bool> CompleteAsync(ConversationTitleWork work, string? title, DateTime now, CancellationToken ct, string? summary = null)
     {
         using var db = SqliteConnectionFactory.Open(_connectionString);
         using var tx = db.BeginTransaction(deferred: false);
@@ -131,12 +131,15 @@ public sealed class ConversationTitleStore : IConversationTitleStore
             UPDATE ConversationTitleRequests SET CompletedUTC=$now, Lease=NULL, LeaseUntilUTC=NULL,
                 GenerationCount=GenerationCount+$applied, LastInputId=$inputId,
                 LastTitle=CASE WHEN $applied=1 THEN $title ELSE LastTitle END,
+                LastSummary=CASE WHEN $applied=1 THEN $summary ELSE LastSummary END,
+                SummaryGeneration=CASE WHEN $applied=1 THEN GenerationCount+1 ELSE SummaryGeneration END,
                 Cancelled=CASE WHEN $applied=1 AND EXISTS(SELECT 1 FROM UserInputs u
                     WHERE u.SessionId=$sessionId AND u.Id>$inputId ORDER BY u.Id LIMIT 1 OFFSET 3) THEN 0 ELSE 1 END,
                 Attempts=CASE WHEN $applied=1 THEN 0 ELSE Attempts END, RetryAfterUTC=$now
             WHERE SessionId=$sessionId AND Lease=$lease AND LeaseUntilUTC>$now AND Cancelled=0 AND GenerationCount=$generation;
             """;
         cmd.Parameters.AddWithValue("$applied", applied ? 1 : 0);
+        cmd.Parameters.AddWithValue("$summary", (object?)summary ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$inputId", work.InputId);
         await cmd.ExecuteNonQueryAsync(ct);
         await tx.CommitAsync(ct);

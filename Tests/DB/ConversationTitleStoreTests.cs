@@ -22,11 +22,45 @@ public sealed class ConversationTitleStoreTests : IDisposable
         Assert.Null(await secondStore.ClaimAsync(Now.AddSeconds(30), Ct));
         var second = Assert.IsType<ConversationTitleWork>(await secondStore.ClaimAsync(Now.AddMinutes(3), Ct));
         Assert.NotEqual(first.Lease, second.Lease);
-        await firstStore.CompleteAsync(first, "Stale title", Now.AddMinutes(3), Ct);
+        await firstStore.CompleteAsync(first, "Stale title", Now.AddMinutes(3), Ct, "Stale task");
         Assert.Equal("", Scalar("SELECT SessionDisplayName FROM Sessions"));
-        await secondStore.CompleteAsync(second, "Fix login after refresh", Now.AddMinutes(3), Ct);
+        Assert.Equal(DBNull.Value, Scalar("SELECT LastSummary FROM ConversationTitleRequests"));
+        await secondStore.CompleteAsync(second, "Fix login after refresh", Now.AddMinutes(3), Ct, "New task");
         Assert.Equal("Fix login after refresh", Scalar("SELECT SessionDisplayName FROM Sessions"));
+        Assert.Equal("New task", Scalar("SELECT LastSummary FROM ConversationTitleRequests"));
         Assert.Null(await firstStore.ClaimAsync(Now.AddDays(1), Ct));
+    }
+
+    [Fact]
+    public async Task UpgradePreservesOlderWritesAndNeverPairsASummaryWithAnotherGeneration()
+    {
+        StateDatabaseSchema.Ensure(ConnectionString);
+        Seed();
+        // Recreate a pre-discovery file in this disposable fixture. Keep a legacy writer open.
+        Execute("""
+            UPDATE Sessions SET ConversationTitleEligible=1 WHERE Id='session';
+            DROP INDEX idx_sessions_open;
+            DROP TABLE SessionAgents;
+            ALTER TABLE ConversationTitleRequests DROP COLUMN LastSummary;
+            ALTER TABLE ConversationTitleRequests DROP COLUMN SummaryGeneration;
+            DELETE FROM SchemaMigrations WHERE Component='session-agents' OR (Component='conversation-titles' AND Version=6);
+            """);
+        using var legacy = SqliteConnectionFactory.Open(ConnectionString);
+        var agents = new AgentSessionStore(ConnectionString);
+        Assert.Empty(await agents.GetOpenAsync(Ct));
+        var titles = new ConversationTitleStore(ConnectionString);
+        await agents.RecordLaunchAsync("session", "Codex", "example", "Initial", Ct);
+        var work = Assert.IsType<ConversationTitleWork>(await titles.ClaimAsync(Now, Ct));
+        Assert.True(await titles.CompleteAsync(work, "Login", Now, Ct, "Fix login after refresh."));
+        Assert.Equal("Fix login after refresh.", Assert.Single(await agents.GetOpenAsync(Ct)).Summary);
+
+        using var oldUpdate = legacy.CreateCommand();
+        oldUpdate.CommandText = "UPDATE ConversationTitleRequests SET GenerationCount=GenerationCount+1";
+        Assert.Equal(1, oldUpdate.ExecuteNonQuery());
+        var refreshed = Assert.Single(await agents.GetOpenAsync(Ct));
+        Assert.Equal("Login", refreshed.Title);
+        Assert.Null(refreshed.Summary);
+        Assert.Equal((long)StateDatabaseSchema.Generation, Scalar("PRAGMA user_version"));
     }
 
     [Fact]
@@ -304,12 +338,15 @@ public sealed class ConversationTitleStoreTests : IDisposable
     {
         var repository = new Repository(ConnectionString);
         var store = new ConversationTitleStore(ConnectionString);
+        var agents = new AgentSessionStore(ConnectionString);
         await repository.CreateSessionAsync("new", "codex", null, ".", 1);
+        await agents.RecordLaunchAsync("new", "Codex", "example", "Initial", Ct);
         await repository.InsertUserInputAsync("new", 1, "Hi", null);
         Assert.Null(await store.ClaimAsync(DateTime.UtcNow.AddSeconds(1), Ct));
         await repository.InsertUserInputAsync("new", 2, "Help with login", null);
         var first = Assert.IsType<ConversationTitleWork>(await store.ClaimAsync(DateTime.UtcNow.AddSeconds(1), Ct));
-        Assert.True(await store.CompleteAsync(first, "Fix login", DateTime.UtcNow.AddSeconds(2), Ct));
+        Assert.True(await store.CompleteAsync(first, "Fix login", DateTime.UtcNow.AddSeconds(2), Ct, "Correct the redirect."));
+        Assert.Equal("Correct the redirect.", Assert.Single(await agents.GetOpenAsync(Ct)).Summary);
         for (var message = 3; message <= 14; message++)
         {
             await repository.InsertUserInputAsync("new", message, new string('z', 500), null);
@@ -324,7 +361,9 @@ public sealed class ConversationTitleStoreTests : IDisposable
             Assert.Equal((message - 2) / 4, next.Generation);
             Assert.Equal(1, next.Attempts);
             Assert.Null(await store.ClaimAsync(DateTime.UtcNow.AddSeconds(1), Ct));
+            Assert.Null(Assert.Single(await agents.GetOpenAsync(Ct)).Summary); // Refresh pending
             Assert.True(await other.CompleteAsync(next, $"Topic {message}", DateTime.UtcNow.AddSeconds(2), Ct));
+            Assert.Equal(DBNull.Value, Scalar("SELECT LastSummary FROM ConversationTitleRequests"));
         }
         Assert.Null(await store.ClaimAsync(DateTime.UtcNow.AddDays(1), Ct));
         Assert.Equal(4L, Scalar("SELECT GenerationCount FROM ConversationTitleRequests"));

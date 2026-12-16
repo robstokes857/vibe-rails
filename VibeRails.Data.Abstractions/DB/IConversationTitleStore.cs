@@ -33,10 +33,10 @@ public interface IConversationTitleStore
     /// </summary>
     Task<ConversationTitleWork?> ClaimAsync(DateTime now, CancellationToken ct, string? settingsFingerprint = null);
     /// <summary>
-    /// Applies a title atomically and completes the milestone; null stops requests without changing
+    /// Applies a title and its optional task summary atomically. A null title stops requests without changing
     /// the name. Later user messages can reopen a successful milestone. Explicit names always win.
     /// </summary>
-    Task<bool> CompleteAsync(ConversationTitleWork work, string? title, DateTime now, CancellationToken ct);
+    Task<bool> CompleteAsync(ConversationTitleWork work, string? title, DateTime now, CancellationToken ct, string? summary = null);
     /// <summary>Releases owned work until its next retry without changing the session name.</summary>
     Task DeferAsync(ConversationTitleWork work, DateTime retryAt, CancellationToken ct, string? settingsFingerprint = null);
     /// <summary>Returns the latest saved-title change so every root can refresh its own UI.</summary>

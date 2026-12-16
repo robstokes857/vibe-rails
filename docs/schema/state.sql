@@ -113,6 +113,9 @@ CREATE UNIQUE INDEX idx_session_output_session ON sessionOutPut(SessionId);
 -- index idx_session_share_uploads_pending
 CREATE INDEX idx_session_share_uploads_pending ON SessionShareUploads(KeyFingerprint, RequestedUTC) WHERE CompletedUTC IS NULL;
 
+-- index idx_sessions_open
+CREATE INDEX idx_sessions_open ON Sessions(StartedUTC, Id) WHERE EndedUTC IS NULL;
+
 -- index idx_sessions_retention
 CREATE INDEX idx_sessions_retention ON Sessions(EndedUTC,Id) WHERE EndedUTC IS NOT NULL AND ExportedUTC IS NOT NULL;
 
@@ -159,7 +162,7 @@ CREATE TABLE CompressionCaptures ( Id TEXT PRIMARY KEY, CreatedUTC TEXT NOT NULL
 CREATE TABLE ConversationTitleApiBackoff ( Fingerprint TEXT PRIMARY KEY, RetryAfterUTC TEXT NOT NULL );
 
 -- table ConversationTitleRequests
-CREATE TABLE ConversationTitleRequests ( SessionId TEXT PRIMARY KEY REFERENCES Sessions(Id) ON DELETE CASCADE, UserInputId INTEGER NOT NULL REFERENCES UserInputs(Id) ON DELETE CASCADE, Attempts INTEGER NOT NULL DEFAULT 0, RetryAfterUTC TEXT NOT NULL, Lease TEXT NULL, LeaseUntilUTC TEXT NULL, CompletedUTC TEXT NULL , MessageCount INTEGER NOT NULL DEFAULT 0, CharacterCount INTEGER NOT NULL DEFAULT 0, LatestInputId INTEGER NOT NULL DEFAULT 0, GenerationCount INTEGER NOT NULL DEFAULT 0, LastInputId INTEGER NOT NULL DEFAULT 0, LastTitle TEXT NULL, Cancelled INTEGER NOT NULL DEFAULT 0, SettingsFingerprint TEXT NULL, LastExcerptHash TEXT NULL);
+CREATE TABLE ConversationTitleRequests ( SessionId TEXT PRIMARY KEY REFERENCES Sessions(Id) ON DELETE CASCADE, UserInputId INTEGER NOT NULL REFERENCES UserInputs(Id) ON DELETE CASCADE, Attempts INTEGER NOT NULL DEFAULT 0, RetryAfterUTC TEXT NOT NULL, Lease TEXT NULL, LeaseUntilUTC TEXT NULL, CompletedUTC TEXT NULL , MessageCount INTEGER NOT NULL DEFAULT 0, CharacterCount INTEGER NOT NULL DEFAULT 0, LatestInputId INTEGER NOT NULL DEFAULT 0, GenerationCount INTEGER NOT NULL DEFAULT 0, LastInputId INTEGER NOT NULL DEFAULT 0, LastTitle TEXT NULL, Cancelled INTEGER NOT NULL DEFAULT 0, SettingsFingerprint TEXT NULL, LastExcerptHash TEXT NULL, LastSummary TEXT, SummaryGeneration INTEGER);
 
 -- table DecoyAlerts
 CREATE TABLE DecoyAlerts ( Id TEXT PRIMARY KEY, DedupeKey TEXT NOT NULL UNIQUE, BaitId TEXT NOT NULL, RelativePath TEXT NOT NULL, Evidence TEXT NOT NULL, SessionId TEXT NULL, Provider TEXT NOT NULL, UpstreamHost TEXT NULL, StatusCode INTEGER NOT NULL, ToolName TEXT NULL, ToolInput TEXT NULL, LastUserPrompt TEXT NULL, CreatedUTC TEXT NOT NULL );
@@ -220,6 +223,9 @@ CREATE TABLE Sandboxes ( Id INTEGER PRIMARY KEY AUTOINCREMENT, Name TEXT NOT NUL
 
 -- table SchemaMigrations
 CREATE TABLE SchemaMigrations ( Component TEXT NOT NULL, Version INTEGER NOT NULL CHECK (Version > 0), AppliedUTC TEXT NOT NULL, AppliedBy TEXT, PRIMARY KEY (Component, Version) );
+
+-- table SessionAgents
+CREATE TABLE SessionAgents ( SessionId TEXT PRIMARY KEY NOT NULL REFERENCES Sessions(Id) ON DELETE CASCADE, AgentName TEXT NOT NULL, Repository TEXT NOT NULL, TabTitle TEXT NOT NULL, McpSeen INTEGER NOT NULL DEFAULT 0 );
 
 -- table SessionHandoffs
 CREATE TABLE SessionHandoffs ( SessionId TEXT PRIMARY KEY NOT NULL REFERENCES Sessions(Id) ON DELETE CASCADE, SourceSessionId TEXT, HandoffText TEXT NOT NULL );

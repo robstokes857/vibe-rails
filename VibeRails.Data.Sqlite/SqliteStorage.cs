@@ -62,6 +62,7 @@ public static class SqliteStorage
         services.TryAddScoped<IMetadataStore>(sp => sp.GetRequiredService<IRepository>());
         services.TryAddScoped<IChatSummaryStore>(sp => sp.GetRequiredService<IRepository>());
         services.TryAddSingleton<IConversationTitleStore>(sp => new ConversationTitleStore(StateConnectionString(sp)));
+        services.AddSqliteAgentSessions(sp => sp.GetRequiredService<SqliteStoragePaths>().StatePath);
         services.TryAddSingleton<VibeRails.Launches.ILaunchStore>(sp => CreateLaunchStore(sp.GetRequiredService<SqliteStoragePaths>().StatePath));
         services.TryAddSingleton<IManagedWorktreeStore>(sp => new ManagedWorktreeStore(StateConnectionString(sp)));
         services.TryAddSingleton<IReviewRequestStore>(sp => new ReviewRequestStore(StateConnectionString(sp)));
@@ -79,6 +80,13 @@ public static class SqliteStorage
         services.TryAddSingleton<IDataRetentionStore>(sp => new SqliteDataRetentionStore(StateConnectionString(sp),
             sp.GetRequiredService<SqliteStoragePaths>().ProxyDatabasePath,
             vectorDatabasePath: null));
+        return services;
+    }
+
+    /// <summary>Lean local agent discovery for both terminal hosts and stdio without running migrations in MCP.</summary>
+    public static IServiceCollection AddSqliteAgentSessions(this IServiceCollection services, Func<IServiceProvider, string> statePath)
+    {
+        services.TryAddSingleton<IAgentSessionStore>(sp => new AgentSessionStore(ConnectionString(statePath(sp))));
         return services;
     }
 

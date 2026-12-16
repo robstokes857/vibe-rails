@@ -47,6 +47,7 @@ public class McpServerHttpTests : IAsyncLifetime
         "get_token_saver_status",
         "create_session_share_link",
         "get_session_handoff",
+        "list_active_agents",
         "request_review",
         "add_jira_comment",
         "add_ado_comment",
@@ -72,6 +73,9 @@ public class McpServerHttpTests : IAsyncLifetime
         builder.Services.AddHttpClient(TokenSaverTool.HttpClientName);
         builder.Services.AddScoped<TokenSaverTool>();
         builder.Services.AddAgentSessionMcp();
+        builder.Services.AddSingleton(Mock.Of<VibeRails.DB.IAgentSessionStore>(s =>
+            s.GetOpenAsync(It.IsAny<CancellationToken>()) == Task.FromResult<IReadOnlyList<VibeRails.DB.AgentSessionCandidate>>(
+                Array.Empty<VibeRails.DB.AgentSessionCandidate>())));
         builder.Services.AddSessionSharingMcp();
         builder.Services.AddSessionHandoffMcp();
         builder.Services.AddReviewRequestMcp();
@@ -309,6 +313,17 @@ public class McpServerHttpTests : IAsyncLifetime
             Assert.True(properties.TryGetProperty("syncToJira", out _));
             Assert.Contains("Azure DevOps work item", remote.GetProperty("description").GetString());
         }
+    }
+
+    [Fact]
+    public async Task AgentDiscoveryHasNoCallerSelectorOrInheritedDashboardIdentity()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var client = await ConnectAsync(ct);
+        var tool = Assert.Single(await client.GetAvailableToolsAsync(ct), t => t.Name == "list_active_agents");
+        Assert.Empty(tool.JsonSchema.GetProperty("properties").EnumerateObject());
+        var result = await client.CallToolAsync("list_active_agents", [], ct);
+        Assert.Equal("""{"callerSessionId":null,"agents":[]}""", result.Text);
     }
 
     [Fact]

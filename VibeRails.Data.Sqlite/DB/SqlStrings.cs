@@ -1061,6 +1061,7 @@ namespace VibeRails.DB
             UPDATE Sessions
             SET SessionDisplayName = $sessionDisplayName
             WHERE Id = $sessionId;
+            UPDATE SessionAgents SET TabTitle = $sessionDisplayName WHERE SessionId = $sessionId;
             """;
 
         // DeleteChatHistorySession — 7 statements executed in a transaction

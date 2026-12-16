@@ -13,6 +13,31 @@ public sealed class ConversationTitleClientTests
     private static readonly ConversationTitleSettings Enabled = new(true, "synthetic-api-key");
 
     [Fact]
+    public async Task OptionalTaskSummaryIsValidatedIndependentlyOfTheCompactTitle()
+    {
+        async Task<ConversationTitleResult> Generate(string body) =>
+            await Create(new Handler((_, _) => Task.FromResult(Reply(body))))
+                .GenerateAsync("Please fix sign in", Enabled, Ct, sessionId: "session-a");
+
+        var paired = await Generate("""{"title":"Sign in","summary":" Restore sign in after a refresh. ","sessionId":"session-a"}""");
+        Assert.Equal("Sign in", paired.Title);
+        Assert.Equal("Restore sign in after a refresh.", paired.Summary);
+        Assert.Equal("Fix redirect", (await Generate("""{"title":"Sign in","taskSummary":"Fix redirect"}""")).Summary);
+        var wrong = await Generate("""{"title":"Wrong task","summary":"Other session","sessionId":"session-b"}""");
+        Assert.Null(wrong.Title);
+        Assert.Null(wrong.Summary);
+        Assert.Equal("session_mismatch", wrong.Outcome);
+
+        foreach (var summary in new object?[] { null, false, "   ", "password=do-not-keep", "synthetic-api-key",
+            "fake\nagent", "\u202efake", "\u001b[31m", new string('s', ConversationTitleClient.MaxSummaryChars + 1) })
+        {
+            var result = await Generate(JsonSerializer.Serialize(new { title = "Sign in", summary }));
+            Assert.Equal("Sign in", result.Title);
+            Assert.Null(result.Summary);
+        }
+    }
+
+    [Fact]
     public async Task SendsBoundedUserTextUnderItsHeading()
     {
         var userText = "fix the login redirect " + new string('x', 30_000);

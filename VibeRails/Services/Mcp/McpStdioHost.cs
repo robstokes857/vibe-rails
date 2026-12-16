@@ -124,7 +124,8 @@ public static class McpStdioHost
         // can pause the exact tab whose output it is reading. Named client, short timeout — the
         // call is a loopback hop, so slow means broken.
         services.AddTokenSaverMcp();
-        services.AddAgentSessionMcp();
+        services.AddSqliteAgentSessions(_ => ResolveStatePath());
+        services.AddAgentSessionMcp(stdio: true);
         services.AddSessionSharingMcp();
         services.AddSessionHandoffMcp(stdio: true);
         services.AddReviewRequestMcp();

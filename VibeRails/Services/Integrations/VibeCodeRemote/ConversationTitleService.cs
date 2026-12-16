@@ -62,7 +62,7 @@ public sealed class ConversationTitleService(IConversationTitleStore store, IUse
             }
             if (result.Title is not null)
             {
-                if (await store.CompleteAsync(work, result.Title, DateTime.UtcNow, ct))
+                if (await store.CompleteAsync(work, result.Title, DateTime.UtcNow, ct, result.Summary))
                 {
                     Write(work, "title-applied", "Generated chat title saved.", "succeeded");
                     events.Publish("session_title_updated", new ConversationTitleChanged(work.SessionId),
