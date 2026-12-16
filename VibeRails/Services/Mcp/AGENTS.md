@@ -206,6 +206,28 @@ The HTTP DI registration and `MapMcp("/mcp")` are gated to the **root backend on
 two gates must stay in sync (mapping without the services registered throws at startup). The stdio
 path registers its own minimal services in `McpStdioHost.ConfigureServices`.
 
+## Tool usage (VIBE-429)
+
+Both transports install one `AddCallToolFilter` in `McpToolRegistration.WithVibeRailsTools`.
+`McpUsageRecorder` counts matched tool calls, including MCP Explorer calls reaching this server.
+Initialization, tool discovery, unknown names and calls to other servers produce no events.
+Use the registered wire name. Never inspect tool arguments, result content or exception messages.
+
+An inherited stdio session needs a live terminal marker to supply the terminal ID. The worker
+reads that session's launch name and CLI once. HTTP and standalone clients use a bounded,
+redacted handshake label when available. Caller metadata has no authorization role.
+
+The outcome describes the SDK call at the filter. A tool that returns `IsError` records
+`tool_error`. An exception while binding arguments or invoking a tool records `exception`,
+even if the SDK then presents it as an error result. Cancellation records `cancelled`.
+Ordinary returns record `success`, including domain failures reported as plain text.
+
+Each process has a bounded queue of 4,096 metadata records. A single background worker commits
+up to 128 at a time. Stdio releases its presence handle before the writer drains at shutdown.
+Counts are best effort. A process crash, full queue, storage failure or three-second shutdown
+deadline can lose events. Keep usage failures independent of tool behavior and agent discovery.
+See the [storage and count query](../../../VibeRails.Data.Sqlite/DB/AGENTS.md#mcp-tool-usage-vibe-429).
+
 ## Transports & auth
 
 - **HTTP** (`ModelContextProtocol.AspNetCore`, `MapMcp`): `/mcp` is not under `/api/`, but
@@ -461,8 +483,8 @@ the CLI's exit even when stdio never started. Stdio registers before its transpo
 the last disconnect hides an agent even if the database is busy. Reconnecting while that CLI is
 alive restores the same ID. Closing a viewer leaves the running terminal alone. See the
 [terminal guide](../Terminal/AGENTS.md#agent-discovery-lifetime) for the launch signal.
-The stdio host records the first connection without initializing the full repository or running
-migrations. A desktop Board activity mark has no VibeRails terminal ID and cannot create an entry.
+The stdio host signals a connection without a state database write. A desktop Board activity
+mark has no VibeRails terminal ID and cannot create an entry.
 
 ### `get_session_handoff` — original Send to text (VIBE-365)
 

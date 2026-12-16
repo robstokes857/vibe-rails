@@ -121,6 +121,21 @@ public sealed class AgentDiscoveryToolTests
             Assert.Equal(other.SessionId, remote.CallerSessionId);
             Assert.Equal(other.SessionId, Assert.Single(remote.Agents, a => a.IsCaller).SessionId);
             Assert.Equal(result.Agents.Select(a => a.SessionId), remote.Agents.Select(a => a.SessionId));
+            var usage = new McpUsageStore(new SqliteStoragePaths(path).McpUsageDatabasePath);
+            var start = DateTime.UtcNow.AddMinutes(-2);
+            var end = DateTime.UtcNow.AddMinutes(2);
+            while (true)
+            {
+                deadline.Token.ThrowIfCancellationRequested();
+                var recorded = usage.GetCounts(start, end).Where(x => x.SessionId == other.SessionId).ToList();
+                if (recorded.Count != 0)
+                {
+                    Assert.Equal(new McpUsageCount("list_active_agents", "success", "stdio", other.SessionId, "Reviewer", "Claude", 1),
+                        Assert.Single(recorded));
+                    break;
+                }
+                await Task.Delay(20, deadline.Token);
+            }
         }
         finally
         {
@@ -158,14 +173,10 @@ public sealed class AgentDiscoveryToolTests
         using var terminal = await LaunchAsync(path, id, new(LLM.Codex, "client"));
         var store = new AgentSessionStore(Connection(path));
         var tool = new AgentDiscoveryTool(store, new(null));
-        using var connection = new AgentSessionConnection(store, new(id));
+        using var connection = new AgentSessionConnection(new(id));
         await connection.StartAsync(Ct);
-        var timeout = Stopwatch.StartNew();
-        while (!Assert.Single(await store.GetOpenAsync(Ct)).McpSeen)
-        {
-            Assert.True(timeout.Elapsed < TimeSpan.FromSeconds(10));
-            await Task.Delay(20, Ct);
-        }
+        Assert.Equal(id, connection.SessionId);
+        Assert.Equal(new AgentIdentity("Codex", "Codex"), await store.GetIdentityAsync(id, Ct));
         Assert.False(Assert.Single((await ListAsync(tool)).Agents).IsCaller);
         using (var concurrent = AgentSessionPresence.Connect(Guid.Parse(id)))
         {
@@ -188,21 +199,63 @@ public sealed class AgentDiscoveryToolTests
         var tool = new AgentDiscoveryTool(store, new(null));
         using var writer = SqliteConnectionFactory.Open(Connection(path));
         using var transaction = writer.BeginTransaction(deferred: false);
-        using var connection = new AgentSessionConnection(store, new(id));
+        using var connection = new AgentSessionConnection(new(id));
         await connection.StartAsync(Ct);
         Assert.True(AgentSessionPresence.HasConnection(Guid.Parse(id)));
-        Assert.False(Assert.Single(await store.GetOpenAsync(Ct)).McpSeen);
         Assert.Equal(id, Assert.Single((await ListAsync(tool)).Agents).SessionId);
 
-        // Stop during contention, before the metadata hint can be committed. The shell lives on.
+        // Registration and disconnect no longer touch the state writer. The shell lives on.
         var stopping = connection.StopAsync(Ct);
         Assert.Empty((await ListAsync(tool)).Agents);
         await stopping.WaitAsync(TimeSpan.FromSeconds(15), Ct);
         transaction.Rollback();
-        Assert.False(Assert.Single(await store.GetOpenAsync(Ct)).McpSeen);
         Assert.Empty((await ListAsync(tool)).Agents);
         using var reconnected = AgentSessionPresence.Connect(Guid.Parse(id));
         Assert.Equal(id, Assert.Single((await ListAsync(tool)).Agents).SessionId);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task PreviousVersionsConnectionHintIsPreservedAndIgnored(int legacy)
+    {
+        var id = Guid.NewGuid().ToString();
+        using var terminal = await LaunchAsync(path, id, new(LLM.Codex, "project"));
+        using var db = SqliteConnectionFactory.Open(Connection(path));
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "UPDATE SessionAgents SET McpSeen=$legacy WHERE SessionId=$id";
+        cmd.Parameters.AddWithValue("$legacy", legacy);
+        cmd.Parameters.AddWithValue("$id", id);
+        Assert.Equal(1, cmd.ExecuteNonQuery());
+        var tool = new AgentDiscoveryTool(new AgentSessionStore(Connection(path)), new(id));
+        Assert.Equal(id, (await ListAsync(tool)).CallerSessionId);
+        using var connection = new AgentSessionConnection(new(id));
+        await connection.StartAsync(Ct);
+        Assert.Equal(id, (await ListAsync(tool)).CallerSessionId);
+        await connection.StopAsync(Ct);
+        Assert.Empty((await ListAsync(tool)).Agents);
+        cmd.CommandText = "SELECT McpSeen FROM SessionAgents WHERE SessionId=$id";
+        Assert.Equal((long)legacy, cmd.ExecuteScalar());
+    }
+
+    [Fact]
+    public async Task OlderTerminalWithoutALaunchSignalRequiresALiveStdioConnection()
+    {
+        var guid = Guid.NewGuid();
+        var id = guid.ToString();
+        var repo = new Repository(Connection(path));
+        await repo.CreateSessionAsync(id, "Codex", null, ".", Environment.ProcessId);
+        await repo.RecordAgentLaunchAsync(id, "Reviewer", "legacy", "Idle", Ct);
+        // Older hosts own the same user-scoped terminal marker, without a .live file.
+        using var marker = new Mutex(false, $"VibeRails.Agent.{guid:N}.terminal",
+            new NamedWaitHandleOptions { CurrentUserOnly = true, CurrentSessionOnly = false });
+        var tool = new AgentDiscoveryTool(new AgentSessionStore(Connection(path)), new(id));
+        Assert.Empty((await ListAsync(tool)).Agents);
+        using var connection = new AgentSessionConnection(new(id));
+        await connection.StartAsync(Ct);
+        Assert.Equal(id, (await ListAsync(tool)).CallerSessionId);
+        await connection.StopAsync(Ct);
+        Assert.Empty((await ListAsync(tool)).Agents);
     }
 
     [Theory]
@@ -243,7 +296,10 @@ public sealed class AgentDiscoveryToolTests
         File.Delete(ready);
         while ((await ListAsync(tool)).Agents.Count > 0) await Task.Delay(30, timeout.Token);
         Assert.False(terminal.HasExited);
-        Assert.False(Assert.Single(await store.GetOpenAsync(Ct)).McpSeen);
+        Assert.Single(await store.GetOpenAsync(Ct));
+        using var lateClient = new AgentSessionConnection(new(id));
+        await lateClient.StartAsync(Ct);
+        Assert.Null(lateClient.SessionId);
     }
 
     [Fact]

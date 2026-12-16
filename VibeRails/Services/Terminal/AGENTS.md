@@ -719,7 +719,8 @@ A leftover file cannot establish presence by itself. Only its length matters.
 
 - Zero bytes means the launched CLI can run without stdio, even when idle.
 - Stdio writes at offset zero before starting its transport. Once connected, at least one live
-  stdio handle is required. The last disconnect works even if the `McpSeen` write fails.
+  stdio handle is required. The last disconnect is independent of SQLite. VIBE-429 retired
+  the `McpSeen` hint. An idle agent with zero tool invocations can be live.
 - On CLI exit the interactive shell extends the file to at least two bytes. This takes precedence
   over a lingering stdio child. PowerShell uses `finally`, bash uses a subshell exit trap, and
   the macOS login shell signals before returning to an interactive prompt. Direct launches

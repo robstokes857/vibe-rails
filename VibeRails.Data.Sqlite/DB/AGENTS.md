@@ -245,12 +245,43 @@ without touching these columns, so discovery also checks the generation. Resume 
 in `ChatSummary`.
 
 `session-agents/1` adds `SessionAgents` keyed by `Sessions.Id` and a partial index on open sessions.
-The row holds the launch name, repository name, compact label and a best-effort `McpSeen` hint.
-The [launch signal](../../VibeRails/Services/Terminal/AGENTS.md#agent-discovery-lifetime) also
-records first connection so a busy writer cannot hide a subsequent disconnect.
+The row holds the launch name, repository name and compact label. VIBE-429 leaves the legacy
+`McpSeen` column and values in place for older versions. Current discovery uses the
+[launch signal](../../VibeRails/Services/Terminal/AGENTS.md#agent-discovery-lifetime) and
+user-scoped live handles. A busy writer cannot hide a subsequent disconnect.
 An explicit history rename updates the label in the rename transaction. Discovery never returns
 the transcript parser's automatic input preview. Only a live local terminal can turn an open
 candidate into an active agent. Both changes are additive and automatic with no backfill.
+
+## MCP tool usage (VIBE-429)
+
+`~/.vibe_rails/mcp_usage.db` is a dedicated per-user WAL database in all builds.
+`McpUsageStore` creates `mcp-usage/1` on the first recorded batch. The [schema](../../docs/schema/mcp_usage.sql)
+holds invocation metadata and the migration ledger. There are no cross-file foreign keys,
+usage writes to session or messaging databases, or backfills from proxy captures. Unavailable
+attribution stays NULL. Only stdio can supply a terminal session ID.
+
+`IDatabaseSnapshotStore.CreateMcpUsageSnapshotAsync` produces a standalone SQLite file from
+one committed read snapshot, including committed WAL changes. It copies only invocation
+columns into a fresh schema and omits machine and process details from the new migration
+receipt. Pending calls may still be in a host's queue. This local operation does not
+schedule backups, upload usage or change the session export.
+
+`IMcpUsageStore.GetCounts` groups by tool, outcome, transport, terminal ID, agent and CLI over
+a half-open UTC interval. To count calls by every Codex agent over the last seven days, run
+this read-only query against `mcp_usage.db`. It counts both successful and unsuccessful attempts.
+
+```sql
+SELECT AgentName, SessionId, Outcome, COUNT(*) AS Calls
+FROM McpInvocations
+WHERE Cli = 'Codex' AND ToolName = 'get_board_card'
+  AND StartedUtc >= strftime('%Y-%m-%dT%H:%M:%f0000Z', 'now', '-7 days')
+GROUP BY AgentName, SessionId, Outcome
+ORDER BY Calls DESC;
+```
+
+See [MCP usage](../../VibeRails/Services/Mcp/AGENTS.md#tool-usage-vibe-429) for outcomes and
+the writer's best-effort delivery contract.
 
 ## Shared search component (VIBE-55)
 

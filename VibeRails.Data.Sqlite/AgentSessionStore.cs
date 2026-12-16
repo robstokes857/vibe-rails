@@ -11,19 +11,25 @@ internal sealed class AgentSessionStore : IAgentSessionStore
 
     internal AgentSessionStore(string connectionString)
     {
-        var builder = new SqliteConnectionStringBuilder(connectionString) { Mode = SqliteOpenMode.ReadWrite };
+        var builder = new SqliteConnectionStringBuilder(connectionString) { Mode = SqliteOpenMode.ReadOnly };
         statePath = builder.DataSource;
         this.connectionString = builder.ToString();
     }
 
-    public async Task MarkConnectedAsync(string sessionId, CancellationToken ct)
+    public async Task<AgentIdentity?> GetIdentityAsync(string sessionId, CancellationToken ct)
     {
-        using var db = await SqliteConnectionFactory.OpenAsync(connectionString, ct);
+        if (!File.Exists(statePath)) return null;
+        using var db = await SqliteConnectionFactory.OpenAsync(connectionString, ct, readOnly: true);
         SqliteMigrationRunner.RequireGenerationAtMost(db, StateDatabaseSchema.Generation, "state.db");
+        if (!SqliteSchema.HasColumn(db, null, "SessionAgents", "AgentName")) return null;
         using var cmd = db.CreateCommand();
-        cmd.CommandText = "UPDATE SessionAgents SET McpSeen=1 WHERE SessionId=$id AND McpSeen=0";
+        cmd.CommandText = """
+            SELECT a.AgentName, s.Cli FROM SessionAgents a JOIN Sessions s ON a.SessionId=s.Id
+            WHERE a.SessionId=$id
+            """;
         cmd.Parameters.AddWithValue("$id", sessionId);
-        await cmd.ExecuteNonQueryAsync(ct);
+        using var reader = await cmd.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? new(reader.GetString(0), reader.GetString(1)) : null;
     }
 
     public async Task<IReadOnlyList<AgentSessionCandidate>> GetOpenAsync(CancellationToken ct)
@@ -31,7 +37,7 @@ internal sealed class AgentSessionStore : IAgentSessionStore
         if (!File.Exists(statePath)) return [];
         using var db = await SqliteConnectionFactory.OpenAsync(connectionString, ct, readOnly: true);
         SqliteMigrationRunner.RequireGenerationAtMost(db, StateDatabaseSchema.Generation, "state.db");
-        if (!SqliteSchema.HasColumn(db, null, "SessionAgents", "McpSeen")) return [];
+        if (!SqliteSchema.HasColumn(db, null, "SessionAgents", "AgentName")) return [];
         using var cmd = db.CreateCommand();
         // Never project SessionDisplayName: it can be a first-input preview or a resume label
         // containing one. It only verifies that the generated title still applies.
@@ -39,7 +45,7 @@ internal sealed class AgentSessionStore : IAgentSessionStore
             SELECT s.Id, s.Cli, a.AgentName, a.Repository,
                    COALESCE(q.LastTitle, a.TabTitle),
                    CASE WHEN q.Cancelled=1 AND q.Attempts=0 AND q.SummaryGeneration=q.GenerationCount
-                        THEN q.LastSummary END, a.McpSeen
+                        THEN q.LastSummary END
             FROM Sessions s JOIN SessionAgents a ON a.SessionId=s.Id
             LEFT JOIN ConversationTitleRequests q ON q.SessionId=s.Id
                 AND s.ConversationTitleEligible=1 AND q.LastTitle=s.SessionDisplayName
@@ -50,7 +56,7 @@ internal sealed class AgentSessionStore : IAgentSessionStore
         var agents = new List<AgentSessionCandidate>();
         while (await reader.ReadAsync(ct))
             agents.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
-                reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetString(5), reader.GetBoolean(6)));
+                reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetString(5)));
         return agents;
     }
 }

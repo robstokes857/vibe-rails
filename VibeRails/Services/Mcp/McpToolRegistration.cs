@@ -22,6 +22,7 @@ public static class McpToolRegistration
 
     /// <summary>Registers every VibeRails tool class with <see cref="SerializerOptions"/>. Add new tool classes here only.</summary>
     public static IMcpServerBuilder WithVibeRailsTools(this IMcpServerBuilder builder) => builder
+        .WithRequestFilters(filters => filters.AddCallToolFilter(McpUsageRecorder.Filter))
         .WithTools<LaunchTool>(SerializerOptions)
         .WithTools<RulesTool>(SerializerOptions)
         .WithTools<SessionSearchTool>(SerializerOptions)
@@ -67,7 +68,15 @@ public static class McpToolRegistration
         var inherited = stdio ? Environment.GetEnvironmentVariable(AgentTools.LocalToolApiContext.CurrentSessionIdVariable) : null;
         services.AddSingleton(new AgentCaller(Guid.TryParseExact(inherited, "D", out var id) && id != Guid.Empty
             ? id.ToString("D") : null));
-        if (stdio) services.AddHostedService<AgentSessionConnection>();
+        // Hosted services stop in reverse order. Release the stdio presence marker before
+        // waiting for any outstanding usage writes, including while the usage file is busy.
+        services.AddSingleton<McpUsageRecorder>();
+        services.AddHostedService(provider => provider.GetRequiredService<McpUsageRecorder>());
+        if (stdio)
+        {
+            services.AddSingleton<AgentSessionConnection>();
+            services.AddHostedService(provider => provider.GetRequiredService<AgentSessionConnection>());
+        }
         services.AddScoped<AgentDiscoveryTool>();
         return services;
     }

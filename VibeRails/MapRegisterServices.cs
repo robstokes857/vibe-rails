@@ -423,6 +423,7 @@ namespace VibeRails
                 // Registered here AND in McpStdioHost.ConfigureServices — the two transports must
                 // expose the same tools.
                 serviceCollection.AddTokenSaverMcp();
+                serviceCollection.AddSqliteMcpUsage(sp => sp.GetRequiredService<SqliteStoragePaths>().StatePath);
                 serviceCollection.AddAgentSessionMcp();
                 serviceCollection.AddSessionSharingMcp();
                 serviceCollection.AddSessionHandoffMcp();

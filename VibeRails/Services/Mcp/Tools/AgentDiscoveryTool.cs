@@ -25,7 +25,7 @@ public sealed class AgentDiscoveryTool(IAgentSessionStore store, AgentCaller cal
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var cli = LlmParser.ParseValue(row.Cli);
-                if (cli is LLM.NotSet or LLM.Shell || !Enum.IsDefined(cli) || !AgentSessionPresence.IsLive(row)) continue;
+                if (cli is LLM.NotSet or LLM.Shell || !Enum.IsDefined(cli) || !AgentSessionPresence.IsLive(row.SessionId)) continue;
                 var isCaller = caller.SessionId == row.SessionId;
                 if (isCaller) self = row.SessionId;
                 var name = AgentSessionPresence.Label(row.AgentName, 100, LlmParser.ToWireName(cli));

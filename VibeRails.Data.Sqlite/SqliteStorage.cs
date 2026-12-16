@@ -16,6 +16,8 @@ public sealed record SqliteStoragePaths(string StatePath, string? VectorPath = n
     public string BoardDatabasePath => Path.Combine(Path.GetDirectoryName(StatePath) ?? ".", "board.db");
     public string LaunchDatabasePath => Path.Combine(Path.GetDirectoryName(StatePath) ?? ".", "launches.db");
     public string SearchDatabasePath => Path.Combine(Path.GetDirectoryName(StatePath) ?? ".", "search.db");
+    /// <summary>Shared by stdio and HTTP, in a separate file from terminal history.</summary>
+    public string McpUsageDatabasePath => Path.Combine(Path.GetDirectoryName(StatePath) ?? ".", McpUsageStore.FileName);
 }
 
 /// <summary>The application composition boundary for SQLite; consumers resolve storage interfaces.</summary>
@@ -87,6 +89,13 @@ public static class SqliteStorage
     public static IServiceCollection AddSqliteAgentSessions(this IServiceCollection services, Func<IServiceProvider, string> statePath)
     {
         services.TryAddSingleton<IAgentSessionStore>(sp => new AgentSessionStore(ConnectionString(statePath(sp))));
+        return services;
+    }
+
+    /// <summary>Registers the standalone usage store without opening or migrating any other database.</summary>
+    public static IServiceCollection AddSqliteMcpUsage(this IServiceCollection services, Func<IServiceProvider, string> statePath)
+    {
+        services.TryAddSingleton<IMcpUsageStore>(sp => new McpUsageStore(new SqliteStoragePaths(statePath(sp)).McpUsageDatabasePath));
         return services;
     }
 
@@ -175,6 +184,8 @@ public static class SqliteStorage
         }
         using (var connection = SqliteConnectionFactory.Open(ConnectionString(paths.ProxyDatabasePath)))
             LlmExchangeLogStore.EnsureSchema(connection);
+        using (var connection = SqliteConnectionFactory.Open(ConnectionString(paths.McpUsageDatabasePath)))
+            McpUsageStore.EnsureSchema(connection);
 
         if (paths.VectorPath is not null)
             BertVectorDatabase.Initialize(paths.VectorPath);

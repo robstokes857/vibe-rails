@@ -36,6 +36,7 @@ public sealed class SchemaSnapshotTests
             Assert.False(File.Exists(Path.Combine(directory, "pr_reviews.db")));
             AssertSnapshot(root, "launches.sql", Dump(Path.Combine(directory, "launches.db")));
             AssertSnapshot(root, "proxy_exchanges.sql", Dump(proxyPath));
+            AssertSnapshot(root, "mcp_usage.sql", Dump(Path.Combine(directory, "mcp_usage.db")));
             AssertSnapshot(root, "search.sql", Dump(Path.Combine(directory, "search.db")));
         }
         finally
@@ -48,16 +49,17 @@ public sealed class SchemaSnapshotTests
     private static void AssertSnapshot(string root, string fileName, string actual)
     {
         var path = Path.Combine(root, "docs", "schema", fileName);
+        var expected = File.Exists(path) ? File.ReadAllText(path).Replace("\r\n", "\n") : null;
+        // Older snapshots have one extra newline at EOF. Leave unchanged schemas alone on regeneration.
+        if (expected == actual || expected == actual + "\n")
+            return;
         if (Environment.GetEnvironmentVariable(UpdateVariable) == "1")
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path, actual);
             return;
         }
-        Assert.True(File.Exists(path), $"Missing schema snapshot {path}. Generate it with {UpdateVariable}=1 and review it under AGENTS.md.");
-        var expected = File.ReadAllText(path).Replace("\r\n", "\n");
-        if (expected == actual)
-            return;
+        Assert.True(expected is not null, $"Missing schema snapshot {path}. Generate it with {UpdateVariable}=1 and review it under AGENTS.md.");
         var expectedLines = expected.Split('\n');
         var actualLines = actual.Split('\n');
         var first = Enumerable.Range(0, Math.Max(expectedLines.Length, actualLines.Length))
@@ -85,7 +87,7 @@ public sealed class SchemaSnapshotTests
             builder.Append("-- ").Append(reader.GetString(0)).Append(' ').Append(reader.GetString(1)).Append('\n');
             builder.Append(Regex.Replace(reader.GetString(2), @"\s+", " ").Trim()).Append(";\n\n");
         }
-        return builder.ToString();
+        return builder.ToString().TrimEnd('\n') + "\n";
     }
 
     /// <summary>

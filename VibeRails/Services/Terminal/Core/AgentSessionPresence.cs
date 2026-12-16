@@ -65,25 +65,27 @@ internal sealed class AgentSessionPresence : ITerminalConsumer, IDisposable
 
     internal static Mutex? Connect(Guid id)
     {
-        if (!Exists(id, "terminal")) return null;
+        // An interactive shell can keep its terminal marker and inherited session ID after
+        // the CLI has exited. A later stdio client in that shell does not belong to the CLI.
+        if (!Exists(id, "terminal") || AgentLaunchLifetime.Read(id) == AgentLaunchLifetime.Phase.Exited) return null;
         var connection = new Mutex(false, Name(id, "stdio"), Options);
         try { AgentLaunchLifetime.MarkConnected(id); }
-        catch (FileNotFoundException) { } // Older terminal. Its reader relies on McpSeen.
+        catch (FileNotFoundException) { } // Older terminal without a launch signal.
         catch (Exception) { connection.Dispose(); throw; }
         return connection;
     }
 
     internal static bool HasConnection(Guid id) => Exists(id, "stdio");
 
-    internal static bool IsLive(AgentSessionCandidate session)
+    internal static bool IsLive(string sessionId)
     {
-        if (!Guid.TryParseExact(session.SessionId, "D", out var id) || !Exists(id, "terminal")) return false;
+        if (!Guid.TryParseExact(sessionId, "D", out var id) || !Exists(id, "terminal")) return false;
         try
         {
             return AgentLaunchLifetime.Read(id) switch
             {
                 AgentLaunchLifetime.Phase.Exited => false,
-                AgentLaunchLifetime.Phase.BeforeStdio when !session.McpSeen => true,
+                AgentLaunchLifetime.Phase.BeforeStdio => true,
                 _ => HasConnection(id)
             };
         }

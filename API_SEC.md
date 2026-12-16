@@ -723,6 +723,12 @@ HTTP `/mcp` is absent from terminal-tab children; its DI and mapping gates must 
 sessions; newer stateless clients supply it per request. Board writes require agent attribution;
 neither attribution nor `Mcp-Session-Id` replaces the two credentials.
 
+VIBE-429 records only matched MCP invocation metadata in `mcp_usage.db`. Capture the registered
+tool name, UTC start time, duration, outcome, transport, available agent and CLI labels and
+the inherited terminal ID for connected stdio sessions. Never use an MCP transport session
+token for attribution. Never persist arguments, result bodies, raw errors or credentials.
+The recorder adds no endpoint, tool grant or authentication exception.
+
 `list_active_agents` reads local session metadata across repositories for the current OS user.
 User-only process handles verify terminal and stdio presence. A per-launch file records
 connection and exit signals by length. The file alone can never establish presence. Only an inherited live stdio

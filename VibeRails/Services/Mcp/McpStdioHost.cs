@@ -125,6 +125,7 @@ public static class McpStdioHost
         // call is a loopback hop, so slow means broken.
         services.AddTokenSaverMcp();
         services.AddSqliteAgentSessions(_ => ResolveStatePath());
+        services.AddSqliteMcpUsage(_ => ResolveStatePath());
         services.AddAgentSessionMcp(stdio: true);
         services.AddSessionSharingMcp();
         services.AddSessionHandoffMcp(stdio: true);

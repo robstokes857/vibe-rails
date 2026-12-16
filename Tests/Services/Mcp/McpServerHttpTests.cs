@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using Moq;
+using VibeRails.DB;
 using VibeRails.DTOs;
 using VibeRails.Services.BertV2;
 using VibeRails.Services.Board;
@@ -73,6 +74,7 @@ public class McpServerHttpTests : IAsyncLifetime
         builder.Services.AddHttpClient(TokenSaverTool.HttpClientName);
         builder.Services.AddScoped<TokenSaverTool>();
         builder.Services.AddAgentSessionMcp();
+        builder.Services.AddSingleton(Mock.Of<IMcpUsageStore>());
         builder.Services.AddSingleton(Mock.Of<VibeRails.DB.IAgentSessionStore>(s =>
             s.GetOpenAsync(It.IsAny<CancellationToken>()) == Task.FromResult<IReadOnlyList<VibeRails.DB.AgentSessionCandidate>>(
                 Array.Empty<VibeRails.DB.AgentSessionCandidate>())));
@@ -624,6 +626,107 @@ public class McpServerHttpTests : IAsyncLifetime
         Assert.NotEmpty(result.Text);
     }
 
+    [Fact]
+    public async Task ConnectingAndListingToolsRecordsNoUsage()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using (var client = await ConnectAsync(ct))
+            Assert.NotEmpty(await client.GetAvailableToolsAsync(ct));
+        await _app.Services.GetRequiredService<McpUsageRecorder>().StopAsync(ct);
+        Mock.Get(_app.Services.GetRequiredService<IMcpUsageStore>()).VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("2025-11-25")]
+    public async Task UsageCountsOnlyMatchedCallsAndNeverAttributesHttpToATerminal(string? protocolVersion)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        List<McpInvocation> calls = [];
+        Mock.Get(_app.Services.GetRequiredService<IMcpUsageStore>())
+            .Setup(s => s.Append(It.IsAny<IReadOnlyList<McpInvocation>>()))
+            .Callback<IReadOnlyList<McpInvocation>>(calls.AddRange);
+        await using var client = await McpClient.CreateAsync(
+            new HttpClientTransport(new HttpClientTransportOptions { Endpoint = _endpoint, TransportMode = HttpTransportMode.StreamableHttp },
+                SharedClient, NullLoggerFactory.Instance, ownsHttpClient: false),
+            new McpClientOptions { ClientInfo = new() { Name = "codex-mcp-client", Version = "1" }, ProtocolVersion = protocolVersion },
+            cancellationToken: ct);
+        await client.ListToolsAsync(cancellationToken: ct);
+        await Assert.ThrowsAsync<ModelContextProtocol.McpProtocolException>(async () =>
+            await client.CallToolAsync("unknown_private_tool", cancellationToken: ct));
+        var success = await client.CallToolAsync("search_history",
+            new Dictionary<string, object?> { ["query"] = "private query" }, cancellationToken: ct);
+        Assert.NotEqual(true, success.IsError);
+        var error = await client.CallToolAsync("search_history", cancellationToken: ct);
+        Assert.True(error.IsError);
+        var missingFile = await client.CallToolAsync("read_board_attachment",
+            new Dictionary<string, object?> { ["attachmentId"] = "missing" }, cancellationToken: ct);
+        Assert.True(missingFile.IsError);
+        await _app.Services.GetRequiredService<McpUsageRecorder>().StopAsync(ct);
+        // Binding a missing required argument throws inside the filter. The SDK converts
+        // it to IsError afterwards. A matched tool returning IsError is a distinct outcome.
+        Assert.Equal(["success", "exception", "tool_error"], calls.Select(x => x.Outcome));
+        Assert.Equal(["search_history", "search_history", "read_board_attachment"], calls.Select(x => x.ToolName));
+        Assert.All(calls, call =>
+        {
+            Assert.Equal(("http", "Codex", "Codex"), (call.Transport, call.Cli, call.AgentName));
+            Assert.Null(call.SessionId);
+            Assert.Equal(DateTimeKind.Utc, call.StartedUtc.Kind);
+            Assert.True(call.DurationMs >= 0);
+            Assert.DoesNotContain("private", call.ToString());
+            Assert.DoesNotContain("sess-abc", call.ToString());
+        });
+    }
+
+    [Fact]
+    public async Task BlockedAndFailingUsageWriterCannotDelayOrChangeAnMcpResult()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var unblock = new ManualResetEventSlim(false);
+        var stored = new TaskCompletionSource<McpInvocation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Mock.Get(_app.Services.GetRequiredService<IMcpUsageStore>())
+            .Setup(s => s.Append(It.IsAny<IReadOnlyList<McpInvocation>>()))
+            .Callback<IReadOnlyList<McpInvocation>>(batch =>
+            {
+                if (entered.TrySetResult())
+                {
+                    unblock.Wait(TimeSpan.FromSeconds(20), ct);
+                    throw new IOException("unavailable");
+                }
+                stored.TrySetResult(batch[0]);
+            });
+        await using var client = await ConnectAsync(ct);
+        try
+        {
+            var first = client.CallToolAsync("search_history", new() { ["query"] = "first" }, ct);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            Assert.False((await first.WaitAsync(TimeSpan.FromSeconds(5), ct)).IsError);
+            var second = await client.CallToolAsync("search_history", new() { ["query"] = "second" }, ct)
+                .WaitAsync(TimeSpan.FromSeconds(5), ct);
+            Assert.Contains("sess-abc", second.Text);
+        }
+        finally { unblock.Set(); }
+        Assert.Equal("success", (await stored.Task.WaitAsync(TimeSpan.FromSeconds(5), ct)).Outcome);
+    }
+
+    [Fact]
+    public async Task ToolCancellationIsRecordedOnceWithoutTheExceptionMessage()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        List<McpInvocation> calls = [];
+        Mock.Get(_app.Services.GetRequiredService<IMcpUsageStore>())
+            .Setup(s => s.Append(It.IsAny<IReadOnlyList<McpInvocation>>()))
+            .Callback<IReadOnlyList<McpInvocation>>(calls.AddRange);
+        await using var client = await ConnectAsync(ct);
+        var result = await client.CallToolAsync("search_history", new() { ["query"] = "cancel-fixture" }, ct);
+        Assert.True(result.IsError);
+        await _app.Services.GetRequiredService<McpUsageRecorder>().StopAsync(ct);
+        var call = Assert.Single(calls);
+        Assert.Equal("cancelled", call.Outcome);
+        Assert.DoesNotContain("private", call.ToString());
+    }
+
     [Theory]
     [InlineData("python_http_smoke")]
     [InlineData("python_script_signing_help")]
@@ -663,6 +766,7 @@ public class McpServerHttpTests : IAsyncLifetime
     {
         public UnifiedSearchResponse Search(string query, int topK, float[]? queryEmbedding = null)
         {
+            if (query == "cancel-fixture") throw new OperationCanceledException("private cancellation details");
             var hit = new BertSearchHitResponse(
                 DocumentId: "doc-1",
                 SessionId: "sess-abc",

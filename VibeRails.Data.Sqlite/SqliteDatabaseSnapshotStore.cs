@@ -7,7 +7,15 @@ namespace VibeRails.Data.Sqlite;
 public sealed class SqliteDatabaseSnapshotStore : IDatabaseSnapshotStore
 {
     /// <summary>Copies in small page batches under a stable WAL read snapshot; other connections can keep writing.</summary>
-    public Task CreateSnapshotAsync(string sourcePath, string destinationPath, CancellationToken cancellationToken) => Task.Run(async () =>
+    public Task CreateSnapshotAsync(string sourcePath, string destinationPath, CancellationToken cancellationToken) =>
+        CreateAsync(sourcePath, destinationPath, false, cancellationToken);
+
+    /// <summary>A column projection prevents including additional tables, private fields or free pages.</summary>
+    public Task CreateMcpUsageSnapshotAsync(string sourcePath, string destinationPath, CancellationToken cancellationToken) =>
+        CreateAsync(sourcePath, destinationPath, true, cancellationToken);
+
+    private static Task CreateAsync(string sourcePath, string destinationPath, bool usageOnly,
+        CancellationToken cancellationToken) => Task.Run(async () =>
     {
         if (string.Equals(Path.GetFullPath(sourcePath), Path.GetFullPath(destinationPath),
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
@@ -22,6 +30,11 @@ public sealed class SqliteDatabaseSnapshotStore : IDatabaseSnapshotStore
             { DataSource = sourcePath, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString(), readOnly: true);
             using var destination = SqliteConnectionFactory.Open(new SqliteConnectionStringBuilder
             { DataSource = destinationPath, Mode = SqliteOpenMode.ReadWrite, Pooling = false }.ToString());
+            if (usageOnly)
+            {
+                McpUsageStore.CopyMetadata(source, destination, cancellationToken);
+                return;
+            }
             using var transaction = source.BeginTransaction(deferred: true);
             using (var pin = source.CreateCommand())
             { pin.Transaction = transaction; pin.CommandText = "SELECT COUNT(*) FROM sqlite_schema"; pin.ExecuteScalar(); }

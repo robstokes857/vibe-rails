@@ -1323,8 +1323,10 @@ var result = await service.CallToolAsync("search_history", args);
 
 ### MCP Server (in-process)
 
-The MCP server is hosted inside `vb.exe` over HTTP at `/mcp` (root backend only). There is no
-separate process. Full design: [VibeRails/Services/Mcp/AGENTS.md](../VibeRails/Services/Mcp/AGENTS.md).
+The root backend hosts HTTP at `/mcp`. CLI clients start `vb mcp` over stdio. Both use
+the same tool registration and [usage recorder](../VibeRails/Services/Mcp/AGENTS.md#tool-usage-vibe-429).
+A background writer in each host stores invocation metadata in the per-user `mcp_usage.db`.
+Live agent discovery uses terminal and connection signals independently of tool traffic.
 
 **Tools** (snake_case wire names): `validate_vca` (staged-file vc.rules.md rule validation),
 `search_history` (semantic + keyword search over captured agent history via the real

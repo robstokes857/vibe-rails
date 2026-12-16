@@ -9,4 +9,7 @@ public interface IDatabaseSnapshotStore
     /// <summary>Creates a cancellable snapshot without holding the caller's request thread.</summary>
     Task CreateSnapshotAsync(string sourcePath, string destinationPath, CancellationToken cancellationToken) =>
         Task.Run(() => { cancellationToken.ThrowIfCancellationRequested(); CreateSnapshot(sourcePath, destinationPath); }, cancellationToken);
+
+    /// <summary>Exports only approved invocation metadata into a new, restorable SQLite file.</summary>
+    Task CreateMcpUsageSnapshotAsync(string sourcePath, string destinationPath, CancellationToken cancellationToken);
 }
