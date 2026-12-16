@@ -1046,6 +1046,22 @@ namespace VibeRails.DB
         }
 
         /// <inheritdoc/>
+        public async Task RecordAgentLaunchAsync(string sessionId, string agentName, string repository, string tabTitle, CancellationToken ct)
+        {
+            using var db = await OpenConnectionAsync(ct);
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO SessionAgents(SessionId, AgentName, Repository, TabTitle)
+                VALUES ($id, $name, $repository, $title);
+                """;
+            cmd.Parameters.AddWithValue("$id", sessionId);
+            cmd.Parameters.AddWithValue("$name", agentName);
+            cmd.Parameters.AddWithValue("$repository", repository);
+            cmd.Parameters.AddWithValue("$title", tabTitle);
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+
+        /// <inheritdoc/>
         public async Task SaveSessionHandoffAsync(string sessionId, string? sourceSessionId, string text, CancellationToken cancellationToken)
         {
             await using var connection = await OpenConnectionAsync(cancellationToken);

@@ -141,36 +141,8 @@ public sealed class ConversationTitleClient
                     return Result(new(null, TimeSpan.FromMinutes(5), KeyWide: true), "http_error");
                 return Result(new(null, TimeSpan.FromMinutes(5), (int)response.StatusCode is >= 300 and < 500), "http_error");
             }
-            if (response.Content.Headers.ContentLength > MaxResponseBytes)
-                return Result(new(null, TimeSpan.FromMinutes(5)), "response_too_large");
-            await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
-            var bytes = new byte[MaxResponseBytes + 1];
-            var length = 0;
-            while (length < bytes.Length)
-            {
-                var read = await stream.ReadAsync(bytes.AsMemory(length), deadline.Token);
-                if (read == 0) break;
-                length += read;
-            }
-            if (length > MaxResponseBytes)
-                return Result(new(null, TimeSpan.FromMinutes(5)), "response_too_large");
-            var result = JsonSerializer.Deserialize(bytes.AsSpan(0, length),
-                ConversationTitleJsonContext.Default.ConversationTitleResponse);
-            if (result?.SessionId is { } echoed && !string.Equals(echoed, sessionId, StringComparison.Ordinal))
-                return Result(new(null, TimeSpan.FromMinutes(5)), "session_mismatch");
-            var title = ValidateLabel(result?.Title, 160, settings.ApiKey);
-            if (title is null)
-                return Result(new(null, TimeSpan.FromMinutes(5)), "invalid_title");
-            if (settings != readSettings())
-                return Result(new(null, TimeSpan.FromMinutes(5)), "settings_changed_or_disabled");
-            // The API found no meaningful topic; stop without replacing any existing title.
-            if (string.Equals(title, FallbackTitle, StringComparison.OrdinalIgnoreCase))
-                return Result(new(null, TimeSpan.Zero, Permanent: true), "no_topic");
-            // A missing or malformed optional field must not cost the conversation its short title.
-            var field = result!.Summary.ValueKind == JsonValueKind.Undefined ? result.TaskSummary : result.Summary;
-            var summary = field.ValueKind == JsonValueKind.String
-                ? ValidateLabel(field.GetString(), MaxSummaryChars, settings.ApiKey) : null;
-            return Result(new(title, TimeSpan.Zero) { Summary = summary }, "title_received");
+            var answer = await ReadAnswerAsync(response.Content, sessionId, settings, deadline.Token);
+            return answer with { HttpStatusCode = statusCode };
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (OperationCanceledException)
@@ -203,11 +175,41 @@ public sealed class ConversationTitleClient
         }
     }
 
+    private async Task<ConversationTitleResult> ReadAnswerAsync(HttpContent content, string? sessionId,
+        ConversationTitleSettings settings, CancellationToken ct)
+    {
+        static ConversationTitleResult Retry(string outcome) => new(null, TimeSpan.FromMinutes(5)) { Outcome = outcome };
+        if (content.Headers.ContentLength > MaxResponseBytes) return Retry("response_too_large");
+        await using var stream = await content.ReadAsStreamAsync(ct);
+        var bytes = new byte[MaxResponseBytes + 1];
+        var length = await stream.ReadAtLeastAsync(bytes, bytes.Length, throwOnEndOfStream: false, cancellationToken: ct);
+        if (length > MaxResponseBytes) return Retry("response_too_large");
+        var result = JsonSerializer.Deserialize(bytes.AsSpan(0, length),
+            ConversationTitleJsonContext.Default.ConversationTitleResponse);
+        if (result is null) return Retry("invalid_title");
+        if (result.SessionId is { } echoed && !string.Equals(echoed, sessionId, StringComparison.Ordinal))
+            return Retry("session_mismatch");
+        var title = ValidateLabel(result.Title, 160, settings.ApiKey);
+        if (title is null) return Retry("invalid_title");
+        if (settings != readSettings()) return Retry("settings_changed_or_disabled");
+        if (string.Equals(title, FallbackTitle, StringComparison.OrdinalIgnoreCase))
+            return new(null, TimeSpan.Zero, Permanent: true) { Outcome = "no_topic" };
+
+        // A missing or malformed optional field must not cost the conversation its short title.
+        var field = result.Summary.ValueKind == JsonValueKind.Undefined ? result.TaskSummary : result.Summary;
+        var summary = field.ValueKind == JsonValueKind.String
+            ? ValidateLabel(field.GetString(), MaxSummaryChars, settings.ApiKey) : null;
+        return new(title, TimeSpan.Zero) { Summary = summary, Outcome = "title_received" };
+    }
+
+    private static bool IsUnsafeLabelCharacter(char c) => char.IsControl(c)
+        || c is '\u2028' or '\u2029' or >= '\u202a' and <= '\u202e' or >= '\u2066' and <= '\u2069';
+
     private static string? ValidateLabel(string? value, int maximum, string apiKey)
     {
         var text = value?.Trim();
         return string.IsNullOrEmpty(text) || text.Length > maximum
-            || text.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029' or >= '\u202a' and <= '\u202e' or >= '\u2066' and <= '\u2069')
+            || text.Any(IsUnsafeLabelCharacter)
             || CredentialRedactor.RedactTranscript(text, apiKey) != text ? null : text;
     }
 

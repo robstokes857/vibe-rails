@@ -49,7 +49,7 @@ public sealed class ConversationTitleStoreTests : IDisposable
         var agents = new AgentSessionStore(ConnectionString);
         Assert.Empty(await agents.GetOpenAsync(Ct));
         var titles = new ConversationTitleStore(ConnectionString);
-        await agents.RecordLaunchAsync("session", "Codex", "example", "Initial", Ct);
+        await new Repository(ConnectionString).RecordAgentLaunchAsync("session", "Codex", "example", "Initial", Ct);
         var work = Assert.IsType<ConversationTitleWork>(await titles.ClaimAsync(Now, Ct));
         Assert.True(await titles.CompleteAsync(work, "Login", Now, Ct, "Fix login after refresh."));
         Assert.Equal("Fix login after refresh.", Assert.Single(await agents.GetOpenAsync(Ct)).Summary);
@@ -340,7 +340,7 @@ public sealed class ConversationTitleStoreTests : IDisposable
         var store = new ConversationTitleStore(ConnectionString);
         var agents = new AgentSessionStore(ConnectionString);
         await repository.CreateSessionAsync("new", "codex", null, ".", 1);
-        await agents.RecordLaunchAsync("new", "Codex", "example", "Initial", Ct);
+        await repository.RecordAgentLaunchAsync("new", "Codex", "example", "Initial", Ct);
         await repository.InsertUserInputAsync("new", 1, "Hi", null);
         Assert.Null(await store.ClaimAsync(DateTime.UtcNow.AddSeconds(1), Ct));
         await repository.InsertUserInputAsync("new", 2, "Help with login", null);

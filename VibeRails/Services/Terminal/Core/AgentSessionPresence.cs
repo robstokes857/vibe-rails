@@ -5,6 +5,9 @@ using VibeRails.Services.Board;
 
 namespace VibeRails.Services.Terminal;
 
+/// <summary>Only the launch fields that can identify an agent to peers.</summary>
+internal sealed record AgentLaunchLabel(LLM Cli, string Project, string? Name = null, string? Title = null);
+
 /// <summary>
 /// A named handle exists while its owner is alive. We never acquire the mutex or wait on another
 /// thread. Closing the PTY, losing the stdio pipe or killing the process releases its handle without
@@ -18,15 +21,15 @@ internal sealed class AgentSessionPresence : ITerminalConsumer, IDisposable
     private AgentSessionPresence(Guid id, string kind) => marker = new Mutex(false, Name(id, kind), Options);
     private static string Name(Guid id, string kind) => $"VibeRails.Agent.{id:N}.{kind}";
 
-    internal static async Task<AgentSessionPresence?> LaunchAsync(IAgentSessionStore? store, string sessionId,
-        LLM cli, string? agent, string project, string? title, CancellationToken ct)
+    internal static async Task<AgentSessionPresence?> LaunchAsync(ISessionStore store, string sessionId,
+        AgentLaunchLabel launch, CancellationToken ct)
     {
-        if (store is null || cli is LLM.NotSet or LLM.Shell || !Guid.TryParseExact(sessionId, "D", out var id)) return null;
+        if (launch.Cli is LLM.NotSet or LLM.Shell || !Guid.TryParseExact(sessionId, "D", out var id)) return null;
         try
         {
-            var name = Label(agent, 100, LlmParser.ToWireName(cli));
-            var repository = Label(Path.GetFileName(Path.TrimEndingDirectorySeparator(project)), 160, "Unknown");
-            await store.RecordLaunchAsync(sessionId, name, repository, Label(title, 160, name), ct);
+            var name = Label(launch.Name, 100, LlmParser.ToWireName(launch.Cli));
+            var repository = Label(Path.GetFileName(Path.TrimEndingDirectorySeparator(launch.Project)), 160, "Unknown");
+            await store.RecordAgentLaunchAsync(sessionId, name, repository, Label(launch.Title, 160, name), ct);
             return new(id, "terminal");
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -36,6 +39,12 @@ internal sealed class AgentSessionPresence : ITerminalConsumer, IDisposable
             Log.Warning("[Agents] Could not register session {SessionId} for local discovery", sessionId);
             return null;
         }
+    }
+
+    internal void Attach(Terminal terminal)
+    {
+        terminal.Subscribe(this);
+        if (terminal.HasExited) Dispose();
     }
 
     internal static string Label(string? value, int limit, string fallback)

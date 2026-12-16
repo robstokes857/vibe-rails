@@ -16,21 +16,6 @@ internal sealed class AgentSessionStore : IAgentSessionStore
         this.connectionString = builder.ToString();
     }
 
-    public async Task RecordLaunchAsync(string sessionId, string agentName, string repository, string tabTitle, CancellationToken ct)
-    {
-        using var db = await SqliteConnectionFactory.OpenAsync(connectionString, ct);
-        using var cmd = db.CreateCommand();
-        cmd.CommandText = """
-            INSERT INTO SessionAgents(SessionId, AgentName, Repository, TabTitle)
-            VALUES ($id, $name, $repository, $title);
-            """;
-        cmd.Parameters.AddWithValue("$id", sessionId);
-        cmd.Parameters.AddWithValue("$name", agentName);
-        cmd.Parameters.AddWithValue("$repository", repository);
-        cmd.Parameters.AddWithValue("$title", tabTitle);
-        await cmd.ExecuteNonQueryAsync(ct);
-    }
-
     public async Task MarkConnectedAsync(string sessionId, CancellationToken ct)
     {
         using var db = await SqliteConnectionFactory.OpenAsync(connectionString, ct);

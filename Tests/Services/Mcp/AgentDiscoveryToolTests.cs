@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Client;
@@ -25,14 +24,15 @@ public sealed class AgentDiscoveryToolTests
     private readonly string path = Path.Combine(Tests.DB.RealDataDirectoryIsolation.StateDirectory, $"{Guid.NewGuid():N}.db");
     private static string Connection(string path) => new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString();
 
-    private static async Task<AgentSessionPresence> LaunchAsync(string path, string id, string repo,
-        LLM cli, string? title = null, string? name = null, SessionStart? start = null)
+    private static async Task<AgentSessionPresence> LaunchAsync(string path, string id, AgentLaunchLabel launch,
+        SessionStart? start = null)
     {
-        var project = Path.Combine(Path.GetTempPath(), "private-directory", repo);
-        await new Repository(Connection(path)).CreateSessionAsync(id, LlmParser.ToWireName(cli), null,
+        var project = Path.Combine(Path.GetTempPath(), "private-directory", launch.Project);
+        var repository = new Repository(Connection(path));
+        await repository.CreateSessionAsync(id, LlmParser.ToWireName(launch.Cli), null,
             project, Environment.ProcessId, start: start ?? SessionStart.TerminalCli);
         return Assert.IsType<AgentSessionPresence>(await AgentSessionPresence.LaunchAsync(
-            new AgentSessionStore(Connection(path)), id, cli, name, project, title, Ct));
+            repository, id, launch with { Project = project }, Ct));
     }
 
     private static async Task<AgentList> ListAsync(AgentDiscoveryTool tool) => Read(await tool.ListActiveAgents(Ct));
@@ -48,8 +48,8 @@ public sealed class AgentDiscoveryToolTests
     {
         var first = Guid.NewGuid().ToString();
         var second = Guid.NewGuid().ToString();
-        using var one = await LaunchAsync(path, first, "client", LLM.Codex, "VIBE-1 · Editor", start: SessionStart.Board("work"));
-        using var two = await LaunchAsync(path, second, "client", LLM.Codex, "Tests");
+        using var one = await LaunchAsync(path, first, new(LLM.Codex, "client", Title: "VIBE-1 · Editor"), SessionStart.Board("work"));
+        using var two = await LaunchAsync(path, second, new(LLM.Codex, "client", Title: "Tests"));
         var repo = new Repository(Connection(path));
         await repo.InsertUserInputAsync(first, 1, new string('a', 300), null);
         var titles = new ConversationTitleStore(Connection(path));
@@ -62,6 +62,29 @@ public sealed class AgentDiscoveryToolTests
         Assert.Equal("private-input", (await repo.GetSessionDisplayInfoAsync(second)).DisplayName);
         var tool = new AgentDiscoveryTool(new AgentSessionStore(Connection(path)), new(first));
 
+        await VerifyOtherWindowAsync(tool, first, second);
+        Assert.Equal(3, (await new AgentSessionStore(Connection(path)).GetOpenAsync(Ct)).Count);
+        // Wait for the OS to finish releasing process handles after an abrupt termination.
+        var released = Stopwatch.StartNew();
+        while ((await ListAsync(tool)).Agents.Count == 3)
+        {
+            Assert.True(released.Elapsed < TimeSpan.FromSeconds(5), "A crashed window still appears active");
+            await Task.Delay(30, Ct);
+        }
+        Assert.Equal(2, (await ListAsync(tool)).Agents.Count);
+        Assert.True(await repo.UpdateChatHistorySessionNameAsync(first, "My new label", Ct));
+        var renamed = Assert.Single((await ListAsync(tool)).Agents, a => a.IsCaller);
+        Assert.Equal(("My new label", "My new label"), (renamed.Title, renamed.Summary));
+        await repo.CompleteSessionAsync(first, 0);
+        var remaining = await ListAsync(tool);
+        Assert.Null(remaining.CallerSessionId);
+        Assert.Equal(second, Assert.Single(remaining.Agents).SessionId);
+        two.OnClosed();
+        Assert.Empty((await ListAsync(tool)).Agents);
+    }
+
+    private async Task VerifyOtherWindowAsync(AgentDiscoveryTool tool, string first, string second)
+    {
         var info = new ProcessStartInfo(PathExecutable.Resolve("dotnet"))
         {
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = AppContext.BaseDirectory,
@@ -102,24 +125,6 @@ public sealed class AgentDiscoveryToolTests
             await child.WaitForExitAsync(Ct);
             if (client is not null) await client.DisposeAsync();
         }
-        Assert.Equal(3, (await new AgentSessionStore(Connection(path)).GetOpenAsync(Ct)).Count);
-        // Wait for the OS to finish releasing process handles after an abrupt termination.
-        var released = Stopwatch.StartNew();
-        while ((await ListAsync(tool)).Agents.Count == 3)
-        {
-            Assert.True(released.Elapsed < TimeSpan.FromSeconds(5), "A crashed window still appears active");
-            await Task.Delay(30, Ct);
-        }
-        Assert.Equal(2, (await ListAsync(tool)).Agents.Count);
-        Assert.True(await repo.UpdateChatHistorySessionNameAsync(first, "My new label", Ct));
-        var renamed = Assert.Single((await ListAsync(tool)).Agents, a => a.IsCaller);
-        Assert.Equal(("My new label", "My new label"), (renamed.Title, renamed.Summary));
-        await repo.CompleteSessionAsync(first, 0);
-        var remaining = await ListAsync(tool);
-        Assert.Null(remaining.CallerSessionId);
-        Assert.Equal(second, Assert.Single(remaining.Agents).SessionId);
-        two.OnClosed();
-        Assert.Empty((await ListAsync(tool)).Agents);
     }
 
     // A separate executable xUnit process, following SettingsFileProcessTests. Never a product switch.
@@ -130,7 +135,7 @@ public sealed class AgentDiscoveryToolTests
         Assert.StartsWith(Path.Combine(Path.GetTempPath(), "viberails-tests-state") + Path.DirectorySeparatorChar, file);
         Assert.True(Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "N", out _));
         var third = Guid.NewGuid().ToString();
-        using var terminal = await LaunchAsync(file, third, "server", LLM.Claude, name: "Reviewer", start: SessionStart.CommandLine);
+        using var terminal = await LaunchAsync(file, third, new(LLM.Claude, "server", "Reviewer"), SessionStart.CommandLine);
         Environment.SetEnvironmentVariable(LocalToolApiContext.CurrentSessionIdVariable, third);
         var builder = Host.CreateApplicationBuilder();
         builder.Logging.ClearProviders();
@@ -145,7 +150,7 @@ public sealed class AgentDiscoveryToolTests
     public async Task StdioDisconnectHidesAnAgentEvenIfTheShellSurvivesAndReconnectRetainsId()
     {
         var id = Guid.NewGuid().ToString();
-        using var terminal = await LaunchAsync(path, id, "client", LLM.Codex);
+        using var terminal = await LaunchAsync(path, id, new(LLM.Codex, "client"));
         var store = new AgentSessionStore(Connection(path));
         var tool = new AgentDiscoveryTool(store, new(null));
         using var connection = new AgentSessionConnection(store, new(id));
@@ -175,10 +180,11 @@ public sealed class AgentDiscoveryToolTests
         var tool = new AgentDiscoveryTool(new AgentSessionStore(Connection(path)), new(null));
         Assert.Empty((await ListAsync(tool)).Agents);
         Assert.False(File.Exists(path));
-        using var foreign = await LaunchAsync(path + ".other", Guid.NewGuid().ToString(), "private-project", LLM.Codex);
+        using var foreign = await LaunchAsync(path + ".other", Guid.NewGuid().ToString(), new(LLM.Codex, "private-project"));
         var id = Guid.NewGuid().ToString();
-        await new Repository(Connection(path)).CreateSessionAsync(id, "Shell", null, ".", Environment.ProcessId);
-        Assert.Null(await AgentSessionPresence.LaunchAsync(new AgentSessionStore(Connection(path)), id, LLM.Shell, null, ".", null, Ct));
+        var repo = new Repository(Connection(path));
+        await repo.CreateSessionAsync(id, "Shell", null, ".", Environment.ProcessId);
+        Assert.Null(await AgentSessionPresence.LaunchAsync(repo, id, new(LLM.Shell, "."), Ct));
         Assert.Empty((await ListAsync(tool)).Agents);
     }
 }

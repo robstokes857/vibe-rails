@@ -61,7 +61,6 @@ public class TerminalRunner
     private readonly ILlmProxySessionState _llmProxySessionState;
     private readonly IAutomationConsumer _automationConsumer;
     private readonly IRepository _repository;
-    private readonly IAgentSessionStore? _agentSessions;
     private readonly IEnvironmentStepRunner _stepRunner;
     private readonly IAppEventBus _appEventBus;
     private readonly IManagedWorktreeService? _worktrees;
@@ -87,8 +86,7 @@ public class TerminalRunner
         VibeRails.Services.Board.IBoardStore? boardStore = null,
         VibeRails.Services.Integrations.VibeCodeRemote.IAccountEntitlements? entitlements = null,
         Func<Settings>? loadSettings = null,
-        VibeRails.Services.Decoys.IDecoyService? decoys = null,
-        IAgentSessionStore? agentSessions = null)
+        VibeRails.Services.Decoys.IDecoyService? decoys = null)
     {
         _loadSettings = loadSettings ?? Config.LoadFresh;
         _stateService = stateService;
@@ -97,7 +95,6 @@ public class TerminalRunner
         _llmProxySessionState = llmProxySessionState;
         _automationConsumer = automationConsumer;
         _repository = repository;
-        _agentSessions = agentSessions;
         _stepRunner = stepRunner;
         _appEventBus = appEventBus;
         _worktrees = worktrees;
@@ -279,8 +276,9 @@ public class TerminalRunner
             var spawnInteractiveMac = OperatingSystem.IsMacOS() && preparedSession.Executable is not null;
             // Direct launches can start their stdio child before Terminal.CreateAsync returns.
             // A Send to title may be the source chat's first input preview.
-            presence = await AgentSessionPresence.LaunchAsync(_agentSessions, sessionId, llm,
-                launch?.Run.Snapshot.Preset?.Name ?? envName, launchProject ?? workDir, handoff is null ? title : null, ct);
+            var label = new AgentLaunchLabel(llm, launchProject ?? workDir,
+                launch?.Run.Snapshot.Preset?.Name ?? envName, handoff is null ? title : null);
+            presence = await AgentSessionPresence.LaunchAsync(_repository, sessionId, label, ct);
             if (spawnCliDirectly || spawnInteractiveMac)
             {
                 var (app, argv) = spawnCliDirectly
@@ -308,11 +306,7 @@ public class TerminalRunner
                     ct: ct,
                     bundledConsoleHostPath: bundledConsoleHostPath);
             }
-            if (presence is not null)
-            {
-                terminal.Subscribe(presence);
-                if (terminal.HasExited) presence.Dispose();
-            }
+            presence?.Attach(terminal);
             terminal.EncodeBareLineFeedAsWin32ShiftEnter = CodexWindowsInputRewriter.ShouldRewrite(llm);
             terminal.Exited += (_, _) => _agentCredentials?.Revoke(sessionId);
             if (terminal.HasExited) _agentCredentials?.Revoke(sessionId);

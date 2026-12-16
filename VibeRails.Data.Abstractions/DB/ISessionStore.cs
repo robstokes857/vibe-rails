@@ -9,6 +9,9 @@ public interface ISessionStore
     Task CreateSessionAsync(string sessionId, string cli, string? envName, string workDir, int ownerPid, string? jobRunId = null,
         SessionStart? start = null);
 
+    /// <summary>Records a launch label separately from generated names and input previews.</summary>
+    Task RecordAgentLaunchAsync(string sessionId, string agentName, string repository, string tabTitle, CancellationToken ct);
+
     Task LogSessionOutputAsync(string sessionId, byte[] content, bool isError = false);
 
     Task CompleteSessionAsync(string sessionId, int exitCode);
