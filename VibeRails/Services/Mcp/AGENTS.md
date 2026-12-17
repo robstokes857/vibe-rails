@@ -505,7 +505,9 @@ agent starts as `Running`. The most recent structured terminal signal can change
    processed ID. A lost response can be retried. Reading alone leaves the entries unread.
 
 System entries (`started`, `status`, `stopped`) go to every other session registered at
-the time, including temporarily disconnected agents. Origin labels are launch metadata.
+the time, including temporarily disconnected agents. Each inbox shows the latest unread
+`status` per origin so repeated idle and busy transitions do not bury direct messages.
+Starts, stops and direct messages stay in order. Origin labels are launch metadata.
 The last stdio disconnect hides the agent from discovery and emits `Disconnected`.
 A reconnect restores its latest activity. A root checks for crashes and CLI exits every
 three seconds. No text is injected into busy terminals. Agents cannot broadcast or select

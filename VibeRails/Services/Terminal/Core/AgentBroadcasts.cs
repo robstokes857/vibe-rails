@@ -30,7 +30,8 @@ internal sealed class AgentBroadcasts : IDisposable
         {
             await foreach (var activity in changes.Reader.ReadAllAsync())
                 Refresh(messages, sessionId, activity);
-            Refresh(messages, sessionId);
+            // The terminal owner knows it closed. Other roots may only have lost visibility.
+            Refresh(messages, sessionId, presence: _ => AgentLink.Stopped);
         });
     }
 
@@ -92,9 +93,10 @@ internal sealed class AgentBroadcasts : IDisposable
             changes.Writer.TryWrite(activity);
     }
 
-    internal static void Refresh(IAgentMessageStore messages, string id, string? activity = null)
+    internal static void Refresh(IAgentMessageStore messages, string id, string? activity = null,
+        Func<string, AgentLink>? presence = null)
     {
-        try { messages.Update(id, AgentSessionPresence.Link, activity); }
+        try { messages.Update(id, presence ?? AgentSessionPresence.Link, activity); }
         catch (Exception) { Log.Warning("[Agents] Could not publish local agent status"); }
     }
 
@@ -107,16 +109,37 @@ internal sealed class AgentBroadcasts : IDisposable
 }
 
 /// <summary>Reconcile hard exits and interactive shells that survive their CLI. Multiple roots are safe.</summary>
-internal sealed class AgentPresenceMonitor(IAgentMessageStore messages) : BackgroundService
+internal sealed class AgentPresenceMonitor(IAgentMessageStore messages, IAgentSessionStore sessions) : BackgroundService
 {
-    internal void Check()
+    internal async Task CheckAsync(CancellationToken ct)
     {
         foreach (var (id, status) in messages.Current())
         {
             var link = AgentSessionPresence.Link(id);
+            if (link == AgentLink.Unknown)
+            {
+                // A sandbox may not share the terminal's handle namespace. Require independent
+                // evidence of death and recheck under the writer lock before recording a stop.
+                if (await sessions.GetOwnerPidAsync(id, ct) is int pid && HasExited(pid))
+                    AgentBroadcasts.Refresh(messages, id, presence: session =>
+                        AgentSessionPresence.Link(session) == AgentLink.Unknown ? AgentLink.Stopped : AgentLink.Unknown);
+                continue;
+            }
             if (link == AgentLink.Stopped || (link == AgentLink.Disconnected) != (status == "Disconnected"))
                 AgentBroadcasts.Refresh(messages, id);
         }
+    }
+
+    private static bool HasExited(int pid)
+    {
+        try
+        {
+            using var owner = System.Diagnostics.Process.GetProcessById(pid);
+            return owner.HasExited;
+        }
+        catch (ArgumentException) { return true; } // PID no longer exists.
+        catch (System.ComponentModel.Win32Exception) { return false; }
+        catch (InvalidOperationException) { return false; }
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -124,7 +147,8 @@ internal sealed class AgentPresenceMonitor(IAgentMessageStore messages) : Backgr
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(3));
         do
         {
-            try { Check(); }
+            try { await CheckAsync(stoppingToken); }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
             catch (Exception) { Log.Warning("[Agents] Could not reconcile local agent presence"); }
         } while (await timer.WaitForNextTickAsync(stoppingToken));
     }

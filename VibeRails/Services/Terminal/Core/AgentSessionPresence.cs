@@ -89,30 +89,32 @@ internal sealed class AgentSessionPresence : ITerminalConsumer, IDisposable, IAs
 
     internal static AgentLink Link(string sessionId)
     {
-        if (!Guid.TryParseExact(sessionId, "D", out var id) || !Exists(id, "terminal")) return AgentLink.Stopped;
+        if (!Guid.TryParseExact(sessionId, "D", out var id) || !Exists(id, "terminal")) return AgentLink.Unknown;
         try
         {
             return AgentLaunchLifetime.Read(id) switch
             {
                 AgentLaunchLifetime.Phase.Exited => AgentLink.Stopped,
                 AgentLaunchLifetime.Phase.BeforeStdio => AgentLink.Running,
-                _ => HasConnection(id) ? AgentLink.Running : AgentLink.Disconnected
+                _ => Probe(id, "stdio") ? AgentLink.Running : AgentLink.Disconnected
             };
         }
-        catch (IOException) { return AgentLink.Disconnected; }
-        catch (UnauthorizedAccessException) { return AgentLink.Disconnected; }
+        catch (IOException) { return AgentLink.Unknown; }
+        catch (UnauthorizedAccessException) { return AgentLink.Unknown; }
     }
 
     private static bool Exists(Guid id, string kind)
     {
-        try
-        {
-            if (!Mutex.TryOpenExisting(Name(id, kind), Options, out var probe)) return false;
-            probe.Dispose();
-            return true;
-        }
+        try { return Probe(id, kind); }
         catch (UnauthorizedAccessException) { return false; }
         catch (IOException) { return false; }
+    }
+
+    private static bool Probe(Guid id, string kind)
+    {
+        if (!Mutex.TryOpenExisting(Name(id, kind), Options, out var probe)) return false;
+        probe.Dispose();
+        return true;
     }
 
     public void OnOutput(ReadOnlyMemory<byte> data) { }

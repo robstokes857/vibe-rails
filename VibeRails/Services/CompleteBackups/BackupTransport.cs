@@ -26,6 +26,19 @@ public sealed class BackupTransport
         return account is { AccountId: > 0 } ? account.AccountId : throw new InvalidDataException("Invalid backup account acknowledgement.");
     }
 
+    internal async Task UploadAgentMessagesAsync(string key, int account, DB.AgentMessageUpload upload, CancellationToken ct)
+    {
+        if (upload.Payload.Length is 0 or > BackupFormat.PartBytes || BackupFormat.Hash(upload.Payload) != upload.Sha256)
+            throw new InvalidDataException("Invalid local message batch.");
+        using var content = new ByteArrayContent(upload.Payload);
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        using var response = await SendAsync(HttpMethod.Post, "agent-messages", key, content, ct, upload.Sha256);
+        var receipt = JsonSerializer.Deserialize(await BodyAsync(response, ct), AgentExportJson.Default.AgentUploadReceipt);
+        if (receipt is null || receipt.AccountId != account || receipt.Sha256 != upload.Sha256
+            || receipt.Bytes != upload.Payload.Length || !receipt.ChecksumsVerified)
+            throw new InvalidDataException("The agent message receipt did not match this account and batch.");
+    }
+
     public async Task UploadPartAsync(string key, BackupPart part, string path, CancellationToken ct)
     {
         // Re-hash before every send, including a restart. Corrupt staging bytes never become a receipt.

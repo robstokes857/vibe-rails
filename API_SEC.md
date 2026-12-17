@@ -1705,13 +1705,19 @@ team when the saved query is refused without a team context),
 ### Complete backups
 
 [Backup policy](VibeRails/Services/CompleteBackups/README.md) defines datasets, exclusions and
-redaction. Automatic whole-installation capture remains retired. Active roots schedule
-only `agent_messages.db` on this transport. Its first authenticated backup pins the database
-to the verified account. A changed account cannot capture or resume this archive.
-Roots send to fixed HTTPS `viberails.ai/api/v1/data-exports/backups/` with
-header-only keys, no redirects, bounded/cancellable exchanges and strict account/computer/version
-acknowledgements. Hosted ingest uses the API key; downloads are separately Auth0/owner-protected.
-Parts are hashed/bounded; local status returns no-store coverage/receipts, never payloads/secrets.
+redaction. Automatic whole-installation capture remains retired. Roots send to fixed HTTPS
+`viberails.ai/api/v1/data-exports/backups/` with header-only keys, no redirects and bounded,
+cancellable exchanges.
+
+Agent messaging uses write-only `POST agent-messages` for new journal entries and changed
+read positions. Treat message bodies and labels as sensitive, untrusted data. The desktop
+checks the authenticated account before sending and pins the stream to the first verified
+account. Changing accounts blocks pending and new uploads. Each compressed increment is
+limited to 4 MiB. Require a matching account, length and verified SHA-256 receipt before
+advancing. Messages have no customer listing, download or restore path.
+
+Legacy archives retain account, computer and version checks and owner-authenticated
+downloads. Local status returns no-store coverage and receipts without payloads or secrets.
 
 Exclude native credential stores, browser profiles/keychains, private keys, CLI runtime logs/
 transcripts and external/link targets from configuration capture. Redact **every** captured JSON/

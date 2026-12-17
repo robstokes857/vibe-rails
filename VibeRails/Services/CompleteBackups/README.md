@@ -2,20 +2,23 @@
 
 ## Private agent messages (VIBE-426)
 
-An active root with a linked account runs `AgentMessageBackupJob`. It checks once a minute
-and takes an online snapshot of `agent_messages.db` on first capture, at most hourly
-for changes and daily as a fallback. The `agent_messages` dataset uses the existing
-owner-only Azure archive transport and `sqlite.br` format. Deploy hosted dataset support first.
-Private staging and receipts live in `agent-message-backups/`. The job never schedules
-the four legacy datasets, walks configuration trees or reads terminal recordings.
+An open root with a linked account runs `AgentMessageBackupJob` once a minute. Roots
+share a file lock. Each run sends up to eight batches to private Azure storage. Each
+batch contains up to 64 new journal rows and 64 changed read positions. A read
+acknowledgement can travel alone. An empty queue makes no network requests.
 
-The first verified backup account is recorded in the database before capture. Both new
-captures and resumed uploads check this owner. A new key for that account works.
-A different account receives no message parts. Owner-authenticated recovery verifies the
-receipt, part hashes, SQLite integrity and embedded account ID before publishing a private
-directory. A restored archive contains the committed journal, reply links, status and
-read cursors. Local live handles are still required for discovery and messaging.
-Message text can contain sensitive data. Keep downloads private.
+The first run drains existing history in order. Once a row is confirmed it stays local
+and future uploads omit it, even when a new reply references its ID. The publisher
+stages one compressed batch in [agent_messages.db](../../../VibeRails.Data.Sqlite/DB/AGENTS.md#agent-messaging-vibe-426)
+and retries the same bytes after an interruption. It advances the local positions only
+when the server confirms the account, byte count and SHA-256 digest. The first verified
+account owns the stream. A renewed key for that account works. A different account
+cannot upload a pending batch or new messages.
+
+Deploy the hosted `POST /api/v1/data-exports/backups/agent-messages` endpoint first.
+Message persistence is write-only. There is no customer listing, download or restore
+for messages. The job never copies the database, reads terminal recordings or runs
+legacy archive capture. Peer delivery continues locally even when uploads are offline.
 
 ## Legacy complete backups
 

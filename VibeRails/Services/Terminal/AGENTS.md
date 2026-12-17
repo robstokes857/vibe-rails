@@ -731,7 +731,9 @@ separate user-only handle derived from both launch credentials and the session I
 a matching stdio child can mark the inbox ready. The terminal subscribes to structured
 idle, busy, waiting and submit events and queues their status changes in order. The
 output and exit callbacks never wait on the message database. A root reconciles lifetime
-signals even if no agent is polling.
+signals even if no agent is polling. An inaccessible or missing terminal handle alone
+leaves the journal unchanged. A terminal close, an explicit CLI exit or a missing owner
+process confirmed against discovery metadata can publish a permanent stop.
 
 #### Remote viewers
 

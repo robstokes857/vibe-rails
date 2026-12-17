@@ -5,7 +5,7 @@ using VibeRails.DB;
 namespace VibeRails.Data.Sqlite;
 
 /// <summary>One ordered journal per OS user. A system event is stored once regardless of peer count.</summary>
-internal sealed class AgentMessageStore(string path) : IAgentMessageStore
+internal sealed partial class AgentMessageStore(string path) : IAgentMessageStore
 {
     internal const string FileName = "agent_messages.db";
     private const int Generation = 1;
@@ -14,6 +14,14 @@ internal sealed class AgentMessageStore(string path) : IAgentMessageStore
     internal static void EnsureSchema(SqliteConnection db)
     {
         SqliteMigrationRunner.RequireGenerationAtMost(db, Generation, FileName);
+        ApplyInitialSchema(db);
+        SqliteMigrationRunner.Apply(db, "agent-messages", 2, MigrationKind.Additive, AddExportSchema);
+        SqliteMigrationRunner.StampGeneration(db, Generation);
+        SqliteConnectionFactory.EnsureWalMode(db);
+    }
+
+    internal static void ApplyInitialSchema(SqliteConnection db)
+    {
         SqliteMigrationRunner.Apply(db, "agent-messages", 1, MigrationKind.Additive, (connection, tx) =>
             SqliteSchema.Execute(connection, tx, """
                 CREATE TABLE AgentChannels (
@@ -47,8 +55,6 @@ internal sealed class AgentMessageStore(string path) : IAgentMessageStore
                     AccountId INTEGER NOT NULL CHECK (AccountId>0)
                 );
                 """));
-        SqliteMigrationRunner.StampGeneration(db, Generation);
-        SqliteConnectionFactory.EnsureWalMode(db);
     }
 
     private SqliteConnection Open()
@@ -112,7 +118,9 @@ internal sealed class AgentMessageStore(string path) : IAgentMessageStore
         var lastActivity = row.GetString(0);
         row.Close();
         activity ??= lastActivity;
-        var status = presence(sessionId) switch
+        var link = presence(sessionId);
+        if (link == AgentLink.Unknown) return;
+        var status = link switch
         {
             AgentLink.Stopped => "Stopped",
             AgentLink.Disconnected => "Disconnected",
@@ -164,9 +172,17 @@ internal sealed class AgentMessageStore(string path) : IAgentMessageStore
             FROM AgentMessages WHERE Destination=$id AND Id>$after
             UNION ALL
             SELECT Id,Kind,SessionId,AgentName,Repository,Title,Status,TimestampUtc,Destination,Text,ReplyTo
-            FROM AgentMessages WHERE Destination IS NULL AND SessionId<>$id AND Id>$after
+            FROM AgentMessages AS event WHERE Destination IS NULL AND SessionId<>$id AND Id>$after
+              AND (Kind <> 'status' OR NOT EXISTS (
+                  SELECT 1 FROM AgentMessages newer WHERE newer.SessionId=event.SessionId
+                    AND newer.Kind='status' AND newer.Id>event.Id))
             ORDER BY Id LIMIT $limit
             """, ("$id", sessionId), ("$after", after), ("$limit", limit));
+        return ReadEntries(get);
+    }
+
+    private static List<AgentMessage> ReadEntries(SqliteCommand get)
+    {
         using var rows = get.ExecuteReader();
         var result = new List<AgentMessage>();
         while (rows.Read())

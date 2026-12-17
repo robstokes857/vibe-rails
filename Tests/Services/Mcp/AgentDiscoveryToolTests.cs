@@ -83,7 +83,7 @@ public sealed class AgentDiscoveryToolTests
             await Task.Delay(30, Ct);
         }
         Assert.Equal(2, (await ListAsync(tool)).Agents.Count);
-        new AgentPresenceMonitor(messages).Check();
+        await new AgentPresenceMonitor(messages, new AgentSessionStore(Connection(path))).CheckAsync(Ct);
         Assert.Equal("stopped", messages.Receive(first, 10).Last().Kind);
         Assert.True(await repo.UpdateChatHistorySessionNameAsync(first, "My new label", Ct));
         var renamed = Assert.Single((await ListAsync(tool)).Agents, a => a.IsCaller);

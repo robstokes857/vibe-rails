@@ -8,11 +8,23 @@ CREATE INDEX idx_agent_channels_active ON AgentChannels(SessionId) WHERE Status 
 -- index idx_agent_messages_inbox
 CREATE INDEX idx_agent_messages_inbox ON AgentMessages(Destination, Id);
 
+-- index idx_agent_pending_reads
+CREATE INDEX idx_agent_pending_reads ON AgentChannels(SessionId) WHERE PendingReadThrough IS NOT NULL;
+
+-- index idx_agent_status
+CREATE INDEX idx_agent_status ON AgentMessages(SessionId, Id) WHERE Kind='status';
+
+-- index idx_agent_unsent_reads
+CREATE INDEX idx_agent_unsent_reads ON AgentChannels(ReadThrough, SessionId) WHERE ReadThrough>SentReadThrough;
+
 -- table AgentBackupOwner
 CREATE TABLE AgentBackupOwner ( Id INTEGER PRIMARY KEY CHECK (Id=1), AccountId INTEGER NOT NULL CHECK (AccountId>0) );
 
 -- table AgentChannels
-CREATE TABLE AgentChannels ( SessionId TEXT PRIMARY KEY, AgentName TEXT NOT NULL, Repository TEXT NOT NULL, Title TEXT NOT NULL, Activity TEXT NOT NULL CHECK (Activity IN ('Running','Idle','Busy','Waiting')), Status TEXT NOT NULL CHECK (Status IN ('Running','Idle','Busy','Waiting','Disconnected','Stopped')), ReadThrough INTEGER NOT NULL );
+CREATE TABLE AgentChannels ( SessionId TEXT PRIMARY KEY, AgentName TEXT NOT NULL, Repository TEXT NOT NULL, Title TEXT NOT NULL, Activity TEXT NOT NULL CHECK (Activity IN ('Running','Idle','Busy','Waiting')), Status TEXT NOT NULL CHECK (Status IN ('Running','Idle','Busy','Waiting','Disconnected','Stopped')), ReadThrough INTEGER NOT NULL , SentReadThrough INTEGER NOT NULL DEFAULT 0, PendingReadThrough INTEGER);
+
+-- table AgentMessageExport
+CREATE TABLE AgentMessageExport ( Id INTEGER PRIMARY KEY CHECK (Id=1), StreamId TEXT NOT NULL, Sequence INTEGER NOT NULL DEFAULT 1, SentThrough INTEGER NOT NULL DEFAULT 0, PendingThrough INTEGER, Sha256 TEXT, Payload BLOB );
 
 -- table AgentMessages
 CREATE TABLE AgentMessages ( Id INTEGER PRIMARY KEY, Kind TEXT NOT NULL, SessionId TEXT NOT NULL REFERENCES AgentChannels(SessionId), AgentName TEXT NOT NULL, Repository TEXT NOT NULL, Title TEXT NOT NULL, Status TEXT NOT NULL, TimestampUtc TEXT NOT NULL, Destination TEXT REFERENCES AgentChannels(SessionId), Text TEXT, ReplyTo INTEGER REFERENCES AgentMessages(Id), CHECK ((Kind='direct' AND Destination IS NOT NULL AND Destination<>SessionId AND Text IS NOT NULL) OR (Kind IN ('started','status','stopped') AND Destination IS NULL AND Text IS NULL AND ReplyTo IS NULL)) );

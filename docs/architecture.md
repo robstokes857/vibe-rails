@@ -161,8 +161,10 @@ retrieval budgets, incremental indexing and launch behavior.
 Automatic whole-installation Azure snapshots were retired on October 20; existing archives
 and their [read/restore contract](../VibeRails/Services/CompleteBackups/README.md) remain.
 Session exports and the hosted Board UI sync continue independently.
-VIBE-426 schedules only the private agent messaging database through the existing archive
-transport. Its spool, ownership binding and restore checks are independent of legacy snapshots.
+VIBE-426 adds a [write-only publisher](../VibeRails/Services/CompleteBackups/README.md#private-agent-messages-vibe-426)
+for new message journal rows and changed read positions. The per-user message database holds
+the pending batch and confirmed positions across restarts. Local peer delivery requires no
+cloud connection. There is no customer download or restore path for these increments.
 
 `BoardDataBackupJob` now captures every retained Board table through `IBoardStore` and
 uploads queryable row revisions plus deduplicated full-content parts to the independent

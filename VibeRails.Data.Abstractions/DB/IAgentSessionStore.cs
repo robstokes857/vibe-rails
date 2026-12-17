@@ -13,6 +13,9 @@ public interface IAgentSessionStore
     /// <summary>Looks up the immutable launch labels for a known terminal.</summary>
     Task<AgentIdentity?> GetIdentityAsync(string sessionId, CancellationToken ct);
 
+    /// <summary>Read the recorded terminal owner when a root cannot see its local handle.</summary>
+    Task<int?> GetOwnerPidAsync(string sessionId, CancellationToken ct);
+
     /// <summary>Reads open candidates with the summary for the current title generation, if any.</summary>
     Task<IReadOnlyList<AgentSessionCandidate>> GetOpenAsync(CancellationToken ct);
 }

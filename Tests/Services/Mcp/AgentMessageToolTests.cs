@@ -114,9 +114,9 @@ public sealed class AgentMessageToolTests
         b.Ack(original.Id);
         b.Ack(start.Id);
         Assert.Empty(b.Inbox().Entries);
-        c.Terminal.Dispose();
-        new AgentPresenceMonitor(a.Store).Check();
-        new AgentPresenceMonitor(b.Store).Check();
+        await c.Terminal.DisposeAsync();
+        await new AgentPresenceMonitor(a.Store, a.Sessions).CheckAsync(Ct);
+        await new AgentPresenceMonitor(b.Store, b.Sessions).CheckAsync(Ct);
         foreach (var peer in new[] { a, b })
             Assert.Equal(c.Id, Assert.Single(peer.Inbox().Entries, x => x.Kind == "stopped").Origin.SessionId);
         Assert.Contains("stopped or is unavailable", await a.Tool.SendAgentMessage(c.Id, "late", null, Ct));
@@ -170,7 +170,7 @@ public sealed class AgentMessageToolTests
         b.Bus.Publish("session_waiting_for_user", new SessionWaitingForUserPayload(b.Id), AppJsonSerializerContext.Default.SessionWaitingForUserPayload);
         await Until(() => a.Store.Current()[b.Id] == "Waiting");
         Assert.Equal("Waiting", await Status());
-        Assert.Equal(["Idle", "Disconnected", "Idle", "Busy", "Waiting"],
+        Assert.Equal(["Waiting"],
             a.Inbox().Entries.Where(e => e.Kind == "status").Select(e => e.Status));
     }
 
@@ -179,6 +179,43 @@ public sealed class AgentMessageToolTests
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(5));
         while (!predicate()) await Task.Delay(10, timeout.Token);
+    }
+
+    [Fact]
+    public async Task AHiddenHandleForALivingOwnerCannotCloseItsInbox()
+    {
+        await using var a = await Peer.Launch(root);
+        var id = Guid.NewGuid().ToString();
+        var path = Path.Combine(root, "state.db");
+        var db = new Repository(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
+        await db.CreateSessionAsync(id, "Codex", null, root, Environment.ProcessId, start: SessionStart.TerminalCli);
+        // Simulate another root that cannot see a still-running terminal's named handles.
+        a.Store.Start(new(id, "Peer", "server", "Review"));
+        Assert.Equal(AgentLink.Unknown, AgentSessionPresence.Link(id));
+        await new AgentPresenceMonitor(a.Store, a.Sessions).CheckAsync(Ct);
+        Assert.Equal("Running", a.Store.Current()[id]);
+        Assert.Equal("started", Assert.Single(a.Inbox().Entries).Kind);
+        a.Store.Update(id, _ => AgentLink.Running, "Busy");
+        Assert.Equal("Busy", a.Store.Current()[id]);
+        await using var b = await Peer.Launch(root);
+        Assert.Equal("started", Assert.Single(a.Store.Receive(id, 10)).Kind);
+    }
+
+    [Fact]
+    public async Task OnlyLatestUnreadActivityPerPeerCompetesWithDirectMessages()
+    {
+        await using var a = await Peer.Launch(root);
+        await using var b = await Peer.Launch(root);
+        await using var c = await Peer.Launch(root, "server");
+        for (var i = 0; i < 50; i++)
+            a.Store.Update(a.Id, AgentSessionPresence.Link, i % 2 == 0 ? "Idle" : "Busy");
+        await a.Send(c, "please coordinate");
+        b.Store.Update(b.Id, AgentSessionPresence.Link, "Waiting");
+        Assert.Equal(["status", "direct", "status"], c.Inbox(3).Entries.Select(m => m.Kind));
+        Assert.Equal("Busy", c.Inbox().Entries.First().Status);
+        Assert.Equal("Waiting", c.Inbox().Entries.Last().Status);
+        c.Ack(c.Inbox().Entries.Last().Id);
+        Assert.Empty(c.Inbox().Entries);
     }
 
     [Fact]

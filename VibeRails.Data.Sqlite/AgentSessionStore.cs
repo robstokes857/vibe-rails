@@ -32,6 +32,17 @@ internal sealed class AgentSessionStore : IAgentSessionStore
         return await reader.ReadAsync(ct) ? new(reader.GetString(0), reader.GetString(1)) : null;
     }
 
+    public async Task<int?> GetOwnerPidAsync(string sessionId, CancellationToken ct)
+    {
+        if (!File.Exists(statePath)) return null;
+        using var db = await SqliteConnectionFactory.OpenAsync(connectionString, ct, readOnly: true);
+        SqliteMigrationRunner.RequireGenerationAtMost(db, StateDatabaseSchema.Generation, "state.db");
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT OwnerPid FROM Sessions WHERE Id=$id";
+        cmd.Parameters.AddWithValue("$id", sessionId);
+        return await cmd.ExecuteScalarAsync(ct) is long pid && pid is > 0 and <= int.MaxValue ? (int)pid : null;
+    }
+
     public async Task<IReadOnlyList<AgentSessionCandidate>> GetOpenAsync(CancellationToken ct)
     {
         if (!File.Exists(statePath)) return [];

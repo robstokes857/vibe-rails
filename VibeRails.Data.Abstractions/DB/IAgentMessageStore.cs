@@ -11,7 +11,14 @@ public sealed record AgentMessage(long Id, string Kind, AgentSender Origin, stri
     string? Destination, string? Text, long? ReplyTo);
 
 /// <summary>Transport liveness, independent of recent keyboard activity.</summary>
-public enum AgentLink { Running, Disconnected, Stopped }
+public enum AgentLink { Running, Disconnected, Stopped, Unknown }
+
+/// <summary>One ordered increment from a single installation. Cursors are absolute per recipient.</summary>
+public sealed record AgentMessageDelta(int SchemaVersion, string StreamId, long Sequence, long After,
+    List<AgentMessage> Entries, Dictionary<string, long> ReadThrough);
+
+/// <summary>Immutable compressed bytes retained until the server has confirmed their digest.</summary>
+public sealed record AgentMessageUpload(string Sha256, byte[] Payload);
 
 /// <summary>Local, per-user inboxes. Delivery and acknowledgements share no writer with terminal logging.</summary>
 public interface IAgentMessageStore
@@ -34,6 +41,12 @@ public interface IAgentMessageStore
     /// <summary>Advances the caller's cursor only through a visible entry. Safe to repeat.</summary>
     bool Acknowledge(string sessionId, long through);
 
-    /// <summary>Pins the private archive to its first verified hosted owner, including after restoration.</summary>
+    /// <summary>Prepare a bounded journal increment or return the exact pending retry, without contacting the network.</summary>
+    AgentMessageUpload? PrepareUpload(Func<AgentMessageDelta, byte[]> encode);
+
+    /// <summary>Advance only the positions captured by this confirmed upload.</summary>
+    bool ConfirmUpload(string sha256);
+
+    /// <summary>Pins the private stream to its first verified hosted owner.</summary>
     bool BindBackupOwner(int accountId);
 }

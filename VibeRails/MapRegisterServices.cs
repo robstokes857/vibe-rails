@@ -607,6 +607,7 @@ namespace VibeRails
 
             serviceCollection.AddSingleton<Services.Backups.BackupFiles>();
             serviceCollection.AddSingleton<Services.Backups.CompleteBackupService>();
+            serviceCollection.AddSingleton<Services.Backups.AgentMessagePublisher>();
             serviceCollection.AddSingleton<Services.Board.Backup.BoardBackupTransport>();
             serviceCollection.AddSingleton<Services.Board.Backup.BoardDataBackupService>();
             serviceCollection.AddTransient<Services.Board.Sync.RemoteSafetyUploadHandler>();

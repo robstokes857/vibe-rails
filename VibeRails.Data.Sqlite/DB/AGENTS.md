@@ -265,8 +265,16 @@ so only one publishes each transition. Acknowledgement moves only the reader's c
 There is no automatic expiry. Acknowledged messages remain available for replies.
 
 Discovery metadata stays in `state.db`. No message, cursor or connection signal writes to
-that file. `AgentBackupOwner` pins the [private archive](../../VibeRails/Services/CompleteBackups/README.md)
+that file. `AgentBackupOwner` pins the [private message stream](../../VibeRails/Services/CompleteBackups/README.md)
 to the verified account. The database contains no transport credentials.
+
+`agent-messages/2` adds `AgentMessageExport` and two columns on `AgentChannels` without
+changing the database generation. The singleton tracks the stream ID, next sequence and
+last confirmed journal ID. It retains one pending payload, digest and final ID across retries.
+Each channel tracks its confirmed and pending read position separately. A batch can contain
+only read positions, each bounded by the journal ID covered so far. Confirmation advances
+only the positions sent, so reads during upload remain eligible for the next batch.
+The inbox shows just the latest unread status per origin. The journal retains every event.
 
 ## MCP tool usage (VIBE-429)
 

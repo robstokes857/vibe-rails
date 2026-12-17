@@ -29,9 +29,7 @@ public static class BackupFormat
     public const int PartBytes = 4 * 1024 * 1024;
     public const int MaxParts = 50_000;
     public const int MaxManifestBytes = 8 * 1024 * 1024;
-    internal const string Messages = "agent_messages";
-    internal static readonly string[] LegacyDatasets = ["board", "configuration", "state", "proxy"];
-    public static readonly string[] Datasets = [.. LegacyDatasets, Messages];
+    public static readonly string[] Datasets = ["board", "configuration", "state", "proxy"];
     public static string Hash(ReadOnlySpan<byte> bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
     public static bool IsHash(string? value) => value is { Length: 64 } && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
 
@@ -64,7 +62,6 @@ public sealed record BackupCheckpoint
     public string Status { get; init; } = "pending";
     public string? Error { get; init; }
     public string? PendingVersion { get; init; }
-    public int? PendingMessageOwner { get; init; }
     public int NextPart { get; init; }
     public int Attempts { get; init; }
     public DateTime NextAttemptUtc { get; init; }
