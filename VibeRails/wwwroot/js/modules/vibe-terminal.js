@@ -82,7 +82,11 @@ export class VibeTerminal {
         enableImageCapture = false,
         // A positioned element beside outputEl that holds the find bar (TerminalTab passes its tab
         // panel). Without one there is no find bar and the find shortcuts reach the program.
-        findHost = null
+        findHost = null,
+        // Copy takes precedence. Only an unselected Ctrl+C asks the host whether
+        // xterm should send an interrupt. Other terminal surfaces keep xterm's default.
+        onCopy = null,
+        onInterrupt = null
     } = {}) {
         if (!outputEl) {
             throw new Error('VibeTerminal requires { outputEl }.');
@@ -100,6 +104,8 @@ export class VibeTerminal {
         this._fontFamily = fontFamily;
         this._enableImageCapture = enableImageCapture === true;
         this._findHost = findHost;
+        this._onCopy = onCopy;
+        this._onInterrupt = onInterrupt;
         this._findBar = null;
         this._mac = isMacPlatform();
         this._searchDecorations = null;
@@ -301,7 +307,8 @@ export class VibeTerminal {
                     return false;
                 }
             } catch {
-                // no-op
+                // A failed hint must not forward a key the handler already consumed.
+                if (event.defaultPrevented) return false;
             }
         }
 
@@ -348,20 +355,18 @@ export class VibeTerminal {
                 return true;
             }
 
-            if (key === 'c' && !event.shiftKey) {
+            // xterm maps Ctrl + keyCode 67 to ETX even on layouts where key isn't "c".
+            if (key === 'c' || event.keyCode === 67) {
                 const selected = this._terminal?.getSelection();
-                if (selected) {
-                    navigator.clipboard?.writeText(selected).catch(() => {});
-                    this._terminal.clearSelection();
-                    return false;
+                if (!selected && !event.shiftKey) {
+                    // Cmd+C stays with the platform. Only plain Ctrl+C can interrupt.
+                    return event.metaKey || this._onInterrupt?.(event) !== false;
                 }
-                return true; // no selection — send SIGINT
-            }
 
-            if (key === 'c' && event.shiftKey) {
-                const selected = this._terminal?.getSelection();
+                this._onCopy?.();
                 if (selected) {
                     navigator.clipboard?.writeText(selected).catch(() => {});
+                    if (!event.shiftKey) this._terminal.clearSelection();
                 }
                 return false;
             }

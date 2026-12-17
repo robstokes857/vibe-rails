@@ -350,6 +350,13 @@ showed a false "taken over" warning. Keep the guard when re-vendoring;
 in its own `try`, logging `[TerminalTeardown]`, so one xterm failure never keeps another tab
 connected. `terminal-board-card.spec.js` covers both.
 
+**Terminal Ctrl+C (VIBE-431).** `VibeTerminal` handles copy first. With no selection,
+`TerminalTab` lets xterm send Ctrl+C immediately in a shell. In an LLM tab the first press
+shows a two-second hint outside xterm. Only a second non-repeating keydown in the same
+focused tab and session reaches xterm's normal input path. Copy, blur, deactivation and
+disconnect cancel the pending interrupt. Keep this check on keyboard events so pasted and
+programmatic input stay unchanged. See `UITests/tests/terminal-input-focus.spec.js`.
+
 **Terminal find and links (VB-767KV-466).** Find is an in-pane bar (`terminal-find.js`).
 
 - **Placement.** The bar is a sibling of `.vb-terminal-element` in the tab panel, like the toast

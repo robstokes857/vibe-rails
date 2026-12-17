@@ -5,6 +5,8 @@ import { CLOSE_KIND, classifySocketClose, TerminalAutoReconnect, isAutoReconnect
 
 const RESIZE_PREFIX = '__resize__:';
 const ESCAPE_KEY_COMMAND = '__cmd__:escape';
+const INTERRUPT_WINDOW_MS = 2000;
+const INTERRUPT_HINT = 'Press Ctrl+C again within 2 seconds to interrupt.';
 
 // Trailing-edge debounce for the outgoing `__resize__` message to the PTY.
 // Each new `onFitChange` callback restarts this timer (scheduleResizeToPty()
@@ -82,6 +84,7 @@ export class TerminalTab {
         this._pendingResizeSyncTimeoutId = null;
         this._initialConnectActive = false;
         this._connectFocusTimeouts = [];
+        this._pendingInterrupt = null;
         this.statusController = null;
 
         // Auto-reconnect (terminal-reconnect.js). `_autoConnectDeferred` marks a
@@ -241,6 +244,45 @@ export class TerminalTab {
         });
     }
 
+    _cancelInterrupt() {
+        const pending = this._pendingInterrupt;
+        if (!pending) return;
+        this._pendingInterrupt = null;
+        clearTimeout(pending.timer);
+        pending.hint?.close();
+    }
+
+    // VibeTerminal has already handled selection and copy-only shortcuts. Return true
+    // on confirmation so xterm emits its usual single Ctrl+C through onData.
+    _handleInterrupt(event) {
+        const { cli, sessionId } = this.state;
+        if (!cli || cli.toLowerCase() === 'shell') return true;
+
+        // A held key can repeat after a copy cleared the selection, or even after
+        // confirmation. It must neither start nor extend a confirmation window.
+        if (event.repeat || !this.isActive || !this.hasOpenSocket()) {
+            event.preventDefault();
+            return false;
+        }
+
+        const pending = this._pendingInterrupt;
+        const now = performance.now();
+        this._cancelInterrupt();
+        if (pending && pending.sessionId === sessionId && now < pending.expiresAt) {
+            return true;
+        }
+
+        event.preventDefault();
+        // The script agent pane also uses TerminalTab, without a per-tab toast layer.
+        const hint = this.manager.toast?.showSmallToast(INTERRUPT_HINT, { autoClose: false })
+            ?? this.manager.app.showToast(INTERRUPT_HINT, '', 'info', { compact: true, duration: INTERRUPT_WINDOW_MS });
+        this._pendingInterrupt = {
+            sessionId, hint, expiresAt: now + INTERRUPT_WINDOW_MS,
+            timer: setTimeout(() => this._cancelInterrupt(), INTERRUPT_WINDOW_MS)
+        };
+        return false;
+    }
+
     _handleEscapeKey(event) {
         const isEscape = event.key === 'Escape' || event.keyCode === 27;
         if ((this.state.cli || '').toLowerCase() !== 'codex'
@@ -328,6 +370,7 @@ export class TerminalTab {
         if (status.sessionId) {
             this.state.sessionId = status.sessionId;
         }
+        if (status.cli) this.state.cli = status.cli;
         this.setConsoleHostFromStatus(status);
         return this._consoleHostIsKnown();
     }
@@ -356,11 +399,14 @@ export class TerminalTab {
             enableImageCapture: this.state.notifyEnabled === true,
             // The tab panel is positioned and holds the xterm host, so the find bar overlays it
             // without being measured by the fit addon. Script agent panes have no panel.
-            findHost: this.state.ui.panel || null
+            findHost: this.state.ui.panel || null,
+            onCopy: () => this._cancelInterrupt(),
+            onInterrupt: (event) => this._handleInterrupt(event)
         });
         this.vibeTerminal.onFitChange = () => this.scheduleResizeToPty();
         this.vibeTerminal.onProgress = (progress) => this.manager.updateTabProgress(this.state.id, progress);
         this.terminal = this.vibeTerminal.terminal;
+        this.vibeTerminal.textarea?.addEventListener('blur', () => this._cancelInterrupt());
         this.manager.applySavedTerminalSettingsForTab(this.state.id);
 
         this.configureInputTarget();
@@ -553,6 +599,7 @@ export class TerminalTab {
     }
 
     disconnectSocketOnly() {
+        this._cancelInterrupt();
         // connect() reads the session's console host before it creates a socket. A viewer that
         // is released while that read is pending must not attach when it returns.
         this._releaseCount = (this._releaseCount || 0) + 1;
@@ -660,6 +707,7 @@ export class TerminalTab {
             return;
         }
 
+        this._cancelInterrupt();
         this.clearPendingResizeToPty();
         this.teardownResizeHandling();
     }
@@ -1060,6 +1108,7 @@ export class TerminalTab {
 
             socket.onclose = (event) => {
                 if (this.socket !== socket) return;
+                this._cancelInterrupt();
 
                 // Microtasks can't be cancelled, but flushPendingChunks bails out
                 // when `this.socket !== socket`, so any queued flush after this no-ops.
