@@ -26,6 +26,10 @@ namespace VibeRails.Services.Terminal;
 /// same per-CLI convention every other launch path uses. Unlike <paramref name="Command"/> this
 /// carries no shell quoting, so it survives prompts containing quotes and metacharacters.
 /// </param>
+/// <param name="ShellLaunchCommand">
+/// The launch part of <paramref name="Command"/> exactly as typed, without the setup commands,
+/// so agent tracking can wrap only the CLI. Null for the fake-CLI harness and plain shells.
+/// </param>
 public sealed record PreparedTerminalSession(
     string Command,
     string LaunchCommand,
@@ -36,7 +40,8 @@ public sealed record PreparedTerminalSession(
     IReadOnlyList<string>? Argv = null,
     string? InitialPrompt = null,
     bool ModelProxied = false,
-    bool OpenCodeStandalone = false);
+    bool OpenCodeStandalone = false,
+    string? ShellLaunchCommand = null);
 
 public class CommandService : ICommandService
 {
@@ -466,7 +471,8 @@ public class CommandService : ICommandService
             Argv: directArgv,
             InitialPrompt: prompt,
             ModelProxied: useCodexProxy || claudeProxyActive || grokProxyActive || openCodeRouted,
-            OpenCodeStandalone: standalone);
+            OpenCodeStandalone: standalone,
+            ShellLaunchCommand: typedLaunchCommand);
     }
 
     // Only the handoff can shrink. Budget the actual CLI args, prompt syntax and escaping

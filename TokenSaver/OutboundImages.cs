@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace TokenSaver;
 
@@ -41,7 +43,7 @@ internal static class OutboundImages
         };
     }
 
-    internal static byte[] Rewrite(byte[] body, ImageReport report, CancellationToken ct)
+    internal static byte[] Rewrite(byte[] body, ImageReport report, CancellationToken ct, string? sessionId = null)
     {
         if (body.Length > 24 * 1024 * 1024) { report.Skip("request_limit"); return body; }
         var start = Stopwatch.GetTimestamp();
@@ -53,7 +55,7 @@ internal static class OutboundImages
                 if (++tokens > 100_000 || reader.TokenType == JsonTokenType.PropertyName && reader.ValueSpan.Length > 256)
                 { report.Skip("complex"); return body; }
             using var doc = JsonDocument.Parse(body, new JsonDocumentOptions { AllowDuplicateProperties = false });
-            var parts = SelectImages(doc.RootElement, report);
+            var parts = SelectImages(doc.RootElement, report, sessionId);
             if (parts.Count == 0) return body;
             return ApplyImages(body, parts, report, ct);
         }
@@ -65,35 +67,76 @@ internal static class OutboundImages
         finally { report.Microseconds = (long)Stopwatch.GetElapsedTime(start).TotalMicroseconds; }
     }
 
-    private static List<Part> SelectImages(JsonElement root, ImageReport report)
+    private const int MaxImages = 8;
+    // Store decisions only. An image can recur after context compaction or a change in
+    // tools, so the current request alone may no longer contain the original cues.
+    private static readonly MemoryCache Decisions = new(new MemoryCacheOptions { SizeLimit = 16_384 });
+    private static readonly Lock DecisionLock = new();
+
+    /// <summary>
+    /// Judges each image only by the conversation up to and including its own message. Every later
+    /// request repeats that prefix unchanged, so an image gets the same bytes in every request.
+    /// Judging the whole conversation each time let a later word ("log" in "login"), a long paste
+    /// or a ninth screenshot send earlier images at their original size again, and the changed
+    /// prefix cost a provider prompt-cache write worth more than the bytes it saved.
+    /// </summary>
+    private static List<Part> SelectImages(JsonElement root, ImageReport report, string? sessionId)
     {
         bool responses = root.TryGetProperty("input", out var items);
         if (!responses && !root.TryGetProperty("messages", out items)) return [];
         if (items.ValueKind != JsonValueKind.Array) return [];
         var parts = new List<Part>();
-        bool cue = false, sensitive = false;
+        var candidates = new List<(Part Part, string? Reason)>();
+        var found = new List<Part>();
+        bool cue = false, sensitive = false, computer = false;
+        int images = 0;
+        string? denied = null;
         foreach (var item in items.EnumerateArray())
         {
-            Visit(item, responses, parts, ref cue, ref sensitive);
-            if (parts.Count > 8) { report.Skip("image_limit"); return []; }
+            found.Clear();
+            Visit(item, responses, found, ref cue, ref sensitive, ref computer);
+            foreach (var part in found)
+            {
+                if (images++ >= MaxImages) { denied ??= "image_limit"; break; }
+                candidates.Add((part, sensitive ? "precision" : !cue ? "uncertain" : null));
+            }
         }
-        if (parts.Count == 0) return parts;
-        if (root.TryGetProperty("tools", out var tools))
-            sensitive |= JsonMarshal.GetRawUtf8Value(tools).Length > 512 * 1024 || RiskyTool(tools.GetRawText());
-        if (!cue || sensitive)
+        if (candidates.Count == 0) return parts;
+        computer |= root.TryGetProperty("tools", out var tools)
+            && (JsonMarshal.GetRawUtf8Value(tools).Length > 512 * 1024 || RiskyTool(tools.GetRawText()));
+        var local = new Dictionary<string, string?>();
+        foreach (var (part, initial) in candidates)
         {
-            report.Skip(sensitive ? "precision" : "uncertain");
-            return [];
+            var reason = computer ? "precision" : initial;
+            var hash = Convert.ToHexString(SHA256.HashData(JsonMarshal.GetRawUtf8Value(part.Token)));
+            if (!local.TryGetValue(hash, out var prior))
+            {
+                if (sessionId is { Length: > 0 and <= 128 })
+                {
+                    lock (DecisionLock)
+                    {
+                        var key = (sessionId, hash);
+                        if (Decisions.TryGetValue(key, out string? saved)) reason = saved;
+                        else Decisions.Set(key, reason, new MemoryCacheEntryOptions().SetSize(1));
+                    }
+                }
+                local.Add(hash, reason);
+            }
+            else reason = prior;
+            if (reason is null) parts.Add(part);
+            else denied ??= reason;
         }
+        if (denied is not null) report.Skip(denied);
         return parts;
     }
 
-    private static void Visit(JsonElement item, bool responses, List<Part> parts, ref bool cue, ref bool sensitive)
+    private static void Visit(JsonElement item, bool responses, List<Part> parts, ref bool cue, ref bool sensitive,
+        ref bool computer)
     {
         var type = Field(item, "type");
         var role = Field(item, "role");
         if (type?.StartsWith("computer_", StringComparison.Ordinal) == true ||
-            Field(item, "name") is { } name && RiskyTool(name)) sensitive = true;
+            Field(item, "name") is { } name && RiskyTool(name)) computer = true;
         if (role == "user" && type is null or "message")
         {
             var content = Get(item, "content");
@@ -153,7 +196,6 @@ internal static class OutboundImages
         if (parts.ValueKind != JsonValueKind.Array) return;
         foreach (var part in parts.EnumerateArray())
         {
-            if (found.Count > 8) return;
             var type = Field(part, "type");
             if (!responses && !nested && type == "tool_result")
                 Collect(Get(part, "content"), false, found, nested: true);
@@ -175,8 +217,9 @@ internal static class OutboundImages
         }
     }
 
+    private static readonly string[] RiskyTools = ["computer", "mouse", "click", "coordinate", "move_to", "playwright", "cua_", "remote_control"];
     private static bool RiskyTool(string text) =>
-        ContainsAny(text, ["computer", "mouse", "click", "coordinate", "move_to", "playwright", "cua_", "remote_control"]);
+        RiskyTools.Any(word => text.Contains(word, StringComparison.OrdinalIgnoreCase));
 
     private static void ReadContext(JsonElement content, ref bool cue, ref bool risk)
     {
@@ -191,10 +234,10 @@ internal static class OutboundImages
         if (JsonMarshal.GetRawUtf8Value(content).Length > 8192) { risk = true; return; }
         var text = content.GetString()!;
         cue |= ContainsAny(text, ["screenshot", "preview", "mockup", "dashboard", "overview", "color palette"]);
-        risk |= RiskyTool(text) || ContainsAny(text, ["pixel", "compare", "comparison", "exact", "layout", "diff",
+        risk |= ContainsAny(text, RiskyTools) || ContainsAny(text, ["pixel", "compare", "comparison", "exact", "layout", "diff",
             "code", "log", "terminal", "small text", "fine text", "read text", "ocr", "transcribe", "debug", "position",
-            "measure", "alignment", "resolution", "cursor", "control", "tap ", "drag", "precise",
-            "press ", "hover", "locate", "bounds", "stack trace", "source file", "line number"]);
+            "measure", "alignment", "resolution", "cursor", "control", "tap", "drag", "precise", "clicking", "dragging",
+            "press", "hover", "locate", "bounds", "stack trace", "source file", "line number"]);
         for (int i = 1; i < text.Length - 1; i++)
         {
             if (text[i] != ',' || !char.IsAsciiDigit(text[i - 1])) continue;
@@ -203,8 +246,24 @@ internal static class OutboundImages
         }
     }
 
-    private static bool ContainsAny(string text, string[] words) =>
-        words.Any(word => text.Contains(word, StringComparison.OrdinalIgnoreCase));
+    // Match whole words and regular plurals. "login" is not a log, and "previewer"
+    // alone does not establish that a picture is a preview.
+    private static bool ContainsAny(string text, string[] words)
+    {
+        foreach (var word in words)
+        {
+            for (var start = 0; start < text.Length;)
+            {
+                var pos = text.IndexOf(word, start, StringComparison.OrdinalIgnoreCase);
+                if (pos < 0) break;
+                var end = start = pos + word.Length;
+                if (pos > 0 && char.IsLetterOrDigit(text[pos - 1])) continue;
+                if (end < text.Length && text[end] is 's' or 'S') end++;
+                if (end == text.Length || !char.IsLetterOrDigit(text[end])) return true;
+            }
+        }
+        return false;
+    }
 
     private static byte[]? TryResize(Part part, ref long pixels, ImageReport report)
     {

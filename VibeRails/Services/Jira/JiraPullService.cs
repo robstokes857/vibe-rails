@@ -438,6 +438,8 @@ public sealed class JiraPullService(
         var plan = await PlanAsync(connection, token, lanes, cancellationToken);
         if (plan.Outcome != JiraCallOutcome.Ok)
             return Stopped(plan.Outcome, plan.Detail);
+        var reconnect = !dryRun && await store.IsTrackerReconnectPendingAsync(TrackerProviders.Jira, connection.Id, cancellationToken);
+        var replacements = new List<JiraIssue>();
 
         while (true)
         {
@@ -449,11 +451,6 @@ public sealed class JiraPullService(
                 page = await SearchPageAsync(connection, plan, token, pageToken, withDescriptions: false, cancellationToken);
             if (page.Outcome != JiraCallOutcome.Ok || page.Value is null)
                 return Stopped(page.Outcome, page.Detail);
-            // The first writing pull after a reconnect replaces the cards nobody touched, here,
-            // once Jira has answered, so this pull imports them again at once (VIBE-423).
-            if (pages == 0 && !dryRun)
-                replaced = await store.ReplaceUntouchedImportsAfterReconnectAsync(TrackerProviders.Jira,
-                    connection.ProjectPath, connection.Id, cancellationToken);
             listed += page.Value.Issues.Count + page.Value.Unreadable;
             for (var unreadable = 0; unreadable < page.Value.Unreadable; unreadable++)
                 counts.AddFailed();
@@ -464,7 +461,12 @@ public sealed class JiraPullService(
             {
                 if (imported.TryGetValue(found.Id, out var live))
                 {
-                    counts.Add(TrackerImport.Classify(true, live));
+                    // Keep existing cards through a failed or capped search. A page fetched
+                    // without descriptions cannot safely replace a complete local import.
+                    if (reconnect && live && described)
+                        replacements.Add(found);
+                    else
+                        counts.Add(TrackerImport.Classify(true, live));
                     continue;
                 }
                 var issue = found;
@@ -493,30 +495,19 @@ public sealed class JiraPullService(
                             continue;
                     }
                 }
-                try
-                {
-                    var (state, madeLane) = await ApplyIssueAsync(connection, plan, issue, lanes, overflowId, dryRun, cancellationToken);
-                    counts.Add(state);
-                    if (madeLane)
-                    {
-                        overflowId = await RefreshOverflowAsync(connection, cancellationToken) ?? overflowId;
-                        lanes = await store.GetColumnsAsync(connection.ProjectPath, cancellationToken, connection.BoardId);
-                    }
-                }
-                catch (Exception) when (cancellationToken.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception)
-                {
-                    counts.AddFailed();
-                }
+                await ApplyAsync(issue, replace: false);
             }
 
             pageToken = page.Value.NextPageToken;
             pages++;
             if (pageToken is null || pages >= MaxPages)
                 break;
+        }
+        if (reconnect && pageToken is null)
+        {
+            foreach (var issue in replacements)
+                await ApplyAsync(issue, replace: true);
+            await store.CompleteTrackerReconnectAsync(TrackerProviders.Jira, connection.Id, cancellationToken);
         }
 
         var message = counts.Message(dryRun);
@@ -530,6 +521,26 @@ public sealed class JiraPullService(
             message += $" Stopped after {MaxPages} pages ({listed} issues); later issues are not imported."
                 + " Narrow the issues under Board settings, Jira Cloud, Advanced to reach them.";
         return Report(dryRun, "ok", counts, message);
+
+        async Task ApplyAsync(JiraIssue issue, bool replace)
+        {
+            try
+            {
+                var (state, madeLane) = await ApplyIssueAsync(connection, plan, issue, lanes, overflowId,
+                    dryRun, replace, cancellationToken);
+                counts.Add(state);
+                if (replace && state == TrackerImportState.New) replaced++;
+                if (madeLane)
+                {
+                    overflowId = await RefreshOverflowAsync(connection, cancellationToken) ?? overflowId;
+                    lanes = await store.GetColumnsAsync(connection.ProjectPath, cancellationToken, connection.BoardId);
+                }
+            }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                counts.AddFailed();
+            }
+        }
 
         JiraPullReport Stopped(JiraCallOutcome outcome, string? detail) => outcome switch
         {
@@ -636,7 +647,7 @@ public sealed class JiraPullService(
     /// </summary>
     private async Task<(TrackerImportState State, bool MadeLane)> ApplyIssueAsync(
         BoardJiraConnectionRecord connection, PullPlan plan, JiraIssue issue, IReadOnlyList<BoardColumnRecord> lanes,
-        string? overflowId, bool dryRun, CancellationToken cancellationToken)
+        string? overflowId, bool dryRun, bool replace, CancellationToken cancellationToken)
     {
         // The page's linked issues (including deleted cards) were classified in one store read.
         const TrackerImportState state = TrackerImportState.New;
@@ -662,7 +673,7 @@ public sealed class JiraPullService(
             false, null, mapped.Type, connection.BoardId, false),
             new BoardJiraLinkRecord(string.Empty, connection.Id, issue.Id, issue.Key, mapped.AssigneeDisplay, issue.Updated, DateTime.UtcNow,
                 TrackerLinkMapping.Serialize(plan.PointsField, mapped.StatusName)),
-            cancellationToken);
+            cancellationToken, replaceUntouched: replace);
         // Null: a concurrent pull imported the issue first.
         if (card is null)
             return (TrackerImportState.Imported, madeLane);

@@ -20,8 +20,9 @@ internal static class LlmProxyRelay
 {
     private const string UpstreamScheme = "https";
 
-    // Bounds the number of live rewrite buffers and response captures across all providers.
-    private static readonly SemaphoreSlim Active = new(4, 4);
+    // Limit the stages that make large copies. Neither the upstream send, an SSE stream
+    // nor a wait for a disk reservation may hold a permit.
+    private static readonly SemaphoreSlim Copies = new(4, 4);
 
     private readonly record struct RequestPolicy(bool Increased, bool Images)
     {
@@ -166,7 +167,6 @@ internal static class LlmProxyRelay
             : await flags.SnapshotAsync(bodyTransform is not null, cancellationToken);
         var policy = new RequestPolicy(increased, images);
         var recorder = new ExchangeRecorder(provider, context.Request, target.Host);
-        await Active.WaitAsync(cancellationToken);
 
         TransformedRequestBody? transformed = null;
         try
@@ -269,7 +269,10 @@ internal static class LlmProxyRelay
             // a record and cannot leak an upload reservation or pooled transform buffer.
             try
             {
-                exchanges.Record(recorder.Build());
+                // A disconnected client still gets a capture.
+                await Copies.WaitAsync(CancellationToken.None);
+                try { exchanges.Record(recorder.Build()); }
+                finally { Copies.Release(); }
             }
             catch (Exception ex)
             {
@@ -279,12 +282,8 @@ internal static class LlmProxyRelay
             {
                 // The forwarded HttpContent reads straight out of the transform's pooled buffers,
                 // so the lease outlives the upstream send and is only returned here.
-                try
-                {
-                    transformed?.BufferLease?.Dispose();
-                    recorder.Spool?.Dispose();
-                }
-                finally { Active.Release(); }
+                try { transformed?.BufferLease?.Dispose(); }
+                finally { recorder.Spool?.Dispose(); }
             }
         }
     }
@@ -528,7 +527,18 @@ internal static class LlmProxyRelay
         if (transform is null || !OutboundImages.CanRewrite(request, transform.Provider))
             return (new ByteArrayContent(bytes), null);
 
-        var candidate = policy.Images ? OutboundImages.Rewrite(bytes, recorder.Image, ct) : bytes;
+        await Copies.WaitAsync(ct);
+        try { return await RewriteAsync(request, transform, policy, events, recorder, bytes, ct); }
+        finally { Copies.Release(); }
+    }
+
+    private static async Task<(HttpContent? Content, TransformedRequestBody? Transform)> RewriteAsync(
+        HttpRequest request, ILlmProxyBodyTransform transform, RequestPolicy policy, ILlmProxyEventSink events,
+        ExchangeRecorder recorder, byte[] bytes, CancellationToken ct)
+    {
+        var candidate = policy.Images
+            ? OutboundImages.Rewrite(bytes, recorder.Image, ct, request.Headers[LlmProxyCodexConfig.TerminalSessionHeaderName].FirstOrDefault())
+            : bytes;
         recorder.Request(bytes, candidate);
         // Eligibility always follows the CLI's bytes. Shortening a screenshot cannot enable a text edit.
         if (bytes.Length > Minify.CodexBodyTransform.MaxBufferedBodyBytes)

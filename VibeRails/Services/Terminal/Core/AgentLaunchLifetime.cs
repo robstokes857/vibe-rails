@@ -54,5 +54,17 @@ internal sealed class AgentLaunchLifetime(Guid id) : IDisposable
         ? "try { " + command + " } finally { & { " + PowerShellExit + " } }"
         : "( trap '" + PosixExit + "' EXIT; " + command + " )";
 
+    /// <summary>
+    /// Wraps only the CLI. The setup commands run before the tracked part: inside a PowerShell
+    /// try block a failing statement (a setup CLI that is not installed) skips the rest of the
+    /// block, and a setup failure must never stop the CLI (<see cref="ShellCommandBuilder"/>).
+    /// </summary>
+    internal static string TrackLaunch(IReadOnlyList<string> setupCommands, string launchCommand, bool windows)
+    {
+        var builder = new ShellCommandBuilder().SetLaunchCommand(TrackCommand(launchCommand, windows));
+        foreach (var setupCommand in setupCommands) builder.AddSetup(setupCommand);
+        return builder.Build();
+    }
+
     public void Dispose() => handle.Dispose();
 }

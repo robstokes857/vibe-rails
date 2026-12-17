@@ -85,6 +85,57 @@ public class OutboundImagesTests
         }
     }
 
+    /// <summary>
+    /// Review of VIBE-421: the decision was made again on every request over the whole
+    /// conversation, so a later "fix the login page" ("log") sent a resized screenshot at full
+    /// size again, and a later cue resized one sent at full size before. Either changes the
+    /// conversation prefix the provider has cached. Each image now keeps its first decision.
+    /// </summary>
+    [Fact]
+    public void AnImageKeepsItsDecisionWhateverLaterMessagesSay()
+    {
+        var first = "data:image/png;base64," + Convert.ToBase64String(Fixture(true));
+        var second = "data:image/jpeg;base64," + Convert.ToBase64String(Fixture(false));
+        string User(string text, string? url = null) => url is null
+            ? $$$"""{"role":"user","content":[{"type":"input_text","text":"{{{text}}}"}]}"""
+            : $$$"""{"role":"user","content":[{"type":"input_text","text":"{{{text}}}"},{"type":"input_image","image_url":"{{{url}}}"}]}""";
+        const string reply = """{"role":"assistant","content":[{"type":"output_text","text":"Done."}]}""";
+        string Conversation(params string[] items) => $$$"""{"input":[{{{string.Join(",", items)}}}]}""";
+        string ImageAt(string request, int item) =>
+            JsonDocument.Parse(OutboundImages.Rewrite(Encoding.UTF8.GetBytes(request), new(), Ct))
+                .RootElement.GetProperty("input")[item].GetProperty("content")[1].GetProperty("image_url").GetString()!;
+
+        var resized = ImageAt(Conversation(User("Screenshot overview", first)), 0);
+        Assert.NotEqual(first, resized);
+        Assert.Equal(resized, ImageAt(Conversation(User("Screenshot overview", first), reply, User("Now fix the login page")), 0));
+        Assert.Equal(resized, ImageAt(Conversation(User("Screenshot overview", first), reply,
+            User(new string('x', 9000)), reply, User("Screenshot dashboard", second)), 0));
+
+        // An image sent at full size stays at full size when a later message gives a cue.
+        var later = Conversation(User("What is this?", second), reply, User("Screenshot overview", first));
+        Assert.Equal(second, ImageAt(later, 0));
+        Assert.NotEqual(first, ImageAt(later, 2));
+    }
+
+    [Fact]
+    public void DecisionsSurviveChangedCuesAndToolsButDoNotLeakAcrossSessions()
+    {
+        var url = "data:image/png;base64," + Convert.ToBase64String(Fixture(true));
+        var session = Guid.NewGuid().ToString();
+        var other = Guid.NewGuid().ToString();
+        var login = Encoding.UTF8.GetBytes(Request(url, "Screenshot of the login dialog"));
+        var logs = Encoding.UTF8.GetBytes(Request(url, "Screenshot of logs"));
+        var tool = Encoding.UTF8.GetBytes(Request(url, extra: """,{"type":"computer_call_output"}"""));
+        var resized = OutboundImages.Rewrite(login, new(), Ct, session);
+        Assert.True(resized.Length < login.Length);
+        Assert.True(OutboundImages.Rewrite(logs, new(), Ct, session).Length < logs.Length);
+        Assert.True(OutboundImages.Rewrite(tool, new(), Ct, session).Length < tool.Length);
+        Assert.Same(logs, OutboundImages.Rewrite(logs, new(), Ct, other));
+        Assert.Same(login, OutboundImages.Rewrite(login, new(), Ct, other));
+        var noCue = Encoding.UTF8.GetBytes(Request(url, "previewer"));
+        Assert.Same(noCue, OutboundImages.Rewrite(noCue, new(), Ct));
+    }
+
     [Fact]
     public void ToolAndAttachmentPathsAreStructural()
     {

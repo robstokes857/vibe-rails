@@ -1,5 +1,4 @@
 using System.Threading.Channels;
-using System.Text;
 using Microsoft.Data.Sqlite;
 using VibeRails.Data.Sqlite;
 using Serilog;
@@ -217,16 +216,31 @@ public sealed class LlmExchangeLogStore : ILlmExchangeLogStore, IDisposable
     {
         var exchange = queued.Exchange;
         using var connection = await OpenAsync();
-        using var transaction = connection.BeginTransaction();
-        // SQLite cannot fit two 500 MiB TEXT values into one row. Keep one ordered
-        // sequence for identical bodies and the normal bounded preview for Replay.
+        // Old exporters treat any text in the legacy columns as the entire body. Store
+        // spooled bytes only in blocks. Replay reads its bounded preview from there too.
         int charsBefore = exchange.RequestBefore.Length, charsAfter = exchange.RequestAfter.Length;
         if (exchange.Spool is { } spool)
         {
-            var (preview, chars) = await SaveBlocksAsync(connection, transaction, exchange.Id, spool);
-            exchange = exchange with { RequestBefore = preview, RequestAfter = preview };
-            charsBefore = charsAfter = chars;
+            try
+            {
+                charsBefore = charsAfter = await SaveBlocksAsync(connection, exchange.Id, spool, AfterBlockBatch);
+                exchange = exchange with { RequestBefore = "", RequestAfter = "" };
+                await InsertAsync(connection, queued, exchange, charsBefore, charsAfter);
+            }
+            catch
+            {
+                await DeleteUnfinishedBlocksAsync(connection, exchange.Id);
+                throw;
+            }
+            return;
         }
+        await InsertAsync(connection, queued, exchange, charsBefore, charsAfter);
+    }
+
+    private static async Task InsertAsync(SqliteConnection connection, QueuedExchange queued,
+        LlmProxyExchange exchange, int charsBefore, int charsAfter)
+    {
+        using var transaction = connection.BeginTransaction();
         using var insert = connection.CreateCommand();
         insert.Transaction = transaction;
         insert.CommandText = Insert;
@@ -260,27 +274,81 @@ public sealed class LlmExchangeLogStore : ILlmExchangeLogStore, IDisposable
         transaction.Commit();
     }
 
-    private static async Task<(string Preview, int Chars)> SaveBlocksAsync(
-        SqliteConnection connection, SqliteTransaction transaction, Guid id, SpoolBody spool)
+    /// <summary>
+    /// Blocks per write transaction: about 2 MiB of text. Every proxy and retention pass writes this
+    /// file, and a 500 MiB body copied in one transaction held its write lock for tens of seconds,
+    /// past their five-second busy timeout.
+    /// </summary>
+    internal const int BlocksPerTransaction = 32;
+
+    /// <summary>Test hook: runs after each committed batch of blocks, while no transaction is open.</summary>
+    internal Action? AfterBlockBatch { get; set; }
+
+    /// <summary>
+    /// Writes the body in bounded transactions. Blocks are complete only once the exchange row,
+    /// written last, refers to them: every reader finds blocks through that row.
+    /// </summary>
+    private static async Task<int> SaveBlocksAsync(
+        SqliteConnection connection, Guid id, SpoolBody spool, Action? afterBatch)
     {
-        const int previewLimit = 2_000_001;
-        var preview = new StringBuilder();
         using var command = connection.CreateCommand();
-        command.Transaction = transaction;
         command.CommandText = "INSERT INTO ProxyRequestBlocks (ExchangeId, Part, Body) VALUES ($id, $part, $body)";
         command.Parameters.AddWithValue("$id", id.ToString("D"));
         var part = command.Parameters.Add("$part", SqliteType.Integer);
         var body = command.Parameters.Add("$body", SqliteType.Text);
+        var batch = new List<string>(BlocksPerTransaction);
         int index = 0, chars = 0;
         await foreach (var block in spool.TextAsync())
         {
-            preview.Append(block, 0, Math.Min(block.Length, previewLimit - preview.Length));
-            part.Value = index++;
-            body.Value = block;
-            chars += block.Length;
-            await command.ExecuteNonQueryAsync();
+            batch.Add(block);
+            if (batch.Count == BlocksPerTransaction)
+            {
+                await FlushAsync();
+                afterBatch?.Invoke();
+            }
         }
-        return (preview.ToString(), chars);
+        if (batch.Count > 0) await FlushAsync();
+        return chars;
+
+        async Task FlushAsync()
+        {
+            // No spool reads while holding SQLite's writer lock.
+            using var transaction = connection.BeginTransaction();
+            command.Transaction = transaction;
+            foreach (var block in batch)
+            {
+                part.Value = index++;
+                body.Value = block;
+                chars += block.Length;
+                await command.ExecuteNonQueryAsync();
+            }
+            transaction.Commit();
+            batch.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Best effort after a failed write: removes the blocks of an exchange whose row was never
+    /// written, so a failure leaves nothing behind. Blocks a row refers to are never touched.
+    /// </summary>
+    private static async Task DeleteUnfinishedBlocksAsync(SqliteConnection connection, Guid id)
+    {
+        try
+        {
+            using var delete = connection.CreateCommand();
+            delete.CommandText = """
+                DELETE FROM ProxyRequestBlocks WHERE ExchangeId = $id AND Part IN (
+                    SELECT Part FROM ProxyRequestBlocks WHERE ExchangeId = $id LIMIT $limit)
+                  AND NOT EXISTS (SELECT 1 FROM ProxyExchanges WHERE Id = $id)
+                """;
+            delete.Parameters.AddWithValue("$id", id.ToString("D"));
+            delete.Parameters.AddWithValue("$limit", BlocksPerTransaction);
+            while (await delete.ExecuteNonQueryAsync() == BlocksPerTransaction) { }
+        }
+        catch (Exception ex)
+        {
+            Log.Debug(ex, "Could not remove the blocks of unwritten proxy exchange {ExchangeId}.", id);
+        }
     }
 
     /// <summary>proxy_exchanges.db schema generation (PRAGMA user_version); bumped only by breaking changes.</summary>

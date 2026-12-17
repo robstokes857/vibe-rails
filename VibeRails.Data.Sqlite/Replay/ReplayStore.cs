@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using Microsoft.Data.Sqlite;
 
 using VibeRails.Data.Replay;
@@ -205,11 +206,32 @@ public sealed class ReplayStore : IReplayStore
     {
         if(!File.Exists(proxy)) return null;
         using var db=Open(proxy);
-        using var c=Query(db,"""
-            SELECT Id,substr(RequestBefore,1,2000000),substr(RequestAfter,1,2000000),substr(ResponseBody,1,2000000),
-            max(length(RequestBefore),length(RequestAfter),length(ResponseBody))>2000000,ResponseTruncated
+        const int limit = 2_000_000;
+        using var schema = Query(db, "SELECT 1 FROM pragma_table_info('ProxyExchanges') WHERE name='RequestChunked'");
+        var chunked = schema.ExecuteScalar() is null ? "0" : "coalesce(RequestChunked,0)";
+        using var c=Query(db,$"""
+            SELECT Id,substr(RequestBefore,1,$limit),substr(RequestAfter,1,$limit),substr(ResponseBody,1,$limit),
+            max(length(RequestBefore),length(RequestAfter),length(ResponseBody))>$limit,ResponseTruncated,{chunked}
             FROM ProxyExchanges WHERE SessionId=$id AND Id=$exchange
-            """,("$id",id),("$exchange",exchangeId));
-        using var r=c.ExecuteReader();return r.Read()?new(S(r,0),S(r,1),S(r,2),S(r,3),r.GetBoolean(4),r.GetBoolean(5)):null;
+            """,("$id",id),("$exchange",exchangeId),("$limit",limit));
+        using var r = c.ExecuteReader();
+        if (!r.Read()) return null;
+        if (!r.GetBoolean(6))
+            return new(S(r,0),S(r,1),S(r,2),S(r,3),r.GetBoolean(4),r.GetBoolean(5));
+
+        // Keep the parent reader open for the same SQLite snapshot. A spooled request
+        // always exceeds the display limit and both sides share the same sequence.
+        using var blocks = Query(db, "SELECT Body FROM ProxyRequestBlocks WHERE ExchangeId=$exchange ORDER BY Part",
+            ("$exchange", exchangeId));
+        using var parts = blocks.ExecuteReader();
+        var preview = new StringBuilder();
+        while (preview.Length < limit && parts.Read())
+        {
+            var block = parts.GetString(0);
+            preview.Append(block, 0, Math.Min(block.Length, limit - preview.Length));
+        }
+        if (preview.Length > 0 && char.IsHighSurrogate(preview[^1])) preview.Length--;
+        var text = preview.ToString();
+        return new(S(r,0), text, text, S(r,3), true, r.GetBoolean(5));
     }
 }

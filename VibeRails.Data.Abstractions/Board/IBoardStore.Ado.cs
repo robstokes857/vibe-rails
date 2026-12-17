@@ -42,9 +42,11 @@ public partial interface IBoardStore
     /// <summary>
     /// Creates the card and its work item link in one transaction (the link's CardId is ignored),
     /// so a crash or a concurrent pull can never leave an unlinked card to be duplicated next time.
-    /// Returns null, creating nothing, when that connection and work item are already linked.
+    /// An existing link returns null unless a reconnect explicitly requests replacement and the
+    /// store verifies the previous import is still untouched. Replacement is atomic with creation.
     /// </summary>
-    Task<BoardCardRecord?> CreateAdoCardAsync(string projectPath, NewBoardCard card, BoardAdoLinkRecord link, CancellationToken cancellationToken = default);
+    Task<BoardCardRecord?> CreateAdoCardAsync(string projectPath, NewBoardCard card, BoardAdoLinkRecord link,
+        CancellationToken cancellationToken = default, bool replaceUntouched = false);
 
     /// <summary>Inserts the link. The card must exist; a second row for the same connection and work item is refused.</summary>
     Task AddAdoLinkAsync(BoardAdoLinkRecord link, CancellationToken cancellationToken = default);

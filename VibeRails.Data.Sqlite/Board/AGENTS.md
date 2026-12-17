@@ -590,11 +590,15 @@ limit; the name check and rename are atomic, so custom board names are preserved
 unlinked Jira or Azure DevOps connection id, the source it pulled (a key the tracker service builds),
 plus `ReconnectedUTC`/`RefreshedUTC` for the one refresh after a reconnect. Unlink deletes the
 connection and writes the row in one transaction (`RetireTrackerConnectionAsync`); a Save of that
-source in the project reuses the id. The first writing pull then deletes, once, the cards the
-connection imported that hold nothing but what the import wrote (`UntouchedImportsSql`: only the
+source in the project reuses the id. Writing pulls then delete the cards the connection imported
+before the reconnect that hold nothing but what the import wrote (`UntouchedImportsSql`: only the
 `created` row and the pull's own notes, no later write, flag, pin, block, card link or row in a
 work table), through the ordinary permanent delete without a tracker tombstone, so the same pull
-imports them again. Anything uncertain is kept. Bookkeeping only: no card data, no foreign keys,
+imports them again. The deletion, fresh card and link commit together for each item actually read.
+Jira waits for the final page and Azure DevOps waits for all detail batches. Cards outside the
+query or past a cap stay intact. `CompleteTrackerReconnectAsync` ends the reconnect when a Jira pull has read
+every page; Azure DevOps ends it after one pull, whatever its detail budget deferred. Anything
+uncertain is kept. Bookkeeping only: no card data, no foreign keys,
 listed in `UnstampedTables`, ignored by older versions; no backfill.
 
 `board-ado-delivery/1` (additive) adds `BoardAdoDeliveries`, the same shape as

@@ -420,6 +420,21 @@ public sealed class LlmExchangeLogStoreTests : IDisposable
         using var check = connection.CreateCommand();
         check.CommandText = "SELECT sum(length(CAST(Body AS BLOB))) FROM ProxyRequestBlocks";
         Assert.Equal((long)body.Length, check.ExecuteScalar());
+        // Simulate a pre-block reader. Neither side may present a prefix as a complete body.
+        check.CommandText = "SELECT RequestBefore, RequestAfter, Id FROM ProxyExchanges WHERE SessionId='blocks'";
+        string exchangeId;
+        using (var legacy = check.ExecuteReader())
+        {
+            Assert.True(legacy.Read());
+            Assert.Empty(legacy.GetString(0));
+            Assert.Empty(legacy.GetString(1));
+            exchangeId = legacy.GetString(2);
+        }
+        var replay = new VibeRails.Data.Sqlite.Replay.ReplayStore(new(_dbPath, ProxyPath: _dbPath));
+        var detail = Assert.IsType<VibeRails.Data.Replay.ExchangeDetail>(replay.ExchangeDetail("blocks", exchangeId));
+        Assert.True(detail.DisplayTruncated);
+        Assert.Equal(System.Text.Encoding.UTF8.GetString(body)[..2_000_000], detail.Before);
+        Assert.Equal(detail.Before, detail.After);
         await using var export = await new VibeRails.Data.Sqlite.SqliteProxyExchangeArchiveReader(_dbPath)
             .PrepareAsync("blocks", ct);
         Assert.Equal("included", export.Status);
@@ -429,6 +444,57 @@ public sealed class LlmExchangeLogStoreTests : IDisposable
         Assert.Equal(text.Length, row.GetProperty("charsBefore").GetInt32());
         Assert.True(row.GetProperty("requestBefore").ValueEquals(text));
         Assert.True(row.GetProperty("requestAfter").ValueEquals(text));
+    }
+
+    /// <summary>
+    /// Review of VIBE-421: a spooled body was copied in one write transaction, holding the file's
+    /// write lock past every other writer's busy timeout. Between batches another writer gets in.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SpooledBlocksCommitInBatchesThatLetOtherWritersIn(bool interrupt)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        var body = new byte[SpoolBody.MemoryLimit + 16];
+        body.AsSpan().Fill((byte)'x');
+        context.Request.ContentLength = body.Length;
+        context.Request.Body = new MemoryStream(body);
+        var (_, file) = await SpoolBody.ReadAsync(context.Request, body.Length, ct);
+        Assert.NotNull(file);
+        using var store = new LlmExchangeLogStore(ConnectionString, queueCapacity: 4, maxQueuedChars: 128);
+        var batches = 0;
+        var exchange = Exchange("", "", sessionId: "batched");
+        store.AfterBlockBatch = () =>
+        {
+            batches++;
+            using var other = new SqliteConnection(ConnectionString + ";Pooling=False;Default Timeout=1");
+            other.Open();
+            using var write = other.CreateCommand();
+            // No busy wait: this fails at once if the writer still holds the lock.
+            write.CommandText = "PRAGMA busy_timeout=0; BEGIN IMMEDIATE; COMMIT;";
+            write.ExecuteNonQuery();
+            using var row = other.CreateCommand();
+            row.CommandText = "SELECT COUNT(*) FROM ProxyExchanges";
+            Assert.Equal(0L, row.ExecuteScalar()); // the row comes last and marks the blocks complete
+            if (interrupt && batches == 2) throw new IOException("Interrupted spool");
+        };
+        using (file)
+            store.Record(exchange with { Spool = file });
+        await store.WaitForDrainAsync().WaitAsync(TimeSpan.FromSeconds(30), ct);
+
+        Assert.True(batches >= 2, $"Only {batches} block batches were committed.");
+        Assert.Equal(interrupt ? 1 : 0, store.DroppedWrites);
+        Assert.Equal(interrupt ? 0 : 1, RowCount());
+        if (interrupt)
+        {
+            using var db = new SqliteConnection(ConnectionString);
+            db.Open();
+            using var check = db.CreateCommand();
+            check.CommandText = "SELECT count(*) FROM ProxyRequestBlocks";
+            Assert.Equal(0L, check.ExecuteScalar());
+        }
     }
 
     private int RowCount()

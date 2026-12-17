@@ -14,7 +14,13 @@ opens an attachment or calls a model. Only the selected string tokens are replac
 Malformed or duplicate fields and unsupported sources keep their originals.
 
 The first pass needs a screenshot or overview cue. Precision tasks, computer-use tools,
-code, logs and layout comparisons veto resizing. [ScreenshotCodec](ScreenshotCodec.cs)
+code, logs and layout comparisons veto new resizes. Text cues use whole words, so
+“login” does not match “log”. Each image uses the conversation through its own message.
+Repeated images reuse their first decision within the request and, when the terminal
+session ID is available, across turns. The process keeps up to 16,384 decisions keyed
+by session ID and image hash, separate from the codec cache. Later messages cannot
+change the eligibility of an image in an unchanged conversation prefix.
+[ScreenshotCodec](ScreenshotCodec.cs)
 also checks for dense contrast and closely spaced edges along both axes. This is a
 conservative heuristic. It cannot prove semantic legibility or recognize every control
 workflow. Computer-control clients should retain their original coordinate space.

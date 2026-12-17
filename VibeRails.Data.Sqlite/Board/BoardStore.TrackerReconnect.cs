@@ -10,8 +10,8 @@ public sealed partial class BoardStore
     /// pulled, so connecting that source again in the project reuses its id. Bookkeeping only: no
     /// card data, no foreign keys, ignored by older versions.
     /// </summary>
-    /// <remarks><c>ReconnectedUTC</c> is set when a Save reuses the id and <c>RefreshedUTC</c> when the
-    /// first writing pull after it has replaced the untouched imports.</remarks>
+    /// <remarks><c>ReconnectedUTC</c> is set when a Save reuses the id and <c>RefreshedUTC</c> when a
+    /// writing pull after it has gone through every page, replacing the untouched imports it read.</remarks>
     private const string TrackerReconnectSchemaSql = """
         CREATE TABLE IF NOT EXISTS BoardTrackerRetiredConnections (
             Provider TEXT NOT NULL,
@@ -27,11 +27,11 @@ public sealed partial class BoardStore
             ON BoardTrackerRetiredConnections(Provider, Source, RetiredUTC);
         """;
 
-    // Constant identifiers per provider; every external value is a parameter.
-    private static (string Connections, string Links, string LinkConnection, string PullAuthor) TrackerTables(string provider) => provider switch
+    // Constant identifiers per provider. Every external value is a parameter.
+    private static (string Connections, string Links, string LinkConnection, string LinkItem, string PullAuthor) TrackerTables(string provider) => provider switch
     {
-        "jira" => ("BoardJiraConnections", "BoardJiraLinks", "SiteId", "Jira"),
-        "ado" => ("BoardAdoConnections", "BoardAdoLinks", "ConnectionId", AdoAuthorLabel),
+        "jira" => ("BoardJiraConnections", "BoardJiraLinks", "SiteId", "IssueId", "Jira"),
+        "ado" => ("BoardAdoConnections", "BoardAdoLinks", "ConnectionId", "WorkItemId", AdoAuthorLabel),
         _ => throw new ArgumentOutOfRangeException(nameof(provider), provider, "Unknown tracker.")
     };
 
@@ -122,58 +122,53 @@ public sealed partial class BoardStore
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    /// <inheritdoc />
-    public async Task<int> ReplaceUntouchedImportsAfterReconnectAsync(string provider, string projectPath, string connectionId,
-        CancellationToken cancellationToken = default)
+    // Only the transaction inserting the replacement may remove the old card. If validation,
+    // insertion or linking fails, rollback retains the original card and its tracker identity.
+    private static async Task<bool> TryReplaceImportAsync(SqliteConnection db, SqliteTransaction transaction,
+        string provider, string project, string connectionId, object itemId, CancellationToken cancellationToken)
     {
         var tables = TrackerTables(provider);
-        var project = NormalizeProjectPath(projectPath);
+        await using var select = db.CreateCommand();
+        select.Transaction = transaction;
+        select.CommandText = UntouchedImportsSql(tables.Links, tables.LinkConnection, tables.LinkItem);
+        select.Parameters.AddWithValue("$provider", provider);
+        select.Parameters.AddWithValue("$connection", connectionId);
+        select.Parameters.AddWithValue("$project", project);
+        select.Parameters.AddWithValue("$pullAuthor", tables.PullAuthor);
+        select.Parameters.AddWithValue("$item", itemId);
+        if (await select.ExecuteScalarAsync(cancellationToken) is not string id ||
+            await ReadCardForWriteAsync(db, transaction, project, id, cancellationToken) is not { } card)
+            return false;
+        await DeleteCardInTransactionAsync(db, transaction, project, card, BoardAuthor.System(tables.PullAuthor),
+            trackerTombstones: false, cancellationToken);
+        return true;
+    }
+
+    /// <inheritdoc />
+    public async Task CompleteTrackerReconnectAsync(string provider, string connectionId, CancellationToken cancellationToken = default)
+    {
         await using var db = await OpenAsync(cancellationToken);
-        await using var transaction = db.BeginTransaction(IsolationLevel.Serializable);
-        await using (var claim = db.CreateCommand())
-        {
-            // Once per reconnect, in the transaction that deletes: a second pull finds nothing to do.
-            claim.Transaction = transaction;
-            claim.CommandText = """
-                UPDATE BoardTrackerRetiredConnections SET RefreshedUTC = $now
-                WHERE Provider = $provider AND ConnectionId = $id AND ReconnectedUTC IS NOT NULL AND RefreshedUTC IS NULL;
-                """;
-            claim.Parameters.AddWithValue("$provider", provider);
-            claim.Parameters.AddWithValue("$id", connectionId);
-            claim.Parameters.AddWithValue("$now", ToDb(DateTime.UtcNow));
-            if (await claim.ExecuteNonQueryAsync(cancellationToken) == 0)
-                return 0;
-        }
-        var untouched = new List<string>();
-        await using (var select = db.CreateCommand())
-        {
-            select.Transaction = transaction;
-            select.CommandText = UntouchedImportsSql(tables.Links, tables.LinkConnection);
-            select.Parameters.AddWithValue("$connection", connectionId);
-            select.Parameters.AddWithValue("$project", project);
-            select.Parameters.AddWithValue("$pullAuthor", tables.PullAuthor);
-            await using var reader = await select.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
-                untouched.Add(reader.GetString(0));
-        }
-        var author = BoardAuthor.System(tables.PullAuthor);
-        foreach (var cardId in untouched)
-        {
-            if (await ReadCardForWriteAsync(db, transaction, project, cardId, cancellationToken) is { } card)
-                await DeleteCardInTransactionAsync(db, transaction, project, card, author, trackerTombstones: false, cancellationToken);
-        }
-        await transaction.CommitAsync(cancellationToken);
-        return untouched.Count;
+        await using var command = db.CreateCommand();
+        command.CommandText = """
+            UPDATE BoardTrackerRetiredConnections SET RefreshedUTC = $now
+            WHERE Provider = $provider AND ConnectionId = $id AND ReconnectedUTC IS NOT NULL AND RefreshedUTC IS NULL;
+            """;
+        command.Parameters.AddWithValue("$provider", provider);
+        command.Parameters.AddWithValue("$id", connectionId);
+        command.Parameters.AddWithValue("$now", ToDb(DateTime.UtcNow));
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     /// <summary>
-    /// Live cards this connection imported that hold nothing the import did not write: only the
-    /// "created" Card Log row and the pull's own notes, no flag, block or pin, no write after those
-    /// rows (a move or edit touches the card), and no row in any table that records work on a card.
-    /// When in doubt the card is kept: keeping an untouched card costs nothing, since its link
-    /// still makes it "already imported".
+    /// Live cards this connection imported before the reconnect, for the requested item,
+    /// that hold nothing the import did not write: only the "created" Card Log row and the pull's
+    /// own notes, no flag, block or pin, no write after those rows (a move or edit touches the
+    /// card), and no row in any table that records work on a card. A card imported after the
+    /// reconnect is already fresh, so a pull that stopped part way and runs again never replaces
+    /// it twice. When in doubt the card is kept: keeping an untouched card costs nothing, since its
+    /// link still makes it "already imported".
     /// </summary>
-    private static string UntouchedImportsSql(string links, string linkConnection)
+    private static string UntouchedImportsSql(string links, string linkConnection, string linkItem)
     {
         string[] work =
         [
@@ -185,7 +180,10 @@ public sealed partial class BoardStore
         var noWork = string.Join("\n  AND ", work.Select(table => $"NOT EXISTS (SELECT 1 FROM {table} w WHERE w.CardId = c.Id)"));
         return $"""
             SELECT c.Id FROM BoardCards c JOIN {links} l ON l.CardId = c.Id
-            WHERE l.{linkConnection} = $connection AND c.ProjectPath = $project{ProjectPathCollation} AND c.DeletedUTC IS NULL
+            JOIN BoardTrackerRetiredConnections r ON r.Provider = $provider AND r.ConnectionId = $connection
+            WHERE l.{linkConnection} = $connection AND l.{linkItem} = $item
+              AND c.ProjectPath = $project{ProjectPathCollation} AND c.DeletedUTC IS NULL
+              AND r.RefreshedUTC IS NULL AND c.CreatedUTC < r.ReconnectedUTC
               AND c.Flagged = 0 AND c.Blocked = 0 AND COALESCE(c.Pinned, 0) = 0
               AND NOT EXISTS (SELECT 1 FROM BoardComments m WHERE m.CardId = c.Id
                   AND NOT (m.Kind = 'created' OR (m.AuthorKind = 'agent' AND m.AuthorLabel = $pullAuthor

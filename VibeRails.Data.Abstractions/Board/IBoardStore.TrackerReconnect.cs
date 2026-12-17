@@ -31,14 +31,7 @@ public partial interface IBoardStore
     Task MarkTrackerReconnectedAsync(string provider, string connectionId, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
 
-    /// <summary>
-    /// Once per reconnect (the first writing pull after <see cref="MarkTrackerReconnectedAsync"/>),
-    /// permanently deletes the live cards <paramref name="connectionId"/> imported that nothing has
-    /// changed since: no comment, note, edit, move, flag, pin, attachment, session, commit, link,
-    /// handoff, review, check or research beyond what the import itself wrote. No tracker tombstone
-    /// is written, so the same pull imports those items again, fresh. Cards with anything new are
-    /// kept, and their links make them "already imported". Returns how many were deleted.
-    /// </summary>
-    Task<int> ReplaceUntouchedImportsAfterReconnectAsync(string provider, string projectPath, string connectionId,
-        CancellationToken cancellationToken = default) => Task.FromResult(0);
+    /// <summary>Ends a pending reconnect: a writing pull went through every page. Later pulls replace nothing.</summary>
+    Task CompleteTrackerReconnectAsync(string provider, string connectionId, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
 }

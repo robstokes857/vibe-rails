@@ -295,8 +295,10 @@ The five authenticated provider routes accept **100 MiB (104,857,600 bytes)** by
 Only the public `increased_request_size` flag raises that to **500 MiB (524,288,000 bytes)**.
 The desktop fetches that boolean and, for an active saver, `image_compression` independently
 from fixed HTTPS GETs under `https://viberails.ai/api/public/v1/`. A shared refresh per key
-keeps on and off values until the source Expires deadline, at most 15 minutes. A three-second
-timeout or bad response defaults that switch to off for 30 seconds. Each admitted request
+uses the server's max-age or the interval from Date to Expires, at most 15 minutes.
+Only the first read waits for the network (up to three seconds). Later refreshes run in the
+background. An expired or failed read defaults to off. Failures delay the next retry by
+15 minutes, doubling up to two hours until a success. Each admitted request
 keeps its snapshot. Neither flag changes provider quotas or lower gateway upload limits.
 
 The relay checks declared sizes before the first read. HTTP/1.1 chunk framing has a separate
@@ -304,7 +306,9 @@ wire allowance. The relay counts decoded payload bytes before any rewrite and re
 413 with recovery advice before sending any oversized request upstream. Provider errors pass
 through. Large uploads add disk I/O and delay the start of the provider request.
 
-Per process, four active relays bound rewrite and response buffers. The relay keeps up to
+Per process, up to four uploads buffer in memory concurrently. A separate pool of four
+permits covers rewriting and final capture. Streaming responses and uploads waiting
+for disk capacity hold neither permit. The relay keeps up to
 32 MiB of request bytes in memory per upload before spilling to private delete-on-close files.
 Three 500 MiB reservations cap temporary request data at 1,500 MiB across uploads, queued
 captures, inspection and the SQLite writer. Additional requests wait for capacity. A response
@@ -315,9 +319,11 @@ reservations until both consumers release them. These are component bounds. UTF-
 codec buffers, SQLite pages and the runtime add memory beyond the payload sizes.
 
 The persistent exchange log can grow by hundreds of MiB **per turn**. A large unchanged
-request is stored once as ordered `ProxyRequestBlocks` in the same transaction as the
-`ProxyExchanges` row. `RequestChunked` identifies these rows. The two text columns retain
-Replay previews and the exporter streams both complete copies. Allow additional space for
+request is stored once as ordered `ProxyRequestBlocks` in batches of 32 blocks. The
+`ProxyExchanges` row with `RequestChunked` set is published last. Older exporters see
+empty request fields. Replay reads a bounded preview from the blocks and the current
+exporter streams both complete copies. Retention deletes the blocks and their exchange
+together. Allow additional space for
 the SQLite WAL and exports. Incomplete reads carry `CaptureIssue`. Queue drops, failed writes
 and incomplete inspections are logged. The scanner searches every decoded block with overlap
 and uses a bounded copy of the JSON envelope for tool attribution.

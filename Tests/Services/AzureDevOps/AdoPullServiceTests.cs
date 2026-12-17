@@ -696,6 +696,55 @@ public sealed class AdoPullServiceTests : IDisposable
     }
 
     /// <summary>
+    /// A reconnect must not keep spending the entire detail budget on live imports.
+    /// </summary>
+    [Fact]
+    public async Task ReconnectThatDefersItemsSpendsNextBudgetOnNewItems()
+    {
+        var service = Service();
+        var first = await service.SaveAsync(_project, (await BoardWithLanes()).Id, Save(), Pat, Ct);
+        var items = Enumerable.Range(1, 41).Select(id => Item(id, "Item " + id, "Bug", "New")).ToArray();
+        _ado.Serve(items[..40]);
+        Assert.Equal(40, (await service.PullAsync(_project, first.BoardId, false, Ct)).Created);
+        Assert.True(await service.UnlinkAsync(_project, first.BoardId, Ct));
+        var again = await service.SaveAsync(_project, first.BoardId, Save(), Pat, Ct);
+        _ado.Serve(items);
+        foreach (var item in items[..40]) _ado.Oversized.Add(item.Id);
+        var refresh = await service.PullAsync(_project, again.BoardId, false, Ct);
+        Assert.Contains("wait for the next pull", refresh.Message);
+        Assert.Equal(40, (await _store.GetCardsAsync(_project, Ct, again.BoardId)).Count);
+        _ado.BatchSizes.Clear();
+        var next = await service.PullAsync(_project, again.BoardId, false, Ct);
+        Assert.Equal((1, 40), (next.Created, next.AlreadyImported));
+        Assert.Equal([1], _ado.BatchSizes);
+    }
+
+    [Fact]
+    public async Task AReconnect_KeepsCardsWhoseItemsLeftTheQuery_AndEndsAfterOnePull()
+    {
+        var service = Service();
+        var first = await service.SaveAsync(_project, (await BoardWithLanes()).Id, Save(), Pat, Ct);
+        _ado.Serve(Item(1, "Still queried", "Bug", "New"), Item(2, "Closed long ago", "Bug", "New"));
+        await service.PullAsync(_project, first.BoardId, dryRun: false, Ct);
+        var before = (await _store.GetCardsAsync(_project, Ct, first.BoardId)).ToDictionary(card => card.Title);
+
+        Assert.True(await service.UnlinkAsync(_project, first.BoardId, Ct));
+        var again = await service.SaveAsync(_project, first.BoardId, Save(), Pat, Ct);
+        _ado.Serve(Item(1, "Still queried", "Bug", "New"));
+        var report = await service.PullAsync(_project, again.BoardId, dryRun: false, Ct);
+
+        Assert.Contains("Reconnected: 1 cards", report.Message, StringComparison.Ordinal);
+        var after = (await _store.GetCardsAsync(_project, Ct, again.BoardId)).ToDictionary(card => card.Title);
+        Assert.Equal(before["Closed long ago"].Id, after["Closed long ago"].Id);
+        Assert.NotEqual(before["Still queried"].Id, after["Still queried"].Id);
+
+        _ado.BatchSizes.Clear();
+        var next = await service.PullAsync(_project, again.BoardId, dryRun: false, Ct);
+        Assert.Equal((0, 1), (next.Created, next.AlreadyImported));
+        Assert.Empty(_ado.BatchSizes);
+    }
+
+    /// <summary>
     /// A saved link names no team, and a query using @CurrentIteration without naming one is refused
     /// outside a team context. Before disabling the connection the pull runs it once more as the
     /// project's default team (VIBE-423).

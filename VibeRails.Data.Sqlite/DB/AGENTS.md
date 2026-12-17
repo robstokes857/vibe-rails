@@ -152,6 +152,12 @@ error bodies, unsupported formats, malformed JSON/events and missing fields leav
 rows are never backfilled, older writers can omit the column, and schema generation stays at 1.
 The same trailing-column read cost and no-index rule apply as for the requested model fields.
 
+`proxy-exchanges/4` stores large, unchanged requests once as ordered `ProxyRequestBlocks`.
+The writer commits at most 32 blocks at a time and inserts the `RequestChunked` exchange
+last. Its non-null legacy request columns stay empty so older exporters cannot mistake a
+prefix for the full body. Replay limits its block read to the display preview and current
+exports verify the full character count. Retention removes blocks by exchange ID inside
+the transaction deleting those exchanges. Keep pre-block databases readable.
 
 This document describes the database layer: Environments, Sandboxes, AgentMetadata, Sessions, UserInputs, and supporting tables.
 

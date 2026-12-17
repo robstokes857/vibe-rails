@@ -504,7 +504,7 @@ public sealed class AdoPullService(
 
         // Every batch is read before anything is applied, so a pull that stops part way writes
         // nothing. The first writing pull after a reconnect (VIBE-423) also reads the items its
-        // live cards hold, and replaces the cards nobody touched only once every batch is in.
+        // live cards hold, and replaces the untouched ones it read once every batch is in.
         var queriedIds = ids.Value.Ids.Take(AzureDevOpsClient.MaxItems).Distinct().ToArray();
         var refresh = !dryRun && await store.IsTrackerReconnectPendingAsync(TrackerProviders.Ado, connection.Id, cancellationToken);
         var imported = await store.GetAdoImportStatesAsync(connection.ProjectPath, connection.Id, queriedIds, cancellationToken);
@@ -518,22 +518,21 @@ public sealed class AdoPullService(
                 return Stopped(read.Outcome, read.Detail);
         }
         var replaced = 0;
-        // Only when every item was read, so each replaced card is imported again in this pull.
-        if (refresh && budget.Deferred == 0)
+        var readIds = items.Select(item => item.Id).ToHashSet();
+        foreach (var (id, live) in imported)
+            if (!refresh || !live || !readIds.Contains(id)) counts.Add(TrackerImport.Classify(true, live));
+        foreach (var item in items)
         {
-            replaced = await store.ReplaceUntouchedImportsAfterReconnectAsync(TrackerProviders.Ado,
-                connection.ProjectPath, connection.Id, cancellationToken);
-            imported = await store.GetAdoImportStatesAsync(connection.ProjectPath, connection.Id, queriedIds, cancellationToken);
-        }
-        foreach (var live in imported.Values) counts.Add(TrackerImport.Classify(true, live));
-        foreach (var item in items.Where(item => !imported.ContainsKey(item.Id)))
-        {
+            var replace = imported.TryGetValue(item.Id, out var live);
+            if (replace && (!refresh || !live)) continue;
             try
             {
                 var pointsField = plan.PointsField
                     ?? (plan.DetectPoints ? AdoFieldMapping.DetectPointsField(item, plan.FieldSet) : null);
-                var (state, madeLane) = await ApplyWorkItemAsync(connection, plan, pointsField, item, lanes, overflowId, dryRun, cancellationToken);
+                var (state, madeLane) = await ApplyWorkItemAsync(connection, plan, pointsField, item, lanes, overflowId,
+                    dryRun, replace, cancellationToken);
                 counts.Add(state);
+                if (replace && state == TrackerImportState.New) replaced++;
                 if (madeLane)
                 {
                     overflowId = await RefreshOverflowAsync(connection, cancellationToken) ?? overflowId;
@@ -550,6 +549,10 @@ public sealed class AdoPullService(
             }
         }
 
+        // End the refresh even if the budget deferred items. Subsequent pulls spend the
+        // budget on unlinked items instead of repeatedly reading the same live imports.
+        if (refresh)
+            await store.CompleteTrackerReconnectAsync(TrackerProviders.Ado, connection.Id, cancellationToken);
         var message = counts.Message(dryRun);
         if (replaced > 0)
             message += $" Reconnected: {replaced} cards nothing had changed were replaced by fresh imports; cards with local work were kept.";
@@ -720,7 +723,7 @@ public sealed class AdoPullService(
     /// </summary>
     private async Task<(TrackerImportState State, bool MadeLane)> ApplyWorkItemAsync(
         BoardAdoConnectionRecord connection, PullPlan plan, string? pointsField, AdoWorkItem item,
-        IReadOnlyList<BoardColumnRecord> lanes, string? overflowId, bool dryRun, CancellationToken cancellationToken)
+        IReadOnlyList<BoardColumnRecord> lanes, string? overflowId, bool dryRun, bool replace, CancellationToken cancellationToken)
     {
         // Linked IDs (including deleted cards) were removed before fetching full work items.
         const TrackerImportState state = TrackerImportState.New;
@@ -746,7 +749,7 @@ public sealed class AdoPullService(
             false, null, mapped.Type, connection.BoardId, false),
             new BoardAdoLinkRecord(string.Empty, connection.Id, item.Id, item.Rev, item.ChangedDate, mapped.AssigneeDisplay,
                 DateTime.UtcNow, TrackerLinkMapping.Serialize(pointsField, mapped.State)),
-            cancellationToken);
+            cancellationToken, replaceUntouched: replace);
         // Null: a concurrent pull imported the work item first.
         if (card is null)
             return (TrackerImportState.Imported, madeLane);

@@ -425,7 +425,9 @@ public class TerminalRunner
         if (spawnCliDirectly) return null;
         presence?.PrepareShell(session.Environment);
         if (spawnInteractiveMac || string.IsNullOrWhiteSpace(session.Command)) return null;
-        return presence is null ? session.Command
+        if (presence is null) return session.Command;
+        return session.ShellLaunchCommand is { } launch
+            ? AgentLaunchLifetime.TrackLaunch(session.SetupCommands, launch, OperatingSystem.IsWindows())
             : AgentLaunchLifetime.TrackCommand(session.Command, OperatingSystem.IsWindows());
     }
 

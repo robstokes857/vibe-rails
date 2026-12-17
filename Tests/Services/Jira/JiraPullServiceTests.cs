@@ -737,6 +737,92 @@ public sealed class JiraPullServiceTests : IDisposable
         Assert.DoesNotContain("Reconnected", next.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task FailedReplacementLinkRollsBackTheOriginalCardAndLink()
+    {
+        var service = Service();
+        var first = await service.SaveAsync(_project, (await BoardWithLanes()).Id, LinkSave(), "secret-token", Ct);
+        var issue = Issue("100", "SCRUM-1", "2026-09-01T00:00:00.000Z", "Original", "Task", "Medium", "Backlog");
+        _jira.Pages.Enqueue(Page(issue));
+        await service.PullAsync(_project, first.BoardId, false, Ct);
+        var before = Assert.Single(await _store.GetCardsAsync(_project, Ct, first.BoardId));
+        Assert.True(await service.UnlinkAsync(_project, first.BoardId, Ct));
+        var again = await service.SaveAsync(_project, first.BoardId, LinkSave(), "secret-token", Ct);
+
+        using var db = new SqliteConnection(_connectionString);
+        await db.OpenAsync(Ct);
+        using var fail = db.CreateCommand();
+        fail.CommandText = """
+            CREATE TRIGGER FailRelink BEFORE INSERT ON BoardJiraLinks
+            BEGIN SELECT RAISE(ABORT, 'relink failed'); END;
+            """;
+        await fail.ExecuteNonQueryAsync(Ct);
+        _jira.Pages.Enqueue(Page(issue with { Summary = "Updated" }));
+        var report = await service.PullAsync(_project, again.BoardId, false, Ct);
+        Assert.Equal(1, report.Failed);
+        var after = Assert.Single(await _store.GetCardsAsync(_project, Ct, again.BoardId));
+        Assert.Equal((before.Id, before.Title), (after.Id, after.Title));
+        Assert.Equal(before.Id, (await _store.FindJiraLinkAsync(again.Id, issue.Id, Ct))?.CardId);
+    }
+
+    [Fact]
+    public async Task AReconnect_KeepsUntouchedCardsWhoseIssuesLeftTheFilter()
+    {
+        var service = Service();
+        var first = await service.SaveAsync(_project, (await BoardWithLanes()).Id, LinkSave(), "secret-token", Ct);
+        var open = Issue("100", "SCRUM-1", "2026-09-01T00:00:00.000Z", "Open", "Task", "Medium", "Backlog");
+        var finished = Issue("101", "SCRUM-2", "2026-09-01T00:00:00.000Z", "Finished long ago", "Task", "Medium", "Backlog");
+        _jira.Pages.Enqueue(Page(open, finished));
+        await service.PullAsync(_project, first.BoardId, false, Ct);
+        var before = (await _store.GetCardsAsync(_project, Ct, first.BoardId)).ToDictionary(card => card.Title);
+
+        Assert.True(await service.UnlinkAsync(_project, first.BoardId, Ct));
+        var again = await service.SaveAsync(_project, first.BoardId, LinkSave(), "secret-token", Ct);
+        _jira.Pages.Enqueue(Page(open));
+        var report = await service.PullAsync(_project, again.BoardId, false, Ct);
+
+        Assert.Contains("Reconnected: 1 cards", report.Message, StringComparison.Ordinal);
+        var after = (await _store.GetCardsAsync(_project, Ct, again.BoardId)).ToDictionary(card => card.Title);
+        Assert.Equal(before["Finished long ago"].Id, after["Finished long ago"].Id);
+        Assert.NotEqual(before["Open"].Id, after["Open"].Id);
+    }
+
+    /// <summary>
+    /// A reconnect pull that stops on a later page leaves even the first page untouched.
+    /// </summary>
+    [Fact]
+    public async Task AReconnectPullStoppedOnALaterPage_ReplacesEachCardOnce()
+    {
+        var service = Service();
+        var first = await service.SaveAsync(_project, (await BoardWithLanes()).Id, LinkSave(), "secret-token", Ct);
+        var one = Issue("100", "SCRUM-1", "2026-09-01T00:00:00.000Z", "Page one", "Task", "Medium", "Backlog");
+        var two = Issue("101", "SCRUM-2", "2026-09-01T00:00:00.000Z", "Page two", "Task", "Medium", "Backlog");
+        _jira.Pages.Enqueue(Page(one, two));
+        await service.PullAsync(_project, first.BoardId, false, Ct);
+        var before = (await _store.GetCardsAsync(_project, Ct, first.BoardId)).ToDictionary(card => card.Title);
+
+        Assert.True(await service.UnlinkAsync(_project, first.BoardId, Ct));
+        var again = await service.SaveAsync(_project, first.BoardId, LinkSave(), "secret-token", Ct);
+        _jira.Pages.Enqueue(new JiraSearchPage([one], "page-2"));
+        _jira.LaterPagesOutcome = JiraCallOutcome.RateLimited;
+        Assert.Equal("rate-limited", (await service.PullAsync(_project, again.BoardId, false, Ct)).Outcome);
+        var stopped = (await _store.GetCardsAsync(_project, Ct, again.BoardId)).ToDictionary(card => card.Title);
+        Assert.Equal(before["Page one"].Id, stopped["Page one"].Id);
+        Assert.Equal(before["Page two"].Id, stopped["Page two"].Id);
+
+        _jira.LaterPagesOutcome = null;
+        _jira.Pages.Enqueue(new JiraSearchPage([one], "page-2"));
+        _jira.Pages.Enqueue(Page(two));
+        var report = await service.PullAsync(_project, again.BoardId, false, Ct);
+        Assert.Equal((2, 0), (report.Created, report.AlreadyImported));
+        var after = (await _store.GetCardsAsync(_project, Ct, again.BoardId)).ToDictionary(card => card.Title);
+        Assert.NotEqual(stopped["Page one"].Id, after["Page one"].Id);
+        Assert.NotEqual(before["Page two"].Id, after["Page two"].Id);
+
+        _jira.Pages.Enqueue(Page(one, two));
+        Assert.DoesNotContain("Reconnected", (await service.PullAsync(_project, again.BoardId, false, Ct)).Message, StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// A writing pull that waited for the lock reads the connection and its token only once it holds
     /// it, so a token saved meanwhile is the one used (and never marked expired by the old one).
@@ -1393,6 +1479,8 @@ public sealed class JiraPullServiceTests : IDisposable
     {
         public Queue<JiraSearchPage> Pages { get; } = new();
         public JiraCallOutcome Outcome { get; set; } = JiraCallOutcome.Ok;
+        /// <summary>When set, every page after the first answers with this outcome.</summary>
+        public JiraCallOutcome? LaterPagesOutcome { get; set; }
         public string? Detail { get; set; }
         public TimeSpan RetryAfter { get; set; } = TimeSpan.FromSeconds(1);
         public int Searches { get; private set; }
@@ -1437,6 +1525,8 @@ public sealed class JiraPullServiceTests : IDisposable
             BoardSearchFields.Add(storyPointsFieldId);
             if (Outcome != JiraCallOutcome.Ok)
                 return Task.FromResult(new JiraCallResult<JiraSearchPage>(Outcome, null, Detail, RetryAfter));
+            if (nextPageToken is not null && LaterPagesOutcome is { } later)
+                return Task.FromResult(new JiraCallResult<JiraSearchPage>(later, null, Detail, RetryAfter));
             return Task.FromResult(new JiraCallResult<JiraSearchPage>(JiraCallOutcome.Ok, Pages.Dequeue(), null, null));
         }
 
@@ -1464,6 +1554,8 @@ public sealed class JiraPullServiceTests : IDisposable
             Assert.DoesNotContain("/rest/api/3/search?", siteUrl);
             if (Outcome != JiraCallOutcome.Ok)
                 return Task.FromResult(new JiraCallResult<JiraSearchPage>(Outcome, null, Detail, RetryAfter));
+            if (nextPageToken is not null && LaterPagesOutcome is { } later)
+                return Task.FromResult(new JiraCallResult<JiraSearchPage>(later, null, Detail, RetryAfter));
             return Task.FromResult(new JiraCallResult<JiraSearchPage>(JiraCallOutcome.Ok, Pages.Dequeue(), null, null));
         }
 

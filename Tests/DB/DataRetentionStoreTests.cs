@@ -403,6 +403,39 @@ public sealed class DataRetentionStoreTests : IDisposable
         Assert.Equal(1, result.SessionsDeleted);
     }
 
+    /// <summary>
+    /// Review of VIBE-421: a spooled request's body lives in ProxyRequestBlocks, which has no
+    /// foreign key. Retention deleted the exchange row and left its blocks, up to 500 MiB each.
+    /// </summary>
+    [Fact]
+    public async Task PrunedExchangesTakeTheirRequestBlocksWithThem()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(_directory);
+        var repository = new Repository(State);
+        var old = await Session(repository, "old", _now.AddMonths(-2), exported: true);
+        var recent = await Session(repository, "recent", _now.AddDays(-2), exported: true);
+        SeedProxy(("pruned", old, _now.AddDays(-10)), ("kept", recent, _now.AddDays(-2)));
+        using (var proxy = SqliteConnectionFactory.Open(new SqliteConnectionStringBuilder { DataSource = Proxy, Pooling = false }.ToString()))
+        {
+            using var blocks = proxy.CreateCommand();
+            blocks.CommandText = """
+                CREATE TABLE ProxyRequestBlocks (ExchangeId TEXT NOT NULL, Part INTEGER NOT NULL, Body TEXT NOT NULL,
+                    PRIMARY KEY (ExchangeId, Part)) WITHOUT ROWID;
+                INSERT INTO ProxyRequestBlocks VALUES ('pruned',0,'a'),('pruned',1,'b'),('kept',0,'c');
+                """;
+            blocks.ExecuteNonQuery();
+        }
+
+        var result = await new SqliteDataRetentionStore(State, Proxy).PruneAsync(_now, ct);
+
+        Assert.Equal(1, result.ProxyExchangesDeleted);
+        using var check = SqliteConnectionFactory.Open(new SqliteConnectionStringBuilder { DataSource = Proxy, Pooling = false }.ToString());
+        using var remaining = check.CreateCommand();
+        remaining.CommandText = "SELECT group_concat(ExchangeId || ':' || Part, ',') FROM ProxyRequestBlocks;";
+        Assert.Equal("kept:0", remaining.ExecuteScalar());
+    }
+
     private async Task<string> Skipped(string id)
     {
         using var connection = SqliteConnectionFactory.Open(State);

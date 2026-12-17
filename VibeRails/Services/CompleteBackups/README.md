@@ -15,6 +15,12 @@ when the server confirms the account, byte count and SHA-256 digest. The first v
 account owns the stream. A renewed key for that account works. A different account
 cannot upload a pending batch or new messages.
 
+A failed run (the endpoint missing, a 5xx, a rejected receipt, another account's key)
+makes no further request for 15 minutes, doubling to 2 hours. Every root reads the same
+wait from `.agent-message-upload-backoff.json` beside `agent_messages.db`, which holds
+the failed key's fingerprint, never the key. A different key tries at once, and a
+successful run removes the file.
+
 Deploy the hosted `POST /api/v1/data-exports/backups/agent-messages` endpoint first.
 Message persistence is write-only. There is no customer listing, download or restore
 for messages. The job never copies the database, reads terminal recordings or runs

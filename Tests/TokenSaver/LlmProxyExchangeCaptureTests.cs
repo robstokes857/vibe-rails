@@ -102,10 +102,18 @@ public sealed class LlmProxyExchangeCaptureTests
             Assert.Equal(3, SpoolBody.Reserved);
             Assert.Equal(3L * bytes.Length, files.Sum(f => f.Length));
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            var waiting = Upload(timeout.Token);
-            Assert.False(waiting.IsCompleted);
-            timeout.Cancel();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+            var waiting = Enumerable.Range(0, 4).Select(_ => Upload(timeout.Token)).ToArray();
+            Assert.All(waiting, task => Assert.False(task.IsCompleted));
+            try
+            {
+                var small = new DefaultHttpContext().Request;
+                small.ContentLength = 1;
+                small.Body = new MemoryStream([42]);
+                var result = await SpoolBody.ReadAsync(small, bytes.Length, ct).WaitAsync(TimeSpan.FromSeconds(5), ct);
+                Assert.Equal(new byte[] { 42 }, result.Bytes);
+            }
+            finally { timeout.Cancel(); }
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Task.WhenAll(waiting));
             Assert.Equal(3, SpoolBody.Reserved);
         }
         finally
@@ -115,6 +123,81 @@ public sealed class LlmProxyExchangeCaptureTests
         Assert.Equal(0, SpoolBody.Reserved);
         using var next = await Upload(ct);
         Assert.Equal(bytes.Length, next.Length);
+    }
+
+    /// <summary>
+    /// Review of VIBE-421: a relay slot was held until the whole response had streamed, so with
+    /// four model turns streaming a fifth request got no response at all until one of them ended.
+    /// </summary>
+    [Fact]
+    public async Task StreamingResponses_DoNotHoldBackFurtherRequests()
+    {
+        const int requests = 6;
+        var ct = TestContext.Current.CancellationToken;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var upstream = new HeldStreamUpstream(requests, release.Task);
+        var auth = new Mock<ILlmProxyAuthGate>();
+        auth.Setup(a => a.ValidateTokens(It.IsAny<string?>(), It.IsAny<string?>())).Returns(true);
+        var relays = Enumerable.Range(0, requests).Select(_ =>
+        {
+            var context = new DefaultHttpContext();
+            context.Request.Method = "POST";
+            context.Request.Path = "/llm/openai/v1/responses";
+            byte[] body = "{\"model\":\"m\"}"u8.ToArray();
+            context.Request.Body = new MemoryStream(body);
+            context.Request.ContentLength = body.Length;
+            context.Response.Body = new MemoryStream();
+            return LlmProxyRelay.HandleAsync(context, new PerCallClientFactory(upstream), auth.Object,
+                Mock.Of<ILlmProxyEventSink>(), new Uri("https://api.openai.com/v1/responses"), "openai", "test proxy",
+                bodyTransform: null, ct, new RecordingExchangeSink());
+        }).ToArray();
+        try
+        {
+            await upstream.AllSent.WaitAsync(TimeSpan.FromSeconds(30), ct);
+        }
+        finally { release.TrySetResult(); }
+        await Task.WhenAll(relays);
+    }
+
+    private sealed class PerCallClientFactory(HttpMessageHandler handler) : IHttpClientFactory
+    {
+        // The relay sets Timeout on every client, which a shared HttpClient refuses after its first request.
+        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
+    }
+
+    private sealed class HeldStreamUpstream(int expected, Task release) : HttpMessageHandler
+    {
+        private readonly TaskCompletionSource _allSent = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _sent;
+        internal Task AllSent => _allSent.Task;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (Interlocked.Increment(ref _sent) == expected) _allSent.TrySetResult();
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new HeldStream(release)) };
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue("text/event-stream");
+            return Task.FromResult(response);
+        }
+    }
+
+    // A response that streams until the test releases it, like a model turn in progress.
+    private sealed class HeldStream(Task release) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await release.WaitAsync(cancellationToken);
+            return 0;
+        }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private sealed class InterruptedUpload(CancellationTokenSource cancel, bool cancellation) : MemoryStream(new byte[128])

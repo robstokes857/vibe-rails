@@ -125,7 +125,8 @@ public sealed partial class BoardStore
     }
 
     public async Task<BoardCardRecord?> CreateJiraCardAsync(
-        string projectPath, NewBoardCard card, BoardJiraLinkRecord link, CancellationToken cancellationToken = default)
+        string projectPath, NewBoardCard card, BoardJiraLinkRecord link, CancellationToken cancellationToken = default,
+        bool replaceUntouched = false)
     {
         var project = NormalizeProjectPath(projectPath);
         await using var connection = await OpenAsync(cancellationToken);
@@ -136,7 +137,9 @@ public sealed partial class BoardStore
             exists.CommandText = "SELECT 1 FROM BoardJiraLinks WHERE SiteId = $site AND IssueId = $issue UNION ALL SELECT 1 FROM BoardDeletedTrackerItems WHERE Provider = 'jira' AND ConnectionId = $site AND ItemId = $issue;";
             exists.Parameters.AddWithValue("$site", link.SiteId);
             exists.Parameters.AddWithValue("$issue", link.IssueId);
-            if (await exists.ExecuteScalarAsync(cancellationToken) is not null)
+            if (await exists.ExecuteScalarAsync(cancellationToken) is not null &&
+                (!replaceUntouched || !await TryReplaceImportAsync(connection, transaction, "jira", project,
+                    link.SiteId, link.IssueId, cancellationToken)))
                 return null;
         }
 

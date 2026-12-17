@@ -19,7 +19,9 @@ public sealed class AgentMessagePublisherTests
     private readonly Cloud cloud = new();
     private string key = "first-key";
     private AgentMessageStore Store => new(Path.Combine(root, "agent_messages.db"));
-    private AgentMessagePublisher Publisher => new(Store, new BackupTransport(new HttpClient(cloud)), () => key, root);
+    private DateTime now = new(2026, 12, 17, 0, 0, 0, DateTimeKind.Utc);
+    private AgentMessagePublisher Publisher => new(Store, new BackupTransport(new HttpClient(cloud)), () => key, root)
+        { Clock = () => now };
 
     [Fact]
     public async Task UnlinkedOrUnusedInstallationMakesNoRequests()
@@ -158,10 +160,48 @@ public sealed class AgentMessagePublisherTests
         cloud.Invalid = error;
         await Assert.ThrowsAsync<InvalidDataException>(() => Publisher.TickAsync(Ct));
         cloud.Invalid = null;
+        now += AgentMessagePublisher.FirstRetry;
         await Publisher.TickAsync(Ct);
         Assert.Equal(2, cloud.Uploads.Count);
         Assert.Equal(cloud.Uploads[0], cloud.Uploads[1]);
         Assert.Single(cloud.Pages);
+    }
+
+    /// <summary>
+    /// Review of VIBE-426: a failed delivery was sent again on every one-minute tick of every root,
+    /// forever, and an account mismatch asked viberails.ai for the account each minute. The next
+    /// attempt now waits 15 minutes, doubling to 2 hours, across processes; a success resets it.
+    /// </summary>
+    [Fact]
+    public async Task FailedDeliveryBacksOffAcrossProcessesAndASuccessResetsIt()
+    {
+        await using var a = await AgentMessageToolTests.Peer.Launch(root);
+        cloud.Invalid = "hash";
+        await Assert.ThrowsAsync<InvalidDataException>(() => Publisher.TickAsync(Ct));
+        var attempts = 1;
+        foreach (var wait in new[] { 15, 30, 60, 120, 120 })
+        {
+            now += TimeSpan.FromMinutes(wait - 1);
+            await Publisher.TickAsync(Ct); // another root, a minute early: no request
+            Assert.Equal(attempts, cloud.Uploads.Count);
+            now += TimeSpan.FromMinutes(1);
+            await Assert.ThrowsAsync<InvalidDataException>(() => Publisher.TickAsync(Ct));
+            Assert.Equal(++attempts, cloud.Uploads.Count);
+        }
+
+        // Another account's key is refused once, then waits too, without asking for the account.
+        key = "other-account";
+        var checks = cloud.AccountChecks;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Publisher.TickAsync(Ct));
+        await Publisher.TickAsync(Ct);
+        Assert.Equal(checks + 1, cloud.AccountChecks);
+
+        key = "first-key";
+        cloud.Invalid = null;
+        now += AgentMessagePublisher.MaxRetry;
+        await Publisher.TickAsync(Ct);
+        Assert.Single(cloud.Pages);
+        Assert.False(File.Exists(Path.Combine(root, AgentMessagePublisher.BackoffFileName)));
     }
 
     [Fact]

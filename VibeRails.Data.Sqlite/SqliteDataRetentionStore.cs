@@ -215,11 +215,20 @@ public sealed class SqliteDataRetentionStore(
             if (await check.ExecuteScalarAsync(cancellationToken) is null)
                 return (0, true);
         }
+        // A spooled request (proxy-exchanges/4) keeps its body in ProxyRequestBlocks, which has no
+        // foreign key: its blocks go in the same transaction as the row, or they stay forever.
+        bool blocks;
+        using (var check = proxy.CreateCommand())
+        {
+            check.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ProxyRequestBlocks';";
+            blocks = await check.ExecuteScalarAsync(cancellationToken) is not null;
+        }
         // Only rows the acknowledged envelope actually contained: coverage "included" up to the
         // snapshot's largest rowid. An "empty" snapshot contained nothing, so every row present
         // now arrived after it. CreatedUTC cannot decide this on its own -- the proxy queues an
         // exchange stamped with it and may write the row after the snapshot was taken.
         const string eligible = "SessionId=$id AND rowid <= $maxRowId AND CreatedUTC < $cutoff";
+        const string batch = $"SELECT rowid FROM ProxyExchanges WHERE {eligible} ORDER BY CreatedUTC, rowid LIMIT $limit";
         long total = 0;
         var batches = 0;
         foreach (var (sessionId, maxRowId) in proofs)
@@ -239,14 +248,18 @@ public sealed class SqliteDataRetentionStore(
                 if (batches >= MaxProxyBatches)
                     return (total, false);
                 await using var transaction = proxy.BeginTransaction(deferred: false);
+                if (blocks)
+                {
+                    using var parts = proxy.CreateCommand();
+                    parts.Transaction = transaction;
+                    parts.CommandText = $"DELETE FROM ProxyRequestBlocks WHERE ExchangeId IN (SELECT Id FROM ProxyExchanges WHERE rowid IN ({batch}));";
+                    AddProofParameters(parts, sessionId, maxRowId, cutoff);
+                    parts.Parameters.AddWithValue("$limit", ProxyBatchSize);
+                    await parts.ExecuteNonQueryAsync(cancellationToken);
+                }
                 using var delete = proxy.CreateCommand();
                 delete.Transaction = transaction;
-                delete.CommandText = $"""
-                    DELETE FROM ProxyExchanges WHERE rowid IN (
-                        SELECT rowid FROM ProxyExchanges WHERE {eligible}
-                        ORDER BY CreatedUTC, rowid LIMIT $limit
-                    );
-                    """;
+                delete.CommandText = $"DELETE FROM ProxyExchanges WHERE rowid IN ({batch});";
                 AddProofParameters(delete, sessionId, maxRowId, cutoff);
                 delete.Parameters.AddWithValue("$limit", ProxyBatchSize);
                 var removed = await delete.ExecuteNonQueryAsync(cancellationToken);

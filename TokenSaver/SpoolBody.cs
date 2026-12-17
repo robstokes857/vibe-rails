@@ -14,6 +14,7 @@ public sealed class SpoolBody : IDisposable
     internal const int MemoryLimit = 32 * 1024 * 1024;
     internal const int Capacity = 3;
     private static readonly SemaphoreSlim Slots = new(Capacity, Capacity);
+    private static readonly SemaphoreSlim MemoryReads = new(4, 4);
     internal static int Reserved => Capacity - Slots.CurrentCount;
     internal bool Released => Volatile.Read(ref _references) == 0;
     private readonly FileStream _file;
@@ -64,18 +65,24 @@ public sealed class SpoolBody : IDisposable
 
     internal static async Task<(byte[]? Bytes, SpoolBody? File)> ReadAsync(HttpRequest request, int limit, CancellationToken ct)
     {
-        if (request.ContentLength is >= 0 and <= MemoryLimit)
-        {
-            var body = new byte[(int)request.ContentLength.Value];
-            await request.Body.ReadExactlyAsync(body, ct);
-            return (body, null);
-        }
-
         using var prefix = new MemoryStream();
-        var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+        byte[]? buffer = null;
         SpoolBody? spool = null;
+        var buffering = false;
         try
         {
+            if (request.ContentLength is null or <= MemoryLimit)
+            {
+                await MemoryReads.WaitAsync(ct);
+                buffering = true;
+                if (request.ContentLength is long length)
+                {
+                    var body = new byte[(int)length];
+                    await request.Body.ReadExactlyAsync(body, ct);
+                    return (body, null);
+                }
+            }
+            buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
             long total = 0;
             while (true)
             {
@@ -91,6 +98,13 @@ public sealed class SpoolBody : IDisposable
                 }
                 if (spool is null)
                 {
+                    // An unknown-length upload has crossed the in-memory threshold.
+                    // Small requests must still get through when every file is in use.
+                    if (buffering)
+                    {
+                        MemoryReads.Release();
+                        buffering = false;
+                    }
                     spool = await ReserveAsync(ct);
                     if (prefix.Length != 0)
                     {
@@ -112,7 +126,11 @@ public sealed class SpoolBody : IDisposable
             spool?.Dispose();
             throw;
         }
-        finally { ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
+        finally
+        {
+            if (buffering) MemoryReads.Release();
+            if (buffer is not null) ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+        }
     }
 
     /// <summary>Independent cursors for concurrent readers. Memory is valid until the next iteration.</summary>

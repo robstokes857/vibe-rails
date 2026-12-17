@@ -141,7 +141,8 @@ public sealed partial class BoardStore
 
     /// <inheritdoc />
     public async Task<BoardCardRecord?> CreateAdoCardAsync(
-        string projectPath, NewBoardCard card, BoardAdoLinkRecord link, CancellationToken cancellationToken = default)
+        string projectPath, NewBoardCard card, BoardAdoLinkRecord link, CancellationToken cancellationToken = default,
+        bool replaceUntouched = false)
     {
         var project = NormalizeProjectPath(projectPath);
         await using var connection = await OpenAsync(cancellationToken);
@@ -152,7 +153,9 @@ public sealed partial class BoardStore
             exists.CommandText = "SELECT 1 FROM BoardAdoLinks WHERE ConnectionId = $connection AND WorkItemId = $item UNION ALL SELECT 1 FROM BoardDeletedTrackerItems WHERE Provider = 'ado' AND ConnectionId = $connection AND ItemId = CAST($item AS TEXT);";
             exists.Parameters.AddWithValue("$connection", link.ConnectionId);
             exists.Parameters.AddWithValue("$item", link.WorkItemId);
-            if (await exists.ExecuteScalarAsync(cancellationToken) is not null)
+            if (await exists.ExecuteScalarAsync(cancellationToken) is not null &&
+                (!replaceUntouched || !await TryReplaceImportAsync(connection, transaction, "ado", project,
+                    link.ConnectionId, link.WorkItemId, cancellationToken)))
                 return null;
         }
 

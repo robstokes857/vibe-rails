@@ -279,6 +279,37 @@ test('research polls only pending tiles without rereading the editor or disturbi
     assert.equal(requests.length, 1);
 });
 
+// Review of VIBE-424: the two-second research poll shared the activity read's pending flag, so a
+// session event arriving while it was in flight was dropped and the open card's sessions went stale.
+test('a research poll never holds back a full read, and a session event during a full read is kept', async t => {
+    const editor = openEditor(t);
+    const { controller, requests } = harness();
+    controller.renderSessionsPanel = () => {};
+    controller.refreshCardRails = () => {};
+    controller.researchTiles.update(controller.root, [{ id: 'card', researchProgress: { state: 'running' } }]);
+    const research = controller.refreshSessionActivity({ researchOnly: true });
+    assert.equal(requests.length, 1);
+    const updates = [];
+    controller.updateResearchProgress = activity => updates.push(activity.cards);
+    const full = controller.refreshSessionActivity({ forceDetail: true });
+    assert.equal(requests[0].options.signal.aborted, true, 'a full read covers research and cancels the poll');
+    assert.deepEqual(requests.slice(1).map(r => r.url), ['/api/v1/board/cards/activity', '/api/v1/board/cards/card']);
+    await controller.refreshSessionActivity({ forceDetail: true });
+    assert.equal(requests.length, 3, 'reads do not overlap');
+    requests[1].resolve({ cards: [{ id: 'card', researchProgress: null }] });
+    requests[2].resolve(editor._boardCard);
+    await full;
+    requests[0].resolve({ cards: [{ id: 'card', researchProgress: { state: 'running' } }] });
+    await research;
+    assert.deepEqual(updates, [[{ id: 'card', researchProgress: null }]], 'a late poll cannot restore stale progress');
+    await new Promise(resolve => setImmediate(resolve));
+    const cardReads = requests.filter(r => r.url === '/api/v1/board/cards/card');
+    assert.equal(cardReads.length, 2, 'the session event rereads the open card once the read in flight ends');
+    cardReads[1].resolve(editor._boardCard);
+    for (const request of requests.filter(r => r.url === '/api/v1/board/cards/activity')) request.resolve({ cards: [] });
+    await new Promise(resolve => setImmediate(resolve));
+});
+
 test('activity refresh batches only loaded IDs and stops batching after navigation', async () => {
     const original = globalThis.document;
     globalThis.document = { querySelector: () => null };

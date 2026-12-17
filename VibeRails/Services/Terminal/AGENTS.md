@@ -722,7 +722,8 @@ A leftover file cannot establish presence by itself. Only its length matters.
   stdio handle is required. The last disconnect is independent of SQLite. VIBE-429 retired
   the `McpSeen` hint. An idle agent with zero tool invocations can be live.
 - On CLI exit the interactive shell extends the file to at least two bytes. This takes precedence
-  over a lingering stdio child. PowerShell uses `finally`, bash uses a subshell exit trap, and
+  over a lingering stdio child. Setup runs before the tracked CLI so a missing setup command
+  cannot skip the launch. PowerShell uses `finally`, bash uses a subshell exit trap, and
   the macOS login shell signals before returning to an interactive prompt. Direct launches
   already exit with their CLI.
 

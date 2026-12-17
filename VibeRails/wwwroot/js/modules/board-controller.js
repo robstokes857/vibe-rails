@@ -337,6 +337,9 @@ export class BoardController {
         clearInterval(this._researchClock);
         this.researchTiles.clear();
         this._activityAbort?.abort();
+        this._researchAbort?.abort();
+        this._activityAbort = this._researchAbort = null;
+        this._activityForced = false;
         this._boardPollAbort?.abort();
         for (const dispose of this._activityDisposers) dispose();
         this._activityDisposers = [];
@@ -459,7 +462,15 @@ export class BoardController {
         const root = this.root;
         const editor = document.querySelector('[data-board-card-editor]');
         const onBoard = root?.isConnected && this.app.currentView === 'board' && this.state.boardId;
-        if ((!onBoard && !editor?.isConnected) || this._activityPending) return;
+        if (!onBoard && !editor?.isConnected) return;
+        // The two-second research poll has its own slot, so it never holds back a full read (which
+        // covers research too and cancels it). A session event that finds a full read in flight
+        // rereads the open card once that read ends, instead of being dropped.
+        if (this._activityAbort || (researchOnly && this._researchAbort)) {
+            if (forceDetail) this._activityForced = true;
+            return;
+        }
+        if (!researchOnly) this._researchAbort?.abort();
         const generation = this._activityGeneration;
         const refreshGeneration = this._refreshGeneration;
         const boardId = this.state.boardId;
@@ -470,8 +481,9 @@ export class BoardController {
             && boardId === this.state.boardId && view === this.app.currentView
             && (onBoard ? root === this.root && root.isConnected
                 : editor.isConnected && editor === document.querySelector('[data-board-card-editor]'));
-        const abort = this._activityAbort = new AbortController();
-        this._activityPending = true;
+        const abort = new AbortController();
+        if (researchOnly) this._researchAbort = abort;
+        else this._activityAbort = abort;
         const searchCards = onBoard ? this.boardSearch?.cards?.filter(card =>
             card.isCurrentProject && card.boardId === boardId) || [] : [];
         const activityCards = [...this.state.cards, ...searchCards];
@@ -492,7 +504,7 @@ export class BoardController {
             });
         try {
             const [activity, detail] = await Promise.all([activityRead, detailRead]);
-            if (!current()) return;
+            if (abort.signal.aborted || !current()) return;
             const { cards, columnIds } = activity;
             if (onBoard) this.updateResearchProgress(activity, editor, cardId);
             if (researchOnly) return;
@@ -573,9 +585,16 @@ export class BoardController {
             }
             return activity.changeToken;
         } catch (error) {
-            if (current()) console.warn('Could not refresh Board session activity:', error);
+            if (current() && !abort.signal.aborted) console.warn('Could not refresh Board session activity:', error);
         } finally {
-            this._activityPending = false;
+            if (this._researchAbort === abort) this._researchAbort = null;
+            if (this._activityAbort === abort) {
+                this._activityAbort = null;
+                if (this._activityForced) {
+                    this._activityForced = false;
+                    void this.refreshSessionActivity({ forceDetail: true });
+                }
+            }
         }
     }
 
