@@ -144,8 +144,8 @@ internal static class StateDatabaseSchema
         SqliteMigrationRunner.Apply(connection, "state", 6, MigrationKind.Additive, (db, transaction) =>
         {
             // When the automatic upload decided not to send a session (VIBE-388: Action steps,
-            // Automation scripts and LLM Automation runs not linked to a card). Retention prunes these
-            // on the uploaded sessions' schedule. Older binaries ignore the column and still upload
+            // Automation scripts and LLM Automation runs not linked to a card). Retention keeps their
+            // unbacked exchanges for seven days. Older binaries ignore the column and still upload
             // them; existing rows stay NULL and are decided by the drain job as it reaches them.
             SqliteSchema.AdoptStatement(db, transaction, SqlStrings.MigrateSessionsAddExportSkippedUTC);
             SqliteSchema.Execute(db, transaction, SqlStrings.CreateSessionsRetentionSkippedIndex);

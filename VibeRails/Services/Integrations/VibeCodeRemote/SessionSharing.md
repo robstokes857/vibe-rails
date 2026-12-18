@@ -83,8 +83,9 @@ Ordinary selection excludes sessions with pending explicit shares, and Automatio
 a lane Code review run is, while a launch-menu commit preset is not. If the Board cannot answer,
 the run uploads. Sessions started from a terminal tab, `vb --env`, Quick Launch or a Board card
 always upload. The job stamps a skipped session `ExportSkippedUTC` (`state/6`) instead of `ExportedUTC`,
-so it leaves the ordinary queue and retention prunes it on the uploaded sessions' schedule. A share
-still uploads it. The exporter independently
+so it leaves the ordinary queue. Its proxy exchanges expire seven days after capture. A share
+can still upload it, in which case the covered exchanges expire 24 hours after confirmation,
+as for ordinary backups. The exporter independently
 checks eligibility against the key it captured (and that key's recorded same-account keys) before
 payload I/O, and uses the unchanged immutable Brotli/chunk/ACK protocol. A changed account cannot
 complete another account's request.

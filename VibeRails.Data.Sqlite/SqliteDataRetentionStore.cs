@@ -38,9 +38,9 @@ public sealed class SqliteDataRetentionStore(
             throw new ArgumentException("Retention requires UTC.", nameof(nowUtc));
         try
         {
-            var (proxyDeleted, proxyComplete) = includeProxy
-                ? await PruneProxyAsync(nowUtc.AddDays(-7), cancellationToken)
-                : (0L, false);
+            var (proxyDeleted, proxyComplete, nextProxyExpiryUtc) = includeProxy
+                ? await PruneProxyAsync(nowUtc, cancellationToken)
+                : (0L, false, null);
             await using var state = await SqliteConnectionFactory.OpenAsync(
                 new SqliteConnectionStringBuilder(stateConnectionString) { Pooling = false }.ToString(), cancellationToken);
             var candidates = await ReadCandidatesAsync(state, nowUtc, cancellationToken);
@@ -79,7 +79,7 @@ public sealed class SqliteDataRetentionStore(
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         if (batches >= MaxStateBatches)
-                            return new(sessionsDeleted, stateDeleted, proxyDeleted, embeddingsDeleted, proxyComplete);
+                            return new(sessionsDeleted, stateDeleted, proxyDeleted, embeddingsDeleted, proxyComplete, nextProxyExpiryUtc);
                         await using var transaction = state.BeginTransaction(deferred: false);
                         using var delete = state.CreateCommand();
                         delete.Transaction = transaction;
@@ -133,7 +133,7 @@ public sealed class SqliteDataRetentionStore(
                 }
                 Checkpoint(state);
             }
-            return new(sessionsDeleted, stateDeleted, proxyDeleted, embeddingsDeleted, proxyComplete);
+            return new(sessionsDeleted, stateDeleted, proxyDeleted, embeddingsDeleted, proxyComplete, nextProxyExpiryUtc);
         }
         catch (SqliteException ex)
         {
@@ -189,31 +189,32 @@ public sealed class SqliteDataRetentionStore(
     }
 
     /// <summary>
-    /// Deletes exchanges the acknowledged envelope provably contained, one session at a time.
+    /// Deletes expired exchanges one session at a time.
     /// The proof (each session's rowid high-water mark) is read from state.db on its own connection
     /// first, so the proxy connection attaches nothing and its write transactions lock only
-    /// proxy_exchanges.db. Per-session lookups use IX_ProxyExchanges_SessionId and read CreatedUTC,
-    /// an early column. The former date-range scan read SessionId, the LAST column of ~1 MB rows,
+    /// proxy_exchanges.db. Per-session lookups use IX_ProxyExchanges_SessionId. The former
+    /// date-range scan read SessionId, the LAST column of ~1 MB rows,
     /// which walks each row's overflow chain: 7-11 s per tick on a 40 GB file that had nothing to delete.
     /// </summary>
     /// <returns>
-    /// Rows deleted, and whether nothing eligible remains. Complete is false when the batch cap
-    /// stopped the pass, so the caller must not defer the next check.
+    /// Rows deleted, whether nothing eligible remains, and the next confirmed backup's deadline.
+    /// A pass stopped by the batch cap must resume on the next tick.
     /// </returns>
-    private async Task<(long Deleted, bool Complete)> PruneProxyAsync(DateTime cutoff, CancellationToken cancellationToken)
+    private async Task<(long Deleted, bool Complete, DateTime? NextExpiryUtc)> PruneProxyAsync(
+        DateTime nowUtc, CancellationToken cancellationToken)
     {
         if (!File.Exists(proxyDatabasePath))
-            return (0, true);
-        var proofs = await ReadProxyProofsAsync(cancellationToken);
+            return (0, true, null);
+        var (proofs, nextExpiryUtc) = await ReadProxyProofsAsync(nowUtc, cancellationToken);
         if (proofs.Count == 0)
-            return (0, true);
+            return (0, true, nextExpiryUtc);
         await using var proxy = await SqliteConnectionFactory.OpenAsync(
             new SqliteConnectionStringBuilder { DataSource = proxyDatabasePath, Mode = SqliteOpenMode.ReadWrite, Pooling = false }.ToString(), cancellationToken);
         using (var check = proxy.CreateCommand())
         {
             check.CommandText = "SELECT 1 FROM pragma_table_info('ProxyExchanges') WHERE name='SessionId';";
             if (await check.ExecuteScalarAsync(cancellationToken) is null)
-                return (0, true);
+                return (0, true, nextExpiryUtc);
         }
         // A spooled request (proxy-exchanges/4) keeps its body in ProxyRequestBlocks, which has no
         // foreign key: its blocks go in the same transaction as the row, or they stay forever.
@@ -223,22 +224,21 @@ public sealed class SqliteDataRetentionStore(
             check.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ProxyRequestBlocks';";
             blocks = await check.ExecuteScalarAsync(cancellationToken) is not null;
         }
-        // Only rows the acknowledged envelope actually contained: coverage "included" up to the
-        // snapshot's largest rowid. An "empty" snapshot contained nothing, so every row present
-        // now arrived after it. CreatedUTC cannot decide this on its own -- the proxy queues an
-        // exchange stamped with it and may write the row after the snapshot was taken.
-        const string eligible = "SessionId=$id AND rowid <= $maxRowId AND CreatedUTC < $cutoff";
-        const string batch = $"SELECT rowid FROM ProxyExchanges WHERE {eligible} ORDER BY CreatedUTC, rowid LIMIT $limit";
         long total = 0;
         var batches = 0;
-        foreach (var (sessionId, maxRowId) in proofs)
+        foreach (var proof in proofs)
         {
+            // The session index already orders rows by rowid. Both deletes must select the same batch.
+            var eligible = proof.SkippedCutoffUtc.HasValue
+                ? "SessionId=$id AND rowid > $boundary AND CreatedUTC < $cutoff"
+                : "SessionId=$id AND rowid <= $boundary";
+            var batch = $"SELECT rowid FROM ProxyExchanges WHERE {eligible} ORDER BY rowid LIMIT $limit";
             // A plain read first: a session with nothing to delete, the common case, never takes
             // the write lock that the TokenSaver proxy in every tab child needs.
             using (var probe = proxy.CreateCommand())
             {
                 probe.CommandText = $"SELECT 1 FROM ProxyExchanges WHERE {eligible} LIMIT 1;";
-                AddProofParameters(probe, sessionId, maxRowId, cutoff);
+                proof.Bind(probe);
                 if (await probe.ExecuteScalarAsync(cancellationToken) is null)
                     continue;
             }
@@ -246,21 +246,21 @@ public sealed class SqliteDataRetentionStore(
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (batches >= MaxProxyBatches)
-                    return (total, false);
+                    return (total, false, nextExpiryUtc);
                 await using var transaction = proxy.BeginTransaction(deferred: false);
                 if (blocks)
                 {
                     using var parts = proxy.CreateCommand();
                     parts.Transaction = transaction;
                     parts.CommandText = $"DELETE FROM ProxyRequestBlocks WHERE ExchangeId IN (SELECT Id FROM ProxyExchanges WHERE rowid IN ({batch}));";
-                    AddProofParameters(parts, sessionId, maxRowId, cutoff);
+                    proof.Bind(parts);
                     parts.Parameters.AddWithValue("$limit", ProxyBatchSize);
                     await parts.ExecuteNonQueryAsync(cancellationToken);
                 }
                 using var delete = proxy.CreateCommand();
                 delete.Transaction = transaction;
                 delete.CommandText = $"DELETE FROM ProxyExchanges WHERE rowid IN ({batch});";
-                AddProofParameters(delete, sessionId, maxRowId, cutoff);
+                proof.Bind(delete);
                 delete.Parameters.AddWithValue("$limit", ProxyBatchSize);
                 var removed = await delete.ExecuteNonQueryAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
@@ -273,47 +273,68 @@ public sealed class SqliteDataRetentionStore(
                     break;
             }
         }
-        return (total, true);
+        return (total, true, nextExpiryUtc);
     }
 
     /// <summary>
-    /// Sessions whose acknowledged envelope proves which proxy rows were backed up, oldest first.
-    /// State migrations 3 and 4 add the coverage proof and its rowid boundary. A state database
-    /// that predates them cannot prove anything was backed up, so prune nothing rather than fall
-    /// back to ExportedUTC. A session the automatic upload skipped (state/6, VIBE-388) is never
-    /// going to be backed up, so all of its exchanges age out with no rowid boundary.
+    /// An acknowledged snapshot covers only rows through its largest rowid. A queued exchange
+    /// can have an earlier CreatedUTC and still arrive after the snapshot. For a skipped Automation
+    /// later uploaded by a share, only the uncovered rows keep the seven-day age policy.
     /// </summary>
-    private async Task<List<(string SessionId, long MaxRowId)>> ReadProxyProofsAsync(CancellationToken cancellationToken)
+    private async Task<(List<ProxyProof> Proofs, DateTime? NextExpiryUtc)> ReadProxyProofsAsync(
+        DateTime nowUtc, CancellationToken cancellationToken)
     {
         await using var state = await SqliteConnectionFactory.OpenAsync(
             new SqliteConnectionStringBuilder(stateConnectionString) { Pooling = false }.ToString(), cancellationToken);
-        var proofs = new List<(string, long)>();
+        var proofs = new List<ProxyProof>();
+        DateTime? nextExpiryUtc = null;
         if (!SqliteSchema.HasColumn(state, null, "Sessions", "ExportedProxyMaxRowId"))
-            return proofs;
+            return (proofs, null);
         using var select = state.CreateCommand();
-        select.CommandText = """
-            SELECT Id, MaxRowId FROM (
-                SELECT Id, EndedUTC, ExportedProxyMaxRowId AS MaxRowId FROM Sessions
-                WHERE EndedUTC IS NOT NULL AND ExportedUTC IS NOT NULL AND ExportSkippedUTC IS NULL
+        const string covered = "ExportedUTC IS NOT NULL AND ExportedProxyCoverage='included' AND ExportedProxyMaxRowId IS NOT NULL";
+        select.CommandText = $"""
+            SELECT Id, Boundary, ExportedUTC FROM (
+                SELECT Id, EndedUTC, ExportedProxyMaxRowId AS Boundary, ExportedUTC FROM Sessions
+                WHERE EndedUTC IS NOT NULL AND {covered}
                   AND NOT EXISTS (SELECT 1 FROM SessionShareUploads q WHERE q.SessionId=Sessions.Id AND q.CompletedUTC IS NULL)
-                  AND ExportedProxyCoverage='included' AND ExportedProxyMaxRowId IS NOT NULL
                 UNION ALL
-                SELECT Id, EndedUTC, 9223372036854775807 FROM Sessions
+                SELECT Id, EndedUTC, CASE WHEN {covered} THEN ExportedProxyMaxRowId ELSE 0 END, NULL FROM Sessions
                 WHERE EndedUTC IS NOT NULL AND ExportSkippedUTC IS NOT NULL
                   AND NOT EXISTS (SELECT 1 FROM SessionShareUploads q WHERE q.SessionId=Sessions.Id AND q.CompletedUTC IS NULL))
             ORDER BY EndedUTC, Id;
             """;
         await using var reader = await select.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
-            proofs.Add((reader.GetString(0), reader.GetInt64(1)));
-        return proofs;
+        {
+            if (reader.IsDBNull(2))
+            {
+                proofs.Add(new(reader.GetString(0), reader.GetInt64(1), nowUtc.AddDays(-7)));
+                continue;
+            }
+            // An old exchange may have spent days waiting for upload. Give it a full day locally
+            // after the server acknowledgement, and keep it if we cannot establish that time.
+            if (!DateTime.TryParseExact(reader.GetString(2), "O", CultureInfo.InvariantCulture,
+                    DateTimeStyles.RoundtripKind, out var acknowledgedUtc)
+                || acknowledgedUtc.Kind != DateTimeKind.Utc || acknowledgedUtc > nowUtc)
+                continue;
+            var expiryUtc = acknowledgedUtc.AddHours(24);
+            if (expiryUtc <= nowUtc)
+                proofs.Add(new(reader.GetString(0), reader.GetInt64(1), null));
+            else if (nextExpiryUtc is null || expiryUtc < nextExpiryUtc)
+                nextExpiryUtc = expiryUtc;
+        }
+        return (proofs, nextExpiryUtc);
     }
 
-    private static void AddProofParameters(SqliteCommand command, string sessionId, long maxRowId, DateTime cutoff)
+    private readonly record struct ProxyProof(string SessionId, long Boundary, DateTime? SkippedCutoffUtc)
     {
-        command.Parameters.AddWithValue("$id", sessionId);
-        command.Parameters.AddWithValue("$maxRowId", maxRowId);
-        command.Parameters.AddWithValue("$cutoff", ToDb(cutoff));
+        public void Bind(SqliteCommand command)
+        {
+            command.Parameters.AddWithValue("$id", SessionId);
+            command.Parameters.AddWithValue("$boundary", Boundary);
+            if (SkippedCutoffUtc is { } cutoff)
+                command.Parameters.AddWithValue("$cutoff", ToDb(cutoff));
+        }
     }
 
     /// <summary>

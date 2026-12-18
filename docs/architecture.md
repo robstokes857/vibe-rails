@@ -1615,8 +1615,10 @@ caches; the direct `IRepository` reads beside them are correct. `BoardSyncActivi
 Git input recording is application orchestration in `UserInputRecordingService`; storage never
 invokes Git. BERT inference stays in the application while SQL and vector writes live in the
 provider. Small provider JSON contexts retain Native AOT support. Root-only maintenance retries
-pending lexical-index writes and applies one-month state / seven-day proxy retention to completed,
-export-acknowledged sessions.
+pending lexical-index writes and prunes local proxy exchanges 24 hours after the server confirms
+a session backup that includes them. Automation exchanges skipped by automatic upload keep their
+seven-day window from capture unless a share backs them up. Settled sessions keep their one-month
+window from completion. See the [SQLite retention rules](../VibeRails.Data.Sqlite/DB/AGENTS.md).
 
 ### Service Layer Pattern
 

@@ -38,7 +38,7 @@ public sealed class DataRetentionJob(
         var includeProxy = await _proxySchedule.IsDueAsync(cache, nowUtc);
         var result = await store.PruneAsync(nowUtc, includeProxy, cancellationToken);
         if (includeProxy && result.ProxyPruneComplete && result.ProxyExchangesDeleted == 0)
-            await _proxySchedule.DeferAsync(cache, nowUtc);
+            await _proxySchedule.DeferAsync(cache, nowUtc, result.NextProxyExpiryUtc);
         if (result.SessionsDeleted == 0 && result.StateRowsDeleted == 0
             && result.ProxyExchangesDeleted == 0 && result.EmbeddingRowsDeleted == 0)
             return;

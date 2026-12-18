@@ -49,8 +49,10 @@ public sealed class DataRetentionStoreTests : IDisposable
         var repository = new Repository(State);
         var id = await Session(repository, "pending-share", _now.AddMonths(-2), exported: true);
         await repository.InsertUserInputAsync(id, 1, "retain for replay", null);
+        SeedProxy(("pending", id, _now.AddMonths(-2)));
         await repository.QueueSessionShareUploadAsync(id, "new-account-key", _now, ct);
         var result = await new SqliteDataRetentionStore(State, Proxy).PruneAsync(_now, ct);
+        Assert.Equal(0, result.ProxyExchangesDeleted);
         Assert.Equal(0, result.SessionsDeleted);
         Assert.Equal(0, result.StateRowsDeleted);
         Assert.NotNull(await repository.GetSessionByIdAsync(id, ct));
@@ -64,7 +66,7 @@ public sealed class DataRetentionStoreTests : IDisposable
         var expired = await Session(repository, "expired", _now.AddMonths(-2), exported: true);
         var unexported = await Session(repository, "unexported", _now.AddMonths(-2), exported: false);
         var recent = await Session(repository, "recent", _now.AddDays(-2), exported: true);
-        var recentProxy = await Session(repository, "recent-proxy", _now.AddMonths(-2), exported: true);
+        var recentProxy = await Session(repository, "recent-proxy", _now.AddMonths(-2), exported: false);
         var open = await Session(repository, "open", _now.AddMonths(-2), exported: true, ended: false);
         var oldInput = await repository.InsertUserInputAsync(expired, 1, "old input", null);
         var newInput = await repository.InsertUserInputAsync(recent, 1, "recent input", null);
@@ -97,6 +99,8 @@ public sealed class DataRetentionStoreTests : IDisposable
             }
         }
 
+        Assert.True(await repository.MarkSessionExportedAsync(recentProxy, _now.AddHours(-1), "included", 4,
+            TestContext.Current.CancellationToken));
         var store = new SqliteDataRetentionStore(State, Proxy);
         var result = await store.PruneAsync(_now, TestContext.Current.CancellationToken);
         Assert.Equal(1, result.SessionsDeleted);
@@ -190,6 +194,32 @@ public sealed class DataRetentionStoreTests : IDisposable
         Assert.Equal(1, second.StateRowsDeleted);
     }
 
+    [Fact]
+    public async Task ProxyExpiryIsExactlyOneDayAfterBackupConfirmationEvenForDelayedUploads()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(_directory);
+        var repository = new Repository(State);
+        var delayed = await Session(repository, "delayed", _now.AddDays(-12), exported: false);
+        var prompt = await Session(repository, "prompt", _now.AddHours(-25), exported: false);
+        SeedProxy(("old", delayed, _now.AddDays(-12)), ("new", prompt, _now.AddHours(-25)));
+        Assert.True(await repository.MarkSessionExportedAsync(delayed, _now.AddHours(-24), "included", 1, ct));
+        Assert.True(await repository.MarkSessionExportedAsync(prompt, _now.AddHours(-23), "included", 2, ct));
+        var store = new SqliteDataRetentionStore(State, Proxy);
+
+        var waiting = await store.PruneAsync(_now.AddTicks(-1), ct);
+        Assert.Equal(0, waiting.ProxyExchangesDeleted);
+        Assert.True(waiting.ProxyPruneComplete);
+        Assert.Equal(_now, waiting.NextProxyExpiryUtc);
+        var first = await store.PruneAsync(_now, ct);
+        Assert.Equal(1, first.ProxyExchangesDeleted);
+        Assert.Equal(_now.AddHours(1), first.NextProxyExpiryUtc);
+        Assert.Equal(0, (await store.PruneAsync(_now.AddMinutes(59), ct)).ProxyExchangesDeleted);
+        Assert.Equal(1, (await store.PruneAsync(_now.AddHours(1), ct)).ProxyExchangesDeleted);
+        Assert.NotNull(await repository.GetSessionByIdAsync(delayed, ct));
+        Assert.NotNull(await repository.GetSessionByIdAsync(prompt, ct));
+    }
+
     [Theory]
     // Only an "included" snapshot is proof a row was uploaded, and only for rows up to its largest
     // rowid (the helper models a snapshot taken after this row was written).
@@ -227,6 +257,30 @@ public sealed class DataRetentionStoreTests : IDisposable
         using var count = check.CreateCommand();
         count.CommandText = "SELECT COUNT(*) FROM ProxyExchanges;";
         Assert.Equal((long)expectedSurvivors, count.ExecuteScalar());
+    }
+
+    [Fact]
+    public async Task MissingRowBoundaryOrInvalidConfirmationTimeCannotExpireAnExchange()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(_directory);
+        var repository = new Repository(State);
+        var old = _now.AddDays(-10);
+        var noBoundary = await Session(repository, "no-boundary", old, exported: false);
+        var badTime = await Session(repository, "bad-time", old, exported: true);
+        SeedProxy(("one", noBoundary, old), ("two", badTime, old));
+        Assert.True(await repository.MarkSessionExportedAsync(noBoundary, old, "included", null, ct));
+        using (var state = SqliteConnectionFactory.Open(State))
+        {
+            using var corrupt = state.CreateCommand();
+            corrupt.CommandText = "UPDATE Sessions SET ExportedUTC='' WHERE Id=$id";
+            corrupt.Parameters.AddWithValue("$id", badTime);
+            Assert.Equal(1, corrupt.ExecuteNonQuery());
+        }
+
+        var result = await new SqliteDataRetentionStore(State, Proxy).PruneAsync(_now, ct);
+        Assert.Equal(0, result.ProxyExchangesDeleted);
+        Assert.Null(result.NextProxyExpiryUtc);
     }
 
     [Fact]
@@ -284,7 +338,7 @@ public sealed class DataRetentionStoreTests : IDisposable
     {
         Directory.CreateDirectory(_directory);
         var repository = new Repository(State);
-        // Ended 10 days ago: its exchanges are past the 7-day window, the session itself is not.
+        // Its backup was confirmed over a day ago, but the session is under a month old.
         var session = await Session(repository, "proxy-only", _now.AddDays(-10), exported: true);
         SeedProxy(("old", session, _now.AddDays(-10)));
 
@@ -352,12 +406,11 @@ public sealed class DataRetentionStoreTests : IDisposable
     }
 
     /// <summary>
-    /// VIBE-388: a session the automatic upload decided not to send is never backed up, so it ages
-    /// out like an uploaded one: its exchanges after 7 days with no rowid proof, the session after a
-    /// month. An undecided session and one with a pending share are still kept.
+    /// VIBE-388 keeps the seven-day exchange window for skipped uploads and the one-month session
+    /// window. An undecided session and one with a pending share are still kept.
     /// </summary>
     [Fact]
-    public async Task SkippedSessionsArePrunedOnTheUploadedSchedule()
+    public async Task SkippedSessionsKeepTheirSevenDayExchangeWindow()
     {
         var ct = TestContext.Current.CancellationToken;
         Directory.CreateDirectory(_directory);
@@ -386,9 +439,26 @@ public sealed class DataRetentionStoreTests : IDisposable
         Assert.Equal("recent-fresh,shared,undecided", remaining.ExecuteScalar());
     }
 
+    [Fact]
+    public async Task SkippedSessionLaterSharedUsesConfirmationOnlyForCoveredRows()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(_directory);
+        var repository = new Repository(State);
+        var id = await Skipped(await Session(repository, "skipped", _now.AddDays(-10), exported: false));
+        SeedProxy(("uploaded", id, _now.AddDays(-10)), ("late", id, _now.AddDays(-2)));
+        await repository.QueueSessionShareUploadAsync(id, "key", _now.AddHours(-2), ct);
+        Assert.True(await repository.AcknowledgeSessionExportAsync(["key"], id, _now.AddHours(-1), "included", 1, ct));
+        var store = new SqliteDataRetentionStore(State, Proxy);
+
+        Assert.Equal(0, (await store.PruneAsync(_now, ct)).ProxyExchangesDeleted);
+        Assert.Equal(1, (await store.PruneAsync(_now.AddHours(23), ct)).ProxyExchangesDeleted);
+        Assert.Equal(1, (await store.PruneAsync(_now.AddDays(6), ct)).ProxyExchangesDeleted);
+    }
+
     /// <summary>A skipped session a share later uploaded still ages out with all of its exchanges.</summary>
     [Fact]
-    public async Task ASkippedSessionUploadedByAShareIsPrunedWithoutItsRowidBoundary()
+    public async Task ASkippedSessionUploadedByAShareEventuallyLosesUncoveredRowsToo()
     {
         var ct = TestContext.Current.CancellationToken;
         Directory.CreateDirectory(_directory);
@@ -414,8 +484,8 @@ public sealed class DataRetentionStoreTests : IDisposable
         Directory.CreateDirectory(_directory);
         var repository = new Repository(State);
         var old = await Session(repository, "old", _now.AddMonths(-2), exported: true);
-        var recent = await Session(repository, "recent", _now.AddDays(-2), exported: true);
-        SeedProxy(("pruned", old, _now.AddDays(-10)), ("kept", recent, _now.AddDays(-2)));
+        var recent = await Session(repository, "recent", _now.AddHours(-23), exported: true);
+        SeedProxy(("pruned", old, _now.AddDays(-10)), ("kept", recent, _now.AddHours(-23)));
         using (var proxy = SqliteConnectionFactory.Open(new SqliteConnectionStringBuilder { DataSource = Proxy, Pooling = false }.ToString()))
         {
             using var blocks = proxy.CreateCommand();

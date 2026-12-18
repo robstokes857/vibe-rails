@@ -4,17 +4,14 @@ using VibeRails.Services;
 namespace VibeRails.Jobs;
 
 /// <summary>
-/// Decides whether a retention tick should scan proxy exchanges at all. A completed pass that
-/// found nothing means nothing becomes eligible until an acknowledged exchange ages past the
-/// retention window, so the next check is deferred: remembered in this process for its lifetime
-/// and persisted in the global cache so every root backend, and a restarted one, honours the same
-/// deferral. <see cref="RecheckInterval"/> caps the delay for a session acknowledged late whose
-/// exchanges are already past the window; a deferral value beyond that cap is treated as garbage
-/// so a wrong clock cannot silence retention.
+/// Shares an idle pass's next check across root backends. Wake for the earliest confirmed backup
+/// deadline, or after <see cref="RecheckInterval"/> to reconsider skipped uploads and pending shares.
+/// Ignore implausible deferrals so a wrong clock cannot silence retention.
 /// </summary>
 public sealed class ProxyRetentionSchedule
 {
-    public const string CacheKey = "retention.proxy.nextCheckUtc";
+    // Older builds can defer a full eight hours across a newly eligible backup.
+    public const string CacheKey = "retention.proxy.nextBackupCheckUtc";
     public static readonly TimeSpan RecheckInterval = TimeSpan.FromHours(8);
     private DateTime? _dueUtc;
 
@@ -38,9 +35,11 @@ public sealed class ProxyRetentionSchedule
     }
 
     /// <summary>Records that a completed pass found nothing, so the next check waits.</summary>
-    public async Task DeferAsync(IGlobalCache cache, DateTime nowUtc)
+    public async Task DeferAsync(IGlobalCache cache, DateTime nowUtc, DateTime? nextProxyExpiryUtc = null)
     {
         var due = nowUtc + RecheckInterval;
+        if (nextProxyExpiryUtc is { } expiry && expiry < due)
+            due = expiry;
         await cache.SetAsync(CacheKey, due.ToString("O", CultureInfo.InvariantCulture));
         _dueUtc = due;
     }

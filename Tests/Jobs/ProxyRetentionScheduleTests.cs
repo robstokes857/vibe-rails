@@ -25,6 +25,29 @@ public sealed class ProxyRetentionScheduleTests
     }
 
     [Fact]
+    public async Task IdlePassWakesAtTheNextBackupDeadlineAcrossProcesses()
+    {
+        var cache = new FakeGlobalCache();
+        var schedule = new ProxyRetentionSchedule();
+        var expiry = Now.AddMinutes(20);
+        await schedule.DeferAsync(cache, Now, expiry);
+        Assert.False(await schedule.IsDueAsync(cache, expiry.AddTicks(-1)));
+        Assert.False(await new ProxyRetentionSchedule().IsDueAsync(cache, expiry.AddTicks(-1)));
+        Assert.True(await schedule.IsDueAsync(cache, expiry));
+        Assert.True(await new ProxyRetentionSchedule().IsDueAsync(cache, expiry));
+    }
+
+    [Fact]
+    public async Task DistantBackupDeadlineStillChecksForOtherWorkAfterEightHours()
+    {
+        var cache = new FakeGlobalCache();
+        var schedule = new ProxyRetentionSchedule();
+        await schedule.DeferAsync(cache, Now, Now.AddHours(24));
+        Assert.False(await schedule.IsDueAsync(cache, Now.AddHours(7)));
+        Assert.True(await schedule.IsDueAsync(cache, Now.AddHours(8)));
+    }
+
+    [Fact]
     public async Task InMemoryCopyAnswersWithoutTheCacheUntilItExpires()
     {
         var cache = new FakeGlobalCache();

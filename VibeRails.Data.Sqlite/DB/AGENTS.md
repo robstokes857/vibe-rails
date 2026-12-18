@@ -111,24 +111,28 @@ after `"session"`: where the session started, from `Sessions.StartSource` / `Sta
 fixed values, and are null when not recorded. Keep the section at the top level: viberails.ai's
 shared replay copies `"session"` whole. Every start gets a source; viberails.ai's summary worker
 holds the rule for which ones it sends. Frozen v1 and v2 spools keep uploading unchanged.
-Session export schema v2 includes a nested proxy-exchange archive. Retention uses the existing
-export acknowledgement, preserving open/unexported sessions and unattributed proxy records.
+Session export schema v2 includes a nested proxy-exchange archive. For completed sessions,
+proxy exchanges expire **24 hours after backup confirmation** (`Sessions.ExportedUTC`). Only an
+`included` archive with a recorded `ExportedProxyMaxRowId` qualifies, and only through that rowid.
+The clock starts at confirmation even when the upload took days. Keep open sessions, pending
+shares, unattributed exchanges and ordinary exchanges without proof of backup.
 `state/6` (VIBE-388) adds nullable `Sessions.ExportSkippedUTC` and the partial index
 `idx_sessions_retention_skipped`. The drain job stamps it on sessions the automatic upload does
 not send: Automation Shell runs, and LLM Automation runs no Board card lists (see
 [session sharing](../../VibeRails/Services/Integrations/VibeCodeRemote/SessionSharing.md)).
-`ExportedUTC` stays NULL. The ordinary queue skips the stamped sessions, but a share still uploads
-them. Retention treats a stamped session like an acknowledged one: its proxy exchanges age out after
-7 days with no rowid proof, because nothing was backed up, and the session after a month. Older
-binaries ignore the column and still upload these sessions. Existing rows are not backfilled.
+`ExportedUTC` stays NULL. The ordinary queue skips the stamped sessions. Their exchanges keep
+the seven-day window from `CreatedUTC`. If a share later uploads the session, the 24-hour rule
+applies only to the exchanges that backup covered. Both kinds of session keep the one-month
+window from `EndedUTC`. Older binaries ignore the skip column and still upload these sessions.
+Existing rows are not backfilled.
 Every retention write transaction touches one database file. SQLite's `BEGIN IMMEDIATE` also
 write-locks every `ATTACH`ed database, so a cross-file join inside a write transaction held the
 state.db writer lock for a 7-11 s proxy scan every 5 minutes per root backend (VB-U2CEM-80).
 Attach another file only for a read, and detach it before any write. The proxy pass is driven by
 the acknowledged sessions through `IX_ProxyExchanges_SessionId`, never by a date range that has to
 read `SessionId` (the last column of ~1 MB rows) out of every old row, and `DataRetentionJob`
-defers the pass for up to 8 hours (`ProxyRetentionSchedule`, global cache key
-`retention.proxy.nextCheckUtc`) once a completed pass finds nothing.
+defers an idle pass until the next confirmed backup expires or 8 hours elapse, whichever comes
+first (`ProxyRetentionSchedule`, global cache key `retention.proxy.nextBackupCheckUtc`).
 
 `proxy-exchanges/2` (VIBE-155) adds nullable `Model`, `ReasoningEffort` and `ServiceTier`: what
 the request body as the CLI sent it asked for (`TokenSaver/LlmRequestedModel.cs`). `Model` is the

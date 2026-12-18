@@ -33,7 +33,7 @@ public interface ISessionArchiveReader
 
     /// <summary>
     /// Records that the automatic upload will not send this session (VIBE-388), which takes it out
-    /// of the ordinary queue and lets retention prune it like an uploaded one. Never sets
+    /// of the ordinary queue and keeps the seven-day window for unbacked proxy exchanges. Never sets
     /// ExportedUTC, and never affects an explicit share. False when the session is not ended, is
     /// already exported, or was already skipped.
     /// </summary>
