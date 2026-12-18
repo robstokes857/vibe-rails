@@ -4396,6 +4396,41 @@ test('typing @ in a composer opens the file typeahead, the keyboard inserts a re
         && request.path !== '/api/v1/board/cards/activity' && request.method !== 'GET')).toHaveLength(0);
 });
 
+test('description file suggestions leave the query visible and recover after an interrupted search', async ({ page }) => {
+    await openBoard(page);
+    await page.getByRole('button', { name: 'Create card', exact: true }).click();
+    const composer = page.locator('[data-board-composer="description"]');
+    const input = composer.locator('textarea');
+    const popup = composer.locator('[data-board-file-popup]');
+    await page.evaluate(() => {
+        const original = window.fetch;
+        window.fetch = function (url, options) {
+            if (String(url).includes('/api/v1/board/files?')) {
+                window.fetch = original;
+                return Promise.reject(new DOMException('Interrupted', 'AbortError'));
+            }
+            return original.call(this, url, options);
+        };
+    });
+    await input.fill('Read @with');
+    await expect(popup).toContainText('Search unavailable');
+    await expect(popup.locator('[data-board-file-browse]')).toBeVisible();
+    await input.pressSequentially('out');
+    await expect(popup).toContainText('No matching files');
+    await input.fill('Read @with');
+    const row = popup.getByRole('option', { name: 'docs/with space.md' });
+    await expect(row).toBeVisible();
+    const lineBottom = await input.evaluate(el => {
+        const style = getComputedStyle(el);
+        return el.getBoundingClientRect().top + parseFloat(style.paddingTop) + parseFloat(style.lineHeight);
+    });
+    expect((await popup.boundingBox()).y).toBeGreaterThanOrEqual(lineBottom - 1);
+    await row.click();
+    await expect(input).toHaveValue('Read @"docs/with space.md" ');
+    await expect(input).toBeFocused();
+    await expect(popup).toHaveCount(0);
+});
+
 test('new cards queue files until Save and do not launch', async ({ page }) => {
     const requests = await openBoard(page);
     await page.getByRole('button', { name: 'Create card', exact: true }).click();

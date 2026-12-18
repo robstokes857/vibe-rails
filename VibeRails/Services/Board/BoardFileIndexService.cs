@@ -26,7 +26,7 @@ public sealed class BoardFileIndexService : IBoardFileIndexService
         var search = (query ?? "").Trim().Replace('\\', '/');
         if (search.Length > MaxQueryLength)
             throw new BoardValidationException($"Search must be {MaxQueryLength} characters or fewer.");
-        var files = await GetFilesAsync(projectPath, cancellationToken);
+        var files = await GetFilesAsync(projectPath, cancellationToken, forReferences: false);
         var scripts = files.Where(path => Path.GetExtension(path).ToLowerInvariant() is ".py" or ".ps1" or ".sh")
             .Where(path => path.Contains(search, StringComparison.OrdinalIgnoreCase))
             .Take(201).ToList();
@@ -44,7 +44,8 @@ public sealed class BoardFileIndexService : IBoardFileIndexService
     private const int MaxGitOutputChars = 16_000_000;
     private static readonly string[] SkippedDirectories = [".git", "bin", "obj", "node_modules"];
 
-    private sealed record CacheEntry(string Root, DateTimeOffset At, IReadOnlyList<string> Files);
+    private sealed record CacheEntry(string Root, DateTimeOffset At,
+        IReadOnlyList<string> ProjectFiles, IReadOnlyList<string>? ReferenceFiles);
 
     private readonly TimeProvider _time;
     private readonly Func<string, CancellationToken, Task<IReadOnlyList<string>?>> _gitLister;
@@ -69,7 +70,7 @@ public sealed class BoardFileIndexService : IBoardFileIndexService
         if (string.IsNullOrWhiteSpace(projectPath) || !Directory.Exists(projectPath))
             return new BoardFileSearchResponse([], false);
 
-        var files = await GetFilesAsync(projectPath, cancellationToken);
+        var files = await GetFilesAsync(projectPath, cancellationToken, forReferences: true);
         if (search.Length == 0)
             return new BoardFileSearchResponse(files.Take(MaxResults).ToList(), files.Count > MaxResults);
 
@@ -88,23 +89,31 @@ public sealed class BoardFileIndexService : IBoardFileIndexService
         return new BoardFileSearchResponse(byName.Concat(byDirectory).Take(MaxResults).ToList(), matched > MaxResults);
     }
 
-    private async Task<IReadOnlyList<string>> GetFilesAsync(string root, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<string>> GetFilesAsync(string root, CancellationToken cancellationToken, bool forReferences)
     {
-        if (TryGetFresh(root) is { } fresh)
-            return fresh;
+        var entry = TryGetFresh(root);
+        if ((forReferences ? entry?.ReferenceFiles : entry?.ProjectFiles) is { } cached)
+            return cached;
 
         // One refresh at a time: a burst of keystrokes right after the cache expires must not
         // spawn a git process per keystroke.
         await _refresh.WaitAsync(cancellationToken);
         try
         {
-            if (TryGetFresh(root) is { } refreshed)
-                return refreshed;
-            var files = await _gitLister(root, cancellationToken) ?? ListViaDirectoryWalk(root, cancellationToken);
-            var sorted = files.ToList();
-            sorted.Sort(StringComparer.OrdinalIgnoreCase);
-            _cache = new CacheEntry(root, _time.GetUtcNow(), sorted);
-            return sorted;
+            entry = TryGetFresh(root);
+            if (entry is null)
+            {
+                var gitFiles = await _gitLister(root, cancellationToken);
+                var files = Sorted(gitFiles ?? ListViaDirectoryWalk(root, cancellationToken));
+                // A local-only workspace can ignore everything. Only @ references may fall
+                // back to disk in that case. Automation discovery keeps Git's empty list.
+                entry = new CacheEntry(root, _time.GetUtcNow(), files, gitFiles is { Count: 0 } ? null : files);
+            }
+            if (forReferences && entry.ReferenceFiles is null)
+                entry = entry with { ReferenceFiles = Sorted(ListViaDirectoryWalk(root, cancellationToken)) };
+
+            _cache = entry;
+            return forReferences ? entry.ReferenceFiles! : entry.ProjectFiles;
         }
         finally
         {
@@ -112,12 +121,19 @@ public sealed class BoardFileIndexService : IBoardFileIndexService
         }
     }
 
-    private IReadOnlyList<string>? TryGetFresh(string root)
+    private static List<string> Sorted(IReadOnlyList<string> files)
+    {
+        var sorted = files.ToList();
+        sorted.Sort(StringComparer.OrdinalIgnoreCase);
+        return sorted;
+    }
+
+    private CacheEntry? TryGetFresh(string root)
     {
         var entry = _cache;
         if (entry is null || !string.Equals(entry.Root, root, StringComparison.OrdinalIgnoreCase))
             return null;
-        return _time.GetUtcNow() - entry.At < CacheLifetime ? entry.Files : null;
+        return _time.GetUtcNow() - entry.At < CacheLifetime ? entry : null;
     }
 
     /// <summary>
@@ -156,7 +172,7 @@ public sealed class BoardFileIndexService : IBoardFileIndexService
         }
     }
 
-    /// <summary>Non-git projects: a plain walk that skips VCS metadata and build output, bounded so a stray root cannot index a disk.</summary>
+    /// <summary>Local file names when Git provides no list. Skip VCS metadata and build output and bound the walk.</summary>
     private static IReadOnlyList<string> ListViaDirectoryWalk(string root, CancellationToken cancellationToken)
     {
         var files = new List<string>();

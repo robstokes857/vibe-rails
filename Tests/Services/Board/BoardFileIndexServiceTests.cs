@@ -44,6 +44,40 @@ public sealed class BoardFileIndexServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task AllIgnoredWorkspace_SuggestsLocalReferences_WithoutAddingAutomationScripts()
+    {
+        await InitializeRepositoryAsync();
+        await WriteAsync(".gitignore", "*\n");
+        await WriteAsync("notes/Design brief.md", "draft");
+        await WriteAsync("notes/tools/check.ps1", "test");
+        await WriteAsync("node_modules/lib/Design brief.md", "dependency");
+        Assert.Empty(await GitAsync("ls-files", "--cached", "--others", "--exclude-standard"));
+
+        var service = new BoardFileIndexService();
+        // The two consumers share the index and can open in either order.
+        Assert.Empty((await service.GetScriptPathsAsync(_root, Ct)).Files);
+        var suggestions = await service.SearchAsync(_root, "", Ct);
+        Assert.Contains("notes/Design brief.md", suggestions.Files);
+        Assert.Contains("notes/tools/check.ps1", suggestions.Files);
+        Assert.DoesNotContain(suggestions.Files, path => path.StartsWith(".git/", StringComparison.Ordinal));
+        Assert.Equal(["notes/Design brief.md"], (await service.SearchAsync(_root, "DESIGN", Ct)).Files);
+        Assert.Empty((await service.GetScriptPathsAsync(_root, Ct)).Files);
+    }
+
+    [Fact]
+    public async Task GitWorkspace_NoQueryMatches_DoesNotFallBackToIgnoredFiles()
+    {
+        await InitializeRepositoryAsync();
+        await WriteAsync(".gitignore", "local/\n");
+        await WriteAsync("README.md", "readme");
+        await WriteAsync("local/hidden.md", "ignored");
+
+        var service = new BoardFileIndexService();
+        Assert.Empty((await service.SearchAsync(_root, "hidden", Ct)).Files);
+        Assert.Contains("README.md", (await service.SearchAsync(_root, "readme", Ct)).Files);
+    }
+
+    [Fact]
     public async Task FallbackPath_WalksDirectories_SkippingVcsAndBuildFolders()
     {
         Directory.CreateDirectory(_root);

@@ -171,10 +171,18 @@ export function bindFileReferencePopup(input, { app, host = input?.parentElement
     function position() {
         if (!popup || !token) return;
         const caret = caretOffset(input, token.start);
-        const top = input.offsetTop + caret.top - input.scrollTop + caret.lineHeight;
+        // Highlighting and spelling wrap the textarea in positioned elements. Its own
+        // offset alone misses the toolbar above those wrappers and covers the typed line.
+        let top = caret.top - input.scrollTop + caret.lineHeight;
+        let left = caret.left - input.scrollLeft;
+        const anchor = popup.offsetParent;
+        for (let field = input; field && field !== anchor; field = field.offsetParent) {
+            top += field.offsetTop;
+            left += field.offsetLeft;
+        }
         const maxLeft = Math.max(0, host.clientWidth - popup.offsetWidth - 4);
         popup.style.top = `${Math.max(0, Math.round(top))}px`;
-        popup.style.left = `${Math.round(Math.min(Math.max(0, input.offsetLeft + caret.left), maxLeft))}px`;
+        popup.style.left = `${Math.round(Math.min(Math.max(0, left), maxLeft))}px`;
     }
 
     function render() {
@@ -198,8 +206,8 @@ export function bindFileReferencePopup(input, { app, host = input?.parentElement
                 <i class="fa-regular fa-folder-open board-file-popup-icon" aria-hidden="true"></i>
                 <span>Browse for a file…</span>
             </div>` : ''}`;
-        popup.querySelector('.is-active')?.scrollIntoView?.({ block: 'nearest' });
         position();
+        popup.querySelector('.is-active')?.scrollIntoView?.({ block: 'nearest' });
     }
 
     function open() {
@@ -236,8 +244,10 @@ export function bindFileReferencePopup(input, { app, host = input?.parentElement
             status = '';
             activeIndex = 0;
             render();
-        } catch (error) {
-            if (disposed || current !== generation || error?.name === 'AbortError') return;
+        } catch {
+            // Closing or replacing a token already advanced the generation. An interrupted
+            // current request still needs to leave the loading state.
+            if (disposed || current !== generation) return;
             items = [];
             status = 'error';
             render();

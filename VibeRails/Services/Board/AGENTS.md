@@ -790,11 +790,14 @@ text only (no href in v1); `BoardFileReferences.cs` extracts distinct references
 prompt's `Referenced files (relative to repo root):` line (inside the fence, cap 20, `SanitizeLine`
 each, `+N more`); and `formatFileReference` in `board-file-refs.js` decides whether the popup
 inserts the bare or the quoted form. `GET /api/v1/board/files?q=` (root-only, both credentials)
-backs the composer typeahead through `BoardFileIndexService`: `git ls-files --cached --others
---exclude-standard` filtered to files that still exist, a bounded directory walk that skips
-`.git`/`bin`/`obj`/`node_modules` when git is unavailable, a ten-second in-memory cache, file-name
-hits before directory hits, 50 results, `q` at most 256 characters. Names only, never contents,
-never outside the dashboard's root path.
+backs the composer typeahead through `BoardFileIndexService`. It uses `git ls-files --cached --others
+--exclude-standard` filtered to files that still exist. When Git is unavailable or the entire
+listing is empty (for example, a local workspace whose `.gitignore` contains `*`), the picker
+uses a bounded directory walk that skips `.git`/`bin`/`obj`/`node_modules` and reparse points.
+A query with no matches in a populated index never triggers that walk. Automation script
+discovery keeps a successful empty Git listing even after the picker has cached local files.
+The in-memory cache lasts ten seconds. File-name hits precede directory hits, with 50 results
+and `q` at most 256 characters. Only names under the dashboard's root path are returned.
 
 ## Security and resource policy
 
