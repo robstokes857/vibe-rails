@@ -1,18 +1,10 @@
 using System.Runtime.InteropServices;
-using VibeRails.Utils;
 
 namespace VibeRails.Services.Terminal;
 
 /// <summary>
-/// Where the bundled Windows console host lives and whether a new terminal should use it
-/// (VIBE-354). The pair <c>conpty.dll</c> + <c>OpenConsole.exe</c> ships in a <c>conpty</c> folder
-/// beside the executable; the build copies both from the Microsoft.Windows.Console.ConPTY package.
-///
-/// <para>
-/// The default for a terminal tab on Windows x64 (VIBE-372; it was opt-in until then). With
-/// <see cref="Settings.BuiltInConsoleHost"/> on nothing here runs and every terminal uses the
-/// ConPTY built into Windows.
-/// </para>
+/// Locates the packaged console host for compatibility tests (VIBE-354).
+/// Application launches always use the ConPTY built into Windows.
 /// </summary>
 internal static class BundledConsoleHost
 {
@@ -55,23 +47,4 @@ internal static class BundledConsoleHost
         unavailableReason = null;
         return true;
     }
-
-    /// <summary>
-    /// The library a new terminal should be hosted with, or null for the built-in host.
-    /// </summary>
-    /// <param name="nativeConsole">
-    /// True for a session that mirrors its PTY into a real console window. Those stay on the
-    /// built-in host: the outer console would answer the forwarded queries as well, and each
-    /// second answer reaches the program as typed characters.
-    /// </param>
-    /// <remarks>
-    /// The path is returned without checking the files. Pty.Net checks the pair when it spawns
-    /// and reports why it fell back, which is the one place that reason is produced and logged.
-    /// </remarks>
-    internal static string? ResolveForNewTerminal(Settings settings, bool nativeConsole) =>
-        ResolveForNewTerminal(settings, nativeConsole, IsSupportedPlatform, LibraryPath);
-
-    internal static string? ResolveForNewTerminal(
-        Settings settings, bool nativeConsole, bool supportedPlatform, string libraryPath) =>
-        !settings.BuiltInConsoleHost && !nativeConsole && supportedPlatform ? libraryPath : null;
 }

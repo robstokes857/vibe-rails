@@ -1167,13 +1167,10 @@ relationships do not automatically share sessions or commits. Refresh to see MCP
 Once the session is attached, one agent `link_board_commit` call shares the snapshot with all
 its attached cards; the frontend reads the ordinary commit lists and needs no extra request.
 
-Settings > General > **VS Code Spell Check** (`vsCodeSpellCheck` / `Settings.VsCodeSpellCheck`)
-is off by default, including for older settings. The nullable API field preserves the saved
-choice when omitted. `app.setAppSettings` applies the flag through `setBoardSpellingEnabled`:
-disabled fields get no spelling DOM/listeners or dictionary load; changing the saved flag
-mounts/disposes existing bindings without losing drafts or personal words.
-When enabled, the card title, description and comment composer use `board-spelling.js` for offline English
-spelling in browsers and VS Code (whose Electron host disables native checking). It decorates
+Editable card titles, descriptions and comments always use `board-spelling.js` for offline English
+spelling in browsers and VS Code (whose Electron host disables native checking). The shared
+Agent prompt composer uses the same binding. The settings API reports `vsCodeSpellCheck: true`
+to older clients and ignores the retired preference. The spelling module decorates
 the native fields with a transparent, non-interactive mirror, skips Markdown code, URLs,
 identifiers and references, and offers click/right-click and Alt+Down entry points
 (`aria-keyshortcuts` names the key). There is no Check spelling button (VIBE-409). Suggestions use native `insertText` for undo; input events preserve dirty tracking,
@@ -1683,9 +1680,10 @@ the Terminals view settles to"), `Tests/wwwroot/js/chat-history-sidebar.test.mjs
 
 ## Console host and terminal queries (VIBE-354)
 
-A session on the bundled Windows console host has its terminal queries answered by the server and
-gets no repaint after a resize. That host is the default for new terminal tabs on Windows x64
-(VIBE-372); App settings > **Windows built-in console host** opts out. The contract is in
+New Windows terminals always use the built-in host. App settings neither displays a console
+host switch nor reads or submits either legacy preference. A session started on the bundled
+host by an older version still relies on the server for query replies and gets no repaint
+after a resize. The contract is in
 the [Terminal guide](../Services/Terminal/AGENTS.md#windows-console-host-vibe-354). In the browser:
 
 - `terminal-device-queries.js` holds the xterm.js parser handlers that keep the viewer from
@@ -1702,15 +1700,10 @@ the [Terminal guide](../Services/Terminal/AGENTS.md#windows-console-host-vibe-35
   tab-list and adoption responses all carry `consoleHost`; new code that builds tab state has to
   copy it.
 - `shouldResetDisplayBeforeResize` is false for these sessions: nothing would repaint the screen.
-- The switch is `#setting-built-in-console-host` in the App settings form (`builtInConsoleHost`,
-  off by default: on means new tabs use the host built into Windows). Its row is shown only when
-  the server reports `bundledConsoleHostAvailable` as a boolean (Windows x64). `false` keeps the
-  row, shows the reason and disables the switch, because terminals use the built-in host there
-  whatever it says. The value is sent only while the row is shown, so saving on another platform
-  never changes it. The retired `modernConsoleHost` field is neither read nor sent.
 
 Tests: `terminal-device-queries.test.mjs`, `settings-console-host.test.mjs`,
-`terminal-multitab-adoption.test.mjs` and `UITests/tests/xterm-device-queries.spec.js`.
+`terminal-multitab-adoption.test.mjs`, `UITests/tests/settings-console-host.spec.js` and
+`UITests/tests/xterm-device-queries.spec.js`.
 
 ## CLI update popup
 

@@ -789,10 +789,8 @@ for (const width of [375, 1280]) test(`prompt references highlight inside the na
     await prompt.press('ControlOrMeta+z');
     await expect(prompt).toHaveValue(source);
     await expect(mirror.locator('[data-prompt-reference="variable"]')).toHaveText('{{time}}');
-    // The optional spelling wrapper can be added and removed without losing highlighting.
-    await page.evaluate(async () => (await import('/js/modules/board-spelling.js')).setBoardSpellingEnabled(true));
+    // The shared composer keeps reference highlighting alongside offline spelling.
     await expect(editor.locator('.board-spelling')).toHaveCount(1);
-    await page.evaluate(async () => (await import('/js/modules/board-spelling.js')).setBoardSpellingEnabled(false));
     await expect(mirror.locator('[data-prompt-reference]')).toHaveCount(4);
     await prompt.dispatchEvent('compositionstart');
     await expect(editor.locator('.prompt-reference-overlay')).toHaveCSS('visibility', 'hidden');

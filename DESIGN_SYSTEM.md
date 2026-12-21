@@ -529,10 +529,8 @@ a labelled board picker for the Board and card levels. Place one primary **Save 
 action below the editor; it saves changed levels with their own revision checks and
 preserves drafts if a save fails.
 
-Settings > General exposes **VS Code Spell Check**, off by default and saved with
-the application settings. Only when enabled do Board titles, descriptions and comment
-composers offer offline English spelling help in browsers and the VS Code webview.
-When disabled, attach no spelling UI or input handlers and do not load its dictionary.
+The desktop Board always offers offline English spelling suggestions for titles,
+descriptions and comments in browsers and the VS Code webview. There is no settings switch.
 Keep native text fields, selection, undo and
 reference autocomplete. A non-interactive overlay marks misspellings with a wavy
 `--color-danger` underline without changing text color or field geometry. Click a

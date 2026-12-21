@@ -544,7 +544,7 @@ for (const missing of [false, true]) {
 for (const width of [1440, 390]) {
     test(`offline spelling corrects native fields and preserves undo at ${width}px`, async ({ page }, testInfo) => {
         await page.setViewportSize({ width, height: 950 });
-        await openBoard(page, { appSettings: { vsCodeSpellCheck: true } });
+        await openBoard(page);
         await page.locator('.board-card').click();
         const editor = page.locator('[data-board-card-editor]');
         const description = editor.locator('[data-board-composer="description"] textarea');
@@ -603,7 +603,7 @@ for (const [name, prefix, marker] of [
 }
 
 test('offline spelling checks prose after same-line backtick pairs', async ({ page }) => {
-    await openBoard(page, { appSettings: { vsCodeSpellCheck: true } });
+    await openBoard(page);
     await page.locator('.board-card').click();
     const editor = page.locator('[data-board-card-editor]');
     const description = editor.locator('[data-board-composer="description"] textarea');
@@ -618,7 +618,7 @@ test('offline spelling checks prose after same-line backtick pairs', async ({ pa
 });
 
 test('offline spelling shares ignores, persists personal words and leaves drafts unchanged', async ({ page }) => {
-    const requests = await openBoard(page, { appSettings: { vsCodeSpellCheck: true } });
+    const requests = await openBoard(page);
     await page.locator('.board-card').click();
     const editor = page.locator('[data-board-card-editor]');
     const description = editor.locator('[data-board-composer="description"] textarea');
@@ -645,7 +645,7 @@ test('offline spelling shares ignores, persists personal words and leaves drafts
 test('offline spelling recovers from failed assets and works without eval, workers or external connections', async ({ page }) => {
     let fail = true;
     await page.route('**/assets/spellcheck/english.js*', route => fail ? route.abort() : route.continue());
-    await openBoard(page, { appSettings: { vsCodeSpellCheck: true } });
+    await openBoard(page);
     // The production spelling path is plain ESM, including its dictionary; no blob/eval/worker exceptions.
     await page.evaluate(() => {
         const policy = document.createElement('meta');
@@ -672,7 +672,7 @@ test('offline spelling recovers from failed assets and works without eval, worke
 
 test('offline spelling aligns clickable marks after wrapping and native field scrolling', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 950 });
-    await openBoard(page, { appSettings: { vsCodeSpellCheck: true } });
+    await openBoard(page);
     await page.locator('.board-card').click();
     const editor = page.locator('[data-board-card-editor]');
     const title = editor.locator('#board-card-title');
@@ -704,57 +704,29 @@ test('offline spelling aligns clickable marks after wrapping and native field sc
 });
 
 for (const width of [1440, 390]) {
-    test(`spell check feature flag defaults off and saves through General settings at ${width}px`, async ({ page }, testInfo) => {
+    test(`offline spelling ignores legacy settings and has no opt-out at ${width}px`, async ({ page }) => {
         await page.setViewportSize({ width, height: 950 });
         const dictionaries = [];
         page.on('request', request => { if (request.url().includes('/spellcheck/english.js')) dictionaries.push(request.url()); });
-        await openBoard(page);
-        let saved = {};
-        await page.route('**/api/v1/settings', route => {
-            if (route.request().method() === 'POST') saved = { ...saved, ...route.request().postDataJSON() };
-            return route.fulfill({ json: saved });
-        });
+        await openBoard(page, { appSettings: { vsCodeSpellCheck: false } });
+        expect(dictionaries).toHaveLength(0);
         await page.locator('.board-card').click();
         const editor = page.locator('[data-board-card-editor]');
         const input = editor.locator('[data-board-composer="description"] textarea');
         await input.fill('mispelled');
-        await expect(editor.locator('.board-spelling, .board-spelling-tools')).toHaveCount(0);
-        await expect(input).toHaveAttribute('spellcheck', 'true');
-        await page.waitForTimeout(500); // Negative assertion: no deferred dictionary load while off.
-        expect(dictionaries).toHaveLength(0);
+        const marks = editor.locator('[data-board-composer="description"] .board-spelling-error');
+        await expect(marks).toHaveText(['mispelled']);
+        expect(dictionaries).toHaveLength(1);
+        await page.evaluate(() => window.app.setAppSettings({ vsCodeSpellCheck: false }));
+        await expect(input).toHaveValue('mispelled');
+        await expect(marks).toHaveText(['mispelled']);
+        await expect(input).toHaveAttribute('aria-keyshortcuts', 'Alt+ArrowDown');
 
         await page.evaluate(() => { window.app.closeModal(); window.app.navigate('settings'); });
         const general = page.locator('#settings-panel-general');
-        const toggle = general.getByRole('switch', { name: 'VS Code Spell Check', exact: true });
         await expect(general).toBeVisible();
-        await expect(toggle).not.toBeChecked();
-        const save = page.locator('#settings-save-button');
-        await toggle.check();
-        await expect(save).toBeEnabled();
-        await page.screenshot({ path: testInfo.outputPath(`spell-check-setting-${width}.png`) });
-        await save.click();
-        await expect(save).toBeDisabled();
-        expect(saved.vsCodeSpellCheck).toBe(true);
-
-        await page.evaluate(() => window.app.navigate('board'));
-        await page.locator('.board-card').click();
-        await input.fill('mispelled');
-        await expect(editor.locator('[data-board-composer="description"] .board-spelling-error')).toHaveText(['mispelled']);
-        // Applying a saved flag also disposes an already-mounted field, preserving its draft.
-        await page.evaluate(() => window.app.setAppSettings({ vsCodeSpellCheck: false }));
-        await expect(editor.locator('.board-spelling, .board-spelling-tools')).toHaveCount(0);
-        await expect(input).toHaveValue('mispelled');
-        await expect(input).toHaveAttribute('spellcheck', 'true');
-
-        await page.evaluate(() => { window.app.closeModal(); window.app.navigate('settings'); });
-        await expect(toggle).toBeChecked();
-        await toggle.uncheck();
-        await save.click();
-        await expect(save).toBeDisabled();
-        expect(saved.vsCodeSpellCheck).toBe(false);
-        await page.evaluate(() => window.app.navigate('board'));
-        await page.locator('.board-card').click();
-        await expect(editor.locator('.board-spelling, .board-spelling-tools')).toHaveCount(0);
+        await expect(general.getByRole('switch', { name: 'VS Code Spell Check', exact: true })).toHaveCount(0);
+        await expect(page.locator('#setting-vscode-spell-check')).toHaveCount(0);
     });
 }
 

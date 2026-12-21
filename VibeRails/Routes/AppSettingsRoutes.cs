@@ -73,7 +73,7 @@ public static class AppSettingsRoutes
         // POST /api/v1/settings/computer-name - Update ONLY the notification computer
         // name. Loads the current settings server-side and touches a single field, so
         // a save from the terminal panel can never overwrite unrelated settings with a
-        // stale client-side copy (remoteAccess, mcpEnabled, theme, …).
+        // stale client-side copy (remoteAccess, theme, …).
         app.MapPost("/api/v1/settings/computer-name", (UpdateComputerNameDto dto) =>
             Results.Ok(UpdateComputerName(dto, Config.Store))).WithName("UpdateComputerName");
     }
@@ -197,12 +197,7 @@ public static class AppSettingsRoutes
                 settings.RemoteAccountKeyFingerprint = null;
             }
             settings.UseVsCodeTheme = settingsDto.UseVsCodeTheme;
-            if (settingsDto.VsCodeSpellCheck.HasValue)
-                settings.VsCodeSpellCheck = settingsDto.VsCodeSpellCheck.Value;
-            // Read when a terminal starts (BundledConsoleHost), so nothing running is touched.
-            if (settingsDto.BuiltInConsoleHost.HasValue)
-                settings.BuiltInConsoleHost = settingsDto.BuiltInConsoleHost.Value;
-            // Also read when a terminal starts (TerminalRunner.PlantsDecoys).
+            // Read when a terminal starts (TerminalRunner.PlantsDecoys).
             if (settingsDto.DecoyCredentials.HasValue)
                 settings.DecoyCredentials = settingsDto.DecoyCredentials.Value;
             if (settingsDto.CreateVibeStoryTracking is { } nudgeEnabled)
@@ -318,12 +313,6 @@ public static class AppSettingsRoutes
 
     private static AppSettingsDto BuildAppSettingsDto(Settings settings)
     {
-        // Null where the host cannot apply at all (not Windows x64), so the page omits the switch.
-        string? consoleHostUnavailable = null;
-        bool? consoleHostAvailable = VibeRails.Services.Terminal.BundledConsoleHost.IsSupportedPlatform
-            ? VibeRails.Services.Terminal.BundledConsoleHost.IsAvailable(out consoleHostUnavailable)
-            : null;
-
         var maskedKey = string.IsNullOrWhiteSpace(settings.ApiKey)
             ? ""
             : settings.ApiKey.Length <= 4
@@ -376,10 +365,8 @@ public static class AppSettingsRoutes
             ClaudeGatewaySupportsToolSearch: settings.ClaudeGatewaySupportsToolSearch,
             CodexInheritedBaseBypassesRelay: InheritedBaseBypassesRelay("OPENAI_BASE_URL", null),
             ClaudeInheritedBaseBypassesRelay: InheritedBaseBypassesRelay(LlmProxyClaudeConfig.BaseUrlVariable, LlmProxyUpstream.ClaudeVariable),
-            VsCodeSpellCheck: settings.VsCodeSpellCheck,
-            BuiltInConsoleHost: settings.BuiltInConsoleHost,
-            BundledConsoleHostAvailable: consoleHostAvailable,
-            BundledConsoleHostUnavailableReason: consoleHostUnavailable,
+            VsCodeSpellCheck: true,
+            BuiltInConsoleHost: true,
             HasAntigravityApiKey: !string.IsNullOrEmpty(settings.AntigravityApiKey),
             DecoyCredentials: settings.DecoyCredentials
         );

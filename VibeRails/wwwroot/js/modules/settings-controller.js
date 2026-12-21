@@ -76,8 +76,6 @@ export class SettingsController {
             remoteAccess: false,
             apiKey: '',
             useVsCodeTheme: false,
-            vsCodeSpellCheck: false,
-            mcpEnabled: true,
             computerName: '',
             codexEnterpriseNetworkProxy: '',
             codexLlmProxyMode: 'subscription',
@@ -128,10 +126,7 @@ export class SettingsController {
             const performanceModeToggle = root.querySelector('#setting-performance-mode');
             const useVsCodeThemeRow = root.querySelector('#setting-use-vscode-theme-row');
             const useVsCodeThemeToggle = root.querySelector('#setting-use-vscode-theme');
-            const vsCodeSpellCheckToggle = root.querySelector('#setting-vscode-spell-check');
-            const builtInConsoleHostToggle = root.querySelector('#setting-built-in-console-host');
             const decoyCredentialsToggle = root.querySelector('#setting-decoy-credentials');
-            const mcpEnabledToggle = root.querySelector('#setting-enable-mcp');
             const computerNameInput = root.querySelector('#setting-computer-name');
             const codexEnterpriseNetworkProxyInput = root.querySelector('#setting-codex-enterprise-network-proxy');
             const codexLlmProxyModeSubscription = root.querySelector('#setting-codex-llm-proxy-mode-subscription');
@@ -170,14 +165,8 @@ export class SettingsController {
             if (useVsCodeThemeToggle) {
                 useVsCodeThemeToggle.checked = settings.useVsCodeTheme || false;
             }
-            if (vsCodeSpellCheckToggle) vsCodeSpellCheckToggle.checked = settings.vsCodeSpellCheck === true;
-            this._applyConsoleHost(root, settings);
             if (decoyCredentialsToggle) decoyCredentialsToggle.checked = settings.decoyCredentials === true;
             void renderDecoyStatus(this.app, root.querySelector('[data-decoy-status]'));
-            if (mcpEnabledToggle) {
-                mcpEnabledToggle.checked = true;
-                mcpEnabledToggle.disabled = true;
-            }
             if (computerNameInput) {
                 computerNameInput.value = settings.computerName || '';
                 // Blank field defaults to the live machine name in push notifications —
@@ -254,7 +243,6 @@ export class SettingsController {
                             wantsRemote,
                             apiKeyChanged ? apiKeyValue : '',
                             useVsCodeThemeToggle?.checked || false,
-                            true,
                             computerNameInput?.value || '',
                             codexEnterpriseNetworkProxyInput?.value.trim() || '',
                             this._getCodexLlmProxyMode(root),
@@ -268,11 +256,6 @@ export class SettingsController {
                             grokTokenSaverToggle?.checked ?? true,
                             clearApiKey,
                             gatewayCredentialEdits(root),
-                            vsCodeSpellCheckToggle?.checked ?? false,
-                            // Sent only where the row is shown; elsewhere the saved choice is kept.
-                            builtInConsoleHostToggle
-                                && root.querySelector('#setting-built-in-console-host-row')?.hidden !== true
-                                ? builtInConsoleHostToggle.checked : null,
                             antigravityApiKeyInput ? antigravityApiKeyInput.value : null,
                             antigravityApiKeyClear ? antigravityApiKeyClear.checked === true : null,
                             decoyCredentialsToggle ? decoyCredentialsToggle.checked : null
@@ -327,7 +310,7 @@ export class SettingsController {
         this._updateDirtyState(root);
     }
 
-    async saveSettings(remoteAccess, apiKey, useVsCodeTheme, mcpEnabled, computerName, codexEnterpriseNetworkProxy, codexLlmProxyMode, claudeEnterpriseNetworkProxy, openCodeEnterpriseNetworkProxy, grokEnterpriseNetworkProxy, grokLlmProxyMode, claudeTokenSaverEnabled, codexTokenSaverEnabled, openCodeTokenSaverEnabled, grokTokenSaverEnabled, clearApiKey = false, gatewayCredentials = {}, vsCodeSpellCheck = false, builtInConsoleHost = null, antigravityApiKey = null, clearAntigravityApiKey = null, decoyCredentials = null) {
+    async saveSettings(remoteAccess, apiKey, useVsCodeTheme, computerName, codexEnterpriseNetworkProxy, codexLlmProxyMode, claudeEnterpriseNetworkProxy, openCodeEnterpriseNetworkProxy, grokEnterpriseNetworkProxy, grokLlmProxyMode, claudeTokenSaverEnabled, codexTokenSaverEnabled, openCodeTokenSaverEnabled, grokTokenSaverEnabled, clearApiKey = false, gatewayCredentials = {}, antigravityApiKey = null, clearAntigravityApiKey = null, decoyCredentials = null) {
         try {
             const previous = this.app.appSettings || {};
             // A new gateway receives that CLI's traffic and credentials; clearing one does not
@@ -347,14 +330,10 @@ export class SettingsController {
                 remoteAccess: remoteAccess,
                 apiKey: apiKey,
                 useVsCodeTheme: useVsCodeTheme,
-                vsCodeSpellCheck,
-                // Omitted unless the page shows the switch: the server keeps an omitted value.
-                ...(typeof builtInConsoleHost === 'boolean' ? { builtInConsoleHost } : {}),
                 // Omitted by a caller that does not pass it: the server keeps the saved choice.
                 ...(typeof decoyCredentials === 'boolean' ? { decoyCredentials } : {}),
                 ...(typeof antigravityApiKey === 'string' ? { antigravityApiKey } : {}),
                 ...(typeof clearAntigravityApiKey === 'boolean' ? { clearAntigravityApiKey } : {}),
-                mcpEnabled: mcpEnabled,
                 computerName: computerName,
                 codexEnterpriseNetworkProxy: codexEnterpriseNetworkProxy,
                 codexLlmProxyMode: codexLlmProxyMode,
@@ -421,7 +400,6 @@ export class SettingsController {
                 remoteAccess: current?.remoteAccess === true,
                 apiKey,
                 useVsCodeTheme: current?.useVsCodeTheme === true,
-                mcpEnabled: true,
                 clearApiKey,
                 dataExportOptIn: true
             }, { preferErrorResponseMessage: true });
@@ -612,8 +590,6 @@ export class SettingsController {
             '#setting-remote-access',
             '#setting-api-key',
             '#setting-use-vscode-theme',
-            '#setting-vscode-spell-check',
-            '#setting-built-in-console-host',
             '#setting-decoy-credentials',
             '#setting-computer-name',
             '#setting-codex-gateway-auth-mode',
@@ -649,8 +625,6 @@ export class SettingsController {
             remoteAccess: isChecked('#setting-remote-access'),
             apiKey: valueOf('#setting-api-key'),
             useVsCodeTheme: isChecked('#setting-use-vscode-theme'),
-            vsCodeSpellCheck: isChecked('#setting-vscode-spell-check'),
-            builtInConsoleHost: isChecked('#setting-built-in-console-host'),
             decoyCredentials: isChecked('#setting-decoy-credentials'),
             computerName: valueOf('#setting-computer-name'),
             codexEnterpriseNetworkProxy: (root.querySelector('#setting-codex-enterprise-network-proxy')?.value || '').trim(),
@@ -754,38 +728,12 @@ export class SettingsController {
         }
     }
 
-    // The Windows built-in console host switch (VIBE-354, VIBE-372). New terminal tabs run on the
-    // bundled console host by default; this switch is the way back to the one built into Windows.
-    // The row is shown only where the server says the bundled host can apply (Windows x64 reports
-    // true or false; other platforms report nothing). A build without the two files keeps the row,
-    // says why, and disables the switch: terminals already use the built-in host there.
-    _applyConsoleHost(root, settings) {
-        const toggle = root.querySelector('#setting-built-in-console-host');
-        if (!toggle) return;
-
-        const applies = typeof settings.bundledConsoleHostAvailable === 'boolean';
-        const available = settings.bundledConsoleHostAvailable === true;
-        toggle.checked = settings.builtInConsoleHost === true;
-        toggle.disabled = applies && !available;
-
-        const row = root.querySelector('#setting-built-in-console-host-row');
-        if (row) row.hidden = !applies;
-        const unavailable = root.querySelector('#setting-built-in-console-host-unavailable');
-        if (unavailable) {
-            unavailable.hidden = !applies || available;
-            unavailable.textContent = applies && !available
-                ? `${settings.bundledConsoleHostUnavailableReason || 'This build does not include the bundled console host.'} Terminals use the console host built into Windows.`
-                : '';
-        }
-    }
-
     _applySavedSettingsToControls(root, settings) {
         if (!settings) return;
 
         const remoteAccessToggle = root.querySelector('#setting-remote-access');
         const apiKeyInput = root.querySelector('#setting-api-key');
         const useVsCodeThemeToggle = root.querySelector('#setting-use-vscode-theme');
-        const vsCodeSpellCheckToggle = root.querySelector('#setting-vscode-spell-check');
         const computerNameInput = root.querySelector('#setting-computer-name');
         const codexEnterpriseNetworkProxyInput = root.querySelector('#setting-codex-enterprise-network-proxy');
         const codexLlmProxyModeSubscription = root.querySelector('#setting-codex-llm-proxy-mode-subscription');
@@ -802,8 +750,6 @@ export class SettingsController {
             apiKeyInput.dataset.originalValue = settings.apiKey || '';
         }
         if (useVsCodeThemeToggle) useVsCodeThemeToggle.checked = settings.useVsCodeTheme === true;
-        if (vsCodeSpellCheckToggle) vsCodeSpellCheckToggle.checked = settings.vsCodeSpellCheck === true;
-        this._applyConsoleHost(root, settings);
         const decoyCredentialsToggle = root.querySelector('#setting-decoy-credentials');
         if (decoyCredentialsToggle) decoyCredentialsToggle.checked = settings.decoyCredentials === true;
         if (computerNameInput) {

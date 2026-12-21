@@ -186,10 +186,11 @@ public sealed class RemoteTerminalRegistrationConsoleHostTests : IAsyncDisposabl
     // ---- Known before the PTY exists ---------------------------------------------------------
 
     [Theory]
-    [InlineData(false, false)]  // The default, a terminal tab: the bundled host.
-    [InlineData(true, false)]   // The built-in host chosen in App settings.
-    [InlineData(false, true)]   // A native console session stays on the built-in host.
-    public async Task TheRunnerNamesTheConsoleHostWhenItCreatesTheSession(bool builtInChosen, bool nativeConsole)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task TheRunnerNeverRegistersTheBundledHostRegardlessOfLegacyPreferences(bool builtInChosen, bool nativeConsole)
     {
         // Creating the session is what sends the first registration, so the host has to be
         // resolved by then. The runner stops here: no PTY is started.
@@ -202,13 +203,12 @@ public sealed class RemoteTerminalRegistrationConsoleHostTests : IAsyncDisposabl
         var runner = new TerminalRunner(state.Object, Mock.Of<ICommandService>(), Mock.Of<ILocalToolApiContext>(),
             Mock.Of<ILlmProxySessionState>(), Mock.Of<IAutomationConsumer>(), Mock.Of<IRepository>(),
             Mock.Of<IEnvironmentStepRunner>(), Mock.Of<IAppEventBus>(),
-            loadSettings: () => new Settings { BuiltInConsoleHost = builtInChosen });
+            loadSettings: () => new Settings { BuiltInConsoleHost = builtInChosen, ModernConsoleHost = !builtInChosen });
 
         await Assert.ThrowsAsync<SessionWasAskedFor>(() => runner.CreateSessionAsync(
             LLM.Codex, Path.GetTempPath(), null, null, Ct, isNativeCli: nativeConsole));
 
-        var expectBundled = !builtInChosen && !nativeConsole && BundledConsoleHostTests.IsWindowsX64;
-        Assert.Equal(expectBundled ? "bundled" : null, named);
+        Assert.Null(named);
         // The name the desktop's own start, status and tab-list responses use.
         Assert.Equal("bundled", TerminalSessionService.BundledConsoleHostWireName);
     }

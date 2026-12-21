@@ -550,18 +550,17 @@ Changes still require Windows Native AOT validation and live provider/VS Code ch
 
 ### Windows console host (VIBE-354)
 
-New terminal tabs on Windows x64 start on the console host shipped with VibeRails
-(`conpty\conpty.dll` and `conpty\OpenConsole.exe` beside the executable, from the
-`Microsoft.Windows.Console.ConPTY` package) instead of the one built into Windows. That has been
-the default since VIBE-372 (2026-11-26); from VIBE-354 until then it was an opt-in switch,
-**Modern Windows console host**. App settings > **Windows built-in console host**
-(`Settings.BuiltInConsoleHost`, default off) is the way back: on is the `kernel32` path with
-nothing changed. The setting is read when a terminal starts
-(`TerminalRunner.ResolveBundledConsoleHost`), so a running terminal keeps the host it has, and a
-settings file that cannot be read means the default. The Settings page shows the switch on
-Windows x64 only. `Settings.ModernConsoleHost`, the retired opt-in, is still in the settings file
-and is not read: a saved `false` there is every user who never touched it, so it cannot mean
-"keep the built-in host". It is written back unchanged for older versions on the same computer.
+New Windows terminals always use the built-in host (`kernel32`). `TerminalRunner` leaves
+the bundled host out of the relay registration and passes no library path to either the shell
+or direct launch. Native console sessions and private script terminals also use the built-in
+host. App settings has no switch. The settings API ignores requests to change the host,
+reports `builtInConsoleHost: true` and omits the availability flag so cached pages hide the
+switch. Preserve existing `BuiltInConsoleHost` and `ModernConsoleHost` values in `settings.json`
+for older versions sharing the file.
+
+Existing sessions keep their host. Older versions can still start sessions on the bundled
+host (`conpty\conpty.dll` and `conpty\OpenConsole.exe` from `Microsoft.Windows.Console.ConPTY`).
+The following compatibility rules apply to those sessions and the bundled-host tests.
 
 - **Load by absolute path, fall back, and say so.** `Pty/BundledConsoleHost.cs` builds the path
   from `AppContext.BaseDirectory`. `Pty.Net/Windows/ConPtyApi.cs` loads it with `NativeLibrary` and
@@ -570,8 +569,6 @@ and is not read: a saved `false` there is every user who never touched it, so it
   not load and a missing export. Any refusal, and a create call that fails, uses the built-in
   host. Every Windows PTY logs `PTY {Pid} is hosted by ...`; a fallback is a warning with its
   reason, and it is the only sign of one.
-- **Sessions that stay on the built-in host:** native console launches (`isNativeCli`, which
-  includes the inner session of `vb --job-run`) and the private script terminal.
 - **The server is the only responder to terminal queries.** This host passes output through and
   forwards every query to the terminal. It also asks on its own account: device attributes at
   startup, and the cursor position after a resize once the program next touches the console. It
@@ -588,9 +585,8 @@ and is not read: a saved `false` there is every user who never touched it, so it
   `TerminalTab` applies it before it attaches, and does not attach while the host of a session
   that may be running is unknown (it retries like a dropped socket). Never add a second
   responder.
-- **The hosted viewer is told through the relay registration** (VIBE-171). `TerminalRunner`
-  resolves the host before it creates the session, because creating it sends the first
-  registration and a remote viewer has to know before it reads any output.
+- **The hosted viewer is told through the relay registration** (VIBE-171). The remote viewer
+  needs to know the host before it reads any output.
   `TerminalStateService` sends `ConsoleHost: "bundled"` with that registration and with every
   re-registration (`RemoteStateService.RegisterTerminalRequest`); the relay replaces the whole
   row each time, so a registration without it would bring the answers back. For every other
@@ -606,9 +602,7 @@ and is not read: a saved `false` there is every user who never touched it, so it
   emulator's input and therefore only between two sequences. The host is told the
   emulator's cursor. Code that relies on a repaint after a resize must check the host first.
 
-Known limits. One card owns them all, VB-G9STX-427; each limit names its part of that card.
-They were written while the host was opt-in. It is the default now, so they apply to every new
-terminal tab on Windows x64 unless the built-in host is chosen in App settings:
+VB-G9STX-427 records these known limits of the bundled host.
 
 - A remote viewer is silent only on a hosted site that has VIBE-171 (VibeRails-Front, with its
   `ActiveTerminalConsoleHost` migration). An older site ignores the member and its viewer still

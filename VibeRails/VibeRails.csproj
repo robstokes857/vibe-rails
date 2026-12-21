@@ -39,8 +39,8 @@
     <PackageReference Include="Microsoft.ML.Tokenizers" Version="3.0.0" />
   </ItemGroup>
   <!-- The modern Windows console host (VIBE-354): conpty.dll and the OpenConsole.exe it starts,
-       copied side by side into conpty\ for Services/Terminal/Pty/BundledConsoleHost.cs. It is used
-       only when Settings > Modern Windows console host is on; Pty.Net loads the DLL by absolute path.
+       copied side by side into conpty\ for compatibility tests. New terminals use Windows' own
+       console host. Pty.Net can still load this pair by absolute path.
        Only the package's files are taken (ExcludeAssets): its own targets put OpenConsole.exe in an
        x64\ subfolder and only when PlatformTarget names an architecture, which an AnyCPU build never
        does, and a conpty.dll that cannot find OpenConsole.exe silently starts conhost.exe instead.

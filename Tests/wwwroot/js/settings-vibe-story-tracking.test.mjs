@@ -13,7 +13,7 @@ test('general settings edits leave the launch nudge values owned by the Context 
         showError(message) { throw new Error(message); }
     });
 
-    await controller.saveSettings(false, '', false, true, 'New machine name', '', 'subscription', '', '',
+    await controller.saveSettings(false, '', false, 'New machine name', '', 'subscription', '', '',
         '', 'subscription', true, true, true, true);
 
     assert.equal(calls.length, 1);

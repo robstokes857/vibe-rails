@@ -2,16 +2,8 @@ using System.Diagnostics;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Text;
-using Moq;
 using Pty.Net;
-using VibeRails.DB;
-using VibeRails.Interfaces;
-using VibeRails.Services;
-using VibeRails.Services.AgentTools;
-using VibeRails.Services.Environments.Steps;
-using VibeRails.Services.LlmProxy;
 using VibeRails.Services.Terminal;
-using VibeRails.Utils;
 using Xunit;
 using ConPtyApi = Pty.Net.Windows.ConPtyApi;
 using TerminalPty = VibeRails.Services.Terminal.Terminal;
@@ -19,7 +11,7 @@ using TerminalPty = VibeRails.Services.Terminal.Terminal;
 namespace Tests.Services.Terminal;
 
 /// <summary>
-/// VIBE-354: the bundled Windows console host (conpty.dll + OpenConsole.exe) behind a setting.
+/// VIBE-354: compatibility coverage for the bundled Windows host alongside the built-in default.
 /// The host-backed cases start the real pair from this build's output and a throwaway child; no
 /// VibeRails host, database, CLI or network request is involved.
 /// </summary>
@@ -30,94 +22,12 @@ public sealed class BundledConsoleHostTests
 
     private const string NeedsWindows = "Requires Windows x64 and the bundled console host";
 
-    // ---- The setting ---------------------------------------------------------------------
-
     [Fact]
-    public void NewAndOlderSettingsUseTheBundledHost()
+    public void ShellTabsAndDirectLaunchesUseThePlatformDefaultHost()
     {
-        // VIBE-372: the bundled host is the default. The built-in host is the opt-out.
-        Assert.False(new Settings().BuiltInConsoleHost);
-        Assert.False(System.Text.Json.JsonSerializer.Deserialize("{}", ConfigJsonContext.Default.Settings)!.BuiltInConsoleHost);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void TheRetiredOptInIsNotReadAndSurvivesASave(bool saved)
-    {
-        // Every settings file has ModernConsoleHost, false unless its owner tried the host early.
-        // It no longer decides anything, and it is written back for older versions that read it.
-        var settings = System.Text.Json.JsonSerializer.Deserialize(
-            $"{{\"ModernConsoleHost\":{(saved ? "true" : "false")}}}", ConfigJsonContext.Default.Settings)!;
-        Assert.Equal(@"C:\app\conpty\conpty.dll",
-            BundledConsoleHost.ResolveForNewTerminal(settings, nativeConsole: false, supportedPlatform: true, @"C:\app\conpty\conpty.dll"));
-        Assert.Contains($"\"ModernConsoleHost\":{(saved ? "true" : "false")}",
-            System.Text.Json.JsonSerializer.Serialize(settings, ConfigJsonContext.Default.Settings));
-    }
-
-    [Theory]
-    [InlineData(false, false, true, true)]   // The default, a tab, Windows x64: the bundled host.
-    [InlineData(true, false, true, false)]   // Opted out: the built-in host, whatever else is true.
-    [InlineData(false, true, true, false)]   // A native console session would answer queries twice.
-    [InlineData(false, false, false, false)] // Not Windows x64.
-    public void ATabTerminalOnWindowsAsksForTheBundledHostUnlessTheBuiltInHostIsChosen(
-        bool builtInChosen, bool nativeConsole, bool supportedPlatform, bool expectBundled)
-    {
-        var path = BundledConsoleHost.ResolveForNewTerminal(
-            new Settings { BuiltInConsoleHost = builtInChosen }, nativeConsole, supportedPlatform, @"C:\app\conpty\conpty.dll");
-        Assert.Equal(expectBundled ? @"C:\app\conpty\conpty.dll" : null, path);
-    }
-
-    [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public void TheRunnerReadsTheSettingWhenATerminalStartsAndKeepsNativeSessionsOnTheBuiltInHost(
-        bool builtInChosen, bool nativeConsole)
-    {
-        var reads = 0;
-        var runner = Runner(() => { reads++; return new Settings { BuiltInConsoleHost = builtInChosen }; });
-
-        var path = runner.ResolveBundledConsoleHost(nativeConsole);
-
-        var expectBundled = !builtInChosen && !nativeConsole && IsWindowsX64;
-        Assert.Equal(expectBundled ? BundledConsoleHost.LibraryPath : null, path);
-        // Read per start, never cached: the choice follows the shared settings file.
-        runner.ResolveBundledConsoleHost(nativeConsole);
-        Assert.Equal(IsWindowsX64 ? 2 : 0, reads);
-    }
-
-    [Fact]
-    public void AnUnreadableSettingsFileMeansTheDefaultHostNotAFailedLaunch()
-    {
-        var runner = Runner(() => throw new IOException("settings.json is locked"));
-        Assert.Equal(IsWindowsX64 ? BundledConsoleHost.LibraryPath : null, runner.ResolveBundledConsoleHost(isNativeCli: false));
-        Assert.Null(runner.ResolveBundledConsoleHost(isNativeCli: true));
-    }
-
-    [Fact]
-    public void BothSpawnPathsOfTheRunnerPassTheChoiceOn()
-    {
-        // A direct-spawn launch (Board cards, saved launches) and an interactive shell tab are two
-        // calls. Dropping the argument from one leaves that kind of terminal on the built-in host
-        // with the setting on, and nothing else would notice.
         var source = File.ReadAllText(Path.Combine(RepositoryRoot(), "VibeRails", "Services", "Terminal", "Core", "TerminalRunner.cs"));
-        Assert.Equal(2, CountOf(source, "terminal = await Terminal.CreateAsync("));
-        Assert.Equal(2, CountOf(source, "bundledConsoleHostPath: bundledConsoleHostPath);"));
-    }
-
-    private static TerminalRunner Runner(Func<Settings> loadSettings) => new(
-        Mock.Of<ITerminalStateService>(), Mock.Of<ICommandService>(), Mock.Of<ILocalToolApiContext>(),
-        Mock.Of<ILlmProxySessionState>(), Mock.Of<IAutomationConsumer>(), Mock.Of<IRepository>(),
-        Mock.Of<IEnvironmentStepRunner>(), Mock.Of<IAppEventBus>(), loadSettings: loadSettings);
-
-    private static int CountOf(string text, string value)
-    {
-        var count = 0;
-        for (var index = text.IndexOf(value, StringComparison.Ordinal); index >= 0;
-             index = text.IndexOf(value, index + value.Length, StringComparison.Ordinal))
-            count++;
-        return count;
+        Assert.DoesNotContain("bundledConsoleHostPath", source);
+        Assert.DoesNotContain("BundledConsoleHost", source);
     }
 
     private static string RepositoryRoot()
@@ -147,10 +57,10 @@ public sealed class BundledConsoleHostTests
         Assert.Contains("built-in console host although the bundled host was asked for: {Reason}", fallback.Template);
         Assert.Equal([7, reason], fallback.Values);
 
-        var settingOff = TerminalPty.DescribeConsoleHost(PtyConsoleHost.Inbox, 7, null, null)!.Value;
-        Assert.Equal(Serilog.Events.LogEventLevel.Information, settingOff.Level);
-        Assert.Equal("[Terminal] PTY {Pid} is hosted by the built-in console host", settingOff.Template);
-        Assert.Equal([7], settingOff.Values);
+        var builtIn = TerminalPty.DescribeConsoleHost(PtyConsoleHost.Inbox, 7, null, null)!.Value;
+        Assert.Equal(Serilog.Events.LogEventLevel.Information, builtIn.Level);
+        Assert.Equal("[Terminal] PTY {Pid} is hosted by the built-in console host", builtIn.Template);
+        Assert.Equal([7], builtIn.Values);
 
         // macOS and Linux have no console host to name.
         Assert.Null(TerminalPty.DescribeConsoleHost(PtyConsoleHost.None, 7, null, null));
@@ -257,11 +167,13 @@ public sealed class BundledConsoleHostTests
     // ---- A real terminal on each host ------------------------------------------------------
 
     [Fact(SkipUnless = nameof(IsWindowsX64), Skip = NeedsWindows)]
-    public async Task WithoutTheOptionATerminalUsesTheBuiltInHostAndAnswersNothing()
+    public async Task TheDefaultTerminalUsesTheBuiltInHostAndAnswersNothing()
     {
         var ct = Deadline(out var timeout);
         using var _ = timeout;
-        await using var terminal = await EchoTerminalAsync(bundledPath: null, ct);
+        await using var terminal = await TerminalPty.CreateAsync(
+            Path.GetTempPath(), new Dictionary<string, string>(), cols: 100, rows: 30, ct: ct,
+            app: CmdPath, argv: ["/d", "/c", "echo PROBE_HELLO"]);
         var output = await RunToExitAsync(terminal, ct);
 
         Assert.Equal(PtyConsoleHost.Inbox, terminal.ConsoleHost);

@@ -198,10 +198,9 @@ file; it is reference material, not instructions.
   Shells and Linux terminal emulators too: start `ShellDefaults.LinuxShellPath` /
   `WindowsCommandShellPath`, never the bare-name constants, and emulators through
   `LinuxTerminalCommandBuilder`. VIBE-319.
-- **A terminal on the bundled console host has one query responder: the server.** A terminal
-  tab on Windows x64 runs on that host by default (VIBE-354; the default since VIBE-372, and
-  App settings > Windows built-in console host goes back). Its output is passed through, the
-  viewer answers no terminal query and nothing repaints after a resize. Read
+- **New Windows terminals always use the built-in console host.** Sessions started by older
+  versions may still use the bundled host (VIBE-354). For those sessions the server alone
+  answers terminal queries, output passes through and nothing repaints after a resize. Read
   [the Terminal guide](VibeRails/Services/Terminal/AGENTS.md#windows-console-host-vibe-354)
   before touching query replies, resize handling or the viewer's xterm.js options.
 - **Work pinned to an API key compares accounts, not keys.** Every "Link account" mints a new key

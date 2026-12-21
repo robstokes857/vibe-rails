@@ -254,9 +254,8 @@ public sealed class Terminal : IAsyncDisposable
     }
 
     /// <summary>
-    /// One line for every Windows PTY, naming the console host it got (VIBE-354). A fallback to
-    /// the built-in host is silent everywhere else: the terminal works, with the re-rendered
-    /// output the setting was turned on to avoid, so the warning is the only evidence of it.
+    /// One line for every Windows PTY, naming the console host it got (VIBE-354).
+    /// A fallback from an explicitly requested bundled host is silent everywhere else.
     /// Other platforms have no console host and log nothing.
     /// </summary>
     private static void LogConsoleHost(IPtyConnection pty, string? requestedPath)

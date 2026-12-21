@@ -389,7 +389,7 @@ export class TerminalSettings {
         }
 
         // Narrow update: touches ONLY the computer name server-side, so it can't clobber
-        // unrelated settings (remoteAccess, mcpEnabled, theme, …) with this client's
+        // unrelated settings (remoteAccess, theme, …) with this client's
         // possibly-stale cache. The response is the fresh, full settings snapshot.
         try {
             const savedSettings = await app.apiCall('/api/v1/settings/computer-name', 'POST', {

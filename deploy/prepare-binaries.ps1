@@ -222,8 +222,8 @@ foreach ($platform in $platforms) {
     # Stage the modern Windows console host (VIBE-354): conpty/conpty.dll and the
     # OpenConsole.exe it starts. It is a subdirectory, so the top-level loop above never sees
     # it, and the two files only work as a pair: a conpty.dll that cannot find OpenConsole.exe
-    # beside it starts conhost.exe and still reports success. Fail the build instead of
-    # shipping a setting that silently does nothing.
+    # beside it starts conhost.exe and still reports success. Keep the pair intact even
+    # though new terminals always use the built-in host.
     if ($platform.Name -eq "win32-x64") {
         $consoleHostSource = Join-Path $sourceDir "conpty"
         $consoleHostDest = Join-Path $platformDir "conpty"

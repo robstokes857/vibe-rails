@@ -6,10 +6,9 @@ namespace Tests.Deployment;
 
 /// <summary>
 /// VIBE-354: the modern Windows console host is two files, <c>conpty\conpty.dll</c> and
-/// <c>conpty\OpenConsole.exe</c>, and it only works as a pair in one folder. Four places have to
-/// agree on that or a release ships a setting that silently does nothing: the project that
-/// copies them, the VSIX staging script, the installer's closed list of files, and the release
-/// archive check. The last two run only in CI, so a normal test run has to catch a mismatch.
+/// <c>conpty\OpenConsole.exe</c>, and it only works as a pair in one folder. The project,
+/// VSIX staging script, installer's file list and release archive check must agree on the layout.
+/// The last two run only in CI, so a normal test run has to catch a mismatch.
 /// </summary>
 public sealed class ConsoleHostPackagingTests
 {

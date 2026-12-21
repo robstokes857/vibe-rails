@@ -40,12 +40,11 @@ const until = async predicate => {
 };
 let dispose;
 try {
-    const { bindBoardSpelling, setBoardSpellingEnabled } = await import('${moduleUrl}');
+    const { bindBoardSpelling } = await import('${moduleUrl}');
     const input = document.getElementById('description');
     input.value = 'This is mispelled. @src/fakeerrror.cs';
     dispose = bindBoardSpelling(input);
-    check(!document.querySelector('.board-spelling'), 'Spelling should default off');
-    setBoardSpellingEnabled(true);
+    check(document.querySelector('.board-spelling'), 'Spelling should bind without a settings load');
     await until(() => document.querySelector('.board-spelling-error'));
     check(document.querySelectorAll('.board-spelling-error').length === 1, 'Reference was checked as prose');
     check(document.querySelector('.board-spelling-error').textContent === 'mispelled', 'Wrong spelling marker');
@@ -64,8 +63,6 @@ try {
     document.execCommand('undo');
     check(input.value === 'This is mispelled. @src/fakeerrror.cs', 'Correction cannot be undone');
     input.dispatchEvent(new Event('compositionstart'));
-    setBoardSpellingEnabled(false);
-    check(!document.querySelector('.board-spelling'), 'Disabling left the custom field binding active');
     dispose(); dispose = null;
     input.dispatchEvent(new Event('compositionend'));
     await new Promise(resolve => setTimeout(resolve, 500));

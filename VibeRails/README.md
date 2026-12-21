@@ -468,11 +468,13 @@ var result = await service.CallToolAsync("search_history", new Dictionary<string
 {
   "RemoteAccess": false,
   "UseVsCodeTheme": false,
-  "McpEnabled": true,
   "ClaudeTokenSaverEnabled": true,
   "RemoveCoAuthorTrailers": true
 }
 ```
+
+Managed agent launches always register the VibeRails MCP server. Older settings files may
+contain `McpEnabled`. Setting it to `false` has no effect.
 
 ### Environment Variables
 

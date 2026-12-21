@@ -1492,6 +1492,7 @@ namespace VibeRails.DTOs
         bool RemoteAccess,
         string ApiKey,
         bool UseVsCodeTheme,
+        // Managed MCP registration is unconditional. Older clients receive true and writes are ignored.
         bool McpEnabled,
         string? ComputerName,
         // Retired enable fields are ignored on writes and always report true. Modes remain editable.
@@ -1565,17 +1566,11 @@ namespace VibeRails.DTOs
         // Non-secret inherited fallback status; an explicitly entered gateway masks it.
         bool CodexInheritedBaseBypassesRelay = false,
         bool ClaudeInheritedBaseBypassesRelay = false,
-        // Opt-in Board spelling; omitted requests preserve the saved choice.
+        // Retained for older clients. Requests are ignored and responses always report true.
         bool? VsCodeSpellCheck = null,
-        // Opt-out of the bundled Windows console host for new terminal tabs: true keeps them on
-        // the host built into Windows (VIBE-372). Omitted requests preserve the saved choice;
-        // responses always contain an explicit value.
+        // New Windows terminals always use the built-in host. Ignore older clients' requests
+        // and report true without advertising a bundled host to their settings pages.
         bool? BuiltInConsoleHost = null,
-        // Response-only: whether this build and platform can use the bundled host, and why not
-        // when it cannot. The saved choice is kept either way; without the host, terminals use
-        // the built-in one.
-        bool? BundledConsoleHostAvailable = null,
-        string? BundledConsoleHostUnavailableReason = null,
         // Write-only Antigravity (agy) Gemini API key. Responses return presence only, never key bytes.
         string? AntigravityApiKey = null,
         bool? ClearAntigravityApiKey = null,

@@ -106,22 +106,22 @@ test('saveSettings sends Antigravity API key edits without presence proof and om
     controller._requestPresenceProof = async () => { presenceCalls++; return 'unused'; };
 
     await controller.saveSettings(
-        false, '', false, true, '', '', 'subscription', '', '', '', 'subscription',
-        true, true, true, true, false, {}, false, null, 'AIzaSySecret123', false);
+        false, '', false, '', '', 'subscription', '', '', '', 'subscription',
+        true, true, true, true, false, {}, 'AIzaSySecret123', false);
     assert.equal(presenceCalls, 0);
     assert.equal(writes[0].body.presenceProof, null);
     assert.equal(writes[0].body.antigravityApiKey, 'AIzaSySecret123');
     assert.equal(writes[0].body.clearAntigravityApiKey, false);
 
     await controller.saveSettings(
-        false, '', false, true, '', '', 'subscription', '', '', '', 'subscription',
-        true, true, true, true, false, {}, false, null, '', true);
+        false, '', false, '', '', 'subscription', '', '', '', 'subscription',
+        true, true, true, true, false, {}, '', true);
     assert.equal(writes[1].body.antigravityApiKey, '');
     assert.equal(writes[1].body.clearAntigravityApiKey, true);
 
     await controller.saveSettings(
-        false, '', false, true, '', '', 'subscription', '', '', '', 'subscription',
-        true, true, true, true, false, {}, false, null);
+        false, '', false, '', '', 'subscription', '', '', '', 'subscription',
+        true, true, true, true, false, {});
     assert.equal('antigravityApiKey' in writes[2].body, false);
     assert.equal('clearAntigravityApiKey' in writes[2].body, false);
 });

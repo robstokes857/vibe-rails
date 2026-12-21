@@ -221,7 +221,7 @@ before writing its template. A `srcdoc` frame cannot resolve local resources thr
 VS Code's service worker. The replay frame explicitly retains the parent CSP; keep the
 real-webview regression in `src/test/suite/session-replay-webview.test.ts` when changing it.
 
-Board spelling is opt-in through Settings > General > **VS Code Spell Check** (default false).
+Board spelling is always active in editable card titles, descriptions and comments.
 It is owned by the shared frontend (`board-spelling.js`), with a lazy offline
 English dictionary ES module in `assets/spellcheck`. VS Code disables native Electron spell
 checking; do not rely on a field's `spellcheck` attribute or loosen the content policy.

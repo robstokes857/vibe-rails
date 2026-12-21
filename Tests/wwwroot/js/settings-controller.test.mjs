@@ -16,6 +16,11 @@ test('settings page has no trailer-removal option or empty Git tab', () => {
     assert.doesNotMatch(source, /removeCoAuthorTrailers|setting-remove-co-author-trailers/);
 });
 
+test('managed MCP registration has no settings control', () => {
+    assert.doesNotMatch(readFileSync(indexPath, 'utf8'), /setting-enable-mcp|Register the VibeRails MCP server/);
+    assert.doesNotMatch(readFileSync(modulePath, 'utf8'), /setting-enable-mcp|mcpEnabled/);
+});
+
 test('CLI update offers have no switch or saved preference', () => {
     assert.doesNotMatch(readFileSync(indexPath, 'utf8'), /setting-auto-update-harness|CLI update offers/);
     assert.doesNotMatch(readFileSync(modulePath, 'utf8'), /autoUpdateHarness|setting-auto-update-harness/);
@@ -105,7 +110,6 @@ test('saving settings omits retired options and preserves following arguments', 
         /* remoteAccess */ false,
         /* apiKey */ '',
         /* useVsCodeTheme */ false,
-        /* mcpEnabled */ true,
         /* computerName */ '',
         /* codexEnterpriseNetworkProxy */ 'https://genai.example.test/v1',
         /* codexLlmProxyMode */ 'subscription',
@@ -122,6 +126,8 @@ test('saving settings omits retired options and preserves following arguments', 
     assert.equal(calls.length, 1);
     assert.equal(calls[0].url, '/api/v1/settings');
     assert.equal(calls[0].method, 'POST');
+    assert.equal(calls[0].body.mcpEnabled, undefined);
+    assert.equal(calls[0].body.vsCodeSpellCheck, undefined);
     assert.equal(calls[0].body.removeCoAuthorTrailers, undefined);
     assert.equal(calls[0].body.showVibeAiUi, undefined);
     assert.equal(calls[0].body.autoUpdateHarness, undefined);
@@ -133,7 +139,7 @@ test('saving settings omits retired options and preserves following arguments', 
     assert.equal(calls[0].body.createVibeStoryTrackingCustomEnvs, undefined);
     assert.equal(calls[0].body.dataExportOptIn, true);
 
-    await controller.saveSettings(false, '', false, true, '', '', 'subscription',
+    await controller.saveSettings(false, '', false, '', '', 'subscription',
         '', '', '', 'subscription', true, true, true, true, false);
     assert.equal(calls[1].body.clearApiKey, false);
 });
@@ -346,8 +352,7 @@ test('a dirty settings form blocks navigation, asks in-app, and replays on yes',
 test('a navigation during a settings save waits for the save instead of asking', async () => {
     globalThis.window = { VibeRailsPerformance: null };
     // Save, then another view straight away: the edits are being saved, so "Leave without
-    // saving?" was the wrong question. (The Board spell check browser test did exactly this and
-    // failed most runs.) The navigation is held and replayed when the save ends.
+    // saving?" was the wrong question. The navigation is held and replayed when the save ends.
     const controller = new SettingsController({});
     const root = { querySelector: () => null };
     let asked = 0;

@@ -69,8 +69,7 @@ public class TerminalRunner
     private readonly VibeRails.Services.Integrations.VibeCodeRemote.IAccountEntitlements? _entitlements;
     private readonly VibeRails.Services.Decoys.IDecoyService? _decoys;
     private readonly IAgentMessageStore? _messages;
-    // Read when a terminal starts, never cached: the console host choice follows the shared
-    // settings file, which another window may have changed since this process started.
+    // Read the current decoy preference when a terminal starts.
     private readonly Func<Settings> _loadSettings;
 
     public TerminalRunner(
@@ -158,13 +157,8 @@ public class TerminalRunner
         var initialSize = isNativeCli && NativeConsoleGeometry.TryGetSize(out var nativeSize)
             ? nativeSize
             : new NativeConsoleSize(Terminal.DefaultCols, Terminal.DefaultRows);
-        // The bundled console host unless App settings > Windows built-in console host is on, or
-        // this is a native console session. Null keeps the ConPTY built into Windows.
-        // Resolved before the session exists because creating it sends the relay registration,
-        // and a remote viewer has to know the host before it reads any output (VIBE-171). If
-        // Windows then falls back to the built-in host, the registration still says "bundled":
-        // the viewer stays silent and loses nothing, because that host answers queries itself.
-        var bundledConsoleHostPath = ResolveBundledConsoleHost(isNativeCli);
+        // New Windows terminals always use the built-in ConPTY. Leave the bundled host
+        // out of both the relay registration and the PTY launch below.
         var sessionId = await _stateService.CreateSessionAsync(
             LlmParser.ToWireName(llm),
             workDir,
@@ -175,7 +169,6 @@ public class TerminalRunner
             jobRunId: jobRunId,
             initialCols: initialSize.Cols,
             initialRows: initialSize.Rows,
-            consoleHost: bundledConsoleHostPath is null ? null : TerminalSessionService.BundledConsoleHostWireName,
             start: start);
         Terminal? terminal = null;
         AgentSessionPresence? presence = null;
@@ -298,8 +291,7 @@ public class TerminalRunner
                     title: sessionTitle,
                     ct: ct,
                     app: app,
-                    argv: argv,
-                    bundledConsoleHostPath: bundledConsoleHostPath);
+                    argv: argv);
             }
             else
             {
@@ -309,8 +301,7 @@ public class TerminalRunner
                     cols: initialSize.Cols,
                     rows: initialSize.Rows,
                     title: sessionTitle,
-                    ct: ct,
-                    bundledConsoleHostPath: bundledConsoleHostPath);
+                    ct: ct);
             }
             presence?.Attach(terminal);
             terminal.EncodeBareLineFeedAsWin32ShiftEnter = CodexWindowsInputRewriter.ShouldRewrite(llm);
@@ -429,27 +420,6 @@ public class TerminalRunner
         return session.ShellLaunchCommand is { } launch
             ? AgentLaunchLifetime.TrackLaunch(session.SetupCommands, launch, OperatingSystem.IsWindows())
             : AgentLaunchLifetime.TrackCommand(session.Command, OperatingSystem.IsWindows());
-    }
-
-    /// <summary>
-    /// The bundled console host for a new terminal, or null for the one built into Windows.
-    /// A settings file that cannot be read means the default (the bundled host), never a failed
-    /// launch.
-    /// </summary>
-    internal string? ResolveBundledConsoleHost(bool isNativeCli)
-    {
-        if (!BundledConsoleHost.IsSupportedPlatform)
-            return null;
-
-        try
-        {
-            return BundledConsoleHost.ResolveForNewTerminal(_loadSettings(), isNativeCli);
-        }
-        catch (Exception ex)
-        {
-            Log.Warning(ex, "[Terminal] Could not read the console host setting; using the default console host");
-            return BundledConsoleHost.ResolveForNewTerminal(new Settings(), isNativeCli);
-        }
     }
 
     /// <summary>Every eligible tab watches for an update notice. Native consoles have no popup.</summary>

@@ -6,29 +6,6 @@ const subscribers = new Set();
 let loading;
 let loadAttempt = 0;
 let nextId = 0;
-let spellingEnabled = false;
-const fieldBindings = new Set();
-
-/** Application feature flag; off removes existing bindings without changing field values. */
-export function setBoardSpellingEnabled(value) {
-    const enabled = value === true;
-    if (enabled === spellingEnabled) return;
-    spellingEnabled = enabled;
-    for (const refresh of fieldBindings) refresh();
-}
-
-/** Register a field without touching its DOM or loading the dictionary while disabled. */
-export function bindBoardSpelling(input) {
-    if (!input) return () => {};
-    let dispose;
-    const refresh = () => {
-        dispose?.();
-        dispose = spellingEnabled ? mountBoardSpelling(input) : null;
-    };
-    fieldBindings.add(refresh);
-    refresh();
-    return () => { fieldBindings.delete(refresh); dispose?.(); dispose = null; };
-}
 
 function savedWords() {
     try {
@@ -60,7 +37,7 @@ const MIRROR_STYLES = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fon
  * and Alt+Down checks the field and opens the issue at the caret, or the first one. The status line
  * under the field takes no room while it has nothing to say.
  */
-function mountBoardSpelling(input) {
+export function bindBoardSpelling(input) {
     if (!input || input.disabled || input.readOnly) return () => {};
     const doc = input.ownerDocument;
     const lifetime = new AbortController();
@@ -329,6 +306,7 @@ function mountBoardSpelling(input) {
     subscribers.add(refresh);
     schedule();
     return () => {
+        if (disposed) return;
         disposed = true;
         ++generation;
         clearTimeout(timer);

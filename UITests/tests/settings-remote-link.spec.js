@@ -100,6 +100,8 @@ test('browser sign-in opens from an explicit click and saves only the linked key
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await context.route(LINK_URL, route => route.fulfill({ contentType: 'text/html', body: '<h1>Enter your VibeRails code</h1>' }));
     const { root, calls, approve } = await openSettings(page, { view: 'settings' });
+    await expect(root.locator('#setting-enable-mcp')).toHaveCount(0);
+    await expect(root.getByRole('checkbox', { name: 'Allow card research to read local files' })).toHaveCount(0);
     await root.locator('#setting-computer-name').fill('Unsaved laptop name');
     await page.locator('[data-account-nav]:visible').click();
     await page.locator('[data-remote-link-start]').click();
@@ -131,6 +133,8 @@ test('browser sign-in opens from an explicit click and saves only the linked key
     const save = calls.find(call => call.pathname === '/api/v1/settings' && call.method === 'POST');
     expect(save.body.apiKey).toBe('');
     expect(save.body.computerName).toBe('Unsaved laptop name');
+    expect(save.body).not.toHaveProperty('mcpEnabled');
+    expect(save.body).not.toHaveProperty('researchLocalFiles');
     expect(save.body.clearApiKey).toBe(false);
     expect(save.body.presenceProof).toBeNull();
 
@@ -152,6 +156,7 @@ test('browser sign-in opens from an explicit click and saves only the linked key
     // A key-only save repeats the two switches the route always writes and omits App settings.
     expect(clear.body.remoteAccess).toBe(false);
     expect(clear.body.useVsCodeTheme).toBe(false);
+    expect(clear.body).not.toHaveProperty('mcpEnabled');
     expect(clear.body).not.toHaveProperty('computerName');
     expect(clear.body).not.toHaveProperty('claudeTokenSaverEnabled');
     await page.locator('[data-account-nav]:visible').click();

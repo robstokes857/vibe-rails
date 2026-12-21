@@ -40,23 +40,17 @@ public class Settings : IJsonOnDeserialized, IJsonOnSerializing
     // there is no saved cloud API key.
     public bool RouteThroughVibeRailsAi { get; set; } = false;
     public bool UseVsCodeTheme { get; set; } = false;
-    /// <summary>Opt-in offline Board spelling, including the VS Code webview. Off for new and older settings files.</summary>
-    public bool VsCodeSpellCheck { get; set; } = false;
+    /// <summary>Retained for older versions sharing this file. Offline spelling is always active.</summary>
+    public bool VsCodeSpellCheck { get; set; } = true;
     /// <summary>
-    /// The retired opt-in for the bundled console host (VIBE-354). This version does not read it:
-    /// the bundled host is the default and <see cref="BuiltInConsoleHost"/> is the way back. The
-    /// property stays so that a save here keeps the value for an older version on the same
-    /// computer, which still reads it.
+    /// Retired bundled-host preference, preserved for older versions sharing this file.
     /// </summary>
     public bool ModernConsoleHost { get; set; } = false;
     /// <summary>
-    /// Host new Windows terminal tabs with the ConPTY built into Windows instead of the bundled
-    /// conpty.dll and OpenConsole.exe, which are the default (VIBE-372). Off for new and older
-    /// settings files. Read when a terminal starts, so it applies to terminals opened after the
-    /// change. Without it, a build that lacks the two files, or a host that will not load, still
-    /// uses the built-in host and logs why.
+    /// Retired built-in-host preference, preserved for older versions sharing this file.
+    /// New Windows terminals always use the built-in host regardless of either saved value.
     /// </summary>
-    public bool BuiltInConsoleHost { get; set; } = false;
+    public bool BuiltInConsoleHost { get; set; } = true;
     /// <summary>
     /// Plant a decoy notice for terminals covered by the proxy or local OpenCode hook and warn
     /// when its marker appears in observed content (VIBE-399). Off for new and older

@@ -15,7 +15,7 @@ namespace Tests.Routes;
 public sealed class AppSettingsAccountKeyTests
 {
     private const string AccountKeyOnlyJson =
-        """{"presenceProof":null,"remoteAccess":true,"apiKey":"replacement-key","useVsCodeTheme":true,"mcpEnabled":true,"clearApiKey":false,"dataExportOptIn":true}""";
+        """{"presenceProof":null,"remoteAccess":true,"apiKey":"replacement-key","useVsCodeTheme":true,"clearApiKey":false,"dataExportOptIn":true}""";
 
     [Fact]
     public void KeyOnlySave_ReplacesTheKeyAndLeavesAppSettingsUnchanged()
@@ -26,9 +26,11 @@ public sealed class AppSettingsAccountKeyTests
             var request = JsonSerializer.Deserialize(AccountKeyOnlyJson, AppJsonSerializerContext.Default.AppSettingsDto)!;
 
             Assert.True(AppSettingsRoutes.RequiresPresence(request, store.LoadFresh()));
-            AppSettingsRoutes.UpdateSettings(request, store);
+            var response = AppSettingsRoutes.UpdateSettings(request, store);
 
             var saved = store.LoadFresh();
+            Assert.True(response.McpEnabled);
+            Assert.True(saved.McpEnabled);
             Assert.Equal("replacement-key", saved.ApiKey);
             Assert.True(saved.RemoteAccess);
             Assert.True(saved.UseVsCodeTheme);
@@ -57,6 +59,22 @@ public sealed class AppSettingsAccountKeyTests
             Assert.False(AppSettingsRoutes.RequiresPresence(request, store.LoadFresh()));
             AppSettingsRoutes.UpdateSettings(request, store);
             Assert.Equal("saved-key", store.LoadFresh().ApiKey);
+        });
+    }
+
+    [Fact]
+    public void LegacySettingsCannotDisableManagedMcpRegistration()
+    {
+        WithStore(store =>
+        {
+            store.Save(new Settings { McpEnabled = false });
+            var read = AppSettingsRoutes.UpdateComputerName(new UpdateComputerNameDto("Fixture"), store);
+            Assert.True(read.McpEnabled);
+
+            var saved = AppSettingsRoutes.UpdateSettings(read with { McpEnabled = false }, store);
+            Assert.True(saved.McpEnabled);
+            Assert.True(store.LoadFresh().McpEnabled);
+            Assert.True(ParserConfigs.GetMcpEnabled());
         });
     }
 

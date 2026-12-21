@@ -1482,14 +1482,6 @@
                                     maxlength="80" autocomplete="off" placeholder="This computer">
                                 <small class="form-text text-muted">Used in terminal push notifications</small>
                             </div>
-                            <div class="mb-4">
-                                <div class="form-check form-switch">
-                                    <input class="form-check-input" type="checkbox" id="setting-enable-mcp">
-                                    <label class="form-check-label" for="setting-enable-mcp">MCP Server</label>
-                                </div>
-                                <small class="form-text text-muted">Register the VibeRails MCP server with your agent
-                                    CLIs (Claude, Codex, Antigravity, Copilot). Always on for managed launches.</small>
-                            </div>
                             <div class="mb-4" id="setting-use-vscode-theme-row">
                                 <div class="form-check form-switch">
                                     <input class="form-check-input" type="checkbox" id="setting-use-vscode-theme">
@@ -1497,24 +1489,6 @@
                                         Theme</label>
                                 </div>
                                 <small class="form-text text-muted">Use VS Code colors in the embedded terminal</small>
-                            </div>
-                            <div class="mb-4">
-                                <div class="form-check form-switch">
-                                    <input class="form-check-input" type="checkbox" role="switch" id="setting-vscode-spell-check"
-                                        aria-describedby="setting-vscode-spell-check-help">
-                                    <label class="form-check-label" for="setting-vscode-spell-check">VS Code Spell Check</label>
-                                </div>
-                                <small class="form-text text-muted" id="setting-vscode-spell-check-help">Enable offline English spelling suggestions in Board titles, descriptions and comments, including in VS Code. Off by default. Applies after saving.</small>
-                            </div>
-                            <!-- VIBE-354, VIBE-372. Shown only where the server reports the bundled host can apply (Windows x64). -->
-                            <div class="mb-4" id="setting-built-in-console-host-row" hidden>
-                                <div class="form-check form-switch">
-                                    <input class="form-check-input" type="checkbox" role="switch" id="setting-built-in-console-host"
-                                        aria-describedby="setting-built-in-console-host-help setting-built-in-console-host-unavailable">
-                                    <label class="form-check-label" for="setting-built-in-console-host">Windows built-in console host</label>
-                                </div>
-                                <small class="form-text text-muted" id="setting-built-in-console-host-help">Off by default. New terminal tabs run on the console host that ships with Vibe Rails, so a program's output reaches the terminal unchanged. Turn this on if a terminal misbehaves: new tabs then use the console host built into Windows. Applies to terminals started after saving.</small>
-                                <small class="form-text text-muted d-block" id="setting-built-in-console-host-unavailable" role="status" hidden></small>
                             </div>
                         </form>
                     </div>
