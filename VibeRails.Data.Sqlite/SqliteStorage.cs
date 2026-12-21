@@ -56,7 +56,7 @@ public static class SqliteStorage
             sp.GetService<ILogger<Repository>>(), sp.GetRequiredService<IProxyExchangeArchiveReader>(),
             () => sp.GetRequiredService<IBoardStore>(),
             () => sp.GetRequiredService<VibeRails.Launches.ILaunchStore>(),
-            () => sp.GetRequiredService<IJobStore>()));
+            () => sp.GetRequiredService<IJobStore>(), sp.GetService<ISessionRepoIdentity>()));
         services.TryAddScoped<ISessionStore>(sp => sp.GetRequiredService<IRepository>());
         services.TryAddScoped<ISessionArchiveReader>(sp => sp.GetRequiredService<IRepository>());
         services.TryAddScoped<IUserInputStore>(sp => sp.GetRequiredService<IRepository>());

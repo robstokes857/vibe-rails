@@ -111,6 +111,12 @@ after `"session"`: where the session started, from `Sessions.StartSource` / `Sta
 fixed values, and are null when not recorded. Keep the section at the top level: viberails.ai's
 shared replay copies `"session"` whole. Every start gets a source; viberails.ai's summary worker
 holds the rule for which ones it sends. Frozen v1 and v2 spools keep uploading unchanged.
+Schema 3 also accepts an optional top-level `repoRemoteHash`. At session creation, `state/8`
+stores the lowercase SHA-256 of the UTF-8 network remote host and path (origin or the sole
+remote, lowercase host, case-preserving path, no user info, port, scheme, query, fragment,
+trailing slashes or .git). The digest matches across accounts, so guessed public remotes
+can be checked against it. It carries no authority. Absent or ambiguous remotes and existing
+sessions have null. Never persist or log the raw URL, or recompute this at export.
 Session export schema v2 includes a nested proxy-exchange archive. For completed sessions,
 proxy exchanges expire **24 hours after backup confirmation** (`Sessions.ExportedUTC`). Only an
 `included` archive with a recorded `ExportedProxyMaxRowId` qualifies, and only through that rowid.

@@ -39,6 +39,8 @@ public sealed partial class SessionDataExportRepositoryTests : IDisposable
         Assert.True(await ColumnExistsAsync(legacyConnectionString, "Sessions", "StartSource"));
         Assert.True(await ColumnExistsAsync(legacyConnectionString, "Sessions", "StartIntent"));
 
+        Assert.True(await ColumnExistsAsync(legacyConnectionString, "Sessions", "RepoRemoteHash"));
+
         var cutoff = Utc(2026, 9, 3, 12, 0, 0);
         // Later than every deferral these rows could carry, so selection is exercised on
         // export eligibility alone. The backoff window itself is covered separately below.

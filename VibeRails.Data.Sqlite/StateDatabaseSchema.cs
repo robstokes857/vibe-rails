@@ -227,6 +227,9 @@ internal static class StateDatabaseSchema
                 CREATE INDEX idx_conversation_titles_updated ON ConversationTitleRequests(CompletedUTC DESC)
                     WHERE LastTitle IS NOT NULL;
                 """));
+        // Captured once at creation. A later export must never inspect a different checkout.
+        SqliteMigrationRunner.Apply(connection, "state", 8, MigrationKind.Additive, (db, transaction) =>
+            SqliteSchema.AdoptStatement(db, transaction, "ALTER TABLE Sessions ADD COLUMN RepoRemoteHash TEXT NULL"));
         SqliteMigrationRunner.Apply(connection, "conversation-titles", 3, MigrationKind.Additive, (db, transaction) =>
             SqliteSchema.Execute(db, transaction,
                 "ALTER TABLE ConversationTitleRequests ADD COLUMN LastExcerptHash TEXT NULL;"));

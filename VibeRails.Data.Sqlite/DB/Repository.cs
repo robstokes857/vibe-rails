@@ -32,10 +32,12 @@ namespace VibeRails.DB
         private readonly Func<VibeRails.Services.Board.IBoardStore>? _boardStoreFactory;
         private readonly Func<VibeRails.Launches.ILaunchStore>? _launchStoreFactory;
         private readonly Func<IJobStore>? _jobStoreFactory;
+        private readonly ISessionRepoIdentity? _repoIdentity;
 
         public Repository(string connectionString, ILogger<Repository>? logger = null,
             IProxyExchangeArchiveReader? proxyArchiveReader = null, Func<VibeRails.Services.Board.IBoardStore>? boardStoreFactory = null,
-            Func<VibeRails.Launches.ILaunchStore>? launchStoreFactory = null, Func<IJobStore>? jobStoreFactory = null)
+            Func<VibeRails.Launches.ILaunchStore>? launchStoreFactory = null, Func<IJobStore>? jobStoreFactory = null,
+            ISessionRepoIdentity? repoIdentity = null)
         {
             _connectionString = connectionString;
             _logger = logger;
@@ -43,6 +45,7 @@ namespace VibeRails.DB
             _boardStoreFactory = boardStoreFactory;
             _launchStoreFactory = launchStoreFactory;
             _jobStoreFactory = jobStoreFactory;
+            _repoIdentity = repoIdentity;
             InitializeDatabase();
         }
 
@@ -1016,12 +1019,20 @@ namespace VibeRails.DB
 
         #region Session Lifecycle
 
+        private static string? ValidRemoteHash(string? value) =>
+            value is { Length: 64 } && value.All(c => char.IsAsciiDigit(c) || c is >= 'a' and <= 'f') ? value : null;
+
         public async Task CreateSessionAsync(string sessionId, string cli, string? envName, string workDir, int ownerPid, string? jobRunId = null,
             SessionStart? start = null)
         {
-            await using var connection = await OpenConnectionAsync();
-
             var normalizedWorkDir = NormalizeWorkingDirectory(workDir);
+            string? remoteHash = null;
+            if (_repoIdentity is not null)
+            {
+                try { remoteHash = ValidRemoteHash(await _repoIdentity.CaptureAsync(normalizedWorkDir)); }
+                catch (Exception) { /* Optional metadata. Diagnostics may contain credentials. */ }
+            }
+            await using var connection = await OpenConnectionAsync();
             var projectDisplayName = await GetLatestProjectDisplayNameByWorkingDirectoryAsync(connection, normalizedWorkDir)
                 ?? GetProjectDisplayNameFromPath(normalizedWorkDir);
 
@@ -1041,6 +1052,7 @@ namespace VibeRails.DB
             // Written once, here, and never updated: an uploaded backup can never be changed.
             cmd.Parameters.AddWithValue("$startSource", start?.Source ?? (object)DBNull.Value);
             cmd.Parameters.AddWithValue("$startIntent", start?.Intent ?? (object)DBNull.Value);
+            cmd.Parameters.AddWithValue("$repoRemoteHash", remoteHash ?? (object)DBNull.Value);
 
             await cmd.ExecuteNonQueryAsync();
         }
@@ -1572,6 +1584,7 @@ namespace VibeRails.DB
             string? sessionDisplayName;
             string? jobRunId;
             SessionStart? start;
+            string? repoRemoteHash;
 
             await using (var cmd = connection.CreateCommand())
             {
@@ -1598,6 +1611,7 @@ namespace VibeRails.DB
                 jobRunId = NullIfEmpty(reader.IsDBNull(10) ? null : reader.GetString(10));
                 start = SessionStart.FromStored(reader.IsDBNull(11) ? null : reader.GetString(11),
                     reader.IsDBNull(12) ? null : reader.GetString(12));
+                repoRemoteHash = ValidRemoteHash(reader.IsDBNull(13) ? null : reader.GetString(13));
             }
 
             if (!Guid.TryParse(id, out var sourceId) || sourceId == Guid.Empty)
@@ -1631,6 +1645,7 @@ namespace VibeRails.DB
             WriteNullableString(writer, "source", start?.Source);
             WriteNullableString(writer, "intent", start?.Intent);
             writer.WriteEndObject();
+            WriteNullableString(writer, "repoRemoteHash", repoRemoteHash);
 
             // userInputs are written before the log BLOBs so the server can copy them into SQL
             // without scanning SessionLogs / TerminalSessionLogs. Historical envelopes still have

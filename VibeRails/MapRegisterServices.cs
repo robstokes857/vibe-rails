@@ -177,6 +177,7 @@ namespace VibeRails
             // Optional cross-encoder (VIBE-257): loads on first agent search, unloads when idle, and
             // leaves the hybrid order in place while no model is installed (SearchRerankerSettings).
             serviceCollection.AddSingleton<ISearchReranker>(_ => SearchRerankerSettings.CreateOwner());
+            serviceCollection.AddSingleton<VibeRails.DB.ISessionRepoIdentity, Services.Git.SessionRepoIdentity>();
             serviceCollection.AddSqliteStorage(_ => new SqliteStoragePaths(ParserConfigs.GetStatePath()));
             serviceCollection.AddSingleton<SearchTextChunker>();
             serviceCollection.AddSingleton<SearchIndexingService>(SearchIndexingService.Create);

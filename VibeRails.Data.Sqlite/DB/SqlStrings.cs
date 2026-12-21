@@ -751,8 +751,8 @@ namespace VibeRails.DB
 
         // Session CRUD
         public const string InsertSession = """
-            INSERT INTO Sessions (Id, Cli, EnvironmentName, WorkingDirectory, ProjectDisplayName, StartedUTC, OwnerPid, OwnershipTracked, JobRunId, ConversationTitleEligible, StartSource, StartIntent)
-            VALUES ($id, $cli, $envName, $workDir, $projectDisplayName, $startedUTC, $ownerPid, 1, $jobRunId, 1, $startSource, $startIntent);
+            INSERT INTO Sessions (Id, Cli, EnvironmentName, WorkingDirectory, ProjectDisplayName, StartedUTC, OwnerPid, OwnershipTracked, JobRunId, ConversationTitleEligible, StartSource, StartIntent, RepoRemoteHash)
+            VALUES ($id, $cli, $envName, $workDir, $projectDisplayName, $startedUTC, $ownerPid, 1, $jobRunId, 1, $startSource, $startIntent, $repoRemoteHash);
             """;
         public const string SelectLatestProjectDisplayNameByWorkingDirectory = """
             SELECT ProjectDisplayName
@@ -899,7 +899,7 @@ namespace VibeRails.DB
         public const string SelectSessionForExport = """
             SELECT Id, Cli, EnvironmentName, WorkingDirectory, ProjectDisplayName,
                    StartedUTC, EndedUTC, ExitCode, ParentSessionId, SessionDisplayName, JobRunId,
-                   StartSource, StartIntent
+                   StartSource, StartIntent, RepoRemoteHash
             FROM Sessions
             WHERE Id = $sessionId
               AND EndedUTC IS NOT NULL
