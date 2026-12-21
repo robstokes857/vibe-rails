@@ -10,9 +10,10 @@ internal sealed class PythonLanguageParser : ILanguageParser
 
     public IReadOnlyCollection<string> Extensions { get; } = [".py"];
 
-    public ParsedSource Parse(string path, string displayPath, string source)
+    public ParsedSource Parse(string path, string displayPath, string source, System.Threading.CancellationToken cancellationToken = default)
     {
-        ParsedSource parsed = new(path, displayPath, source, Language, PythonTokenizer.Tokenize(source));
+        cancellationToken.ThrowIfCancellationRequested();
+        ParsedSource parsed = new(path, displayPath, source, Language, PythonTokenizer.Tokenize(source, cancellationToken: cancellationToken), cancellationToken);
         ExtractImports(parsed);
         ExtractClasses(parsed);
         ExtractFunctions(parsed);
@@ -23,7 +24,7 @@ internal sealed class PythonLanguageParser : ILanguageParser
 
     private static void ExtractImports(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
 
         for (int i = 0; i < tokens.Count; i++)
         {
@@ -45,7 +46,7 @@ internal sealed class PythonLanguageParser : ILanguageParser
 
                     if (tokens[j].Kind == TokenKind.Identifier)
                     {
-                        ParserUtilities.AddUnique(parsed.ImportSources, ReadDottedName(tokens, ref j, line));
+                        parsed.AddImport(ReadDottedName(tokens, ref j, line));
                     }
                 }
             }
@@ -53,14 +54,14 @@ internal sealed class PythonLanguageParser : ILanguageParser
             {
                 int line = tokens[i].Line;
                 int cursor = i + 1;
-                ParserUtilities.AddUnique(parsed.ImportSources, ReadDottedName(tokens, ref cursor, line));
+                parsed.AddImport(ReadDottedName(tokens, ref cursor, line));
             }
         }
     }
 
     private static void ExtractClasses(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i < tokens.Count; i++)
         {
             if (tokens[i].Text != "class")
@@ -88,7 +89,7 @@ internal sealed class PythonLanguageParser : ILanguageParser
 
     private static void ExtractFunctions(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i < tokens.Count; i++)
         {
             if (tokens[i].Text != "def")
@@ -133,6 +134,7 @@ internal sealed class PythonLanguageParser : ILanguageParser
 
             for (int functionIndex = 0; functionIndex < parsed.Functions.Count; functionIndex++)
             {
+                parsed.Tokens.Charge();
                 FunctionSpan function = parsed.Functions[functionIndex];
                 if (function.ParentIndex != -1 ||
                     function.StartIndex <= classSpan.BodyStartIndex ||
@@ -154,7 +156,7 @@ internal sealed class PythonLanguageParser : ILanguageParser
 
     private static void CollectSelfFields(ParsedSource parsed, FunctionSpan function, HashSet<string> fields)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = function.BodyStartIndex + 1; i + 2 < function.EndIndex; i++)
         {
             if (tokens[i].Text == "self" && tokens[i + 1].Text == "." && ParserUtilities.IsNameToken(tokens[i + 2]))
@@ -170,7 +172,7 @@ internal sealed class PythonLanguageParser : ILanguageParser
         }
     }
 
-    private static string ReadDottedName(List<Token> tokens, ref int index, int line)
+    private static string ReadDottedName(TokenStream tokens, ref int index, int line)
     {
         // Append each segment once: repeated concatenation was quadratic in the segment count.
         StringBuilder result = new();
@@ -210,7 +212,7 @@ internal sealed class PythonLanguageParser : ILanguageParser
         return result.ToString();
     }
 
-    private static bool HasPreviousTokenOnLine(List<Token> tokens, int index, string text)
+    private static bool HasPreviousTokenOnLine(TokenStream tokens, int index, string text)
     {
         int line = tokens[index].Line;
         for (int i = index - 1; i >= 0 && tokens[i].Line == line; i--)

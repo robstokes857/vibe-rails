@@ -31,7 +31,7 @@ internal sealed class BareMemberNames
     private static readonly HashSet<string> LabelFollowers = new(StringComparer.Ordinal) { "=", ":" };
 
     private readonly ParsedSource _parsed;
-    private readonly List<Token> _tokens;
+    private readonly TokenStream _tokens;
     private readonly FunctionSpan _method;
     private readonly HashSet<string> _parameters;
 
@@ -160,7 +160,7 @@ internal sealed class BareMemberNames
     /// <summary>The names the method's own parameter list declares; each hides a member of the same name.</summary>
     private static HashSet<string> ParameterNames(ParsedSource parsed, FunctionSpan method)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         HashSet<string> names = new(StringComparer.Ordinal);
         int open = method.StartIndex;
         while (open < method.BodyStartIndex && tokens[open].Text != "(")
@@ -188,7 +188,7 @@ internal sealed class BareMemberNames
     /// <summary>The comma that ends the parameter starting at <paramref name="start"/>, or the closing parenthesis.</summary>
     private static int ParameterEnd(ParsedSource parsed, int start, int close)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = start; i < close; i++)
         {
             string text = tokens[i].Text;
@@ -214,7 +214,7 @@ internal sealed class BareMemberNames
     /// <summary>A parameter's name: its last identifier before any default value.</summary>
     private static int ParameterNameIndex(ParsedSource parsed, int start, int end)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         int name = -1;
         for (int i = start; i < end && tokens[i].Text != "="; i++)
         {

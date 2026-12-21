@@ -408,7 +408,7 @@ internal static class MetricEngine
 
     private static int ComputeParameterCount(ParsedSource parsed, FunctionSpan span)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         int open = -1;
         for (int i = span.StartIndex; i < span.BodyStartIndex && i < tokens.Count; i++)
         {
@@ -445,7 +445,7 @@ internal static class MetricEngine
 
     private static int CountParameterList(ParsedSource parsed, int open)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         int close = parsed.ParenPartner[open];
         if (close <= open + 1)
         {
@@ -490,7 +490,7 @@ internal static class MetricEngine
         return count;
     }
 
-    private static int FindParameterGenericEnd(List<Token> tokens, int openAngle, int end, bool inDefault)
+    private static int FindParameterGenericEnd(TokenStream tokens, int openAngle, int end, bool inDefault)
     {
         int closeAngle = ParserUtilities.FindMatchingCloseAngle(tokens, openAngle, end);
         if (closeAngle < 0)
@@ -539,7 +539,7 @@ internal static class MetricEngine
     /// Counts the parameters of a parenless Ruby definition (`def render title, layout: nil`).
     /// Parenthesised and endless definitions are handled by the caller's paren scan.
     /// </summary>
-    private static int CountRubyParameters(List<Token> tokens, FunctionSpan span)
+    private static int CountRubyParameters(TokenStream tokens, FunctionSpan span)
     {
         int cursor = ParserUtilities.NextSignificant(tokens, span.StartIndex + 1);
         if (cursor < 0 || cursor >= span.BodyStartIndex)
@@ -734,7 +734,7 @@ internal static class MetricEngine
 
     private static int FindControlBodyStart(ParsedSource parsed, int controlIndex, int end)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         string text = tokens[controlIndex].Text;
 
         if (text == "do")
@@ -865,6 +865,7 @@ internal static class MetricEngine
         // Only functions starting at this token can match; the lowest qualifying index wins.
         for (int i = parsed.FirstFunctionStartingAt(tokenIndex); i >= 0; i = parsed.NextFunctionAtSameStart(i))
         {
+            parsed.Tokens.Charge();
             if (i == currentFunctionIndex)
             {
                 continue;
@@ -886,6 +887,7 @@ internal static class MetricEngine
         int cursor = parsed.Functions[childIndex].ParentIndex;
         while (cursor >= 0)
         {
+            parsed.Tokens.Charge();
             if (cursor == ancestorIndex)
             {
                 return true;
@@ -917,7 +919,7 @@ internal static class MetricEngine
         // resolves a matching `:` at the same bracket-nesting depth before the surrounding
         // expression ends; `(` `[` `{` are tracked as nesting so literals in a branch and
         // method bodies after a nullable return type are skipped over.
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
 
         // `?:` with nothing between is a TypeScript optional marker (`name?: T`), not a ternary.
         if (questionIndex + 1 < tokens.Count && tokens[questionIndex + 1].Text == ":")
@@ -929,65 +931,24 @@ internal static class MetricEngine
         // (block/initializer) or `=>` (arrow body) at expression top level rules a ternary
         // out. Other languages have no `T?` types but do use arrow functions as ternary
         // branches, so those terminators are not applied there.
-        bool strict = parsed.Language == SourceLanguage.CSharp;
-
-        int depth = 0;
-        for (int i = questionIndex + 1; i < tokens.Count; i++)
+        if (parsed.ColonAhead is null)
         {
-            switch (tokens[i].Text)
+            bool strict = parsed.Language == SourceLanguage.CSharp;
+            bool[] colon = new bool[tokens.Count + 1];
+            for (int i = tokens.Count - 1; i >= 0; i--)
             {
-                case "(" or "[":
-                    depth++;
-                    break;
-                case ")" or "]":
-                    if (depth == 0)
-                    {
-                        return false;
-                    }
-
-                    depth--;
-                    break;
-                case "{":
-                    if (depth == 0 && strict)
-                    {
-                        return false;
-                    }
-
-                    depth++;
-                    break;
-                case "}":
-                    if (depth == 0)
-                    {
-                        return false;
-                    }
-
-                    depth--;
-                    break;
-                case ":":
-                    if (depth == 0)
-                    {
-                        return true;
-                    }
-
-                    break;
-                case ";" or ",":
-                    if (depth == 0)
-                    {
-                        return false;
-                    }
-
-                    break;
-                case "=>":
-                    if (depth == 0 && strict)
-                    {
-                        return false;
-                    }
-
-                    break;
+                colon[i] = tokens[i].Text switch
+                {
+                    ":" => true,
+                    ")" or "]" or "}" or ";" or "," => false,
+                    "{" or "=>" when strict => false,
+                    "(" or "[" or "{" => ParserUtilities.SkipPaired(parsed, i) is var end && end > i && colon[end + 1],
+                    _ => colon[i + 1]
+                };
             }
+            parsed.ColonAhead = colon;
         }
-
-        return false;
+        return parsed.ColonAhead[questionIndex + 1];
     }
 
     private static long MultiplyCapped(long left, int right)

@@ -13,7 +13,7 @@ internal static class PowerShellTokenizer
         "throw", "trap", "try", "until", "using", "while", "workflow"
     };
 
-    public static List<Token> Tokenize(string source)
+    public static List<Token> Tokenize(string source, System.Threading.CancellationToken cancellationToken = default)
     {
         List<Token> tokens = [];
         int index = 0;
@@ -21,6 +21,7 @@ internal static class PowerShellTokenizer
 
         while (index < source.Length)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             char current = source[index];
             if (current is '\r' or '\n')
             {

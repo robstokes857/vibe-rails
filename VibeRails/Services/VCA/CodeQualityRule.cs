@@ -80,7 +80,8 @@ public static class CodeQualityRule
         if (changes.Count == 0)
             return new(true, "Code quality skipped: no added code in supported source files in this rule's scope.");
 
-        var analysis = ChangeAnalyzer.Analyze(changes);
+        var analysis = ChangeAnalyzer.Analyze(changes,
+            new MintLintOptions { CancellationToken = cancellationToken });
         var scan = MintLintScorer.Score(analysis.Files);
         cancellationToken.ThrowIfCancellationRequested();
         var verdict = EvaluateScore(minimumGrade, scan.Overall.Score);

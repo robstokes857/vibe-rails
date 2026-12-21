@@ -5,16 +5,17 @@ namespace MintLint;
 
 internal sealed class ParsedSource
 {
-    public ParsedSource(string path, string displayPath, string text, SourceLanguage language, List<Token> tokens)
+    public ParsedSource(string path, string displayPath, string text, SourceLanguage language, List<Token> tokens, System.Threading.CancellationToken cancellationToken = default)
     {
         Path = path;
         DisplayPath = displayPath;
         Text = text;
         Language = language;
-        Tokens = tokens;
-        BracePartner = BuildPartnerMap(tokens, "{", "}");
-        ParenPartner = BuildPartnerMap(tokens, "(", ")");
-        BracketPartner = BuildPartnerMap(tokens, "[", "]");
+        cancellationToken.ThrowIfCancellationRequested();
+        Tokens = new TokenStream(tokens, displayPath, cancellationToken);
+        BracePartner = BuildPartnerMap(Tokens, "{", "}");
+        ParenPartner = BuildPartnerMap(Tokens, "(", ")");
+        BracketPartner = BuildPartnerMap(Tokens, "[", "]");
     }
 
     public string Path { get; }
@@ -25,7 +26,7 @@ internal sealed class ParsedSource
 
     public SourceLanguage Language { get; }
 
-    public List<Token> Tokens { get; }
+    public TokenStream Tokens { get; }
 
     public int[] BracePartner { get; }
 
@@ -33,11 +34,44 @@ internal sealed class ParsedSource
 
     public int[] BracketPartner { get; }
 
+    // Lazily computed suffix results. Keep them on the file, never on a shared language parser.
+    public int[]? DeclarationBoundaries { get; set; }
+    public int[]? ArrowBoundaries { get; set; }
+    public int[]? CallParents { get; set; }
+    public bool[]? ColonAhead { get; set; }
+
     public List<FunctionSpan> Functions { get; } = [];
 
     public List<ClassSpan> Classes { get; } = [];
 
+    private readonly HashSet<string> importNames = new(StringComparer.Ordinal);
+    private int importRoom = SourceModuleImports.MaxImportTextCharacters;
     public List<string> ImportSources { get; } = [];
+    public bool ImportsTruncated { get; private set; }
+    public int ImportLimit => Math.Min(importRoom, 64 * 1024);
+
+    public void AddImport(string value)
+    {
+        if (value.Length > ImportLimit) { ImportsTruncated = true; return; }
+        if (value.Length == 0 || !importNames.Add(value)) return;
+        importRoom -= value.Length;
+        ImportSources.Add(value);
+    }
+
+    // Never retain a misleading partial path. Bound the builder before appending even a single token.
+    public void JoinImport(int start, int end, string terminator = ";")
+    {
+        if (start < 0 || start > end) return;
+        var path = new System.Text.StringBuilder();
+        for (int i = start; i <= end && i < Tokens.Count; i++)
+        {
+            var part = Tokens[i].Text;
+            if (part == terminator) break;
+            if (part.Length > ImportLimit - path.Length) { ImportsTruncated = true; return; }
+            path.Append(part);
+        }
+        AddImport(path.ToString().Trim());
+    }
 
     // Functions grouped by start token, built on first lookup once parsing has filled Functions.
     // Metric passes ask about every token, so a scan of Functions per token is quadratic.
@@ -88,7 +122,7 @@ internal sealed class ParsedSource
         _nextFunctionAtSameToken = next;
     }
 
-    private static int[] BuildPartnerMap(List<Token> tokens, string open, string close)
+    private static int[] BuildPartnerMap(TokenStream tokens, string open, string close)
     {
         int[] partners = new int[tokens.Count];
         for (int i = 0; i < partners.Length; i++)
@@ -170,5 +204,10 @@ internal sealed class ClassSpan
 
     public List<int> MethodFunctionIndexes { get; } = [];
 
-    public List<string> FieldNames { get; } = [];
+    public HashSet<string> FieldNames { get; } = new(StringComparer.Ordinal);
+
+    public void AddField(string name)
+    {
+        if (name.Length != 0) FieldNames.Add(name);
+    }
 }

@@ -28,22 +28,25 @@ public sealed partial class BoardCommitService : IBoardCommitService
     public const int MaxFiles = 500;
     public const int MaxFileChars = 400_000;
     private const int MaxListingChars = 1_000_000;
-    // ASCII unit separator: git's %x1f, a byte that never appears in an author name or subject.
-    private const char Unit = '\u001f';
+    internal const int MaxAuthorChars = 200;
+    internal const int MaxSubjectChars = 1_000;
 
     public async Task<BoardCommitInfo> DescribeAsync(string projectPath, string sha, CancellationToken cancellationToken = default)
     {
         var normalized = NormalizeSha(sha);
         var result = await GitCli.RunAsync(projectPath,
-            ["show", "-s", "--no-color", $"--format=%H{Unit}%an{Unit}%cI{Unit}%s", normalized, "--"],
-            cancellationToken);
+            ["show", "-s", "--no-color", "--format=%H%x00%an%x00%cI%x00%s", normalized, "--"],
+            cancellationToken, maxOutputChars: MaxAuthorChars + MaxSubjectChars + 128);
         EnsureGitAnswered(result, normalized);
         if (!result.Succeeded)
             throw new BoardCommitNotFoundException($"Commit {normalized} was not found in this project's repository.");
 
-        var parts = result.StdOut.Trim().Split(Unit);
+        var parts = result.StdOut.Trim().Split('\0', 4);
         if (parts.Length < 4 || !ShaPattern().IsMatch(parts[0]))
             throw new BoardValidationException($"Commit {normalized} could not be read from git.");
+
+        if (parts[1].Length > MaxAuthorChars || parts[3].Length > MaxSubjectChars)
+            throw new BoardValidationException($"Commit author and subject must fit within {MaxAuthorChars} and {MaxSubjectChars} characters respectively.");
 
         var committed = DateTime.TryParse(parts[2], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var when)
             ? when.ToUniversalTime()

@@ -30,7 +30,7 @@ internal sealed class MemberUseReader
     private static readonly HashSet<string> OwnQualifiers = new(StringComparer.Ordinal) { "this", "self", "Self" };
 
     private readonly ParsedSource _parsed;
-    private readonly List<Token> _tokens;
+    private readonly TokenStream _tokens;
     private readonly string _typeName;
     private readonly string? _receiver;
     private readonly BareMemberNames? _bareNames;
@@ -80,7 +80,7 @@ internal sealed class MemberUseReader
     /// <summary>The `r` of `func (r *Repo) Get()`: Go's name for what other languages call `this`.</summary>
     private static string? GoReceiverName(ParsedSource parsed, FunctionSpan method)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         int close = method.StartIndex - 1;
         if (close < 1 || tokens[close].Text != ")")
         {

@@ -9,9 +9,10 @@ internal sealed class RubyLanguageParser : ILanguageParser
 
     public IReadOnlyCollection<string> Extensions { get; } = [".rb", ".rake", ".gemspec"];
 
-    public ParsedSource Parse(string path, string displayPath, string source)
+    public ParsedSource Parse(string path, string displayPath, string source, System.Threading.CancellationToken cancellationToken = default)
     {
-        ParsedSource parsed = new(path, displayPath, source, Language, RubyTokenizer.Tokenize(source));
+        cancellationToken.ThrowIfCancellationRequested();
+        ParsedSource parsed = new(path, displayPath, source, Language, RubyTokenizer.Tokenize(source, cancellationToken: cancellationToken), cancellationToken);
         ExtractImports(parsed);
         ExtractClasses(parsed);
         ExtractFunctions(parsed);
@@ -22,7 +23,7 @@ internal sealed class RubyLanguageParser : ILanguageParser
 
     private static void ExtractImports(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i + 1 < tokens.Count; i++)
         {
             if (tokens[i].Text is not "require" and not "require_relative" and not "load" and not "autoload")
@@ -35,7 +36,7 @@ internal sealed class RubyLanguageParser : ILanguageParser
             {
                 if (tokens[j].Kind == TokenKind.String)
                 {
-                    ParserUtilities.AddUnique(parsed.ImportSources, ParserUtilities.StringLiteralValue(tokens[j].Text));
+                    parsed.AddImport(ParserUtilities.StringLiteralValue(tokens[j].Text));
                     break;
                 }
             }
@@ -44,7 +45,7 @@ internal sealed class RubyLanguageParser : ILanguageParser
 
     private static void ExtractClasses(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i < tokens.Count; i++)
         {
             if (tokens[i].Text is not "class" and not "module")
@@ -72,7 +73,7 @@ internal sealed class RubyLanguageParser : ILanguageParser
 
     private static void ExtractFunctions(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i < tokens.Count; i++)
         {
             if (tokens[i].Text != "def")
@@ -120,6 +121,7 @@ internal sealed class RubyLanguageParser : ILanguageParser
             int ownerWidth = int.MaxValue;
             for (int classIndex = 0; classIndex < parsed.Classes.Count; classIndex++)
             {
+                parsed.Tokens.Charge();
                 ClassSpan candidate = parsed.Classes[classIndex];
                 if (function.StartIndex > candidate.BodyStartIndex && function.EndIndex <= candidate.EndIndex)
                 {
@@ -145,13 +147,13 @@ internal sealed class RubyLanguageParser : ILanguageParser
                 string text = parsed.Tokens[i].Text;
                 if (text.Length > 1 && text[0] == '@' && text[1] != '@')
                 {
-                    ParserUtilities.AddUnique(classSpan.FieldNames, text);
+                    classSpan.AddField(text);
                 }
             }
         }
     }
 
-    private static int FindSyntheticBody(List<Token> tokens, int start)
+    private static int FindSyntheticBody(TokenStream tokens, int start)
     {
         int declarationLine = start > 0 && start - 1 < tokens.Count ? tokens[start - 1].Line : -1;
         for (int i = Math.Max(0, start); i < tokens.Count; i++)

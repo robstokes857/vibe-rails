@@ -8,7 +8,7 @@ internal static class BraceLanguageTokenizer
     /// Splits brace-language source into tokens. <paramref name="regexLiterals"/> is for
     /// JavaScript and TypeScript, the only languages here where `/` can open a literal.
     /// </summary>
-    public static List<Token> Tokenize(string source, bool regexLiterals = false)
+    public static List<Token> Tokenize(string source, bool regexLiterals = false, System.Threading.CancellationToken cancellationToken = default)
     {
         List<Token> tokens = [];
         RegexContext regexContext = new(regexLiterals);
@@ -17,6 +17,7 @@ internal static class BraceLanguageTokenizer
 
         while (index < source.Length)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             char current = source[index];
 
             if (current == '\r' || current == '\n')

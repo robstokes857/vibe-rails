@@ -48,6 +48,17 @@ public sealed class ReviewRequestStore : IReviewRequestStore
         command.Transaction = transaction;
         var existing = await FindOpenUnsentAsync(command, request.ProjectPath, request.TreeId, request.BaseCommit, ct);
         if (existing is not null) return existing;
+        // Only tools use this path. Check after reuse and inside the write transaction so
+        // simultaneous requests for distinct trees cannot exceed the limit.
+        command.Parameters.Clear();
+        command.CommandText = """
+            SELECT 1 FROM ReviewRequests WHERE ProjectPath=$project AND Scope='staged' AND Status='open'
+                AND SentUTC IS NULL AND RemoteId IS NULL AND SendAttemptedUTC IS NULL
+                LIMIT 1 OFFSET $last;
+            """;
+        command.Parameters.AddWithValue("$project", request.ProjectPath);
+        command.Parameters.AddWithValue("$last", ReviewDraftLimitException.MaxDrafts - 1);
+        if (await command.ExecuteScalarAsync(ct) is not null) throw new ReviewDraftLimitException();
         command.Parameters.Clear();
         await InsertAsync(command, request, ct);
         transaction.Commit();
@@ -127,7 +138,9 @@ public sealed class ReviewRequestStore : IReviewRequestStore
                    CASE WHEN json_valid(BundleJson) THEN COALESCE(json_extract(BundleJson, '$.reviewers'), '[]') END,
                    CASE WHEN json_valid(BundleJson) THEN COALESCE(json_array_length(BundleJson, '$.files'), 0) ELSE 0 END,
                    CASE WHEN json_valid(BundleJson) THEN COALESCE(json_array_length(BundleJson, '$.sessions'), 0) ELSE 0 END
-            FROM ReviewRequests WHERE ProjectPath = $project ORDER BY CreatedUTC DESC, Id LIMIT $limit;
+            FROM ReviewRequests WHERE Id IN (
+                SELECT Id FROM ReviewRequests WHERE ProjectPath = $project ORDER BY CreatedUTC DESC, Id LIMIT $limit
+            ) ORDER BY CreatedUTC DESC, Id;
             """;
         command.Parameters.AddWithValue("$project", projectPath);
         command.Parameters.AddWithValue("$limit", Math.Max(0, limit));

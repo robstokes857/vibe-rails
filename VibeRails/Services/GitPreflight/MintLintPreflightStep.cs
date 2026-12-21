@@ -118,7 +118,8 @@ public sealed class MintLintPreflightStep(ICodeAnalyzerIgnoreStore? ignoreStore 
         cancellationToken.ThrowIfCancellationRequested();
         // Added lines are graded for size, dependencies and duplication; a function the change
         // created or made worse is graded whole, at its real line (see ChangeAnalyzer).
-        var analysis = ChangeAnalyzer.Analyze(candidates.Select(candidate => ChangedCode.ToChange(candidate.File)).ToList());
+        var analysis = ChangeAnalyzer.Analyze(candidates.Select(candidate => ChangedCode.ToChange(candidate.File)).ToList(),
+            new MintLintOptions { CancellationToken = cancellationToken });
         var scan = MintLintScorer.Score(analysis.Files);
         var health = string.Create(CultureInfo.InvariantCulture, $"{scan.Overall.Health:0.0}");
 

@@ -136,6 +136,9 @@ public static class ProjectRoutes
                 return Results.BadRequest(new ErrorResponse("Git is not installed or not found in PATH."));
             }
 
+            if (!await CanInitializeGitAsync(launchDirectory, cancellationToken))
+                return Results.Conflict(new ErrorResponse("This folder is already in a Git repository or its Git state could not be verified."));
+
             // Run: git init
             var initResult = await RunGitCommandAsync(["init"], launchDirectory, cancellationToken);
             if (!initResult.Success)
@@ -392,6 +395,18 @@ public static class ProjectRoutes
         Environment.GetEnvironmentVariable("OneDriveConsumer"),
         Environment.GetEnvironmentVariable("OneDriveCommercial"),
     ];
+
+    // Check at request time, before init can reinitialize an existing repository and stage
+    // unrelated work. --git-dir also recognizes bare repositories and linked worktrees.
+    internal static async Task<bool> CanInitializeGitAsync(string directory, CancellationToken ct)
+    {
+        var probe = await GitCli.RunAsync(directory, ["rev-parse", "--git-dir"], ct, maxOutputChars: 1024);
+        if (probe.TimedOut || probe.ExitCode != 128) return false;
+        // Git can also exit 128 for an inaccessible or broken repository.
+        for (var parent = new DirectoryInfo(directory); parent is not null; parent = parent.Parent)
+            if (Path.Exists(Path.Combine(parent.FullName, ".git"))) return false;
+        return true;
+    }
 
     /// <summary>A missing git binary surfaces as a failed start inside <see cref="GitCli"/>, never as a thrown exception.</summary>
     private static async Task<bool> IsGitInstalledAsync(string workingDirectory, CancellationToken cancellationToken)

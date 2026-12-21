@@ -44,9 +44,10 @@ namespace VibeRails.Services
         /// declared in several, and leaving the other copies alone is what made a rule the Rules
         /// page had just changed or removed still fire from the hook.
         /// </summary>
-        private static int EnsureRulesSectionAndGetInsertIndex(List<string> lines)
+        private static int EnsureRulesSectionAndGetInsertIndex(List<string> lines, out int count)
         {
             var document = AgentRuleSectionReader.ParseDocument(string.Join("\n", lines));
+            count = document.Rules.Count;
             var section = document.Sections.FirstOrDefault();
             if (section is null)
             {
@@ -71,6 +72,7 @@ namespace VibeRails.Services
         /// </summary>
         private static void EnsureSingleLineRule(string ruleText)
         {
+            if (ruleText is not null) ValidationText.CheckLine(ruleText);
             if (ruleText is not null && ruleText.AsSpan().ContainsAny('\r', '\n', '\0'))
             {
                 throw new ArgumentException(
@@ -245,6 +247,7 @@ namespace VibeRails.Services
         public async Task CreateAgentFileAsync(string path, CancellationToken cancellationToken, params string[] rules)
         {
             path = await ResolvePathAsync(path, cancellationToken);
+            CheckRuleCount(rules.Length);
             foreach (var rule in rules)
             {
                 await ValidateRuleTextForWriteAsync(path, rule, cancellationToken);
@@ -256,14 +259,18 @@ namespace VibeRails.Services
             sb.AppendLine(STRINGS.RULE_HEADER);
             foreach (var rule in rules)
             {
-                sb.AppendLine($"- {EnforcementParser.FormatRuleWithEnforcement(rule, Enforcement.WARN)}");
+                var line = $"- {EnforcementParser.FormatRuleWithEnforcement(rule, Enforcement.WARN)}";
+                ValidationText.CheckLine(line);
+                sb.AppendLine(line);
             }
             sb.AppendLine();
             sb.AppendLine(STRINGS.FILE_HEADER);
+            var content = sb.ToString();
+            ValidationText.CheckSize(Encoding.UTF8.GetByteCount(content));
             // CreateNew makes a concurrent create fail instead of overwriting existing data.
             await using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
             await using var writer = new StreamWriter(stream);
-            await writer.WriteAsync(sb.ToString().AsMemory(), cancellationToken);
+            await writer.WriteAsync(content.AsMemory(), cancellationToken);
         }
         public async Task<string> GetAgentFileContentAsync(string path, CancellationToken cancellationToken)
         {
@@ -278,7 +285,7 @@ namespace VibeRails.Services
                 throw new UnauthorizedAccessException($"Path is not a valid rule file: {path}");
             }
 
-            return await File.ReadAllTextAsync(normalizedPath, cancellationToken);
+            return await ValidationText.ReadAsync(normalizedPath, cancellationToken);
         }
 
         public async Task<List<string>> GetRulesAsync(string path, CancellationToken cancellationToken)
@@ -299,7 +306,7 @@ namespace VibeRails.Services
         public async Task<List<RuleWithEnforcement>> GetRulesWithEnforcementAsync(string path, CancellationToken cancellationToken)
         {
             path = await ResolvePathAsync(path, cancellationToken);
-            string content = await File.ReadAllTextAsync(path, cancellationToken);
+            string content = await ValidationText.ReadAsync(path, cancellationToken);
             return AgentRuleSectionReader.Read(content)
                 .Select(rule => new RuleWithEnforcement(
                     rule.RuleText,
@@ -307,11 +314,17 @@ namespace VibeRails.Services
                 .ToList();
         }
 
+        private static void CheckRuleCount(int count)
+        {
+            if (count > AgentRuleSectionReader.MaxRulesPerFile)
+                throw new ArgumentException($"A rule file may contain at most {AgentRuleSectionReader.MaxRulesPerFile} rules.");
+        }
+
         public async Task AddRulesAsync(string path, CancellationToken cancellationToken, params string[] rules)
         {
             path = await ResolvePathAsync(path, cancellationToken);
-            var lines = (await File.ReadAllLinesAsync(path, cancellationToken)).ToList();
-            int insertIndex = EnsureRulesSectionAndGetInsertIndex(lines);
+            var lines = await ValidationText.ReadLinesAsync(path, cancellationToken);
+            int insertIndex = EnsureRulesSectionAndGetInsertIndex(lines, out var count);
 
             // Insert new rules before the next section. Path locks are validated before the
             // TryParse gate so malformed lock syntax reports an error instead of being silently
@@ -322,12 +335,13 @@ namespace VibeRails.Services
                 if (_rulesService.TryParse(rule, out Rule _))
                 {
                     var formattedRule = EnforcementParser.FormatRuleWithEnforcement(rule, Enforcement.WARN);
+                    CheckRuleCount(++count);
                     lines.Insert(insertIndex, $"- {formattedRule}");
                     insertIndex++;
                 }
             }
 
-            await File.WriteAllLinesAsync(path, lines, cancellationToken);
+            await ValidationText.WriteLinesAsync(path, lines, cancellationToken);
         }
 
         public async Task AddRuleWithEnforcementAsync(string path, string ruleText, Enforcement enforcement, CancellationToken cancellationToken)
@@ -340,20 +354,21 @@ namespace VibeRails.Services
             if (!_rulesService.TryParse(ruleText, out Rule _))
                 throw new ArgumentException($"Invalid rule text: '{ruleText}'. Rule must be one of the allowed rules.");
 
-            var lines = (await File.ReadAllLinesAsync(path, cancellationToken)).ToList();
-            int insertIndex = EnsureRulesSectionAndGetInsertIndex(lines);
+            var lines = await ValidationText.ReadLinesAsync(path, cancellationToken);
+            int insertIndex = EnsureRulesSectionAndGetInsertIndex(lines, out var count);
 
+            CheckRuleCount(count + 1);
             // Insert the rule with enforcement level
             string formattedRule = EnforcementParser.FormatRuleWithEnforcement(ruleText, enforcement);
             lines.Insert(insertIndex, $"- {formattedRule}");
 
-            await File.WriteAllLinesAsync(path, lines, cancellationToken);
+            await ValidationText.WriteLinesAsync(path, lines, cancellationToken);
         }
 
         public async Task DeleteRulesAsync(string path, CancellationToken cancellationToken, params string[] rules)
         {
             path = await ResolvePathAsync(path, cancellationToken);
-            var lines = (await File.ReadAllLinesAsync(path, cancellationToken)).ToList();
+            var lines = await ValidationText.ReadLinesAsync(path, cancellationToken);
             var rulesToDelete = new HashSet<string>(rules, StringComparer.OrdinalIgnoreCase);
             var document = AgentRuleSectionReader.ParseDocument(string.Join("\n", lines));
             var lineIndexes = document.Rules
@@ -372,7 +387,7 @@ namespace VibeRails.Services
 
             if (changed)
             {
-                await File.WriteAllLinesAsync(path, lines, cancellationToken);
+                await ValidationText.WriteLinesAsync(path, lines, cancellationToken);
             }
         }
 
@@ -387,7 +402,7 @@ namespace VibeRails.Services
         public async Task UpdateRuleEnforcementAsync(string path, string ruleText, Enforcement enforcement, CancellationToken cancellationToken)
         {
             path = await ResolvePathAsync(path, cancellationToken);
-            var lines = (await File.ReadAllLinesAsync(path, cancellationToken)).ToList();
+            var lines = await ValidationText.ReadLinesAsync(path, cancellationToken);
             var document = AgentRuleSectionReader.ParseDocument(string.Join("\n", lines));
             var matches = document.Rules
                 .Where(rule => rule.Rule.RuleText.Equals(ruleText, StringComparison.OrdinalIgnoreCase))
@@ -406,30 +421,27 @@ namespace VibeRails.Services
                 lines[match.LineIndex] = $"{indentation}- {formattedRule}";
             }
 
-            await File.WriteAllLinesAsync(path, lines, cancellationToken);
+            await ValidationText.WriteLinesAsync(path, lines, cancellationToken);
         }
 
         public async Task<List<string>> GetDocumentedFilesAsync(string path, CancellationToken cancellationToken)
         {
             path = await ResolvePathAsync(path, cancellationToken);
-            string[] lines = await File.ReadAllLinesAsync(path, cancellationToken);
-            int index = lines.IndexOf(STRINGS.FILE_HEADER);
-            if (index == -1)
-                return new();
-
-            List<string> files = new List<string>();
-            for (int i = index + 1; i < lines.Length; i++)
+            using var reader = new StringReader(await ValidationText.ReadAsync(path, cancellationToken));
+            while (reader.ReadLine() is { } heading && heading != STRINGS.FILE_HEADER) { }
+            List<string> files = [];
+            while (reader.ReadLine() is { } line)
             {
                 // Stop at next section header
-                if (lines[i].StartsWith("##"))
+                if (line.StartsWith("##"))
                     break;
 
                 // Skip empty lines and comments
-                if (string.IsNullOrWhiteSpace(lines[i]) || lines[i].TrimStart().StartsWith("#"))
+                if (string.IsNullOrWhiteSpace(line) || line.TrimStart().StartsWith("#"))
                     continue;
 
                 // Extract file path from list item (- path/to/file.cs) or plain text
-                string lineContent = lines[i].TrimStart('-', '*', ' ').Trim();
+                string lineContent = line.TrimStart('-', '*', ' ').Trim();
 
                 // Handle markdown links like [filename](path/to/file.cs)
                 if (lineContent.Contains("]("))

@@ -15,7 +15,7 @@ internal static class TestabilityAnalyzer
     public static (int HardCodedDependencies, int AmbientDependencies) Analyze(ParsedSource parsed)
     {
         LanguageCatalog catalog = CatalogFor(parsed.Language);
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
 
         int hardCoded = 0;
         int ambient = 0;
@@ -89,7 +89,7 @@ internal static class TestabilityAnalyzer
         return false;
     }
 
-    private static bool IsConcreteConstruction(List<Token> tokens, int newIndex)
+    private static bool IsConcreteConstruction(TokenStream tokens, int newIndex)
     {
         int typeIndex = newIndex + 1;
         if (typeIndex >= tokens.Count || tokens[typeIndex].Kind != TokenKind.Identifier)

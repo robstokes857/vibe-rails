@@ -1,5 +1,11 @@
 namespace VibeRails.DB;
 
+/// <summary>A new tool draft would exceed this project's outstanding unsent request limit.</summary>
+public sealed class ReviewDraftLimitException() : Exception($"This project already has {MaxDrafts} open unsent review requests. Send or cancel a draft before requesting another.")
+{
+    public const int MaxDrafts = 20;
+}
+
 /// <summary>
 /// A request for a person to review a set of changes before they are committed (VB-50). The row
 /// keeps the identity that is approved (the tree id) beside the bundle a reviewer reads, which is

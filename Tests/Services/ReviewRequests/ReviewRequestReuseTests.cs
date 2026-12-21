@@ -47,6 +47,20 @@ public sealed class ReviewRequestReuseTests : IDisposable
     }
 
     [Fact]
+    public async Task ToolDraftLimitAllowsReuseAndReleasesSpaceOnCancellation()
+    {
+        var first = Record();
+        await _store.AddAsync(first, Ct);
+        for (int i = 1; i < ReviewDraftLimitException.MaxDrafts; i++)
+            await _store.AddOrGetOpenUnsentAsync(Record() with { TreeId = i.ToString("x40") }, Ct);
+        var next = Record() with { TreeId = new string('d', 40) };
+        await Assert.ThrowsAsync<ReviewDraftLimitException>(() => _store.AddOrGetOpenUnsentAsync(next, Ct));
+        Assert.Equal(first, await _store.AddOrGetOpenUnsentAsync(Record(), Ct));
+        await _store.UpdateStatusAsync(first.Id, "cancelled", DateTime.UtcNow, Ct);
+        Assert.Equal(next, await _store.AddOrGetOpenUnsentAsync(next, Ct));
+    }
+
+    [Fact]
     public async Task LookupIsNotLimitedByTheRequestListPage()
     {
         var first = Record() with { CreatedUTC = DateTime.UtcNow.AddDays(-1) };

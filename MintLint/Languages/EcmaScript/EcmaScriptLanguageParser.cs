@@ -25,9 +25,10 @@ internal abstract class EcmaScriptLanguageParser : ILanguageParser
 
     public abstract IReadOnlyCollection<string> Extensions { get; }
 
-    public ParsedSource Parse(string path, string displayPath, string source)
+    public ParsedSource Parse(string path, string displayPath, string source, System.Threading.CancellationToken cancellationToken = default)
     {
-        ParsedSource parsed = new(path, displayPath, source, Language, BraceLanguageTokenizer.Tokenize(source, regexLiterals: true));
+        cancellationToken.ThrowIfCancellationRequested();
+        ParsedSource parsed = new(path, displayPath, source, Language, BraceLanguageTokenizer.Tokenize(source, regexLiterals: true, cancellationToken), cancellationToken);
         ExtractImports(parsed);
         ExtractClasses(parsed);
         ExtractFunctionDeclarations(parsed);
@@ -38,7 +39,7 @@ internal abstract class EcmaScriptLanguageParser : ILanguageParser
 
     private static void ExtractImports(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i < tokens.Count; i++)
         {
             if (tokens[i].Text != "import")
@@ -52,7 +53,7 @@ internal abstract class EcmaScriptLanguageParser : ILanguageParser
                 int argument = ParserUtilities.NextSignificant(tokens, next + 1);
                 if (argument >= 0 && tokens[argument].Kind == TokenKind.String)
                 {
-                    ParserUtilities.AddUnique(parsed.ImportSources, ParserUtilities.StringLiteralValue(tokens[argument].Text));
+                    parsed.AddImport(ParserUtilities.StringLiteralValue(tokens[argument].Text));
                 }
 
                 continue;
@@ -66,7 +67,7 @@ internal abstract class EcmaScriptLanguageParser : ILanguageParser
                     int source = ParserUtilities.NextSignificant(tokens, j + 1);
                     if (source >= 0 && tokens[source].Kind == TokenKind.String)
                     {
-                        ParserUtilities.AddUnique(parsed.ImportSources, ParserUtilities.StringLiteralValue(tokens[source].Text));
+                        parsed.AddImport(ParserUtilities.StringLiteralValue(tokens[source].Text));
                     }
 
                     break;
@@ -74,7 +75,7 @@ internal abstract class EcmaScriptLanguageParser : ILanguageParser
 
                 if (tokens[j].Kind == TokenKind.String && j == ParserUtilities.NextSignificant(tokens, i + 1))
                 {
-                    ParserUtilities.AddUnique(parsed.ImportSources, ParserUtilities.StringLiteralValue(tokens[j].Text));
+                    parsed.AddImport(ParserUtilities.StringLiteralValue(tokens[j].Text));
                     break;
                 }
             }
@@ -83,7 +84,7 @@ internal abstract class EcmaScriptLanguageParser : ILanguageParser
 
     private static void ExtractClasses(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i < tokens.Count; i++)
         {
             if (tokens[i].Text != "class")
@@ -96,7 +97,7 @@ internal abstract class EcmaScriptLanguageParser : ILanguageParser
             int bodyStart = ParserUtilities.FindNextToken(tokens, "{", nameIndex >= 0 ? nameIndex + 1 : i + 1);
             if (bodyStart < 0)
             {
-                continue;
+                break;
             }
 
             int bodyEnd = parsed.BracePartner[bodyStart];
@@ -115,7 +116,7 @@ internal abstract class EcmaScriptLanguageParser : ILanguageParser
 
     private static void ExtractClassMembers(ParsedSource parsed, ClassSpan classSpan, int classIndex)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         int i = classSpan.BodyStartIndex + 1;
         while (i < classSpan.EndIndex)
         {
@@ -167,7 +168,7 @@ internal abstract class EcmaScriptLanguageParser : ILanguageParser
 
             if (afterName >= 0 && IsFieldDelimiter(tokens[afterName].Text))
             {
-                ParserUtilities.AddUnique(classSpan.FieldNames, memberName);
+                classSpan.AddField(memberName);
                 i = SkipMemberDeclaration(parsed, afterName, classSpan.EndIndex);
                 continue;
             }
@@ -178,7 +179,7 @@ internal abstract class EcmaScriptLanguageParser : ILanguageParser
 
     private static void ExtractFunctionDeclarations(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i < tokens.Count; i++)
         {
             if (tokens[i].Text != "function")
@@ -233,7 +234,7 @@ internal abstract class EcmaScriptLanguageParser : ILanguageParser
         // brackets, or generic angle brackets. Returns -1 when no block body follows
         // (an overload signature, an abstract member, or an expression arrow handled
         // elsewhere).
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         int cursor = ParserUtilities.NextSignificant(tokens, afterParameters);
         if (cursor < 0)
         {
@@ -309,7 +310,7 @@ internal abstract class EcmaScriptLanguageParser : ILanguageParser
 
     private static void ExtractArrowFunctions(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i < tokens.Count; i++)
         {
             if (tokens[i].Text != "=>")
@@ -362,7 +363,7 @@ internal abstract class EcmaScriptLanguageParser : ILanguageParser
 
     private static string? ResolveAssignedName(ParsedSource parsed, int startIndex)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         int limit = Math.Max(0, startIndex - 24);
         for (int i = startIndex - 1; i >= limit; i--)
         {
@@ -394,20 +395,25 @@ internal abstract class EcmaScriptLanguageParser : ILanguageParser
 
     private static string? ResolveCallContext(ParsedSource parsed, int startIndex, int arrowOrFunctionIndex)
     {
-        List<Token> tokens = parsed.Tokens;
-        int bestOpen = -1;
-        for (int i = startIndex - 1; i >= 0; i--)
+        var tokens = parsed.Tokens;
+        if (parsed.CallParents is null)
         {
-            if (tokens[i].Text == "(" && parsed.ParenPartner[i] >= arrowOrFunctionIndex)
+            int[] parents = new int[tokens.Count];
+            int open = -1;
+            for (int i = 0; i < tokens.Count; i++)
             {
-                bestOpen = i;
-                break;
+                parents[i] = open;
+                if (tokens[i].Text is ";" or "{" or "}") open = -1;
+                else if (tokens[i].Text == "(" && parsed.ParenPartner[i] > i) open = i;
+                else if (open >= 0 && parsed.ParenPartner[open] == i) open = parents[open];
             }
-
-            if (tokens[i].Text is ";" or "{" or "}")
-            {
-                break;
-            }
+            parsed.CallParents = parents;
+        }
+        int bestOpen = parsed.CallParents[startIndex];
+        while (bestOpen >= 0 && parsed.ParenPartner[bestOpen] < arrowOrFunctionIndex)
+        {
+            tokens.Charge();
+            bestOpen = parsed.CallParents[bestOpen];
         }
 
         if (bestOpen < 1)
@@ -432,7 +438,7 @@ internal abstract class EcmaScriptLanguageParser : ILanguageParser
 
     private static int ResolveArrowStart(ParsedSource parsed, int arrowIndex)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         int previous = ParserUtilities.PreviousSignificant(tokens, arrowIndex - 1);
         if (previous >= 0 && tokens[previous].Text == ")")
         {
@@ -448,7 +454,7 @@ internal abstract class EcmaScriptLanguageParser : ILanguageParser
 
     private static bool LooksLikeTypeOnlyArrow(ParsedSource parsed, int startIndex, int arrowIndex)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         int limit = Math.Max(0, startIndex - 16);
         for (int i = startIndex - 1; i >= limit; i--)
         {
@@ -469,36 +475,28 @@ internal abstract class EcmaScriptLanguageParser : ILanguageParser
 
     private static int FindExpressionArrowEnd(ParsedSource parsed, int bodyStart)
     {
-        List<Token> tokens = parsed.Tokens;
-        int i = bodyStart;
-        while (i < tokens.Count)
+        var tokens = parsed.Tokens;
+        if (parsed.ArrowBoundaries is null)
         {
-            string text = tokens[i].Text;
-            if (text is "(" or "{" or "[")
+            int[] next = new int[tokens.Count + 1];
+            next[tokens.Count] = tokens.Count;
+            for (int i = tokens.Count - 1; i >= 0; i--)
             {
-                i = ParserUtilities.SkipPaired(parsed, i) + 1;
-                continue;
+                next[i] = tokens[i].Text switch
+                {
+                    ";" or "," or ")" or "}" or "]" => i,
+                    "(" or "{" or "[" => next[ParserUtilities.SkipPaired(parsed, i) + 1],
+                    _ => next[i + 1]
+                };
             }
-
-            if (text is ";" or ",")
-            {
-                return Math.Max(bodyStart, i - 1);
-            }
-
-            if (text is ")" or "}" or "]")
-            {
-                return Math.Max(bodyStart, i - 1);
-            }
-
-            i++;
+            parsed.ArrowBoundaries = next;
         }
-
-        return tokens.Count - 1;
+        return Math.Max(bodyStart, parsed.ArrowBoundaries[bodyStart] - 1);
     }
 
     private static int SkipMemberDeclaration(ParsedSource parsed, int startIndex, int classEnd)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         int i = startIndex;
         while (i < classEnd)
         {

@@ -694,6 +694,16 @@ Downloads scope card/project/current attachment and force octet-stream attachmen
 `nosniff`, `no-store` and sandbox CSP. Removed files return 404. Text previews stay text-only;
 PDF previews paint canvases without active document layers.
 
+Desktop MCP `get_board_card` uses fresh matching random markers around the description and each
+comment, including partial entries and previews. Each entry identifies the stored author kind.
+Client labels reserve You and User for humans. Linked Git author names and subjects are limited to
+200 and 1,000 characters. Board search applies eligibility before taking at most 500 candidates
+from each of the lexical and semantic rankings.
+
+Tool uploads to a launch definition allow 16 MiB per file and 64 MiB or 256 files in total,
+including removed files retained for run snapshots. The store checks the totals in the insert
+transaction. Tool reads reject known PDFs before loading file content.
+
 MCP attachment reads accept scoped IDs, never paths or SQL. Text reads are bounded; PNG/JPEG/
 GIF/WebP image transfer is limited to 5 MiB, using metadata before BLOB load and byte sniffing/
 length checks afterward. This transfer limit does not restrict human storage/downloads.
@@ -982,7 +992,7 @@ can print anything, so it selects and never supplies:
   exist and that `open-directory` would start in. It reads nothing from the folders themselves.
 - Code graph/changes/diff routes derive the repository root server-side, reject unsafe/link
   paths, and use bounded argv-only Git/file reads. Dependency/build exclusions cannot be bypassed
-  by retired options or priority paths. Graph budgets include 1,000 files, 2,800 nodes, 10,000
+  by retired options or priority paths. Graph budgets include 2,000 files, 2,800 nodes, 10,000
   edges, 128 KiB/file and 16 MiB source; changes cap at 2,000 entries. Each diff side is bounded
   to 1,000,000 characters/5 MiB, with binary content reported rather than returned. Keep parser
   and resolver work budgets as well as byte limits; authenticated input can still exhaust resources.
@@ -1469,8 +1479,9 @@ tool is described under [MCP and agent launches](#mcp-and-agent-launches): it cr
 root and never sends.
 
 Tool-contact creation reuses an open unsent request for the current project's staged tree and
-base commit (VIBE-216), excluding pending send attempts. A different HEAD is a different diff and
-always builds a new bundle. The 200 reuse response contains only its id and tree id,
+base commit (VIBE-216), excluding pending send attempts. A different HEAD is a different diff.
+After checking reuse, tool creation refuses a new draft at 20 open unsent staged requests per
+project (409 `draft_limit`). Dashboard creation is unchanged. The 200 reuse response contains only its id and tree id,
 even if another session created it; no reviewers, notes, card metadata or session information are
 returned. It does not alter the bundle or grant disclosure access. New requests still return 201
 with the summary and attach the contact's own session; disclosure keeps its own-session check.
@@ -1798,7 +1809,13 @@ owners whose roots already ran the vulnerable feature should check delivered con
 - **Code mapper availability, fixed 2026-09-28:** repeated string concatenation and rescanning
   made Python/Rust imports, TypeScript type delimiters, C#/PHP scopes and module resolution
   exhaust time/memory. Linear passes, bounded import text and a per-graph `module-work-limit`
-  closed the findings. Preserve allocation/timing regressions; byte caps alone are insufficient.
+  closed the findings. VIBE-320 bounds parser imports separately, charges token reads across
+  parsing and metrics, and cancels in-flight map parsing. A file over its work limit produces
+  a partial map with a `parser-work-limit` diagnostic. Preserve allocation and timing regressions.
+- **Local validation bounds (VIBE-320).** Rule files allow 256 declarations across all live
+  sections. Exceeding that limit fails validation. Working-tree line counts and complexity
+  checks require guarded regular files and read at most 5 MiB plus a one-byte growth check.
+  Git initialization checks for an existing repository before staging any files.
 - **Worker launch restrictions lost on save, 2026-10-05 (VIBE-58):** an Automation rename could
   rewrite its shared Environment and drop `--sandbox read-only` and other unrepresented native
   arguments. Metadata-only saves must leave the Worker untouched; Worker edits must preserve

@@ -81,6 +81,7 @@ public class ChatHistorySqlTests
         cmd.Parameters.AddWithValue("$jobRunId", DBNull.Value);
         cmd.Parameters.AddWithValue("$startSource", DBNull.Value);
         cmd.Parameters.AddWithValue("$startIntent", DBNull.Value);
+        cmd.Parameters.AddWithValue("$repoRemoteHash", DBNull.Value);
         await cmd.ExecuteNonQueryAsync(cancellationToken);
     }
 

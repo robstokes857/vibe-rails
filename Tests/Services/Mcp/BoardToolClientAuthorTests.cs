@@ -106,6 +106,9 @@ public sealed partial class BoardToolClientAuthorTests : IAsyncDisposable
     [InlineData("\uFEFF\u200D\u2060")]
     [InlineData("\u2028\u2029\u00A0\u3000")]
     [InlineData("\U000E0041\U000E0042")]
+    [InlineData("You")]
+    [InlineData(" UsER ")]
+    [InlineData("y\u200Bou")]
     public void ClientAuthor_IsNullWithoutAUsableName(string name)
     {
         Assert.Null(BoardTool.ClientAuthor(new Implementation { Name = name, Version = "1.0.0" }, null));

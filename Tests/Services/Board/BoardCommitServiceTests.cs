@@ -35,6 +35,19 @@ public sealed class BoardCommitServiceTests : IDisposable
         Assert.Empty(result.StdErr);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Describe_RefusesOversizedCommitMetadata(bool author)
+    {
+        await InitializeAsync();
+        if (author) await GitAsync("config", "user.name", new string('x', BoardCommitService.MaxAuthorChars + 1));
+        await GitAsync("commit", "--allow-empty", "-m", author ? "subject" : new string('x', BoardCommitService.MaxSubjectChars + 1));
+        var sha = (await GitAsync("rev-parse", "HEAD")).Trim();
+        var error = await Assert.ThrowsAsync<BoardValidationException>(() => _service.DescribeAsync(_root, sha, Ct));
+        Assert.Contains("author and subject", error.Message);
+    }
+
     [Fact]
     public async Task GitOutputLimit_BoundsErrors_WithoutReportingSuccess()
     {

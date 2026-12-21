@@ -6,6 +6,15 @@ namespace Tests.Services.VCA;
 public class AgentRuleSectionReaderTests
 {
     [Fact]
+    public void CountsDuplicatesAcrossSectionsAndRejectsTheWholeExcessFile()
+    {
+        var source = "## Vibe Rails Rules\n" + string.Concat(Enumerable.Repeat("- duplicate\n", AgentRuleSectionReader.MaxRulesPerFile));
+        Assert.Equal(AgentRuleSectionReader.MaxRulesPerFile, AgentRuleSectionReader.Read(source).Count);
+        var error = Assert.Throws<InvalidDataException>(() => AgentRuleSectionReader.Read(source + "## Vibe Control Rules\n- extra (STOP)"));
+        Assert.Contains($"{AgentRuleSectionReader.MaxRulesPerFile} rules", error.Message);
+    }
+
+    [Fact]
     public void Read_SkipsFencedCodeBlocksEvenInsideARulesSection()
     {
         var rules = AgentRuleSectionReader.Read("""

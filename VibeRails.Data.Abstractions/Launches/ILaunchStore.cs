@@ -51,9 +51,9 @@ public interface ILaunchStore
     /// </summary>
     Task<bool> TryLeaseProjectAsync(string projectKey, string projectRoot, string owner, DateTime nowUtc, TimeSpan duration, CancellationToken ct = default);
     Task<IReadOnlyList<LaunchAttachment>> ListAttachmentsAsync(string definitionId, CancellationToken ct = default);
-    Task<LaunchAttachment> AddAttachmentAsync(string definitionId, string name, string mimeType, byte[] content, CancellationToken ct = default);
-    Task<LaunchAttachmentContent?> ReadAttachmentAsync(string definitionId, string attachmentId, CancellationToken ct = default);
-    Task<LaunchAttachmentContent?> ReadRunAttachmentAsync(string project, string runId, string attachmentId, CancellationToken ct = default);
+    Task<LaunchAttachment> AddAttachmentAsync(string definitionId, string name, string mimeType, byte[] content, CancellationToken ct = default, bool forTool = false);
+    Task<LaunchAttachmentContent?> ReadAttachmentAsync(string definitionId, string attachmentId, CancellationToken ct = default, bool forTool = false);
+    Task<LaunchAttachmentContent?> ReadRunAttachmentAsync(string project, string runId, string attachmentId, CancellationToken ct = default, bool forTool = false);
     Task<bool> RemoveAttachmentAsync(string definitionId, string attachmentId, CancellationToken ct = default);
     Task SaveCheckEvidenceAsync(string runId, VibeRails.Services.Board.BoardCheckRecord check, CancellationToken ct = default);
     Task<VibeRails.Services.Board.BoardCheckRecord?> GetCheckEvidenceAsync(string runId, CancellationToken ct = default);

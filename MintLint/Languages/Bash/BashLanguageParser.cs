@@ -9,9 +9,10 @@ internal sealed class BashLanguageParser : ILanguageParser
 
     public IReadOnlyCollection<string> Extensions { get; } = [".sh", ".bash"];
 
-    public ParsedSource Parse(string path, string displayPath, string source)
+    public ParsedSource Parse(string path, string displayPath, string source, System.Threading.CancellationToken cancellationToken = default)
     {
-        ParsedSource parsed = new(path, displayPath, source, Language, BashTokenizer.Tokenize(source));
+        cancellationToken.ThrowIfCancellationRequested();
+        ParsedSource parsed = new(path, displayPath, source, Language, BashTokenizer.Tokenize(source, cancellationToken: cancellationToken), cancellationToken);
         ExtractImports(parsed);
         ExtractFunctions(parsed);
         ParserUtilities.AssignFunctionParents(parsed);
@@ -20,7 +21,7 @@ internal sealed class BashLanguageParser : ILanguageParser
 
     private static void ExtractImports(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i < tokens.Count; i++)
         {
             bool firstOnLine = i == 0 || tokens[i - 1].Line != tokens[i].Line || tokens[i - 1].Text == ";";
@@ -37,7 +38,7 @@ internal sealed class BashLanguageParser : ILanguageParser
 
             if (tokens[next].Kind == TokenKind.String)
             {
-                ParserUtilities.AddUnique(parsed.ImportSources, ParserUtilities.StringLiteralValue(tokens[next].Text));
+                parsed.AddImport(ParserUtilities.StringLiteralValue(tokens[next].Text));
                 continue;
             }
 
@@ -47,13 +48,13 @@ internal sealed class BashLanguageParser : ILanguageParser
                 path += tokens[j].Text;
             }
 
-            ParserUtilities.AddUnique(parsed.ImportSources, path);
+            parsed.AddImport(path);
         }
     }
 
     private static void ExtractFunctions(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i < tokens.Count; i++)
         {
             int nameIndex = -1;

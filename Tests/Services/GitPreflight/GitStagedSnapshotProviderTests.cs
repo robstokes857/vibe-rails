@@ -44,6 +44,29 @@ public sealed class GitStagedSnapshotProviderTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task CaptureAsync_TreePathsDifferingOnlyByCaseKeepTheirOwnBlobs()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await GitAsync("config", "core.ignorecase", "false");
+        async Task Stage(string path, string source)
+        {
+            var blob = await GitCli.RunAsync(_repository, ["rev-parse", "HEAD:" + source], ct);
+            Assert.True(blob.Succeeded);
+            await GitAsync("update-index", "--add", "--cacheinfo", "100644", blob.StdOut.Trim(), path);
+        }
+        await Stage("Foo.txt", "tracked.cs");
+        await Stage("foo.txt", "vc.rules.md");
+        var provider = new GitStagedSnapshotProvider();
+        var snapshot = await provider.CaptureAsync(_repository, ct);
+        Assert.Contains(snapshot.Files, f => f.RelativePath == "Foo.txt" && f.Content!.Contains("Original"));
+        Assert.Contains(snapshot.Files, f => f.RelativePath == "foo.txt" && f.Content!.Contains("Rules"));
+        await GitAsync("commit", "-m", "both names");
+        await Stage("foo.txt", "tracked.cs");
+        var next = Assert.Single((await provider.CaptureAsync(_repository, ct)).Files);
+        Assert.Contains("Rules", next.PreviousContent);
+    }
+
+    [Fact]
     public async Task CaptureAsync_UsesIndexContent_NotUnstagedWorkingTreeContent()
     {
         await File.WriteAllTextAsync(

@@ -108,7 +108,9 @@ public sealed class ReviewRequestService(
         if (reuseOpenUnsent)
         {
             // A second root or concurrent tool call may have inserted while this bundle was built.
-            var saved = await store.AddOrGetOpenUnsentAsync(record, ct);
+            ReviewRequestRecord saved;
+            try { saved = await store.AddOrGetOpenUnsentAsync(record, ct); }
+            catch (ReviewDraftLimitException ex) { throw new ReviewRequestException("draft_limit", ex.Message, 409); }
             return (saved, saved.Id == record.Id ? bundle : null);
         }
         await store.AddAsync(record, ct);

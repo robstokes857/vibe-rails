@@ -5,9 +5,9 @@ namespace MintLint;
 
 internal static class BashTokenizer
 {
-    public static List<Token> Tokenize(string source)
+    public static List<Token> Tokenize(string source, System.Threading.CancellationToken cancellationToken = default)
     {
-        List<Token> raw = TokenizeRaw(source);
+        List<Token> raw = TokenizeRaw(source, cancellationToken);
         List<Token> tokens = [];
         Stack<string> keywordScopes = new();
         bool pendingCase = false;
@@ -119,7 +119,7 @@ internal static class BashTokenizer
         tokens.Add(new Token(TokenKind.Identifier, "case", anchor.Line, anchor.End, anchor.End));
     }
 
-    private static List<Token> TokenizeRaw(string source)
+    private static List<Token> TokenizeRaw(string source, System.Threading.CancellationToken cancellationToken)
     {
         List<Token> tokens = [];
         int index = 0;
@@ -127,6 +127,7 @@ internal static class BashTokenizer
 
         while (index < source.Length)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             char current = source[index];
             if (current is '\r' or '\n')
             {

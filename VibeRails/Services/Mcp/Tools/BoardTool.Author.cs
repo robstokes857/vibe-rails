@@ -50,7 +50,7 @@ public sealed partial class BoardTool
         var client = ClientAuthor(server.ClientInfo, sessionId);
         if (client is not null || desktopActivity?.IsDesktop != true) return client;
         var name = desktopName ?? await desktopActivity.GetDeclaredNameAsync(server, cancellationToken);
-        return name is null ? null : BoardAuthor.Agent(name, null, null);
+        return CleanClientLabel(name) is { } label ? BoardAuthor.Agent(label, null, null) : null;
     }
 
     /// <summary>
@@ -102,7 +102,9 @@ public sealed partial class BoardTool
             var cut = char.IsHighSurrogate(label[MaxClientLabelLength - 1]) ? MaxClientLabelLength - 1 : MaxClientLabelLength;
             label = label[..cut].TrimEnd();
         }
-        return BoardAuthor.IsGenericAgentLabel(label) ? null : label;
+        return BoardAuthor.IsGenericAgentLabel(label)
+            || label.Equals("You", StringComparison.OrdinalIgnoreCase)
+            || label.Equals("User", StringComparison.OrdinalIgnoreCase) ? null : label;
     }
 
     /// <summary>Who made a new card, as stored beside its agent mark, and anything the caller should hear about it.</summary>

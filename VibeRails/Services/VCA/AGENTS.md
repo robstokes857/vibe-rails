@@ -50,7 +50,10 @@ A rule is a Markdown list item, inside a rules section, outside a code fence.
 `## Rules` is deliberately **not** accepted. It is far too common a heading in ordinary
 documentation to treat as enforceable policy.
 
-A file may contain more than one rules section; all of them are read.
+A file may contain more than one rules section. All sections together allow up to 256 rules,
+including duplicates and disabled declarations. Excess rules fail the whole read with a line
+number. Rule file reads and writes are limited to 5 MiB. Each validation caches the Files entries per declaring file. Working-tree line counts
+and complexity checks use the Git Guard path guard and 5 MiB limit and retain only the counts.
 
 ### 2. A section ends at the next heading
 

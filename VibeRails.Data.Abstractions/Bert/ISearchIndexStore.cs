@@ -15,6 +15,10 @@ public sealed record SearchDocument(string Id, string Kind, string ProjectPath,
 /// <summary>A source awaiting tokenization, or a model chunk awaiting inference.</summary>
 public sealed record SearchWork(string Id, string Kind, string Text, string Title, string Hash, string Lease);
 
+/// <summary>Eligibility on indexed Board fields, applied before either candidate limit.</summary>
+public delegate bool BoardSearchEligibility(string? assignee, string type, string priority, string? ghostReason,
+    bool agentMade, bool remoteCreated, bool hasJiraLink, bool hasAdoLink);
+
 /// <summary>A ranked document with the matching source/chunk, never a serialized vector.</summary>
 public sealed record SearchMatch(SearchDocument Document, string Text, double Lexical, double Semantic, int Chunk = 0);
 
@@ -54,7 +58,7 @@ public interface ISearchIndexStore
     /// <param name="ct">Interrupts the running SQLite statement when cancelled.</param>
     IReadOnlyList<SearchMatch> Search(string kind, string query, float[]? embedding, int count,
         string? projectScope = null, IReadOnlyCollection<string>? excluded = null, bool identityOnly = false,
-        CancellationToken ct = default);
+        CancellationToken ct = default, BoardSearchEligibility? boardFilter = null);
     IReadOnlyList<SearchDocument> ReadDocuments(string kind, int skip = 0, int take = 100,
         IReadOnlyCollection<string>? ids = null, string? sessionId = null, long? userInputId = null);
     IReadOnlyList<SearchMatch> ReadSessionChunks(int skip, int take, string? sessionId = null, int? chunk = null);

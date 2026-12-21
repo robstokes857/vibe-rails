@@ -145,6 +145,30 @@ public sealed class RepositoryCodeGraphTests
     }
 
     [Fact]
+    public async Task ReadAsync_ReportsParserLimitAndKeepsOtherFiles()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        var ct = TestContext.Current.CancellationToken;
+        try
+        {
+            await Git(root.FullName, "init");
+            await File.WriteAllTextAsync(Path.Combine(root.FullName, "nested.cs"),
+                string.Concat(Enumerable.Repeat("class C {", 500)) + new string('}', 500), ct);
+            await File.WriteAllTextAsync(Path.Combine(root.FullName, "other.cs"), "class Survives {}", ct);
+            await Git(root.FullName, "add", "--force", "--all");
+            var graph = await new RepositoryCodeGraph().ReadAsync(root.FullName, [], ct);
+            Assert.True(graph.Truncated);
+            Assert.Contains(graph.Diagnostics!.Omissions, omission => omission.Code == "parser-work-limit");
+            Assert.Contains(graph.Nodes, node => node.Name == "Survives");
+        }
+        finally
+        {
+            foreach (var file in root.EnumerateFiles("*", SearchOption.AllDirectories)) file.Attributes = FileAttributes.Normal;
+            root.Delete(true);
+        }
+    }
+
+    [Fact]
     public void SourceOutline_UsesParserTokens_AndDoesNotTreatCommentsOrStringsAsReferences()
     {
         var outline = SourceOutline.Read("Caller.cs", """

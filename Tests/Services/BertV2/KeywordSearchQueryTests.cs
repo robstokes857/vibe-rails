@@ -62,9 +62,12 @@ public sealed class KeywordSearchQueryTests : IDisposable
         // The same store with identity-only matching switched off: the behaviour before VIBE-321.
         var full = new Mock<ISearchIndexStore>();
         full.Setup(s => s.Search(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<float[]?>(), It.IsAny<int>(),
-                It.IsAny<string?>(), It.IsAny<IReadOnlyCollection<string>?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-            .Returns((string kind, string query, float[]? vector, int count, string? scope, IReadOnlyCollection<string>? excluded, bool _, CancellationToken ct) =>
-                index.Search(kind, query, vector, count, scope, excluded, identityOnly: false, ct));
+                It.IsAny<string?>(), It.IsAny<IReadOnlyCollection<string>?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>(), It.IsAny<BoardSearchEligibility?>()))
+            .Returns((string kind, string query, float[]? vector, int count, string? scope, IReadOnlyCollection<string>? excluded, bool _, CancellationToken ct, BoardSearchEligibility? filter) =>
+            {
+                Assert.InRange(count, 1, 500);
+                return index.Search(kind, query, vector, count, scope, excluded, identityOnly: false, ct, filter);
+            });
         var model = Mock.Of<IBertV2BgeEmbedder>();
         var identity = new BoardSearchService(index, model, NullLogger<BoardSearchService>.Instance);
         var reference = new BoardSearchService(full.Object, model, NullLogger<BoardSearchService>.Instance);

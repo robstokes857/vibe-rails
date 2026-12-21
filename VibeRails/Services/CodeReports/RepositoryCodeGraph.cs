@@ -283,7 +283,18 @@ public sealed class RepositoryCodeGraph
             if (pending.Count == 0) return;
             Parallel.For(0, pending.Count,
                 new ParallelOptions { MaxDegreeOfParallelism = ParseWorkers, CancellationToken = cancellationToken },
-                slot => outlines[pending[slot].Index] = SourceOutline.Read(selected[pending[slot].Index], pending[slot].Text));
+                slot =>
+                {
+                    var (index, text) = pending[slot];
+                    try { outlines[index] = SourceOutline.Read(selected[index], text, cancellationToken); }
+                    catch (MintLintWorkLimitException) { /* Report in selection order below. */ }
+                });
+            foreach (var (index, _) in pending)
+            {
+                if (outlines[index] is not null) continue;
+                truncated = true;
+                diagnostics.Add("parser-work-limit", 1, "files without symbol details due to the parser work limit.");
+            }
             pending.Clear();
             pendingChars = 0;
         }

@@ -290,6 +290,7 @@ public class UnifiedSearchServiceTests : IDisposable
             insert.Parameters.AddWithValue("$jobRunId", DBNull.Value);
             insert.Parameters.AddWithValue("$startSource", DBNull.Value);
             insert.Parameters.AddWithValue("$startIntent", DBNull.Value);
+            insert.Parameters.AddWithValue("$repoRemoteHash", DBNull.Value);
             insert.ExecuteNonQuery();
         }
         using (var end = connection.CreateCommand())
@@ -345,6 +346,7 @@ public class UnifiedSearchServiceTests : IDisposable
         insert.Parameters.AddWithValue("$jobRunId", DBNull.Value);
         insert.Parameters.AddWithValue("$startSource", DBNull.Value);
         insert.Parameters.AddWithValue("$startIntent", DBNull.Value);
+        insert.Parameters.AddWithValue("$repoRemoteHash", DBNull.Value);
         insert.ExecuteNonQuery();
     }
 

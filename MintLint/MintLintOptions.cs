@@ -8,6 +8,9 @@ namespace MintLint;
 /// </summary>
 public sealed record MintLintOptions
 {
+    /// <summary>Stops an in-progress language parse or metric pass.</summary>
+    public System.Threading.CancellationToken CancellationToken { get; init; }
+
     /// <summary>Default options: no extra excludes, warning at 10 and error at 20.</summary>
     public static MintLintOptions Default { get; } = new();
 

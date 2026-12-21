@@ -17,6 +17,22 @@ public sealed class ProjectRoutesGitInitGuardTests
     private static bool IsDangerous(string path, params string?[] knownFolders) =>
         ProjectRoutes.IsDangerousDirectory(path, Profile, knownFolders);
 
+    [Fact]
+    public async Task OnlyFreshDirectoriesCanBeInitialized()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            Assert.True(await ProjectRoutes.CanInitializeGitAsync(root.FullName, ct));
+            var result = await VibeRails.Services.Git.GitCli.RunAsync(root.FullName, ["init"], ct);
+            Assert.True(result.Succeeded);
+            Assert.False(await ProjectRoutes.CanInitializeGitAsync(root.FullName, ct));
+            Assert.False(await ProjectRoutes.CanInitializeGitAsync(root.CreateSubdirectory("subdir").FullName, ct));
+        }
+        finally { root.Delete(true); }
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("Desktop")]

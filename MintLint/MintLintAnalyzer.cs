@@ -59,7 +59,7 @@ public static class MintLintAnalyzer
             }
 
             ILanguageParser parser = GetParser(file);
-            parsedSources.Add(parser.Parse(file, RelativeDisplayPath(file, baseDirectory), text));
+            parsedSources.Add(parser.Parse(file, RelativeDisplayPath(file, baseDirectory), text, options.CancellationToken));
         }
 
         return BuildMetrics(parsedSources, options);
@@ -122,7 +122,7 @@ public static class MintLintAnalyzer
         foreach (SourceInput source in included)
         {
             string displayPath = NormalizeDisplayPath(source.Path);
-            parsedSources.Add(GetParser(displayPath).Parse(source.Path, displayPath, source.Content));
+            parsedSources.Add(GetParser(displayPath).Parse(source.Path, displayPath, source.Content, options.CancellationToken));
         }
 
         return BuildMetrics(parsedSources, options);
@@ -172,7 +172,7 @@ public static class MintLintAnalyzer
             : Path.GetFullPath(baseDirectory);
 
         string text = File.ReadAllText(fullPath);
-        ParsedSource parsed = GetParser(fullPath).Parse(fullPath, RelativeDisplayPath(fullPath, effectiveBase), text);
+        ParsedSource parsed = GetParser(fullPath).Parse(fullPath, RelativeDisplayPath(fullPath, effectiveBase), text, options.CancellationToken);
         return MetricEngine.BuildFileMetrics(parsed, 0.0, options);
     }
 

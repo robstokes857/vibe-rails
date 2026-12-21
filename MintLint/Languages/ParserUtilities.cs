@@ -25,12 +25,12 @@ internal static class ParserUtilities
     // is already significant. These helpers therefore reduce to a bounds-checked index,
     // but are kept as named operations so call sites read as "the next/previous real token"
     // and so trivia handling could be reintroduced in one place if a tokenizer ever keeps it.
-    public static int NextSignificant(List<Token> tokens, int start)
+    public static int NextSignificant(TokenStream tokens, int start)
     {
         return start >= 0 && start < tokens.Count ? start : -1;
     }
 
-    public static int PreviousSignificant(List<Token> tokens, int start)
+    public static int PreviousSignificant(TokenStream tokens, int start)
     {
         return start >= 0 && start < tokens.Count ? start : -1;
     }
@@ -69,7 +69,7 @@ internal static class ParserUtilities
             or "uintptr" or "ulong" or "usize" or "ushort" or "var" or "void";
     }
 
-    public static int FindNextToken(List<Token> tokens, string text, int start)
+    public static int FindNextToken(TokenStream tokens, string text, int start)
     {
         for (int i = Math.Max(0, start); i < tokens.Count; i++)
         {
@@ -115,59 +115,11 @@ internal static class ParserUtilities
     };
 
     /// <summary>Finds the end of a generic list, including a combined nested closing token.</summary>
-    public static int FindMatchingCloseAngle(List<Token> tokens, int openAngle, int end)
-    {
-        int depth = 0;
-        int pairedDepth = 0;
-        for (int i = openAngle; i <= end && i < tokens.Count; i++)
-        {
-            string text = tokens[i].Text;
-            // Angles inside a tuple, array or expression cannot close the enclosing list.
-            // In particular, `1 < (8 >> (1))` is a comparison, not a generic call.
-            if (text is "(" or "[" or "{")
-            {
-                pairedDepth++;
-                continue;
-            }
-
-            if (text is ")" or "]" or "}")
-            {
-                if (pairedDepth == 0)
-                {
-                    return -1;
-                }
-
-                pairedDepth--;
-                continue;
-            }
-
-            if (pairedDepth > 0)
-            {
-                continue;
-            }
-
-            if (text == "<")
-            {
-                depth++;
-                continue;
-            }
-
-            int closes = CloseAngleCount(text);
-            if (closes > 0)
-            {
-                depth -= closes;
-                if (depth <= 0)
-                {
-                    return i;
-                }
-            }
-        }
-
-        return -1;
-    }
+    public static int FindMatchingCloseAngle(TokenStream tokens, int openAngle, int end) =>
+        tokens.CloseAngle(openAngle, end);
 
     /// <summary>Finds the start of a generic list when scanning backward from its closing token.</summary>
-    public static int FindMatchingOpenAngleBack(List<Token> tokens, int closeAngle)
+    public static int FindMatchingOpenAngleBack(TokenStream tokens, int closeAngle)
     {
         int depth = 0;
         for (int i = closeAngle; i >= 0; i--)
@@ -275,23 +227,5 @@ internal static class ParserUtilities
         }
 
         return Math.Min(left, right);
-    }
-
-    public static void AddUnique(List<string> values, string value)
-    {
-        if (value.Length == 0)
-        {
-            return;
-        }
-
-        foreach (string existing in values)
-        {
-            if (string.Equals(existing, value, StringComparison.Ordinal))
-            {
-                return;
-            }
-        }
-
-        values.Add(value);
     }
 }

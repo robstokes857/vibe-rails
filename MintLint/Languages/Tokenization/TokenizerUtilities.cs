@@ -66,6 +66,8 @@ internal static class TokenizerUtilities
     // ones are far shorter, and without a limit a long line of slashes that open no pattern
     // is scanned to its end once per slash.
     private const int MaxRegexPatternLength = 4096;
+    private static readonly System.Buffers.SearchValues<char> ClassDelimiters =
+        System.Buffers.SearchValues.Create("\\]\r\n");
 
     private const string RegexFlags = "dgimsuvy";
 
@@ -112,6 +114,14 @@ internal static class TokenizerUtilities
         int limit = Math.Min(source.Length, start + MaxRegexPatternLength);
         for (int cursor = start + 1; cursor < limit && !IsLineEnd(source, cursor); cursor++)
         {
+            // Inside a character class neither another '[' nor '/' changes the state.
+            // Skip straight to an escape, closing bracket or line end, within the same bound.
+            if (inClass)
+            {
+                int offset = source.AsSpan(cursor, limit - cursor).IndexOfAny(ClassDelimiters);
+                if (offset < 0 || IsLineEnd(source, cursor + offset)) return -1;
+                cursor += offset;
+            }
             switch (source[cursor])
             {
                 // Skips the escaped character; an escaped line end is still a line end.

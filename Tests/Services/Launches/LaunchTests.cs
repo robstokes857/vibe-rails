@@ -276,6 +276,42 @@ public sealed class LaunchTests : IDisposable
     }
 
     [Fact]
+    public async Task ToolUploadsBoundInputBeforeDecodeAndCountRemovedFilesAgainstRetainedBytes()
+    {
+        var id = (await Preset()).Preset.Id;
+        var tool = new LaunchTool(service, store, Mock.Of<IBoardProjectResolver>());
+        var invalid = new string('!', 4 * ((LaunchToolLimits.FileBytes + 2) / 3) + 257);
+        await Assert.ThrowsAsync<LaunchValidationException>(() => tool.AddLaunchAttachment(id, new("a.txt", invalid), Ct));
+        var saved = await tool.AddLaunchAttachment(id, new("a.txt", "data:text/plain;base64,YQ=="), Ct);
+        await tool.RemoveLaunchAttachment(id, saved.Id, Ct);
+        // Simulate a large retained upload without allocating a large fixture.
+        using var db = new SqliteConnection($"Data Source={Path.Combine(root, "launches.db")};Pooling=False");
+        await db.OpenAsync(Ct);
+        using var update = db.CreateCommand();
+        update.CommandText = "UPDATE DefinitionAttachments SET Size=$bytes WHERE Id=$id";
+        update.Parameters.AddWithValue("$bytes", LaunchToolLimits.RetainedBytes);
+        update.Parameters.AddWithValue("$id", saved.Id);
+        Assert.Equal(1, await update.ExecuteNonQueryAsync(Ct));
+        await Assert.ThrowsAsync<LaunchValidationException>(() => tool.AddLaunchAttachment(id, new("a.txt", "data:text/plain;base64,YQ=="), Ct));
+        Assert.Empty(await tool.ListLaunchAttachments(id, Ct));
+    }
+
+    [Fact]
+    public async Task ToolRefusesPdfOnCurrentAndRetainedRunReadsButViewerKeepsTheFile()
+    {
+        var id = (await Preset()).Preset.Id;
+        var projects = new Mock<IBoardProjectResolver>();
+        projects.Setup(p => p.ResolveAsync(It.IsAny<CancellationToken>())).ReturnsAsync(root);
+        var tool = new LaunchTool(service, store, projects.Object);
+        var saved = await tool.AddLaunchAttachment(id, new("a.pdf", "data:application/pdf;base64,JVBERi0="), Ct);
+        var run = await Enqueue(id);
+        Assert.True((await tool.ReadLaunchAttachment(id, saved.Id, ct: Ct)).IsError);
+        await tool.RemoveLaunchAttachment(id, saved.Id, Ct);
+        Assert.True((await tool.ReadLaunchRunAttachment(run.Id, saved.Id, ct: Ct)).IsError);
+        Assert.NotNull(await store.ReadRunAttachmentAsync(Project, run.Id, saved.Id, Ct));
+    }
+
+    [Fact]
     public async Task AttachmentsRetainSnapshotOwnershipAfterRemovalAndRetirement()
     {
         var p = (await Preset()).Preset;

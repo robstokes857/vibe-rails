@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text;
 using System.Text.RegularExpressions;
 using ModelContextProtocol.Server;
 using Serilog;
@@ -42,7 +43,12 @@ public class RulesTool(IGitStagedSnapshotProvider snapshotProvider, CodeQualityE
     private sealed record AgentFileSnapshot(
         string RelativePath,
         string FullPath,
-        string Content);
+        string Content)
+    {
+        private HashSet<string>? documented;
+        public HashSet<string> DocumentedFiles(string gitRoot) => documented ??= ParseDocumentedFiles(this, gitRoot);
+        public AgentRuleDocument Document { get; } = AgentRuleSectionReader.ParseDocument(Content);
+    }
 
     private sealed record VcaRuleSnapshot(
         string RuleText,
@@ -192,7 +198,7 @@ public class RulesTool(IGitStagedSnapshotProvider snapshotProvider, CodeQualityE
             var allRules = new List<VcaRuleSnapshot>();
             foreach (var agentFile in agentFiles)
             {
-                allRules.AddRange(ParseRules(agentFile.Content, agentFile.FullPath)
+                allRules.AddRange(ParseRules(agentFile.Document, agentFile.FullPath)
                     .Select(rule => new VcaRuleSnapshot(rule.RuleText, rule.Enforcement, agentFile)));
             }
 
@@ -526,12 +532,15 @@ public class RulesTool(IGitStagedSnapshotProvider snapshotProvider, CodeQualityE
     /// </summary>
     internal static List<(string RuleText, string Enforcement, string SourceFile)> ParseRules(
         string content,
-        string sourceFile)
+        string sourceFile) => ParseRules(AgentRuleSectionReader.ParseDocument(content), sourceFile);
+
+    private static List<(string RuleText, string Enforcement, string SourceFile)> ParseRules(
+        AgentRuleDocument document, string sourceFile)
     {
         var rules = new List<(string RuleText, string Enforcement, string SourceFile)>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var rule in AgentRuleSectionReader.Read(content))
+        foreach (var rule in document.Rules.Select(item => item.Rule))
         {
             AddRuleIfNew(rules, seen, rule.RuleText, rule.Enforcement, sourceFile);
         }
@@ -689,7 +698,9 @@ public class RulesTool(IGitStagedSnapshotProvider snapshotProvider, CodeQualityE
         var result = await GitCli.RunAsync(
             gitRoot,
             ["--no-pager", "show", "--no-textconv", $":./{relativePath}"],
-            cancellationToken);
+            cancellationToken, maxOutputChars: GitStagedSnapshotProvider.MaximumTextFileBytes + 1);
+        if (Encoding.UTF8.GetByteCount(result.StdOut) > GitStagedSnapshotProvider.MaximumTextFileBytes)
+            throw new InvalidDataException($"Index file '{relativePath}' exceeds the 5 MiB validation limit.");
         EnsureGitSucceeded(result, $"git show index file '{relativePath}'", gitRoot);
         return result.StdOut;
     }
@@ -821,7 +832,7 @@ public class RulesTool(IGitStagedSnapshotProvider snapshotProvider, CodeQualityE
 
         if (ruleLower.Contains("log all file changes", StringComparison.Ordinal))
         {
-            var documentedFiles = ParseDocumentedFiles(sourceAgent, gitRoot);
+            var documentedFiles = sourceAgent.DocumentedFiles(gitRoot);
             var undocumentedFiles = stagedFiles
                 .Select(file => file.RelativePath)
                 .Where(path => !RuleFileDocumentation.IsDeclaringFile(path, sourceAgent.FullPath, gitRoot))
@@ -865,7 +876,7 @@ public class RulesTool(IGitStagedSnapshotProvider snapshotProvider, CodeQualityE
                     $"UNSUPPORTED: Git could not count changed lines for {string.Join(", ", uncountableFiles.Take(3))} (usually binary content).");
             }
 
-            var documentedFiles = ParseDocumentedFiles(sourceAgent, gitRoot);
+            var documentedFiles = sourceAgent.DocumentedFiles(gitRoot);
             var oversized = filesRequiringDocumentation
                 .Where(file => file.ChangedLineCount > threshold)
                 .Where(file => !documentedFiles.Contains(file.RelativePath))
@@ -1084,30 +1095,29 @@ public class RulesTool(IGitStagedSnapshotProvider snapshotProvider, CodeQualityE
         List<StagedFileSnapshot> stagedFiles,
         string gitRoot)
     {
-        var committedTextByPath = new Dictionary<string, string?>(GitPathComparer);
+        var committedByPath = new Dictionary<string, List<(string RuleText, string Enforcement, string SourceFile)>>(GitPathComparer);
         foreach (var file in stagedFiles)
         {
             if (file.ChangeKind != GitStagedChangeKind.Deleted && IsAgentFilePath(file.RelativePath))
-                committedTextByPath[file.RelativePath] = file.ChangeKind == GitStagedChangeKind.Modified ? file.PreviousContent : null;
+                committedByPath[file.RelativePath] = file.ChangeKind == GitStagedChangeKind.Modified && file.PreviousContent is { } text
+                    ? ParseRules(text, file.FullPath) : [];
         }
 
         var pending = new List<PendingSignatureRule>();
-        if (committedTextByPath.Count == 0)
+        if (committedByPath.Count == 0)
             return pending;
 
         for (var index = rules.Count - 1; index >= 0; index--)
         {
             var rule = rules[index];
             if (!HumanSignatureRule.IsSignatureRule(rule.RuleText)
-                || !committedTextByPath.TryGetValue(rule.Source.RelativePath, out var committedText))
+                || !committedByPath.TryGetValue(rule.Source.RelativePath, out var committedRules))
                 continue;
 
-            var committedLevel = committedText is null
-                ? null
-                : ParseRules(committedText, rule.Source.FullPath)
-                    .Where(committed => IsSameSignatureRule(committed.RuleText, rule.RuleText, rule.Source.FullPath, gitRoot))
-                    .Select(committed => committed.Enforcement)
-                    .MaxBy(EnforcementRank);
+            var committedLevel = committedRules
+                .Where(committed => IsSameSignatureRule(committed.RuleText, rule.RuleText, rule.Source.FullPath, gitRoot))
+                .Select(committed => committed.Enforcement)
+                .MaxBy(EnforcementRank);
             if (committedLevel is null)
             {
                 rules.RemoveAt(index);
@@ -1146,7 +1156,7 @@ public class RulesTool(IGitStagedSnapshotProvider snapshotProvider, CodeQualityE
             if (!IsAgentFilePath(committedPath)) continue;
 
             var source = new AgentFileSnapshot(committedPath, ToFullPath(gitRoot, committedPath), file.PreviousContent);
-            foreach (var committed in ParseRules(file.PreviousContent, source.FullPath))
+            foreach (var committed in ParseRules(source.Document, source.FullPath))
             {
                 if (!HumanSignatureRule.IsSignatureRule(committed.RuleText)) continue;
                 var index = rules.FindIndex(rule =>
@@ -1362,7 +1372,7 @@ public class RulesTool(IGitStagedSnapshotProvider snapshotProvider, CodeQualityE
     {
         if (rule.RemovedFromPolicy)
             return sourcePath + " (as committed)";
-        var line = AgentRuleSectionReader.ParseDocument(rule.Source.Content).Rules
+        var line = rule.Source.Document.Rules
             .FirstOrDefault(located => string.Equals(located.Rule.RuleText, rule.RuleText, StringComparison.Ordinal)
                 && string.Equals(located.Rule.Enforcement, rule.Enforcement, StringComparison.Ordinal));
         return line is null ? sourcePath : $"{sourcePath} line {line.LineIndex + 1}";

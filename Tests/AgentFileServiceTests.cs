@@ -30,6 +30,37 @@ public class AgentFileServiceTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task OversizedPolicyIsRefusedBeforeReadingRulesOrFiles()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var path = Path.Combine(_testDirectory, "vc.rules.md");
+        using (var stream = File.Create(path)) stream.SetLength(5 * 1024 * 1024 + 1);
+        await Assert.ThrowsAsync<InvalidDataException>(() => _service.GetRulesWithEnforcementAsync(path, ct));
+        await Assert.ThrowsAsync<InvalidDataException>(() => _service.GetDocumentedFilesAsync(path, ct));
+    }
+
+    [Fact]
+    public async Task OversizedFormattedRuleLeavesThePolicyUnchanged()
+    {
+        var path = Path.Combine(_testDirectory, "vc.rules.md");
+        var ct = TestContext.Current.CancellationToken;
+        var policy = "## Vibe Rails Rules\n- " + new string('a', AgentRuleSectionReader.MaxLineLength - 2) + "\n";
+        await File.WriteAllTextAsync(path, policy, ct);
+        await Assert.ThrowsAsync<ArgumentException>(() => _service.UpdateRuleEnforcementAsync(
+            path, new string('a', AgentRuleSectionReader.MaxLineLength - 2), Enforcement.STOP, ct));
+        Assert.Equal(policy, await File.ReadAllTextAsync(path, ct));
+    }
+
+    [Fact]
+    public async Task TooManyRulesAreRefusedBeforeCreatingThePolicy()
+    {
+        var path = Path.Combine(_testDirectory, "vc.rules.md");
+        await Assert.ThrowsAsync<ArgumentException>(() => _service.CreateAgentFileAsync(path, TestContext.Current.CancellationToken,
+            Enumerable.Repeat("Log all file changes", AgentRuleSectionReader.MaxRulesPerFile + 1).ToArray()));
+        Assert.False(File.Exists(path));
+    }
+
     [Theory]
     [InlineData("A")]
     [InlineData("B")]

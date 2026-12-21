@@ -125,6 +125,15 @@ public sealed record LaunchClaim(string RunId, string Token);
 public sealed record LaunchRequestOwner(string Token, int Pid, DateTime StartedUtc);
 public sealed record LaunchAttachment(string Id, string DefinitionId, string Name, string MimeType,
     long Size, DateTime CreatedUtc, DateTime? RemovedUtc = null);
+/// <summary>Limits for tool calls. Removed files still count because saved runs keep their bytes.</summary>
+public static class LaunchToolLimits
+{
+    public const int FileBytes = 16 * 1024 * 1024;
+    public const int ImageBytes = 5 * 1024 * 1024;
+    public const int RetainedBytes = 64 * 1024 * 1024;
+    public const int RetainedFiles = 256;
+}
+
 public sealed record LaunchAttachmentContent(LaunchAttachment Attachment, byte[] Content);
 
 public sealed class LaunchValidationException(string message) : Exception(message);

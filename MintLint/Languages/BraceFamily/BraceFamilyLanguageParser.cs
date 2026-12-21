@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Text;
 
 namespace MintLint;
 
@@ -90,9 +89,10 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
 
     protected abstract BraceFamilyKind Kind { get; }
 
-    public ParsedSource Parse(string path, string displayPath, string source)
+    public ParsedSource Parse(string path, string displayPath, string source, System.Threading.CancellationToken cancellationToken = default)
     {
-        ParsedSource parsed = new(path, displayPath, source, Language, BraceLanguageTokenizer.Tokenize(source));
+        cancellationToken.ThrowIfCancellationRequested();
+        ParsedSource parsed = new(path, displayPath, source, Language, BraceLanguageTokenizer.Tokenize(source, cancellationToken: cancellationToken), cancellationToken);
         Dictionary<int, string> methodOwners = new();
         List<ImplSpan> rustImpls = [];
 
@@ -128,7 +128,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
 
     private static void ExtractGoImports(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i < tokens.Count; i++)
         {
             if (tokens[i].Text != "import")
@@ -144,7 +144,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
 
             if (tokens[next].Kind == TokenKind.String)
             {
-                ParserUtilities.AddUnique(parsed.ImportSources, ParserUtilities.StringLiteralValue(tokens[next].Text));
+                parsed.AddImport(ParserUtilities.StringLiteralValue(tokens[next].Text));
             }
             else if (tokens[next].Text == "(")
             {
@@ -153,7 +153,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
                 {
                     if (tokens[j].Kind == TokenKind.String)
                     {
-                        ParserUtilities.AddUnique(parsed.ImportSources, ParserUtilities.StringLiteralValue(tokens[j].Text));
+                        parsed.AddImport(ParserUtilities.StringLiteralValue(tokens[j].Text));
                     }
                 }
             }
@@ -162,13 +162,14 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
 
     private static void ExtractRustImports(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i < tokens.Count; i++)
         {
             if (tokens[i].Text == "use")
             {
                 int end = FindStatementEnd(tokens, i + 1, tokens.Count - 1);
-                ParserUtilities.AddUnique(parsed.ImportSources, ReadPath(tokens, i + 1, end));
+                parsed.JoinImport(i + 1, end);
+                i = end;
             }
             else if (tokens[i].Text == "extern")
             {
@@ -178,7 +179,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
                     : -1;
                 if (nameIndex >= 0 && ParserUtilities.IsNameToken(tokens[nameIndex]))
                 {
-                    ParserUtilities.AddUnique(parsed.ImportSources, tokens[nameIndex].Text);
+                    parsed.AddImport(tokens[nameIndex].Text);
                 }
             }
             else if (tokens[i].Text == "mod")
@@ -186,7 +187,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
                 int nameIndex = ParserUtilities.NextSignificant(tokens, i + 1);
                 if (nameIndex >= 0 && ParserUtilities.IsNameToken(tokens[nameIndex]))
                 {
-                    ParserUtilities.AddUnique(parsed.ImportSources, tokens[nameIndex].Text);
+                    parsed.AddImport(tokens[nameIndex].Text);
                 }
             }
         }
@@ -194,7 +195,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
 
     private static void ExtractCIncludes(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i + 1 < tokens.Count; i++)
         {
             if (tokens[i].Text == "#" && tokens[i + 1].Text == "include")
@@ -207,7 +208,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
 
                 if (tokens[next].Kind == TokenKind.String)
                 {
-                    ParserUtilities.AddUnique(parsed.ImportSources, ParserUtilities.StringLiteralValue(tokens[next].Text));
+                    parsed.AddImport(ParserUtilities.StringLiteralValue(tokens[next].Text));
                 }
                 else if (tokens[next].Text == "<")
                 {
@@ -217,20 +218,22 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
                         end++;
                     }
 
-                    ParserUtilities.AddUnique(parsed.ImportSources, JoinTokenText(tokens, next + 1, end - 1));
+                    parsed.JoinImport(next + 1, end - 1);
+                    i = end;
                 }
             }
             else if (tokens[i].Text == "import")
             {
                 int end = FindStatementEnd(tokens, i + 1, tokens.Count - 1);
-                ParserUtilities.AddUnique(parsed.ImportSources, ReadPath(tokens, i + 1, end));
+                parsed.JoinImport(i + 1, end);
+                i = end;
             }
         }
     }
 
     private static void ExtractJavaImports(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i < tokens.Count; i++)
         {
             if (tokens[i].Text != "import")
@@ -244,8 +247,10 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
                 start = ParserUtilities.NextSignificant(tokens, start + 1);
             }
 
+            if (start < 0) break;
             int end = FindStatementEnd(tokens, start, tokens.Count - 1);
-            ParserUtilities.AddUnique(parsed.ImportSources, ReadPath(tokens, start, end));
+            parsed.JoinImport(start, end);
+            i = end;
         }
     }
 
@@ -269,7 +274,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
 
     private static void ExtractGoTypes(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i < tokens.Count; i++)
         {
             if (tokens[i].Text != "type")
@@ -309,7 +314,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
 
     private static void ExtractRustTypesAndImpls(ParsedSource parsed, List<ImplSpan> rustImpls)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i < tokens.Count; i++)
         {
             if (tokens[i].Text is "struct" or "enum" or "trait")
@@ -355,7 +360,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
 
     private void ExtractCStyleTypes(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i < tokens.Count; i++)
         {
             if (!IsCStyleTypeKeyword(tokens, i))
@@ -409,7 +414,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
         }
     }
 
-    private bool IsCStyleTypeKeyword(List<Token> tokens, int index)
+    private bool IsCStyleTypeKeyword(TokenStream tokens, int index)
     {
         string text = tokens[index].Text;
         return Kind switch
@@ -421,7 +426,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
         };
     }
 
-    private bool IsLikelyCStyleTypeBody(List<Token> tokens, int keywordIndex, int nameIndex, int bodyStart)
+    private bool IsLikelyCStyleTypeBody(TokenStream tokens, int keywordIndex, int nameIndex, int bodyStart)
     {
         if (nameIndex < 0 || tokens[keywordIndex].Text == "record")
         {
@@ -442,7 +447,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
         return true;
     }
 
-    private static bool IsLikelyCStyleForwardTypeDeclaration(List<Token> tokens, int nameIndex, int terminator)
+    private static bool IsLikelyCStyleForwardTypeDeclaration(TokenStream tokens, int nameIndex, int terminator)
     {
         for (int i = nameIndex + 1; i < terminator; i++)
         {
@@ -460,7 +465,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
         Dictionary<int, string> methodOwners,
         List<ImplSpan> rustImpls)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i < tokens.Count; i++)
         {
             if (tokens[i].Text != "{" || tokens[i].Kind != TokenKind.Punctuation)
@@ -504,7 +509,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
             return false;
         }
 
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         int cursor = ParserUtilities.PreviousSignificant(tokens, bodyStart - 1);
         while (cursor >= 0)
         {
@@ -559,7 +564,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
         return Kind switch
         {
             BraceFamilyKind.Go => ResolveGoReceiverOwner(parsed, nameIndex),
-            BraceFamilyKind.Rust => ResolveRustMethodOwner(rustImpls, bodyStart),
+            BraceFamilyKind.Rust => ResolveRustMethodOwner(parsed, rustImpls, bodyStart),
             BraceFamilyKind.Cpp => ResolveCppQualifierOwner(parsed.Tokens, nameIndex),
             _ => null
         };
@@ -567,7 +572,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
 
     private static string? ResolveGoReceiverOwner(ParsedSource parsed, int nameIndex)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         int receiverClose = ParserUtilities.PreviousSignificant(tokens, nameIndex - 1);
         if (receiverClose < 0 || tokens[receiverClose].Text != ")")
         {
@@ -599,12 +604,13 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
         return owner.Length == 0 ? null : owner;
     }
 
-    private static string? ResolveRustMethodOwner(List<ImplSpan> rustImpls, int bodyStart)
+    private static string? ResolveRustMethodOwner(ParsedSource parsed, List<ImplSpan> rustImpls, int bodyStart)
     {
         string? owner = null;
         int width = int.MaxValue;
         foreach (ImplSpan impl in rustImpls)
         {
+            parsed.Tokens.Charge();
             if (bodyStart > impl.BodyStart && bodyStart < impl.End)
             {
                 int candidateWidth = impl.End - impl.BodyStart;
@@ -619,7 +625,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
         return owner;
     }
 
-    private static string? ResolveCppQualifierOwner(List<Token> tokens, int nameIndex)
+    private static string? ResolveCppQualifierOwner(TokenStream tokens, int nameIndex)
     {
         int previous = ParserUtilities.PreviousSignificant(tokens, nameIndex - 1);
         if (previous < 0 || tokens[previous].Text != "::")
@@ -641,7 +647,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
 
     private static bool HasGoFuncKeyword(ParsedSource parsed, int nameIndex)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         int previous = ParserUtilities.PreviousSignificant(tokens, nameIndex - 1);
         if (previous >= 0 && tokens[previous].Text == "func")
         {
@@ -658,13 +664,13 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
         return false;
     }
 
-    private static bool HasRustFnKeyword(List<Token> tokens, int nameIndex)
+    private static bool HasRustFnKeyword(TokenStream tokens, int nameIndex)
     {
         int previous = ParserUtilities.PreviousSignificant(tokens, nameIndex - 1);
         return previous >= 0 && tokens[previous].Text == "fn";
     }
 
-    private static bool IsPlausibleFunctionNameContext(List<Token> tokens, int nameIndex)
+    private static bool IsPlausibleFunctionNameContext(TokenStream tokens, int nameIndex)
     {
         int previous = ParserUtilities.PreviousSignificant(tokens, nameIndex - 1);
         if (previous < 0)
@@ -688,7 +694,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
 
     private static bool LooksLikeNonFunctionBody(ParsedSource parsed, int bodyStart)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         int cursor = ParserUtilities.PreviousSignificant(tokens, bodyStart - 1);
         while (cursor >= 0)
         {
@@ -718,7 +724,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
 
     private int ResolveNameBeforeParameters(ParsedSource parsed, int parameterStart)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         int nameIndex = ParserUtilities.PreviousSignificant(tokens, parameterStart - 1);
         if (nameIndex >= 0 && ParserUtilities.CloseAngleCount(tokens[nameIndex].Text) > 0)
         {
@@ -772,7 +778,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
         ClassSpan classSpan,
         Dictionary<int, string> methodOwners)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         int i = classSpan.BodyStartIndex + 1;
         while (i < classSpan.EndIndex)
         {
@@ -799,7 +805,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
             }
             else if (firstName >= 0)
             {
-                ParserUtilities.AddUnique(classSpan.FieldNames, tokens[firstName].Text);
+                classSpan.AddField(tokens[firstName].Text);
             }
 
             i = lineEnd + 1;
@@ -811,7 +817,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
         ClassSpan classSpan,
         Dictionary<int, string> methodOwners)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         string declaration = tokens[classSpan.StartIndex].Text;
         if (declaration == "trait")
         {
@@ -864,7 +870,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
                     int nameIndex = ParserUtilities.PreviousSignificant(tokens, colon - 1);
                     if (nameIndex >= segmentStart && ParserUtilities.IsNameToken(tokens[nameIndex]))
                     {
-                        ParserUtilities.AddUnique(classSpan.FieldNames, tokens[nameIndex].Text);
+                        classSpan.AddField(tokens[nameIndex].Text);
                     }
                 }
 
@@ -878,7 +884,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
         ClassSpan classSpan,
         Dictionary<int, string> methodOwners)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         int i = classSpan.BodyStartIndex + 1;
         while (i < classSpan.EndIndex)
         {
@@ -927,7 +933,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
         int semicolon,
         Dictionary<int, string> methodOwners)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
 
         // The parameters come before any top-level `=`: `virtual double area() const = 0;` keeps
         // its method, while the call in `List<String> items = new ArrayList<>();` initializes a field.
@@ -967,7 +973,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
     {
         // Declarators split only at top-level commas: not those inside `Map<String, List<Integer>>`
         // or `Math.max(a, b)`.
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         int segmentStart = start;
         for (int i = start; i <= end + 1; i++)
         {
@@ -996,7 +1002,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
             int nameIndex = FindLastFieldName(tokens, segmentStart, assignment >= 0 ? assignment - 1 : i - 1);
             if (nameIndex >= 0)
             {
-                ParserUtilities.AddUnique(classSpan.FieldNames, tokens[nameIndex].Text);
+                classSpan.AddField(tokens[nameIndex].Text);
             }
 
             segmentStart = i + 1;
@@ -1008,7 +1014,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
     /// <c>&lt;</c> itself when it is a comparison. In <c>empty = lo &lt; hi, full = hi &gt; lo</c> the
     /// <c>&gt;</c> comes after the next <c>=</c>; argument lists hold no <c>=</c>, so that pair is not one.
     /// </summary>
-    private static int SkipGenericArguments(List<Token> tokens, int openAngle, int end)
+    private static int SkipGenericArguments(TokenStream tokens, int openAngle, int end)
     {
         int closeAngle = ParserUtilities.FindMatchingCloseAngle(tokens, openAngle, end);
         if (closeAngle < 0)
@@ -1036,14 +1042,14 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
             if (methodOwners.TryGetValue(functionIndex, out string? owner) &&
                 typeIndexes.TryGetValue(owner, out int ownerIndex))
             {
-                AddMethodIndex(parsed.Classes[ownerIndex], functionIndex);
+                parsed.Classes[ownerIndex].MethodFunctionIndexes.Add(functionIndex);
                 continue;
             }
 
             int containingType = FindContainingType(parsed, parsed.Functions[functionIndex]);
             if (containingType >= 0)
             {
-                AddMethodIndex(parsed.Classes[containingType], functionIndex);
+                parsed.Classes[containingType].MethodFunctionIndexes.Add(functionIndex);
             }
         }
     }
@@ -1054,6 +1060,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
         int bestWidth = int.MaxValue;
         for (int i = 0; i < parsed.Classes.Count; i++)
         {
+            parsed.Tokens.Charge();
             ClassSpan candidate = parsed.Classes[i];
             if (function.StartIndex > candidate.BodyStartIndex && function.EndIndex <= candidate.EndIndex)
             {
@@ -1069,53 +1076,30 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
         return bestIndex;
     }
 
-    private static void AddMethodIndex(ClassSpan classSpan, int functionIndex)
-    {
-        foreach (int existing in classSpan.MethodFunctionIndexes)
-        {
-            if (existing == functionIndex)
-            {
-                return;
-            }
-        }
-
-        classSpan.MethodFunctionIndexes.Add(functionIndex);
-    }
-
     private static (int BodyStart, int Terminator) FindDeclarationBody(ParsedSource parsed, int start)
     {
-        List<Token> tokens = parsed.Tokens;
-        for (int i = Math.Max(0, start); i < tokens.Count; i++)
+        var tokens = parsed.Tokens;
+        if (start >= tokens.Count) return (-1, -1);
+        if (parsed.DeclarationBoundaries is null)
         {
-            string text = tokens[i].Text;
-            if (text is "(" or "[")
+            // Cache negative results too: many unfinished declarations can share the same tail.
+            int[] next = new int[tokens.Count + 1];
+            next[tokens.Count] = -1;
+            for (int i = tokens.Count - 1; i >= 0; i--)
             {
-                i = ParserUtilities.SkipPaired(parsed, i);
-                continue;
-            }
-
-            if (text == "<")
-            {
-                int closeAngle = ParserUtilities.FindMatchingCloseAngle(tokens, i, tokens.Count - 1);
-                if (closeAngle > i)
+                next[i] = tokens[i].Text switch
                 {
-                    i = closeAngle;
-                    continue;
-                }
+                    "{" or ";" => i,
+                    "(" or "[" => next[ParserUtilities.SkipPaired(parsed, i) + 1],
+                    "<" => next[Math.Max(i, tokens.CloseAngle(i, tokens.Count - 1)) + 1],
+                    _ => next[i + 1]
+                };
             }
-
-            if (text == "{")
-            {
-                return (i, -1);
-            }
-
-            if (text == ";")
-            {
-                return (-1, i);
-            }
+            parsed.DeclarationBoundaries = next;
         }
 
-        return (-1, -1);
+        int boundary = parsed.DeclarationBoundaries[start];
+        return boundary >= 0 && tokens[boundary].Text == "{" ? (boundary, -1) : (-1, boundary);
     }
 
     private static int FindMemberBoundary(ParsedSource parsed, int start, int classEnd)
@@ -1150,7 +1134,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
 
     private static int FindFirstTopLevelToken(ParsedSource parsed, string text, int start, int end)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = Math.Max(0, start); i <= end && i < tokens.Count; i++)
         {
             string current = tokens[i].Text;
@@ -1201,7 +1185,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
         return found;
     }
 
-    private static int FindStatementEnd(List<Token> tokens, int start, int end)
+    private static int FindStatementEnd(TokenStream tokens, int start, int end)
     {
         for (int i = Math.Max(0, start); i <= end && i < tokens.Count; i++)
         {
@@ -1219,7 +1203,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
         return Math.Min(end, tokens.Count - 1);
     }
 
-    private static int FindFirstNameToken(List<Token> tokens, int start, int end)
+    private static int FindFirstNameToken(TokenStream tokens, int start, int end)
     {
         for (int i = Math.Max(0, start); i <= end && i < tokens.Count; i++)
         {
@@ -1232,7 +1216,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
         return -1;
     }
 
-    private static int FindFirstToken(List<Token> tokens, string text, int start, int end)
+    private static int FindFirstToken(TokenStream tokens, string text, int start, int end)
     {
         for (int i = Math.Max(0, start); i <= end && i < tokens.Count; i++)
         {
@@ -1245,7 +1229,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
         return -1;
     }
 
-    private static int FindLastFieldName(List<Token> tokens, int start, int end)
+    private static int FindLastFieldName(TokenStream tokens, int start, int end)
     {
         for (int i = Math.Min(end, tokens.Count - 1); i >= start && i >= 0; i--)
         {
@@ -1261,7 +1245,7 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
         return -1;
     }
 
-    private static string ResolveRustImplOwner(List<Token> tokens, int implIndex, int bodyStart)
+    private static string ResolveRustImplOwner(TokenStream tokens, int implIndex, int bodyStart)
     {
         int forIndex = -1;
         for (int i = implIndex + 1; i < bodyStart; i++)
@@ -1300,35 +1284,6 @@ internal abstract class BraceFamilyLanguageParser : ILanguageParser
         }
 
         return string.Empty;
-    }
-
-    private static string ReadPath(List<Token> tokens, int start, int end)
-    {
-        return JoinTokenText(tokens, start, end).TrimEnd(';');
-    }
-
-    private static string JoinTokenText(List<Token> tokens, int start, int end)
-    {
-        if (start < 0 || end < start || start >= tokens.Count)
-        {
-            return string.Empty;
-        }
-
-        end = Math.Min(end, tokens.Count - 1);
-        // Append each token once: repeated concatenation was quadratic in the path length.
-        StringBuilder result = new();
-        for (int i = start; i <= end; i++)
-        {
-            string text = tokens[i].Text;
-            if (text == ";")
-            {
-                break;
-            }
-
-            result.Append(text);
-        }
-
-        return result.ToString();
     }
 
     private readonly record struct FunctionSignature(int NameIndex, int BodyStart, int End, string? Owner);

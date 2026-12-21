@@ -27,12 +27,12 @@ public sealed record SourceOutline(
     public SourceReferenceScope? ReferenceScope { get; init; }
 
     /// <summary>Reads the existing language parser's declarations, imports and identifier tokens.</summary>
-    public static SourceOutline Read(string path, string content)
+    public static SourceOutline Read(string path, string content, System.Threading.CancellationToken cancellationToken = default)
     {
         if (!LanguageRegistry.TryGetParser(Path.GetExtension(path), out var parser))
             return new SourceOutline(null, [], [], []);
 
-        var source = parser.Parse(path, path, content);
+        var source = parser.Parse(path, path, content, cancellationToken);
         var declarations = new List<SourceOutlineSymbol>();
         var namedTypes = TypeScriptOutlineDeclarations.Read(source);
         foreach (var type in source.Classes)
@@ -58,15 +58,14 @@ public sealed record SourceOutline(
             .DistinctBy(token => token.Text)
             .Select(token => new SourceOutlineSymbol(token.Text, "identifier", token.Line))
             .ToArray();
-        var imports = source.ImportSources.AsEnumerable();
         if (source.Language is SourceLanguage.JavaScript or SourceLanguage.TypeScript)
-            imports = imports.Concat(ReadReExports(source.Tokens));
+            foreach (string pathText in ReadReExports(source.Tokens)) source.AddImport(pathText);
         var importEvidence = SourceModuleImports.Read(source.Language, source.Tokens, out var importEvidenceTruncated);
         return new(source.Language.ToString(), namedTypes.Count > 0 ? declarations.OrderBy(symbol => symbol.Line).ToArray() : declarations, references,
-            imports.Distinct(StringComparer.Ordinal).ToArray())
+            source.ImportSources.ToArray())
         {
             ImportEvidence = importEvidence,
-            ImportEvidenceTruncated = importEvidenceTruncated,
+            ImportEvidenceTruncated = importEvidenceTruncated || source.ImportsTruncated,
             ReferenceScope = SourceReferenceScope.Read(source)
         };
     }

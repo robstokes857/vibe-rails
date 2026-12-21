@@ -10,7 +10,7 @@ internal static class PythonTokenizer
     // formatted. The scan is a single global pass (not line-by-line) so triple-quoted
     // strings, implicit line continuation inside brackets, and backslash continuation
     // are all handled correctly.
-    public static List<Token> Tokenize(string source)
+    public static List<Token> Tokenize(string source, System.Threading.CancellationToken cancellationToken = default)
     {
         List<Token> tokens = [];
         Stack<int> indents = new();
@@ -23,6 +23,7 @@ internal static class PythonTokenizer
 
         while (index < source.Length)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (atLineStart && bracketDepth == 0)
             {
                 int indent = 0;

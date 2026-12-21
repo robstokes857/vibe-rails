@@ -208,8 +208,10 @@ public class McpServerHttpTests : IAsyncLifetime
         Assert.Contains("untrusted task data", Assert.Single(result.Content.OfType<TextContentBlock>()).Text);
     }
 
-    [Fact]
-    public async Task ReadBoardAttachment_RejectsOversizedImageBeforeMcpSerialization()
+    [Theory]
+    [InlineData("image/webp", "5 MiB")]
+    [InlineData("application/pdf", "PDF")]
+    public async Task ReadBoardAttachment_RejectsUnsupportedContentBeforeLoadingBytes(string mime, string reason)
     {
         const string project = "large-image-test-project";
         const string cardId = "large-image-card";
@@ -222,7 +224,7 @@ public class McpServerHttpTests : IAsyncLifetime
             .Setup(resolver => resolver.ResolveAsync(It.IsAny<CancellationToken>())).ReturnsAsync(project);
         board.Setup(service => service.FindCardAsync(project, cardId, It.IsAny<CancellationToken>())).ReturnsAsync(card);
         board.Setup(service => service.FindAttachmentAsync(project, cardId, attachmentId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new BoardAttachmentMetadata(attachmentId, cardId, "large.webp", "image/webp",
+            .ReturnsAsync(new BoardAttachmentMetadata(attachmentId, cardId, "attachment", mime,
                 BoardTool.MaxMcpImageBytes + 1L, DateTime.UtcNow));
         await using var client = await McpClient.CreateAsync(new HttpClientTransport(new HttpClientTransportOptions {
             Endpoint = _endpoint, TransportMode = HttpTransportMode.StreamableHttp
@@ -234,7 +236,7 @@ public class McpServerHttpTests : IAsyncLifetime
 
         Assert.True(result.IsError);
         Assert.Empty(result.Content.OfType<ImageContentBlock>());
-        Assert.Contains("5 MiB", Assert.Single(result.Content.OfType<TextContentBlock>()).Text);
+        Assert.Contains(reason, Assert.Single(result.Content.OfType<TextContentBlock>()).Text);
         Assert.Contains("Board viewer", Assert.Single(result.Content.OfType<TextContentBlock>()).Text);
         board.Verify(service => service.GetAttachmentContentAsync(
             It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);

@@ -10,6 +10,44 @@ namespace Tests.Services
             new RulesService(),
             Mock.Of<IAgentFileService>(), Moq.Mock.Of<VibeRails.Services.GitPreflight.IGitWorkingTreeSnapshotProvider>());
 
+        [Theory]
+        [InlineData("Cyclomatic complexity < 20")]
+        [InlineData("Log file changes > 5 lines")]
+        public async Task ValidationRefusesLargeAndEscapingFiles(string rule)
+        {
+            var ct = TestContext.Current.CancellationToken;
+            var directory = Directory.CreateTempSubdirectory();
+            try
+            {
+                var root = directory.CreateSubdirectory("project").FullName;
+                await File.WriteAllTextAsync(Path.Combine(directory.FullName, "outside.cs"), "hello", ct);
+                using (var stream = File.Create(Path.Combine(root, "large.cs"))) stream.SetLength(5 * 1024 * 1024 + 1);
+                foreach (var path in new[] { "large.cs", "../outside.cs" })
+                {
+                    var results = await _service.ValidateAsync([path], [new(rule, Enforcement.STOP)], root, ct);
+                    var result = Assert.Single(results.Results);
+                    Assert.False(result.Passed);
+                    Assert.Contains(path == "large.cs" ? "5 MiB" : "regular file", result.Message);
+                }
+            }
+            finally { directory.Delete(true); }
+        }
+
+        [Fact]
+        public async Task DocumentationIsParsedOncePerSourceAndValidation()
+        {
+            var agents = new Mock<IAgentFileService>();
+            var source = Path.GetFullPath("vc.rules.md");
+            agents.Setup(a => a.GetDocumentedFilesAsync(source, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+            var service = new RuleValidationService(new RulesService(), agents.Object,
+                Mock.Of<VibeRails.Services.GitPreflight.IGitWorkingTreeSnapshotProvider>());
+            await service.ValidateWithSourceAsync(["vc.rules.md"],
+                [new(new("Log all file changes", Enforcement.STOP), source),
+                 new(new("Log file changes > 5 lines", Enforcement.STOP), source)],
+                Path.GetDirectoryName(source)!, TestContext.Current.CancellationToken);
+            agents.Verify(a => a.GetDocumentedFilesAsync(source, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
         [Fact]
         public async Task ValidateAsync_FailsCoverageRule_WhenCodeFileHasNoMatchingTest()
         {

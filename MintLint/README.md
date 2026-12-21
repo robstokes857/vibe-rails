@@ -5,6 +5,19 @@ The metric thresholds and weights live in [ScoringProfile](Scoring/ScoringProfil
 [ScoreCalculator](Scoring/ScoreCalculator.cs) implements category aggregation, the file
 roll-up, letter grades and ratings.
 
+## Analysis limits
+
+Pass a cancellation token to `SourceOutline.Read` or set `MintLintOptions.CancellationToken`
+for analysis. Each file has one budget for indexed token visits and repeated span lookups,
+including the metric passes. The budget allows 65,536 visits plus 160 per token, up to
+128 million. C# type bodies allow 128 levels. Exceeding either limit raises
+`MintLintWorkLimitException` so a caller cannot mistake incomplete metrics for a passing grade.
+The repository map keeps the file node and reports missing symbol details.
+
+The parser keeps only complete import names up to 65,536 characters each and 262,144
+characters total per file. The mapper also limits expanded module evidence separately.
+`SourceOutline.ImportEvidenceTruncated` reports either kind of omission.
+
 ## What a grade means
 
 - A measurement past its warning limit is a **problem**; at its critical limit it is

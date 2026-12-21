@@ -8,5 +8,5 @@ internal interface ILanguageParser
 
     IReadOnlyCollection<string> Extensions { get; }
 
-    ParsedSource Parse(string path, string displayPath, string source);
+    ParsedSource Parse(string path, string displayPath, string source, System.Threading.CancellationToken cancellationToken = default);
 }

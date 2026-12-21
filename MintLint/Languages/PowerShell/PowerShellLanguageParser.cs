@@ -14,9 +14,10 @@ internal sealed class PowerShellLanguageParser : ILanguageParser
 
     public IReadOnlyCollection<string> Extensions { get; } = [".ps1", ".psm1"];
 
-    public ParsedSource Parse(string path, string displayPath, string source)
+    public ParsedSource Parse(string path, string displayPath, string source, System.Threading.CancellationToken cancellationToken = default)
     {
-        ParsedSource parsed = new(path, displayPath, source, Language, PowerShellTokenizer.Tokenize(source));
+        cancellationToken.ThrowIfCancellationRequested();
+        ParsedSource parsed = new(path, displayPath, source, Language, PowerShellTokenizer.Tokenize(source, cancellationToken: cancellationToken), cancellationToken);
         ExtractImports(parsed);
         ExtractClasses(parsed);
         ExtractFunctions(parsed);
@@ -28,7 +29,7 @@ internal sealed class PowerShellLanguageParser : ILanguageParser
 
     private static void ExtractImports(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i < tokens.Count; i++)
         {
             int valueStart = -1;
@@ -50,13 +51,13 @@ internal sealed class PowerShellLanguageParser : ILanguageParser
             {
                 if (tokens[j].Kind == TokenKind.String)
                 {
-                    ParserUtilities.AddUnique(parsed.ImportSources, ParserUtilities.StringLiteralValue(tokens[j].Text));
+                    parsed.AddImport(ParserUtilities.StringLiteralValue(tokens[j].Text));
                     break;
                 }
 
                 if (tokens[j].Kind == TokenKind.Identifier && !tokens[j].Text.StartsWith('$'))
                 {
-                    ParserUtilities.AddUnique(parsed.ImportSources, tokens[j].Text);
+                    parsed.AddImport(tokens[j].Text);
                     break;
                 }
             }
@@ -65,7 +66,7 @@ internal sealed class PowerShellLanguageParser : ILanguageParser
 
     private static void ExtractClasses(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i < tokens.Count; i++)
         {
             if (tokens[i].Text is not "class" and not "enum")
@@ -90,7 +91,7 @@ internal sealed class PowerShellLanguageParser : ILanguageParser
 
     private static void ExtractFunctions(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i < tokens.Count; i++)
         {
             if (!FunctionKeywords.Contains(tokens[i].Text))
@@ -166,6 +167,7 @@ internal sealed class PowerShellLanguageParser : ILanguageParser
         {
             for (int functionIndex = 0; functionIndex < parsed.Functions.Count; functionIndex++)
             {
+                parsed.Tokens.Charge();
                 FunctionSpan function = parsed.Functions[functionIndex];
                 if (function.ParentIndex == -1 && function.StartIndex > classSpan.BodyStartIndex &&
                     function.EndIndex <= classSpan.EndIndex)
@@ -179,13 +181,13 @@ internal sealed class PowerShellLanguageParser : ILanguageParser
                 string text = parsed.Tokens[i].Text;
                 if (text.StartsWith('$') && !IsInsideFunction(parsed, i))
                 {
-                    ParserUtilities.AddUnique(classSpan.FieldNames, text[1..]);
+                    classSpan.AddField(text[1..]);
                 }
 
                 if (text == "this" && i + 2 < classSpan.EndIndex && parsed.Tokens[i + 1].Text == "." &&
                     ParserUtilities.IsNameToken(parsed.Tokens[i + 2]))
                 {
-                    ParserUtilities.AddUnique(classSpan.FieldNames, parsed.Tokens[i + 2].Text);
+                    classSpan.AddField(parsed.Tokens[i + 2].Text);
                 }
             }
         }
@@ -220,6 +222,7 @@ internal sealed class PowerShellLanguageParser : ILanguageParser
     {
         foreach (FunctionSpan function in parsed.Functions)
         {
+            parsed.Tokens.Charge();
             if (function.StartIndex == start && function.EndIndex == end)
             {
                 return true;
@@ -233,6 +236,7 @@ internal sealed class PowerShellLanguageParser : ILanguageParser
     {
         foreach (FunctionSpan function in parsed.Functions)
         {
+            parsed.Tokens.Charge();
             if (tokenIndex >= function.StartIndex && tokenIndex <= function.EndIndex)
             {
                 return true;

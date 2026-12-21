@@ -768,6 +768,15 @@ False binary, size or bundle-limit labels cannot pass on a matching tree alone. 
 [Review requests](../VibeRails/Services/ReviewRequests/README.md); security notes:
 [API_SEC.md](../API_SEC.md#review-requests-before-a-commit-vb-50-slice-a).
 
+### Validation limits
+
+The staged, base and HEAD tree indexes use exact Git path spelling, including on Windows.
+Rule discovery fails above 256 declarations per file. Each validation reads the Files section
+once per source and the Rules page caches counts for guarded changed files up to 5 MiB.
+MintLint shares a per-file work budget across parser and metric passes. The repository map
+threads cancellation into active parsers and keeps a file node with a diagnostic when its
+outline exceeds the [analysis limits](../MintLint/README.md#analysis-limits).
+
 ### Code report inspection
 
 VCA offers `Code quality minimum A`, `B`, and `C` rules. `CodeQualityRule` uses MintLint's

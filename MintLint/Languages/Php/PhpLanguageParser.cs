@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Text;
 
 namespace MintLint;
 
@@ -20,9 +19,10 @@ internal sealed class PhpLanguageParser : ILanguageParser
 
     public IReadOnlyCollection<string> Extensions { get; } = [".php", ".phtml"];
 
-    public ParsedSource Parse(string path, string displayPath, string source)
+    public ParsedSource Parse(string path, string displayPath, string source, System.Threading.CancellationToken cancellationToken = default)
     {
-        ParsedSource parsed = new(path, displayPath, source, Language, PhpTokenizer.Tokenize(source));
+        cancellationToken.ThrowIfCancellationRequested();
+        ParsedSource parsed = new(path, displayPath, source, Language, PhpTokenizer.Tokenize(source, cancellationToken: cancellationToken), cancellationToken);
         ExtractImports(parsed);
         ExtractClasses(parsed);
         ExtractFunctions(parsed);
@@ -33,7 +33,7 @@ internal sealed class PhpLanguageParser : ILanguageParser
 
     private static void ExtractImports(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i < tokens.Count; i++)
         {
             if (IncludeKeywords.Contains(tokens[i].Text))
@@ -43,10 +43,11 @@ internal sealed class PhpLanguageParser : ILanguageParser
                 {
                     if (tokens[j].Kind == TokenKind.String)
                     {
-                        ParserUtilities.AddUnique(parsed.ImportSources, ParserUtilities.StringLiteralValue(tokens[j].Text));
+                        parsed.AddImport(ParserUtilities.StringLiteralValue(tokens[j].Text));
                         break;
                     }
                 }
+                i = end;
             }
             else if (tokens[i].Text == "use")
             {
@@ -62,17 +63,18 @@ internal sealed class PhpLanguageParser : ILanguageParser
                 {
                     if (j == end + 1 || tokens[j].Text is "," or ";")
                     {
-                        ParserUtilities.AddUnique(parsed.ImportSources, JoinNamespace(tokens, segmentStart, j - 1));
+                        parsed.JoinImport(segmentStart, j - 1, "as");
                         segmentStart = j + 1;
                     }
                 }
+                i = end;
             }
         }
     }
 
     private static void ExtractClasses(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i < tokens.Count; i++)
         {
             if (!TypeKeywords.Contains(tokens[i].Text) ||
@@ -103,7 +105,7 @@ internal sealed class PhpLanguageParser : ILanguageParser
 
     private static void ExtractFunctions(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i < tokens.Count; i++)
         {
             if (tokens[i].Text != "function")
@@ -151,6 +153,7 @@ internal sealed class PhpLanguageParser : ILanguageParser
             ClassSpan classSpan = parsed.Classes[classIndex];
             for (int functionIndex = 0; functionIndex < parsed.Functions.Count; functionIndex++)
             {
+                parsed.Tokens.Charge();
                 FunctionSpan function = parsed.Functions[functionIndex];
                 if (function.ParentIndex == -1 && function.StartIndex > classSpan.BodyStartIndex &&
                     function.EndIndex <= classSpan.EndIndex)
@@ -164,7 +167,7 @@ internal sealed class PhpLanguageParser : ILanguageParser
                 string text = parsed.Tokens[i].Text;
                 if (text.StartsWith('$') && !IsInsideFunction(parsed, i))
                 {
-                    ParserUtilities.AddUnique(classSpan.FieldNames, text[1..]);
+                    classSpan.AddField(text[1..]);
                 }
 
                 if (text == "this" && i + 2 < classSpan.EndIndex && parsed.Tokens[i + 1].Text == "->" &&
@@ -173,7 +176,7 @@ internal sealed class PhpLanguageParser : ILanguageParser
                     int after = ParserUtilities.NextSignificant(parsed.Tokens, i + 3);
                     if (after < 0 || parsed.Tokens[after].Text != "(")
                     {
-                        ParserUtilities.AddUnique(classSpan.FieldNames, parsed.Tokens[i + 2].Text);
+                        classSpan.AddField(parsed.Tokens[i + 2].Text);
                     }
                 }
             }
@@ -184,6 +187,7 @@ internal sealed class PhpLanguageParser : ILanguageParser
     {
         foreach (FunctionSpan function in parsed.Functions)
         {
+            parsed.Tokens.Charge();
             if (tokenIndex >= function.StartIndex && tokenIndex <= function.EndIndex)
             {
                 return true;
@@ -218,7 +222,7 @@ internal sealed class PhpLanguageParser : ILanguageParser
         return -1;
     }
 
-    private static int FindStatementEnd(List<Token> tokens, int start)
+    private static int FindStatementEnd(TokenStream tokens, int start)
     {
         for (int i = Math.Max(0, start); i < tokens.Count; i++)
         {
@@ -229,22 +233,5 @@ internal sealed class PhpLanguageParser : ILanguageParser
         }
 
         return tokens.Count - 1;
-    }
-
-    private static string JoinNamespace(List<Token> tokens, int start, int end)
-    {
-        // Append each token once: repeated concatenation was quadratic in the path length.
-        StringBuilder result = new();
-        for (int i = start; i <= end && i < tokens.Count; i++)
-        {
-            if (tokens[i].Text == "as")
-            {
-                break;
-            }
-
-            result.Append(tokens[i].Text);
-        }
-
-        return result.ToString().Trim();
     }
 }

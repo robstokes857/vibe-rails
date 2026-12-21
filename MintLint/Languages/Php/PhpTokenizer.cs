@@ -17,7 +17,7 @@ internal static class PhpTokenizer
         "switch", "throw", "trait", "try", "unset", "use", "var", "while", "xor", "yield"
     };
 
-    public static List<Token> Tokenize(string source)
+    public static List<Token> Tokenize(string source, System.Threading.CancellationToken cancellationToken = default)
     {
         List<Token> tokens = [];
         bool hasOpenTag = source.Contains("<?", StringComparison.Ordinal);
@@ -27,6 +27,7 @@ internal static class PhpTokenizer
 
         while (index < source.Length)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!inPhp)
             {
                 if (index + 1 < source.Length && source[index] == '<' && source[index + 1] == '?')

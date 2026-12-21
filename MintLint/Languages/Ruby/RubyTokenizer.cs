@@ -10,9 +10,9 @@ internal static class RubyTokenizer
         "begin", "case", "class", "def", "for", "if", "module", "unless", "until", "while"
     };
 
-    public static List<Token> Tokenize(string source)
+    public static List<Token> Tokenize(string source, System.Threading.CancellationToken cancellationToken = default)
     {
-        List<Token> raw = TokenizeRaw(source);
+        List<Token> raw = TokenizeRaw(source, cancellationToken);
         List<Token> tokens = [];
         int openScopes = 0;
 
@@ -154,7 +154,7 @@ internal static class RubyTokenizer
         return cursor <= lineEnd && raw[cursor].Text == "=" ? cursor : -1;
     }
 
-    private static List<Token> TokenizeRaw(string source)
+    private static List<Token> TokenizeRaw(string source, System.Threading.CancellationToken cancellationToken)
     {
         List<Token> tokens = [];
         int index = 0;
@@ -163,6 +163,7 @@ internal static class RubyTokenizer
 
         while (index < source.Length)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (atLineStart)
             {
                 int cursor = index;

@@ -53,6 +53,7 @@ namespace VibeRails.Services
         {
             var results = new List<ValidationResult>();
             Task<GitStagedSnapshot>? qualitySnapshot = null;
+            var inputs = new ValidationInputs(rootPath, _agentFileService);
 
             foreach (var rule in rules)
             {
@@ -79,11 +80,11 @@ namespace VibeRails.Services
                 var result = parsedRule switch
                 {
                     Rule.LogAllFileChanges => ValidateLogAllFileChanges(files, rule),
-                    Rule.LogFileChangesOver5Lines => await ValidateLogFileChangesOverLines(files, rootPath, 5, rule, cancellationToken),
-                    Rule.LogFileChangesOver10Lines => await ValidateLogFileChangesOverLines(files, rootPath, 10, rule, cancellationToken),
-                    Rule.CyclomaticComplexityUnder20 => await ValidateCyclomaticComplexity(files, rootPath, 20, rule, cancellationToken),
-                    Rule.CyclomaticComplexityUnder35 => await ValidateCyclomaticComplexity(files, rootPath, 35, rule, cancellationToken),
-                    Rule.CyclomaticComplexityUnder60 => await ValidateCyclomaticComplexity(files, rootPath, 60, rule, cancellationToken),
+                    Rule.LogFileChangesOver5Lines => await ValidateLogFileChangesOverLines(files, 5, rule, inputs, cancellationToken),
+                    Rule.LogFileChangesOver10Lines => await ValidateLogFileChangesOverLines(files, 10, rule, inputs, cancellationToken),
+                    Rule.CyclomaticComplexityUnder20 => await ValidateCyclomaticComplexity(files, 20, rule, inputs, cancellationToken),
+                    Rule.CyclomaticComplexityUnder35 => await ValidateCyclomaticComplexity(files, 35, rule, inputs, cancellationToken),
+                    Rule.CyclomaticComplexityUnder60 => await ValidateCyclomaticComplexity(files, 60, rule, inputs, cancellationToken),
                     Rule.CyclomaticComplexityDisabled => new ValidationResult(rule.RuleText, rule.Enforcement, true, "Disabled"),
                     Rule.RequireTestCoverageMinimum50 => ValidateTestCoverage(files, 50, rule),
                     Rule.RequireTestCoverageMinimum70 => ValidateTestCoverage(files, 70, rule),
@@ -120,6 +121,7 @@ namespace VibeRails.Services
         {
             var results = new List<ValidationResult>();
             Task<GitStagedSnapshot>? qualitySnapshot = null;
+            var inputs = new ValidationInputs(rootPath, _agentFileService);
 
             foreach (var ruleWithSource in rulesWithSource)
             {
@@ -154,12 +156,12 @@ namespace VibeRails.Services
 
                 var result = parsedRule switch
                 {
-                    Rule.LogAllFileChanges => await ValidateLogAllFileChangesWithSource(scopedFiles, rule, sourceFile, rootPath, cancellationToken),
-                    Rule.LogFileChangesOver5Lines => await ValidateLogFileChangesOverLinesWithSource(scopedFiles, rootPath, 5, rule, sourceFile, cancellationToken),
-                    Rule.LogFileChangesOver10Lines => await ValidateLogFileChangesOverLinesWithSource(scopedFiles, rootPath, 10, rule, sourceFile, cancellationToken),
-                    Rule.CyclomaticComplexityUnder20 => await ValidateCyclomaticComplexity(scopedFiles, rootPath, 20, rule, cancellationToken),
-                    Rule.CyclomaticComplexityUnder35 => await ValidateCyclomaticComplexity(scopedFiles, rootPath, 35, rule, cancellationToken),
-                    Rule.CyclomaticComplexityUnder60 => await ValidateCyclomaticComplexity(scopedFiles, rootPath, 60, rule, cancellationToken),
+                    Rule.LogAllFileChanges => await ValidateLogAllFileChangesWithSource(scopedFiles, rule, sourceFile, rootPath, inputs, cancellationToken),
+                    Rule.LogFileChangesOver5Lines => await ValidateLogFileChangesOverLinesWithSource(scopedFiles, rootPath, 5, rule, sourceFile, inputs, cancellationToken),
+                    Rule.LogFileChangesOver10Lines => await ValidateLogFileChangesOverLinesWithSource(scopedFiles, rootPath, 10, rule, sourceFile, inputs, cancellationToken),
+                    Rule.CyclomaticComplexityUnder20 => await ValidateCyclomaticComplexity(scopedFiles, 20, rule, inputs, cancellationToken),
+                    Rule.CyclomaticComplexityUnder35 => await ValidateCyclomaticComplexity(scopedFiles, 35, rule, inputs, cancellationToken),
+                    Rule.CyclomaticComplexityUnder60 => await ValidateCyclomaticComplexity(scopedFiles, 60, rule, inputs, cancellationToken),
                     Rule.CyclomaticComplexityDisabled => new ValidationResult(rule.RuleText, rule.Enforcement, true, "Disabled"),
                     Rule.RequireTestCoverageMinimum50 => ValidateTestCoverage(scopedFiles, 50, rule),
                     Rule.RequireTestCoverageMinimum70 => ValidateTestCoverage(scopedFiles, 70, rule),
@@ -233,15 +235,9 @@ namespace VibeRails.Services
 
         private async Task<ValidationResult> ValidateLogAllFileChangesWithSource(
             List<string> files, RuleWithEnforcement rule, string sourceFile, string rootPath,
-            CancellationToken cancellationToken)
+            ValidationInputs inputs, CancellationToken cancellationToken)
         {
-            // Get documented files from the vc.rules.md Files section
-            var documentedFiles = await _agentFileService.GetDocumentedFilesAsync(sourceFile, cancellationToken);
-
-            // Normalize paths for comparison
-            var normalizedDocumented = documentedFiles
-                .Select(f => NormalizePath(f, rootPath))
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var normalizedDocumented = await inputs.DocumentedAsync(sourceFile, cancellationToken);
 
             // Find files that were changed but not documented
             var undocumentedFiles = files
@@ -269,14 +265,9 @@ namespace VibeRails.Services
 
         private async Task<ValidationResult> ValidateLogFileChangesOverLinesWithSource(
             List<string> files, string rootPath, int threshold,
-            RuleWithEnforcement rule, string sourceFile, CancellationToken cancellationToken)
+            RuleWithEnforcement rule, string sourceFile, ValidationInputs inputs, CancellationToken cancellationToken)
         {
-            // Get documented files from the vc.rules.md Files section
-            var documentedFiles = await _agentFileService.GetDocumentedFilesAsync(sourceFile, cancellationToken);
-
-            var normalizedDocumented = documentedFiles
-                .Select(f => NormalizePath(f, rootPath))
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var normalizedDocumented = await inputs.DocumentedAsync(sourceFile, cancellationToken);
 
             var violations = new List<string>();
 
@@ -284,10 +275,9 @@ namespace VibeRails.Services
             {
                 if (RuleFileDocumentation.IsDeclaringFile(file, sourceFile, rootPath)) continue;
 
-                var fullPath = Path.Combine(rootPath, file);
-                if (!File.Exists(fullPath)) continue;
-
-                var lineCount = await GetFileLineCount(fullPath, cancellationToken);
+                var metrics = await inputs.ReadAsync(file, cancellationToken);
+                if (metrics.Error is not null) return new(rule.RuleText, rule.Enforcement, false, metrics.Error, [file]);
+                var lineCount = metrics.Lines;
                 if (lineCount > threshold)
                 {
                     // Check if this large file is documented
@@ -459,17 +449,16 @@ namespace VibeRails.Services
         }
 
         private async Task<ValidationResult> ValidateLogFileChangesOverLines(
-            List<string> files, string rootPath, int threshold,
-            RuleWithEnforcement rule, CancellationToken cancellationToken)
+            List<string> files, int threshold,
+            RuleWithEnforcement rule, ValidationInputs inputs, CancellationToken cancellationToken)
         {
             var largeChanges = new List<string>();
 
             foreach (var file in files)
             {
-                var fullPath = Path.Combine(rootPath, file);
-                if (!File.Exists(fullPath)) continue;
-
-                var lineCount = await GetFileLineCount(fullPath, cancellationToken);
+                var metrics = await inputs.ReadAsync(file, cancellationToken);
+                if (metrics.Error is not null) return new(rule.RuleText, rule.Enforcement, false, metrics.Error, [file]);
+                var lineCount = metrics.Lines;
                 if (lineCount > threshold)
                 {
                     largeChanges.Add($"{file} ({lineCount} lines)");
@@ -489,35 +478,64 @@ namespace VibeRails.Services
             return new ValidationResult(rule.RuleText, rule.Enforcement, true);
         }
 
-        private async Task<int> GetFileLineCount(
-            string filePath, CancellationToken cancellationToken)
+        // One validation run owns the cache. Retain counts, never the changed file bodies.
+        private sealed record FileMetrics(int Lines = 0, int Complexity = 0, string? Error = null);
+
+        private sealed class ValidationInputs(string root, IAgentFileService agents)
         {
-            try
+            private readonly GitStagedSnapshotProvider.WorkingTreePathGuard guard = new(root);
+            private readonly Dictionary<string, HashSet<string>> documented = new(StringComparer.Ordinal);
+            private readonly Dictionary<string, FileMetrics> metrics = new(StringComparer.Ordinal);
+
+            public async Task<HashSet<string>> DocumentedAsync(string source, CancellationToken ct)
             {
-                var lines = await File.ReadAllLinesAsync(filePath, cancellationToken);
-                return lines.Length;
+                if (documented.TryGetValue(source, out var known)) return known;
+                var files = await agents.GetDocumentedFilesAsync(source, ct);
+                return documented[source] = files.Select(f => NormalizePath(f, root)).ToHashSet(StringComparer.OrdinalIgnoreCase);
             }
-            catch
+
+            public async Task<FileMetrics> ReadAsync(string file, CancellationToken ct)
             {
-                return 0;
+                ct.ThrowIfCancellationRequested();
+                if (metrics.TryGetValue(file, out var known)) return known;
+                var path = Path.GetFullPath(file, root);
+                if (!File.Exists(path)) return new(); // deleted
+                var info = guard.RegularFile(path);
+                if (info is null) return new(Error: $"Cannot validate {file}: not a regular file inside the repository.");
+                try
+                {
+                    string text = await ValidationText.ReadAsync(path, ct);
+                    int lines = 0;
+                    for (int i = 0; i < text.Length; i++)
+                        if (text[i] == '\n' || text[i] == '\r' && (i + 1 == text.Length || text[i + 1] != '\n')) lines++;
+                    if (text.Length > 0 && text[^1] is not ('\n' or '\r')) lines++;
+                    return metrics[file] = new(lines, EstimateComplexity(text));
+                }
+                catch (InvalidDataException ex)
+                {
+                    return new(Error: $"Cannot validate {file}: {ex.Message}");
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return new(Error: $"Cannot read {file} for validation.");
+                }
             }
         }
 
         private async Task<ValidationResult> ValidateCyclomaticComplexity(
-            List<string> files, string rootPath, int threshold,
-            RuleWithEnforcement rule, CancellationToken cancellationToken)
+            List<string> files, int threshold,
+            RuleWithEnforcement rule, ValidationInputs inputs, CancellationToken cancellationToken)
         {
             var violations = new List<string>();
 
             foreach (var file in files)
             {
-                var fullPath = Path.Combine(rootPath, file);
-                if (!File.Exists(fullPath)) continue;
-
                 var ext = Path.GetExtension(file).ToLowerInvariant();
                 if (ext != ".cs" && ext != ".js" && ext != ".ts") continue;
 
-                var complexity = await EstimateComplexity(fullPath, cancellationToken);
+                var metrics = await inputs.ReadAsync(file, cancellationToken);
+                if (metrics.Error is not null) return new(rule.RuleText, rule.Enforcement, false, metrics.Error, [file]);
+                var complexity = metrics.Complexity;
                 if (complexity >= threshold)
                 {
                     violations.Add($"{file} (estimated complexity: {complexity})");
@@ -537,11 +555,8 @@ namespace VibeRails.Services
             return new ValidationResult(rule.RuleText, rule.Enforcement, true);
         }
 
-        private async Task<int> EstimateComplexity(
-            string filePath, CancellationToken cancellationToken)
+        private static int EstimateComplexity(string content)
         {
-            var content = await File.ReadAllTextAsync(filePath, cancellationToken);
-
             var decisionKeywords = new[] { " if ", " if(", " else ", " switch ", " case ", " for ", " for(", " foreach ", " foreach(", " while ", " while(", " do ", " catch ", "&&", "||", "?" };
 
             int complexity = 1;
@@ -553,7 +568,7 @@ namespace VibeRails.Services
             return complexity;
         }
 
-        private int CountOccurrences(string content, string keyword)
+        private static int CountOccurrences(string content, string keyword)
         {
             int count = 0;
             int index = 0;

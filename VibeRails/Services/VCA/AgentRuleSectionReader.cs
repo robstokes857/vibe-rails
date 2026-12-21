@@ -61,6 +61,9 @@ public static partial class AgentRuleSectionReader
     /// <summary>Maximum source line length. Oversized documents fail instead of silently dropping policy.</summary>
     public const int MaxLineLength = 4096;
 
+    /// <summary>Counts all live declarations across sections, before deduplication and enforcement filtering.</summary>
+    public const int MaxRulesPerFile = 256;
+
     /// <summary>
     /// Headings that open a rules section, compared case-insensitively with the leading
     /// <c>#</c> characters stripped. Deliberately specific: a bare <c>## Rules</c> is far too
@@ -188,6 +191,8 @@ public static partial class AgentRuleSectionReader
         var text = ruleText.Trim();
         if (text.Length > 0)
         {
+            if (rules.Count >= MaxRulesPerFile)
+                throw new InvalidDataException($"Rule file exceeds {MaxRulesPerFile} rules at line {lineIndex + 1}.");
             rules.Add(new LocatedAgentRuleLine(
                 new AgentRuleLine(text, enforcement.ToUpperInvariant()),
                 lineIndex,

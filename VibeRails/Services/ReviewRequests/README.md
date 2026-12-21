@@ -278,7 +278,10 @@ the design decisions for the rest.
   different diff; reusing the old bundle would show the reviewer changes the commit no longer
   carries, or hide ones it now does. An atomic lookup/insert also
   resolves concurrent callers to one request. Sent requests and pending send attempts are excluded;
-  dashboard creation is unchanged. Reuse answers 200 with only `{ id, treeId }`, and the tool directs
+  dashboard creation is unchanged. After checking reuse the same transaction refuses a new tool
+  draft when the project has 20 open unsent staged requests (409 `draft_limit`). Sending or
+  cancelling a draft frees a slot. The list selects the newest 100 IDs before extracting summary
+  fields from their bundles. Reuse answers 200 with only `{ id, treeId }`, and the tool directs
   the caller to Review requests in VibeRails without reading its disclosure. The existing reviewers,
   note, card and sessions stay unchanged, including when another session or the dashboard created
   it. Only a new request answers 201 with the summary and attaches the calling session. The

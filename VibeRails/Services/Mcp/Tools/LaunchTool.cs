@@ -77,24 +77,28 @@ public sealed class LaunchTool(LaunchService service, ILaunchStore store, IBoard
     [McpServerTool, Description("List attachments owned by a saved Agent/Quick Launch; no Board card is created.")]
     public Task<IReadOnlyList<LaunchAttachment>> ListLaunchAttachments(string id, CancellationToken ct = default) => store.ListAttachmentsAsync(id, ct);
 
-    [McpServerTool, Description("Attach a validated file data URL to a saved Agent/Quick Launch. Uses Board's supported formats and limits.")]
-    public Task<LaunchAttachment> AddLaunchAttachment(string id, LaunchAttachmentRequest attachment, CancellationToken ct = default) => new LaunchAttachments(store).AddAsync(id, attachment, ct);
+    [McpServerTool, Description("Attach a validated file data URL to a saved Agent/Quick Launch. Up to 16 MiB per file and 64 MiB or 256 retained files per definition, including removed files.")]
+    public Task<LaunchAttachment> AddLaunchAttachment(string id, LaunchAttachmentRequest attachment, CancellationToken ct = default) => new LaunchAttachments(store).AddAsync(id, attachment, ct, forTool: true);
 
     [McpServerTool, Description("Read an Agent-owned attachment as bounded UTF-8 text or an image up to 5 MiB. Both owner and attachment IDs must match. Other formats remain available in the editor.")]
     public async Task<CallToolResult> ReadLaunchAttachment(string id, string attachmentId, int offset = 0,
         int maxCharacters = BoardService.DefaultAttachmentReadCharacters, CancellationToken ct = default)
     {
-        var metadata = (await store.ListAttachmentsAsync(id, ct)).SingleOrDefault(a => a.Id == attachmentId);
-        if (metadata is null) return AttachmentText("Attachment not found for this owner.", true);
-        if (metadata.MimeType.StartsWith("image/", StringComparison.Ordinal) && metadata.Size > 5 * 1024 * 1024)
-            return AttachmentText("Images larger than 5 MiB must be opened in the editor.", true);
-        return FormatAttachment(await store.ReadAttachmentAsync(id, attachmentId, ct), offset, maxCharacters);
+        try { return FormatAttachment(await store.ReadAttachmentAsync(id, attachmentId, ct, forTool: true), offset, maxCharacters); }
+        catch (LaunchValidationException ex) { return AttachmentText(ex.Message, true); }
     }
 
     [McpServerTool, Description("Read an attachment retained by a run in the current project, even after removal from the preset. Text is paged and images are limited to 5 MiB.")]
     public async Task<CallToolResult> ReadLaunchRunAttachment(string runId, string attachmentId, int offset = 0,
-        int maxCharacters = BoardService.DefaultAttachmentReadCharacters, CancellationToken ct = default) =>
-        FormatAttachment(await store.ReadRunAttachmentAsync(LaunchService.ProjectKey(await projects.ResolveAsync(ct)), runId, attachmentId, ct), offset, maxCharacters);
+        int maxCharacters = BoardService.DefaultAttachmentReadCharacters, CancellationToken ct = default)
+    {
+        try
+        {
+            var project = LaunchService.ProjectKey(await projects.ResolveAsync(ct));
+            return FormatAttachment(await store.ReadRunAttachmentAsync(project, runId, attachmentId, ct, forTool: true), offset, maxCharacters);
+        }
+        catch (LaunchValidationException ex) { return AttachmentText(ex.Message, true); }
+    }
 
     private static CallToolResult FormatAttachment(LaunchAttachmentContent? file, int offset, int maxCharacters)
     {

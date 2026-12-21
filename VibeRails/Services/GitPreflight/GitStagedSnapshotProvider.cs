@@ -10,7 +10,7 @@ public sealed partial class GitStagedSnapshotProvider
     : IGitStagedSnapshotProvider, IGitSharedStagedSnapshotProvider, IGitWorkingTreeSnapshotProvider
 {
     private static readonly TimeSpan GitTimeout = TimeSpan.FromSeconds(15);
-    private const int MaximumTextFileBytes = 5 * 1024 * 1024;
+    internal const int MaximumTextFileBytes = 5 * 1024 * 1024;
 
     /// <summary>
     /// Ceiling on the file content one working-tree snapshot will hold in memory at once.
@@ -146,8 +146,8 @@ public sealed partial class GitStagedSnapshotProvider
             repositoryPath,
             identity.BaseTree,
             cancellationToken);
-        var stagedByPath = stagedTreeEntries.ToDictionary(entry => entry.RelativePath, PathComparer);
-        var baseByPath = baseTreeEntries.ToDictionary(entry => entry.RelativePath, PathComparer);
+        var stagedByPath = IndexTree(stagedTreeEntries);
+        var baseByPath = IndexTree(baseTreeEntries);
         var trackedFiles = stagedTreeEntries
             .Where(entry => entry.Type == "blob" && entry.Mode != GitLinkMode)
             .Select(entry => entry.RelativePath)
@@ -399,7 +399,8 @@ public sealed partial class GitStagedSnapshotProvider
     internal async Task<GitStagedSnapshot> CaptureWorkingTreeCheckAsync(string workingDirectory, CancellationToken ct)
     {
         var snapshot = await CaptureWorkingTreeAsync(workingDirectory, ct);
-        var changed = snapshot.Files.ToDictionary(file => file.RelativePath, PathComparer);
+        var changed = new Dictionary<string, GitStagedFileSnapshot>(PathComparer);
+        foreach (var file in snapshot.Files) changed.TryAdd(file.RelativePath, file);
         var guard = new WorkingTreePathGuard(snapshot.RepositoryPath);
         var impact = new List<GitIndexTextFile>();
         var omitted = 0;
@@ -726,7 +727,7 @@ public sealed partial class GitStagedSnapshotProvider
         // This scope represents committed state, so enumerate HEAD's tree rather than the index.
         // `-l` supplies each blob's size before any content is read.
         var headEntries = await ReadTreeEntriesAsync(repositoryPath, headCommit, cancellationToken);
-        var headByPath = headEntries.ToDictionary(entry => entry.RelativePath, PathComparer);
+        var headByPath = IndexTree(headEntries);
         var trackedFiles = headEntries
             .Where(entry => entry.Type == "blob" && entry.Mode != GitLinkMode)
             .Select(entry => entry.RelativePath)
@@ -789,13 +790,7 @@ public sealed partial class GitStagedSnapshotProvider
         Dictionary<string, GitTreeEntry>? baseByPath = null;
         async Task<GitTreeEntry?> FindBaseEntryAsync(string relativePath)
         {
-            if (baseByPath is null)
-            {
-                baseByPath = new Dictionary<string, GitTreeEntry>(StringComparer.Ordinal);
-                foreach (var baseEntry in await ReadTreeEntriesAsync(repositoryPath, mergeBaseRef, cancellationToken))
-                    baseByPath.TryAdd(baseEntry.RelativePath, baseEntry);
-            }
-
+            baseByPath ??= IndexTree(await ReadTreeEntriesAsync(repositoryPath, mergeBaseRef, cancellationToken));
             return baseByPath.TryGetValue(relativePath, out var found) ? found : null;
         }
 
@@ -1849,6 +1844,15 @@ public sealed partial class GitStagedSnapshotProvider
         string? PreviousRelativePath);
 
     private sealed record GitIndexEntry(string RelativePath, string Mode);
+
+    // Both sides of these lookups come from Git. Tree names remain case-sensitive even
+    // when a Windows checkout cannot represent both files. Never substitute the other blob.
+    private static Dictionary<string, GitTreeEntry> IndexTree(IEnumerable<GitTreeEntry> entries)
+    {
+        var result = new Dictionary<string, GitTreeEntry>(StringComparer.Ordinal);
+        foreach (var entry in entries) result.TryAdd(entry.RelativePath, entry);
+        return result;
+    }
 
     private sealed record GitTreeEntry(
         string RelativePath,

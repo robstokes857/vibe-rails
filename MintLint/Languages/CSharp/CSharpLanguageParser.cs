@@ -14,9 +14,10 @@ internal sealed class CSharpLanguageParser : ILanguageParser
 
     public IReadOnlyCollection<string> Extensions { get; } = [".cs"];
 
-    public ParsedSource Parse(string path, string displayPath, string source)
+    public ParsedSource Parse(string path, string displayPath, string source, System.Threading.CancellationToken cancellationToken = default)
     {
-        ParsedSource parsed = new(path, displayPath, source, Language, BraceLanguageTokenizer.Tokenize(source));
+        cancellationToken.ThrowIfCancellationRequested();
+        ParsedSource parsed = new(path, displayPath, source, Language, BraceLanguageTokenizer.Tokenize(source, cancellationToken: cancellationToken), cancellationToken);
         ExtractImports(parsed);
         ExtractTypes(parsed);
         ParserUtilities.AssignFunctionParents(parsed);
@@ -25,7 +26,7 @@ internal sealed class CSharpLanguageParser : ILanguageParser
 
     private static void ExtractImports(ParsedSource parsed)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = 0; i < tokens.Count; i++)
         {
             if (tokens[i].Text != "using")
@@ -40,7 +41,7 @@ internal sealed class CSharpLanguageParser : ILanguageParser
             }
 
             int cursor = next;
-            ParserUtilities.AddUnique(parsed.ImportSources, ReadDottedName(tokens, ref cursor, tokens[i].Line));
+            parsed.AddImport(ReadDottedName(tokens, ref cursor, tokens[i].Line));
         }
     }
 
@@ -48,7 +49,7 @@ internal sealed class CSharpLanguageParser : ILanguageParser
     {
         for (int i = 0; i < parsed.Tokens.Count; i++)
         {
-            int end = ExtractType(parsed, i);
+            int end = ExtractType(parsed, i, 0);
             if (end >= 0)
             {
                 i = end;
@@ -61,7 +62,7 @@ internal sealed class CSharpLanguageParser : ILanguageParser
     /// nested in it. Returns its closing brace, the `;` of a positional record without a body
     /// (`record Point(int X, int Y);`), or -1 when no type is declared there.
     /// </summary>
-    private static int ExtractType(ParsedSource parsed, int keywordIndex)
+    private static int ExtractType(ParsedSource parsed, int keywordIndex, int depth)
     {
         int nameIndex = TypeNameIndex(parsed.Tokens, keywordIndex);
         if (nameIndex < 0)
@@ -82,13 +83,15 @@ internal sealed class CSharpLanguageParser : ILanguageParser
         CapturePositionalParameters(parsed, nameIndex + 1, span.BodyStartIndex, span);
         if (bodyStart >= 0)
         {
-            ExtractClassMembers(parsed, span, classIndex);
+            // Recursive type declarations can exhaust the thread stack before a token budget.
+            if (depth >= 128) throw new MintLintWorkLimitException(parsed.DisplayPath);
+            ExtractClassMembers(parsed, span, classIndex, depth);
         }
 
         return end;
     }
 
-    private static int TypeNameIndex(List<Token> tokens, int keywordIndex)
+    private static int TypeNameIndex(TokenStream tokens, int keywordIndex)
     {
         if (!IsTypeDeclaration(tokens, keywordIndex))
         {
@@ -113,9 +116,9 @@ internal sealed class CSharpLanguageParser : ILanguageParser
     /// parameter per component, any other type as a field, and in each case its own methods
     /// as code belonging to no function.
     /// </summary>
-    private static int ExtractNestedType(ParsedSource parsed, int declarationStart, int classEnd)
+    private static int ExtractNestedType(ParsedSource parsed, int declarationStart, int classEnd, int depth)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         int keyword = declarationStart;
         while (keyword < classEnd && IsTypeModifier(tokens[keyword].Text))
         {
@@ -124,7 +127,7 @@ internal sealed class CSharpLanguageParser : ILanguageParser
 
         if (keyword >= classEnd || tokens[keyword].Text != "enum")
         {
-            return keyword < classEnd ? ExtractType(parsed, keyword) : -1;
+            return keyword < classEnd ? ExtractType(parsed, keyword, depth + 1) : -1;
         }
 
         // An enum has no members to measure, and it is not a field of its container.
@@ -137,7 +140,7 @@ internal sealed class CSharpLanguageParser : ILanguageParser
         return ParserUtilities.IsMemberModifier(text) || text is "partial" or "ref" or "file";
     }
 
-    private static bool IsTypeDeclaration(List<Token> tokens, int index)
+    private static bool IsTypeDeclaration(TokenStream tokens, int index)
     {
         string text = tokens[index].Text;
         if (text is "class" or "struct" or "interface")
@@ -174,7 +177,7 @@ internal sealed class CSharpLanguageParser : ILanguageParser
 
     private static (int BodyStart, int Terminator) FindTypeBody(ParsedSource parsed, int start)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         for (int i = start; i < tokens.Count; i++)
         {
             string text = tokens[i].Text;
@@ -200,7 +203,7 @@ internal sealed class CSharpLanguageParser : ILanguageParser
 
     private static void CapturePositionalParameters(ParsedSource parsed, int start, int limit, ClassSpan classSpan)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         int open = -1;
         for (int i = start; i < limit; i++)
         {
@@ -237,7 +240,7 @@ internal sealed class CSharpLanguageParser : ILanguageParser
                 int nameIndex = FindLastNameToken(tokens, segmentStart, i - 1);
                 if (nameIndex >= 0)
                 {
-                    ParserUtilities.AddUnique(classSpan.FieldNames, tokens[nameIndex].Text);
+                    classSpan.AddField(tokens[nameIndex].Text);
                 }
 
                 segmentStart = i + 1;
@@ -245,9 +248,9 @@ internal sealed class CSharpLanguageParser : ILanguageParser
         }
     }
 
-    private static void ExtractClassMembers(ParsedSource parsed, ClassSpan classSpan, int classIndex)
+    private static void ExtractClassMembers(ParsedSource parsed, ClassSpan classSpan, int classIndex, int depth)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         int i = classSpan.BodyStartIndex + 1;
         int semicolonSearchEnd = classSpan.EndIndex;
         while (i < classSpan.EndIndex)
@@ -260,7 +263,7 @@ internal sealed class CSharpLanguageParser : ILanguageParser
             }
 
             int declarationStart = i;
-            int nestedEnd = ExtractNestedType(parsed, declarationStart, classSpan.EndIndex);
+            int nestedEnd = ExtractNestedType(parsed, declarationStart, classSpan.EndIndex, depth);
             if (nestedEnd >= 0)
             {
                 i = nestedEnd + 1;
@@ -301,7 +304,7 @@ internal sealed class CSharpLanguageParser : ILanguageParser
                 int propertyName = FindLastNameToken(tokens, declarationStart, signatureEnd);
                 if (propertyName >= 0)
                 {
-                    ParserUtilities.AddUnique(classSpan.FieldNames, tokens[propertyName].Text);
+                    classSpan.AddField(tokens[propertyName].Text);
                 }
 
                 i = bodyEnd + 1;
@@ -345,7 +348,7 @@ internal sealed class CSharpLanguageParser : ILanguageParser
             int fieldName = FindLastNameToken(tokens, declarationStart, signatureEnd);
             if (fieldName >= 0)
             {
-                ParserUtilities.AddUnique(classSpan.FieldNames, tokens[fieldName].Text);
+                classSpan.AddField(tokens[fieldName].Text);
             }
 
             i = boundary + 1;
@@ -360,7 +363,7 @@ internal sealed class CSharpLanguageParser : ILanguageParser
     /// </summary>
     private static int SkipToMember(ParsedSource parsed, int index, int classEnd)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         string text = tokens[index].Text;
         if (StraySeparators.Contains(text))
         {
@@ -504,7 +507,7 @@ internal sealed class CSharpLanguageParser : ILanguageParser
         return found;
     }
 
-    private static int FindLastNameToken(List<Token> tokens, int startIndex, int endIndex)
+    private static int FindLastNameToken(TokenStream tokens, int startIndex, int endIndex)
     {
         for (int i = endIndex; i >= startIndex; i--)
         {
@@ -519,7 +522,7 @@ internal sealed class CSharpLanguageParser : ILanguageParser
         return -1;
     }
 
-    private static int ResolveNameBeforeParameters(List<Token> tokens, int openParen)
+    private static int ResolveNameBeforeParameters(TokenStream tokens, int openParen)
     {
         int nameIndex = openParen - 1;
         if (nameIndex >= 0 && ParserUtilities.CloseAngleCount(tokens[nameIndex].Text) > 0)
@@ -531,7 +534,7 @@ internal sealed class CSharpLanguageParser : ILanguageParser
         return nameIndex;
     }
 
-    private static string ReadDottedName(List<Token> tokens, ref int index, int line)
+    private static string ReadDottedName(TokenStream tokens, ref int index, int line)
     {
         // Append each segment once: repeated concatenation was quadratic in the segment count.
         StringBuilder result = new();

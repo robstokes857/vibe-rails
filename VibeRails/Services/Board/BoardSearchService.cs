@@ -7,6 +7,7 @@ namespace VibeRails.Services.Board;
 public sealed partial class BoardSearchService(ISearchIndexStore store, Func<IBertV2BgeEmbedder> embedder,
     ILogger<BoardSearchService> logger, Func<ISearchReranker?>? reranker = null)
 {
+    internal const int MaxCandidatesPerRanking = 500;
     private static readonly SemaphoreSlim QueryModel = new(1, 1);
     private static readonly SemaphoreSlim RerankModel = new(1, 1);
     public BoardSearchService(ISearchIndexStore store, IBertV2BgeEmbedder embedder, ILogger<BoardSearchService> logger)
@@ -55,28 +56,32 @@ public sealed partial class BoardSearchService(ISearchIndexStore store, Func<IBe
         ct.ThrowIfCancellationRequested();
         if (!exactOnly && query.Length > 0 && !BoardKeys.TryParseStored(query, out _) && !query.StartsWith("card_", StringComparison.Ordinal))
             vector = queryEmbedding ?? await EmbedQueryAsync(query, ct);
+        bool Eligible(string? key, string cardType, string cardPriority, string? ghostReason,
+            bool agent, bool remote, bool jira, bool ado) =>
+            (assignee is null || BoardSelection.TryParse(key, out var assigned)
+                && string.Equals(assigned!.Key, assignee, StringComparison.OrdinalIgnoreCase))
+            && (type is null || cardType == type)
+            && (priority is null || cardPriority == priority)
+            && (filters?.Ghost is not bool ghost || (ghostReason is not null) == ghost)
+            && origin switch
+            {
+                null => true,
+                "agent" => agent,
+                "human" => !agent && !jira && !ado && !remote,
+                "remote" => remote,
+                "jira" => jira,
+                "ado" => ado,
+                _ => false
+            };
+
         var candidates = new List<Candidate>();
-        // Card-level grouping happens in SQL, so a long card cannot consume multiple result slots.
-        // Exact-only lookups keep identity matches alone, so the store need not score every card's text.
-        foreach (var match in store.Search("board", query, vector, int.MaxValue, projectScope, excluded,
-            identityOnly: exactOnly && query.Length > 0, ct: ct))
+        // SQL groups by card and applies filters before taking each ranking's bounded shortlist.
+        foreach (var match in store.Search("board", query, vector, MaxCandidatesPerRanking, projectScope, excluded,
+            identityOnly: exactOnly && query.Length > 0, ct: ct,
+            boardFilter: assignee is null && type is null && priority is null && origin is null && filters?.Ghost is null ? null : Eligible))
         {
             ct.ThrowIfCancellationRequested();
             var document = match.Document.Board!;
-            if (assignee is not null && (!BoardSelection.TryParse(document.Assignee, out var assigned)
-                    || !string.Equals(assigned!.Key, assignee, StringComparison.OrdinalIgnoreCase))
-                || type is not null && document.Type != type
-                || priority is not null && document.Priority != priority
-                || filters?.Ghost is bool ghost && (document.GhostReason is not null) != ghost
-                || origin is not null && !(origin switch
-                {
-                    "agent" => document.AgentMade,
-                    "human" => !document.AgentMade && !document.HasJiraLink && !document.HasAdoLink && !document.RemoteCreated,
-                    "remote" => document.RemoteCreated,
-                    "jira" => document.HasJiraLink,
-                    "ado" => document.HasAdoLink,
-                    _ => false
-                })) continue;
             var current = SameProject(document.ProjectPath, currentProjectPath);
             var exact = Exact(document, query, current);
             if (exactOnly && (exact == 0 || !current && !BoardKeys.TryParseStored(query, out _))) continue;

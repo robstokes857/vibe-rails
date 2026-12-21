@@ -27,7 +27,7 @@ internal static class KeywordTokens
     /// </summary>
     public static string TextAt(ParsedSource parsed, int index)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         if (IsMemberName(parsed, index))
         {
             return string.Empty;
@@ -47,7 +47,7 @@ internal static class KeywordTokens
     /// </summary>
     private static bool IsMemberName(ParsedSource parsed, int index)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         if (index == 0 || tokens[index].Kind != TokenKind.Identifier)
         {
             return false;
@@ -65,7 +65,7 @@ internal static class KeywordTokens
     /// </summary>
     private static bool IsPythonMatchStatement(ParsedSource parsed, int index)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         int subject = index + 1;
         if (!StartsPythonLine(parsed, index) || subject >= tokens.Count || !StartsPythonSubject(tokens[index], tokens[subject]))
         {
@@ -88,7 +88,7 @@ internal static class KeywordTokens
     /// </summary>
     private static int EndOfPythonStatement(ParsedSource parsed, int index)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         int last = index;
         while (last + 1 < tokens.Count)
         {
@@ -122,7 +122,7 @@ internal static class KeywordTokens
     /// </summary>
     private static bool StartsPythonLine(ParsedSource parsed, int index)
     {
-        List<Token> tokens = parsed.Tokens;
+        var tokens = parsed.Tokens;
         if (index == 0)
         {
             return true;

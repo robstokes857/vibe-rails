@@ -48,6 +48,10 @@ public static class AgentRoutes
         var routes = app.MapGroup("/api/v1/agents").AddEndpointFilter(async (context, next) =>
         {
             try { return await next(context); }
+            catch (InvalidDataException ex)
+            {
+                return Results.BadRequest(new ErrorResponse(ex.Message));
+            }
             catch (ArgumentException)
             {
                 return Results.BadRequest(new ErrorResponse("Invalid rule file path or rule."));

@@ -79,7 +79,7 @@ public sealed partial class SqliteSearchIndexStore
 
     public IReadOnlyList<SearchMatch> Search(string kind, string query, float[]? embedding, int count,
         string? projectScope = null, IReadOnlyCollection<string>? excluded = null, bool identityOnly = false,
-        CancellationToken ct = default)
+        CancellationToken ct = default, BoardSearchEligibility? boardFilter = null)
     {
         ct.ThrowIfCancellationRequested();
         if (!File.Exists(databasePath)) return [];
@@ -87,6 +87,20 @@ public sealed partial class SqliteSearchIndexStore
         using var db = Open(true);
         // A cancelled search stops inside SQLite instead of finishing a scan nobody will read (VIBE-321).
         using var interrupt = Interrupt(db, ct);
+        // Let the caller normalize legacy assignee aliases without loading full documents or
+        // limiting an unfiltered result first. Older metadata may omit false flags.
+        string Eligible(SqliteConnection connection)
+        {
+            if (boardFilter is null) return Eligibility;
+            connection.CreateFunction<string?, string, string, string?, bool, bool, bool, bool, bool>(
+                "board_matches", boardFilter.Invoke, isDeterministic: true);
+            return Eligibility + """
+                 AND board_matches(json_extract(d.Metadata,'$.board.assignee'),json_extract(d.Metadata,'$.board.type'),
+                     json_extract(d.Metadata,'$.board.priority'),json_extract(d.Metadata,'$.board.ghostReason'),
+                     coalesce(json_extract(d.Metadata,'$.board.agentMade'),0),coalesce(json_extract(d.Metadata,'$.board.remoteCreated'),0),
+                     coalesce(json_extract(d.Metadata,'$.board.hasJiraLink'),0),coalesce(json_extract(d.Metadata,'$.board.hasAdoLink'),0))
+                """;
+        }
         var words = Regex.Matches(query, @"[\p{L}\p{N}]+")
             .Select(match => match.Value).Where(word => word.Length > 1 && !StopWords.Contains(word)).Distinct(StringComparer.OrdinalIgnoreCase).Take(40).ToArray();
         var fts = words.Length == 0 ? "\"\"" : string.Join(" OR ", words.Select(word => "\"" + word.Replace("\"", "\"\"") + "\""));
@@ -118,7 +132,7 @@ public sealed partial class SqliteSearchIndexStore
                         CASE WHEN {IdentityMatch("d")} THEN 1 ELSE 0 END AS identityMatch
                     FROM SearchDocuments d JOIN SearchSources s ON s.DocumentId=d.Id
                     LEFT JOIN SearchChunks c ON d.Kind='session' AND c.SourceId=s.Id AND s.ChunkVersion=$chunks
-                    WHERE {Eligibility} {identityFilter} {textFilter}
+                    WHERE {Eligible(db)} {identityFilter} {textFilter}
                     LIMIT -1 OFFSET 0)
             ), ranked AS (
                 SELECT *,row_number() OVER(PARTITION BY Id ORDER BY score DESC,Position) AS rank FROM candidates
@@ -154,7 +168,7 @@ public sealed partial class SqliteSearchIndexStore
                         SELECT v.Id,1-vec_distance_cosine(v.Embedding,$vector) AS score FROM vec_search_chunks v
                         WHERE +v.Id IN (SELECT c.Id FROM SearchDocuments d JOIN SearchSources s ON s.DocumentId=d.Id
                             JOIN SearchChunks c ON c.SourceId=s.Id
-                            WHERE {Eligibility} AND c.ModelVersion=$model AND s.ChunkVersion=$chunks)
+                            WHERE {Eligible(vectors)} AND c.ModelVersion=$model AND s.ChunkVersion=$chunks)
                     ), distances AS MATERIALIZED (
                         SELECT d.Id,c.Id AS ChunkId,c.Position,x.score FROM scores x JOIN SearchChunks c ON c.Id=x.Id
                         JOIN SearchSources s ON s.Id=c.SourceId JOIN SearchDocuments d ON d.Id=s.DocumentId
