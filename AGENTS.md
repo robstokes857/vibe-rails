@@ -4,6 +4,10 @@
 A developer and enterprise friendly framework that keeps vibe coding from
 going off the rails
 
+“Rails” in Vibe Rails is primarily a nod to guardrails for AI coding. Keep the slogan. Avoid railway imagery and references
+in branding, copy and artwork, including trains, tracks and stations. Use the
+green llama for visual storytelling.
+
 ## Shared design system
 
 Read and follow [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) before creating or changing

@@ -511,6 +511,15 @@ code {
     justify-content: center;
 }
 
+.automation-launch-icon {
+    flex-shrink: 0;
+    width: var(--space-5);
+    height: var(--space-5);
+    background-color: currentColor;
+    mask: url("assets/img/icons/viberails-alpaca-play.svg") center / contain no-repeat;
+    forced-color-adjust: preserve-parent-color;
+}
+
 .app-subnav-link:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: -3px;
