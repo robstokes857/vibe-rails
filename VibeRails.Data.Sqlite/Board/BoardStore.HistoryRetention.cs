@@ -142,26 +142,33 @@ public sealed partial class BoardStore
             while (await reader.ReadAsync(ct))
                 edits.Add(new(reader.GetInt64(0), reader.GetString(1), reader.GetInt64(2), reader.GetInt64(3)));
 
-        var expired = new List<long>();
-        var candidates = edits.Count - HistoryLimit;
-        if (candidates <= 0) return (null, 0, expired);
+        if (edits.Count <= HistoryLimit) return (null, 0, []);
+        // Revisit the lookahead on the next pass. A short window reached the end of the index.
+        var next = default(BoardHistoryCursor);
         if (edits.Count == ChangeBatch + HistoryLimit)
         {
-            var last = edits[candidates - 1];
-            cursor = new(null, last.Card, last.Seq);
+            var last = edits[ChangeBatch - 1];
+            next = new(null, last.Card, last.Seq);
         }
-        else cursor = default;
 
-        // At most one card can have more than 100 rows in this window. Only supersede a
-        // plain field edit with the same field later in BOTH server and local replay order.
-        // Keep every baseline, tombstone, research version, rejection, transfer, pending
-        // upload, compound/unknown change and the last value for every field.
-        var first = 0;
-        while (first < candidates && (edits[first].Card != edits[first + HistoryLimit].Card
-            || edits[first + HistoryLimit].Seq > edits[first].Cursor)) first++;
-        if (first == candidates) return (cursor.CardId, cursor.Sequence, expired);
+        // Count only the confirmed prefix of each card. A neighbouring card or an entry
+        // beyond the pull cursor cannot contribute to its 100 retained changes.
+        var expired = new List<long>();
+        foreach (var card in edits.Where(e => e.Seq <= e.Cursor).GroupBy(e => e.Card))
+        {
+            if (card.Count() > HistoryLimit)
+                await CollectSupersededEditsAsync(db, tx, card.ToList(), expired, ct);
+        }
+        return (next.CardId, next.Sequence, expired);
+    }
 
-        command.Parameters.Clear();
+    // The edits belong to one card in ascending server order. Only supersede a plain
+    // field edit if its replacement also comes later in local replay order.
+    private static async Task CollectSupersededEditsAsync(SqliteConnection db, SqliteTransaction tx,
+        List<Edit> edits, List<long> expired, CancellationToken ct)
+    {
+        await using var command = db.CreateCommand();
+        command.Transaction = tx;
         // Replay uses the durable insertion sequence when present. A data restore can give
         // the rows new rowids. Older entries without a sequence precede all sequenced ones.
         command.CommandText = """
@@ -175,21 +182,19 @@ public sealed partial class BoardStore
             """;
         var row = command.Parameters.Add("$row", SqliteType.Integer);
         var newer = new Dictionary<string, (bool Sequenced, long Position)>(StringComparer.Ordinal);
-        for (var i = edits.Count - 1; i >= first; i--)
+        for (var i = edits.Count - 1; i >= 0; i--)
         {
             var edit = edits[i];
-            if (edit.Card != edits[first].Card || edit.Seq > edit.Cursor) continue;
             row.Value = edit.Row;
             await using var reader = await command.ExecuteReaderAsync(ct);
-            if (!await reader.ReadAsync(ct) || reader.IsDBNull(0) || PlainField(reader.GetString(0)) is not { } field) continue;
+            if (!await reader.ReadAsync(ct) || reader.IsDBNull(0)) continue;
+            if (PlainField(reader.GetString(0)) is not { } field) continue;
             var order = reader.IsDBNull(1) ? (false, edit.Row) : (true, reader.GetInt64(1));
             if (!newer.TryGetValue(field, out var later) || later.CompareTo(order) < 0)
                 newer[field] = order;
-            else if (later.CompareTo(order) > 0 && i < candidates
-                && edits[i + HistoryLimit].Card == edit.Card && edits[i + HistoryLimit].Seq <= edit.Cursor)
+            else if (later.CompareTo(order) > 0 && i < edits.Count - HistoryLimit)
                 expired.Add(edit.Row);
         }
-        return (cursor.CardId, cursor.Sequence, expired);
     }
 
     private static string? PlainField(string json)
@@ -203,15 +208,18 @@ public sealed partial class BoardStore
             var field = fields.Current;
             if (fields.MoveNext() || field.Value.ValueKind != JsonValueKind.Object
                 || !field.Value.TryGetProperty("to", out var to)) return null;
-            return (field.Name, to.ValueKind) switch
-            {
-                ("title" or "description" or "priority" or "type" or "lane", JsonValueKind.String) => field.Name,
-                ("flagged" or "blocked", JsonValueKind.True or JsonValueKind.False) => field.Name,
-                ("points", JsonValueKind.Number or JsonValueKind.Null) => field.Name,
-                ("tags", JsonValueKind.Array) or ("context", JsonValueKind.Object) => field.Name,
-                _ => null
-            };
+            return IsReplaceableValue(field.Name, to.ValueKind) ? field.Name : null;
         }
         catch (JsonException) { return null; }
     }
+
+    private static bool IsReplaceableValue(string field, JsonValueKind kind) => field switch
+    {
+        "title" or "description" or "priority" or "type" or "lane" => kind == JsonValueKind.String,
+        "flagged" or "blocked" => kind is JsonValueKind.True or JsonValueKind.False,
+        "points" => kind is JsonValueKind.Number or JsonValueKind.Null,
+        "tags" => kind == JsonValueKind.Array,
+        "context" => kind == JsonValueKind.Object,
+        _ => false
+    };
 }

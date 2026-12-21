@@ -499,12 +499,15 @@ namespace VibeRails
                 // LMBootstrap (--env) processes, which have no global background-job role.
                 if (isActiveRootBackendProcess)
                 {
-                    if (!isFakeCliTestProcess) serviceCollection.AddHostedService<WorktreeCleanupJob>();
-                    // Removes decoy credentials no running session holds, including a crashed tab's.
-                    if (!isFakeCliTestProcess) serviceCollection.AddHostedService<DecoyCleanupJob>();
-                    // A UI-test host shares the developer's board.db; it must not process real cards.
-                    if (!isFakeCliTestProcess) serviceCollection.AddHostedService<BoardCardPostProcessingJob>();
-                    if (!isFakeCliTestProcess) serviceCollection.AddHostedService<BoardHistoryRetentionJob>();
+                    // A UI-test host shares the developer's files and board.db.
+                    if (!isFakeCliTestProcess)
+                    {
+                        serviceCollection.AddHostedService<WorktreeCleanupJob>();
+                        // Removes decoy credentials no running session holds, including a crashed tab's.
+                        serviceCollection.AddHostedService<DecoyCleanupJob>();
+                        serviceCollection.AddHostedService<BoardCardPostProcessingJob>();
+                        serviceCollection.AddHostedService<BoardHistoryRetentionJob>();
+                    }
                     serviceCollection.AddHttpClient(Services.Board.Research.BoardResearchClient.ClientName,
                             client => client.Timeout = TimeSpan.FromSeconds(65))
                         .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler

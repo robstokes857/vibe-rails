@@ -135,6 +135,30 @@ public sealed partial class BoardCardLogTests
     }
 
     [Fact]
+    public async Task Compaction_CountsEachCardSeparatelyAndSkipsRebuildsAndSharedCopies()
+    {
+        var busy = await BusyCardAsync(150, 151);
+        var quiet = await _store.CreateCardAsync(_project, NewCard("Quiet"), Ct);
+        // A single window contains 101 edits on one card and 49 on its neighbour.
+        await ExecuteAsync("UPDATE BoardComments SET CardId=$id WHERE Kind='change' AND RemoteSeq>102", quiet.Id);
+        await ExecuteAsync("""
+            INSERT INTO BoardSharedOrigins (BoardId, RemoteBoardId, DestinationKey, KeyPrefix)
+            VALUES ($id, 'remote', 'test', 'SH');
+            """, busy.BoardId);
+        Assert.Equal(0, (await _store.PruneHistoryAsync(default, Ct)).Changes);
+        await ExecuteAsync("""
+            DELETE FROM BoardSharedOrigins WHERE BoardId=$id;
+            INSERT INTO BoardSyncRebuilds (Id, BoardId, RemoteBoardId, DestinationKey, Phase, CreatedUTC, UpdatedUTC)
+            VALUES ('pending', $id, 'remote', 'test', 'upload', '2026-01-01', '2026-01-01');
+            """, busy.BoardId);
+        Assert.Equal(0, (await _store.PruneHistoryAsync(default, Ct)).Changes);
+        await ExecuteAsync("UPDATE BoardSyncRebuilds SET CompletedUTC='2026-01-02' WHERE BoardId=$id", busy.BoardId);
+        Assert.Equal(1, (await _store.PruneHistoryAsync(default, Ct)).Changes);
+        Assert.Equal("edit_2", await ScalarAsync("SELECT Id FROM BoardPrunedChanges WHERE CardId=$id", busy.Id));
+        Assert.Null(await ScalarAsync("SELECT Id FROM BoardPrunedChanges WHERE CardId=$id", quiet.Id));
+    }
+
+    [Fact]
     public async Task Compaction_RespectsDurableReplayOrderAfterRestore()
     {
         var card = await BusyCardAsync(102, 103);
