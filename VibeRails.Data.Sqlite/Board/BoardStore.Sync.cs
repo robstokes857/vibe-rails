@@ -297,7 +297,8 @@ public sealed partial class BoardStore
             SELECT MAX(Seq) FROM (SELECT COALESCE(MAX(m.RemoteSeq), 0) AS Seq FROM BoardSyncLog m
             JOIN BoardCards c ON c.Id = m.CardId JOIN BoardColumns k ON k.Id = c.ColumnId
             WHERE COALESCE(m.SyncBoardId, k.BoardId) = $board AND m.RemoteSeq > 0
-            UNION ALL SELECT COALESCE(MAX(RemoteSeq), 0) FROM BoardDeletedCards WHERE BoardId = $board AND RemoteSeq > 0);
+            UNION ALL SELECT COALESCE(MAX(RemoteSeq), 0) FROM BoardDeletedCards WHERE BoardId = $board AND RemoteSeq > 0
+            UNION ALL SELECT MAX(RemoteSeq) FROM BoardPrunedChanges WHERE BoardId = $board);
             """, ("$board", boardId), cancellationToken);
     }
 
@@ -350,6 +351,21 @@ public sealed partial class BoardStore
         return ids;
     }
 
+    // Look up just this sequence in each indexed ledger. Using the effective sequence CASE
+    // from BoardSyncLog in the predicate would scan all the historical edits on every ACK.
+    private const string SequenceOwnersSql = """
+        SELECT m.Id, k.BoardId FROM BoardComments m
+        JOIN BoardCards c ON c.Id = m.CardId JOIN BoardColumns k ON k.Id = c.ColumnId
+        WHERE m.SyncBoardId IS NULL AND m.RemoteSeq > 0 AND m.RemoteSeq = $seq
+        UNION ALL SELECT Id, SyncBoardId FROM BoardComments
+            WHERE SyncBoardId IS NOT NULL AND TransferRemoteSeq = $seq
+        UNION ALL SELECT EntryId, BoardId FROM BoardDeletedCards WHERE RemoteSeq = $seq
+        UNION ALL SELECT Id, BoardId FROM BoardPrunedChanges WHERE RemoteSeq = $seq
+        """;
+
+    private const string SequenceAvailableSql =
+        "NOT EXISTS (SELECT 1 FROM (" + SequenceOwnersSql + ") WHERE BoardId = $board)";
+
     /// <inheritdoc />
     public async Task<int> AdoptHostedLogEntriesAsync(string boardId, IReadOnlyList<BoardSyncHistoryEntry> stored, CancellationToken cancellationToken = default)
     {
@@ -362,16 +378,17 @@ public sealed partial class BoardStore
         // rejected ones: only an unsent entry of this board with the same card and kind is recorded as sent,
         // and never at a sequence another entry of the board already holds. Local-only rows (0) and retained
         // rejections (-1) are left alone, and so are deleted-card reservations.
-        command.CommandText = """
+        command.CommandText = $"""
+            UPDATE BoardPrunedChanges SET RemoteSeq = $seq
+            WHERE Id = $id AND BoardId = $board AND CardId = $card AND $kind = 'change'
+              AND RemoteSeq IS NULL AND $seq > 0 AND {SequenceAvailableSql};
             UPDATE BoardComments SET
                 RemoteSeq = CASE WHEN SyncBoardId IS NULL THEN $seq ELSE 0 END,
                 TransferRemoteSeq = CASE WHEN SyncBoardId IS NOT NULL THEN $seq ELSE TransferRemoteSeq END
             WHERE Id = $id AND CardId = $card AND Kind = $kind AND $seq > 0
               AND (CASE WHEN SyncBoardId IS NULL THEN RemoteSeq ELSE TransferRemoteSeq END) IS NULL
               AND COALESCE(SyncBoardId, (SELECT k.BoardId FROM BoardCards c JOIN BoardColumns k ON k.Id = c.ColumnId WHERE c.Id = BoardComments.CardId)) = $board
-              AND NOT EXISTS (SELECT 1 FROM BoardSyncLog m JOIN BoardCards c ON c.Id = m.CardId JOIN BoardColumns k ON k.Id = c.ColumnId
-                  WHERE COALESCE(m.SyncBoardId, k.BoardId) = $board AND m.RemoteSeq = $seq)
-              AND NOT EXISTS (SELECT 1 FROM BoardDeletedCards WHERE BoardId = $board AND RemoteSeq = $seq);
+              AND {SequenceAvailableSql};
             """;
         command.Parameters.AddWithValue("$board", boardId);
         var id = command.Parameters.Add("$id", SqliteType.Text);
@@ -397,21 +414,17 @@ public sealed partial class BoardStore
         // Same effective ledger as MarkLogEntriesSentAsync: a transferred entry keeps its legacy RemoteSeq
         // local-only. Only a retained rejection of this board with the same card and kind is confirmed, and
         // never at a sequence another entry of the board already holds.
-        command.CommandText = """
+        command.CommandText = $"""
             UPDATE BoardComments SET
                 RemoteSeq = CASE WHEN SyncBoardId IS NULL THEN $seq ELSE 0 END,
                 TransferRemoteSeq = CASE WHEN SyncBoardId IS NOT NULL THEN $seq ELSE TransferRemoteSeq END
             WHERE Id = $id AND CardId = $card AND Kind = $kind AND $seq > 0
               AND (CASE WHEN SyncBoardId IS NULL THEN RemoteSeq ELSE TransferRemoteSeq END) = -1
               AND COALESCE(SyncBoardId, (SELECT k.BoardId FROM BoardCards c JOIN BoardColumns k ON k.Id = c.ColumnId WHERE c.Id = BoardComments.CardId)) = $board
-              AND NOT EXISTS (SELECT 1 FROM BoardSyncLog m JOIN BoardCards c ON c.Id = m.CardId JOIN BoardColumns k ON k.Id = c.ColumnId
-                  WHERE COALESCE(m.SyncBoardId, k.BoardId) = $board AND m.RemoteSeq = $seq)
-              AND NOT EXISTS (SELECT 1 FROM BoardDeletedCards WHERE BoardId = $board AND RemoteSeq = $seq);
+              AND {SequenceAvailableSql};
             UPDATE BoardDeletedCards SET RemoteSeq = $seq
             WHERE EntryId = $id AND CardId = $card AND $kind = 'deleted' AND $seq > 0 AND BoardId = $board AND RemoteSeq = -1
-              AND NOT EXISTS (SELECT 1 FROM BoardSyncLog m JOIN BoardCards c ON c.Id = m.CardId JOIN BoardColumns k ON k.Id = c.ColumnId
-                  WHERE COALESCE(m.SyncBoardId, k.BoardId) = $board AND m.RemoteSeq = $seq)
-              AND NOT EXISTS (SELECT 1 FROM BoardDeletedCards WHERE BoardId = $board AND RemoteSeq = $seq);
+              AND {SequenceAvailableSql};
             """;
         command.Parameters.AddWithValue("$board", boardId);
         var id = command.Parameters.Add("$id", SqliteType.Text);
@@ -589,15 +602,16 @@ public sealed partial class BoardStore
             {
                 // Compare the effective ledger: transferred entries have a separate sequence
                 // while their legacy RemoteSeq stays local-only for older backends.
-                if (await ScalarLongAsync(connection, transaction, """
-                    WITH entries AS (
-                        SELECT m.Id, m.RemoteSeq, COALESCE(m.SyncBoardId, k.BoardId) AS BoardId
+                if (await ScalarLongAsync(connection, transaction, $"""
+                    WITH target AS (
+                        SELECT m.RemoteSeq, COALESCE(m.SyncBoardId, k.BoardId) AS BoardId
                         FROM BoardSyncLog m JOIN BoardCards c ON c.Id = m.CardId JOIN BoardColumns k ON k.Id = c.ColumnId
-                        UNION ALL SELECT EntryId, RemoteSeq, BoardId FROM BoardDeletedCards)
-                    SELECT COUNT(*) FROM entries existing
-                    WHERE (existing.Id = $id AND existing.RemoteSeq > 0 AND existing.RemoteSeq <> $seq)
-                       OR (existing.Id <> $id AND existing.RemoteSeq > 0 AND existing.RemoteSeq = $seq
-                           AND existing.BoardId = (SELECT BoardId FROM entries WHERE Id = $id));
+                        WHERE m.Id = $id
+                        UNION ALL SELECT RemoteSeq, BoardId FROM BoardDeletedCards WHERE EntryId = $id
+                        UNION ALL SELECT RemoteSeq, BoardId FROM BoardPrunedChanges WHERE Id = $id)
+                    SELECT EXISTS (SELECT 1 FROM target t
+                        WHERE (t.RemoteSeq > 0 AND t.RemoteSeq <> $seq)
+                           OR EXISTS (SELECT 1 FROM ({SequenceOwnersSql}) s WHERE s.Id <> $id AND s.BoardId = t.BoardId));
                     """, ("$id", entryId), cancellationToken, ("$seq", remoteSeq)) > 0)
                     throw new BoardSyncHistoryConflictException(entryId, remoteSeq);
                 // Only an ACK of a later local outbox row releases rejected field protection.
@@ -641,7 +655,10 @@ public sealed partial class BoardStore
         await command.ExecuteNonQueryAsync(cancellationToken);
         // A replacement remote board has no deleted cards to reconstruct. Keep the local
         // identity reservations but discard delivery sequence numbers from its predecessor.
-        command.CommandText = "UPDATE BoardDeletedCards SET RemoteSeq = 0 WHERE BoardId = $board;";
+        command.CommandText = """
+            UPDATE BoardDeletedCards SET RemoteSeq = 0 WHERE BoardId = $board;
+            UPDATE BoardPrunedChanges SET RemoteSeq = NULL WHERE BoardId = $board;
+            """;
         await command.ExecuteNonQueryAsync(cancellationToken);
         command.CommandText = """
             UPDATE BoardComments SET
@@ -658,7 +675,11 @@ public sealed partial class BoardStore
     public async Task<bool> HasLogEntryAsync(string entryId, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenAsync(cancellationToken);
-        return await ScalarLongAsync(connection, null, "SELECT (SELECT COUNT(*) FROM BoardSyncLog WHERE Id = $id) + (SELECT COUNT(*) FROM BoardDeletedCards WHERE EntryId = $id);", ("$id", entryId), cancellationToken) > 0;
+        return await ScalarLongAsync(connection, null, """
+            SELECT EXISTS (SELECT 1 FROM BoardSyncLog WHERE Id = $id
+                UNION ALL SELECT 1 FROM BoardDeletedCards WHERE EntryId = $id
+                UNION ALL SELECT 1 FROM BoardPrunedChanges WHERE Id = $id);
+            """, ("$id", entryId), cancellationToken) > 0;
     }
 
     public async Task<IReadOnlySet<string>> GetFieldsChangedAfterAsync(string cardId, long remoteSeq, CancellationToken cancellationToken = default)
@@ -810,7 +831,10 @@ public sealed partial class BoardStore
 
     private static async Task<bool> HasSyncStampAsync(SqliteConnection connection, SqliteTransaction transaction,
         BoardSyncStamp stamp, CancellationToken ct) =>
-        await ScalarLongAsync(connection, transaction, "SELECT COUNT(*) FROM BoardSyncLog WHERE Id = $id;", ("$id", stamp.EntryId), ct) > 0;
+        await ScalarLongAsync(connection, transaction, """
+            SELECT EXISTS (SELECT 1 FROM BoardSyncLog WHERE Id = $id
+                UNION ALL SELECT 1 FROM BoardPrunedChanges WHERE Id = $id);
+            """, ("$id", stamp.EntryId), ct) > 0;
 
     private static async Task<bool> IsDeletedAsync(SqliteConnection connection, SqliteTransaction transaction, string cardId, CancellationToken ct) =>
         await ScalarLongAsync(connection, transaction, "SELECT COUNT(*) FROM BoardCards WHERE Id = $id AND DeletedUTC IS NOT NULL;", ("$id", cardId), ct) > 0;

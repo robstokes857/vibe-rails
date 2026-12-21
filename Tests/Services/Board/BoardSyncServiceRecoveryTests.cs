@@ -7,6 +7,39 @@ namespace Tests.Services.Board;
 
 public sealed partial class BoardSyncServiceTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CompactedEdits_SurvivePullRewindAndRecoverCurrentValues(bool replace)
+    {
+        var card = await Card();
+        await ExecuteAsync("""
+            WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 102)
+            INSERT INTO BoardComments(Id, CardId, AuthorKind, AuthorLabel, Body, CreatedUTC, Kind, Changes)
+            SELECT 'past_' || i, c.Id, 'user', 'User', 'Edit', c.CreatedUTC, 'change',
+                json_object('title', json_object('to', 'past ' || i)) FROM n, BoardCards c;
+            """);
+        await store.UpdateCardAsync(root, card.Id, new(Title: "Latest"), Ct);
+        await store.AddCommentAsync(root, card.Id, BoardAuthor.User(), "Retain discussion", Ct);
+        Assert.Equal(0, (await store.PruneHistoryAsync(default, Ct)).Changes); // offline
+        await service.SetPublishedAsync(root, card.BoardId, true, Ct);
+        Assert.Equal(3, (await store.PruneHistoryAsync(default, Ct)).Changes);
+
+        var link = (await store.GetSyncLinkAsync(root, card.BoardId, Ct))!;
+        await store.SaveSyncLinkAsync(link with { Cursor = 0 }, Ct);
+        Assert.Null((await service.SyncNowAsync(root, card.BoardId, Ct))!.LastError);
+        Assert.DoesNotContain(await store.GetCardHistoryAsync(root, card.Id, Ct), e => e.Id == "past_1");
+        client.SupportsOwnedRebuild = replace;
+        client.Entries.Clear();
+        var status = await service.SyncNowAsync(root, card.BoardId, Ct);
+        Assert.Null(status!.LastError);
+        Assert.Equal(0, status.Unsent);
+        Assert.Equal("Latest", client.Entries.Last(e => e.Kind == "change").Changes!.Value.GetProperty("title").GetProperty("to").GetString());
+        Assert.Contains(client.Entries, e => e.Body == "Retain discussion");
+        Assert.DoesNotContain(client.Entries, e => e.Id == "past_1");
+        Assert.True(await store.HasLogEntryAsync("past_1", Ct));
+    }
+
     [Fact]
     public async Task RecoveryRetriesTheSamePageAfterRateLimiting()
     {

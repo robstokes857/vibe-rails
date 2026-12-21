@@ -9,6 +9,12 @@ namespace VibeRails.Services.Board;
 public sealed record BoardHistoryRecord(string Id, string? CardKey, string Kind, string Author, string Body, DateTime CreatedUtc, string? Changes,
     string? AuthorKind = null, string? AuthorSessionId = null);
 
+/// <summary>Independent, restartable scan positions for layout groups and confirmed edits.</summary>
+public readonly record struct BoardHistoryCursor(string? BoardId = null, string? CardId = null, long Sequence = 0);
+
+/// <summary>Amounts removed in one pass and where to resume. The default cursor starts a new sweep.</summary>
+public readonly record struct BoardHistoryPruneResult(BoardHistoryCursor Next, int Layouts, int Changes);
+
 /// <summary>
 /// One board's link to its copy on viberails.ai (VB-51, <c>BoardSyncLinks</c>). <see cref="Cursor"/>
 /// is the last server sequence number applied locally; <see cref="LayoutHash"/> is the hash of the

@@ -64,6 +64,8 @@ public sealed partial class BoardStore
         return card is null ? [] : await ReadHistoryAsync(connection, card.Id, cancellationToken);
     }
 
+    internal const int HistoryLimit = 100;
+
     public async Task<IReadOnlyList<BoardHistoryRecord>?> GetHistoryAsync(string projectPath, string boardId, string? cardId,
         int offset, CancellationToken cancellationToken = default)
     {
@@ -76,31 +78,44 @@ public sealed partial class BoardStore
             if (card is null || card.BoardId != boardId) return null;
             cardId = card.Id;
         }
+        offset = Math.Max(0, offset);
+        if (offset >= HistoryLimit) return [];
+
+        // Sort metadata only. Both streams can have the same rowid, so carry the source through
+        // the page boundary. Fetch bodies and change JSON in the same SQLite read snapshot.
+        var cardFilter = cardId is null ? "" : "AND c.Id = $card";
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
-            SELECT Id, CardKey, Kind, Author, Body, CreatedUTC, Changes, AuthorKind, SessionId FROM (
-                SELECT h.Id, NULL AS CardKey, h.Kind, 'VibeRails' AS Author, h.Body, h.CreatedUTC, NULL AS Changes,
-                    NULL AS AuthorKind, NULL AS SessionId,
-                    1 AS LocalEntry, 0 AS RemoteSeq, h.rowid AS LocalOrder
+            WITH events AS (
+                SELECT h.Id, 1 AS Layout, h.rowid AS LocalOrder, NULL AS Seq, julianday(h.CreatedUTC) AS LocalTime
                 FROM BoardHistory h
                 WHERE h.BoardId = $board AND h.ProjectPath = $project{ProjectPathCollation} AND $card IS NULL
                 UNION ALL
-                SELECT m.Id, {CardKeySql}, m.Kind, m.AuthorLabel AS Author, m.Body, m.CreatedUTC, m.Changes,
-                    m.AuthorKind, m.SessionId,
-                    CASE WHEN m.RemoteSeq > 0 THEN 0 ELSE 1 END, COALESCE(m.RemoteSeq, 0), m.rowid
+                SELECT m.Id, 0, m.rowid, CASE WHEN m.RemoteSeq > 0 THEN m.RemoteSeq END,
+                    CASE WHEN m.RemoteSeq > 0 THEN NULL ELSE julianday(m.CreatedUTC) END
                 FROM BoardSyncLog m JOIN BoardCards c ON c.Id = m.CardId
-                JOIN BoardColumns k ON k.Id = c.ColumnId {CardPrefixJoinSql}
+                JOIN BoardColumns k ON k.Id = c.ColumnId
                 WHERE k.BoardId = $board AND c.ProjectPath = $project{ProjectPathCollation}
-                    AND ($card IS NULL OR c.Id = $card) AND m.Kind IN ('created', 'change', 'deleted')
-            ) ORDER BY LocalEntry DESC,
-                CASE WHEN LocalEntry = 0 THEN RemoteSeq END DESC,
-                CASE WHEN LocalEntry = 1 THEN julianday(CreatedUTC) END DESC,
-                LocalOrder DESC, Id DESC LIMIT 101 OFFSET $offset;
+                    {cardFilter} AND m.Kind IN ('created', 'change', 'deleted')
+            ), page AS MATERIALIZED (
+                SELECT * FROM events
+                ORDER BY Seq DESC NULLS FIRST, LocalTime DESC, LocalOrder DESC, Id DESC
+                LIMIT $limit OFFSET $offset
+            )
+            SELECT p.Id, CASE WHEN p.Layout = 0 THEN {CardKeySql} END, COALESCE(h.Kind, m.Kind),
+                COALESCE(m.AuthorLabel, 'VibeRails'), COALESCE(h.Body, m.Body), COALESCE(h.CreatedUTC, m.CreatedUTC),
+                m.Changes, m.AuthorKind, m.SessionId
+            FROM page p
+            LEFT JOIN BoardHistory h ON p.Layout = 1 AND h.rowid = p.LocalOrder
+            LEFT JOIN BoardComments m ON p.Layout = 0 AND m.rowid = p.LocalOrder
+            LEFT JOIN BoardCards c ON c.Id = m.CardId {CardPrefixJoinSql}
+            ORDER BY p.Seq DESC NULLS FIRST, p.LocalTime DESC, p.LocalOrder DESC, p.Id DESC;
             """;
         command.Parameters.AddWithValue("$board", boardId);
         command.Parameters.AddWithValue("$project", project);
         command.Parameters.AddWithValue("$card", (object?)cardId ?? DBNull.Value);
-        command.Parameters.AddWithValue("$offset", Math.Clamp(offset, 0, 1_000_000));
+        command.Parameters.AddWithValue("$offset", offset);
+        command.Parameters.AddWithValue("$limit", HistoryLimit - offset);
         var result = new List<BoardHistoryRecord>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))

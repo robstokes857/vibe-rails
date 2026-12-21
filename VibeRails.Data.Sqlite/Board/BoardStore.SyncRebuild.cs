@@ -156,6 +156,7 @@ public sealed partial class BoardStore
         var now = ToDb(DateTime.UtcNow);
         await ExecuteSharingAsync(db, tx, """
             UPDATE BoardDeletedCards SET RemoteSeq=0 WHERE BoardId=$board;
+            UPDATE BoardPrunedChanges SET RemoteSeq=NULL WHERE BoardId=$board;
             UPDATE BoardSyncLinks SET RemoteBoardId=$remote, Cursor=0, LayoutHash=NULL,
                 ActivityAfter=NULL, LastSyncUTC=NULL, LastError=NULL, UpdatedUTC=$now WHERE BoardId=$board;
             UPDATE BoardSyncRebuilds SET Phase='upload', ReplacementRemoteBoardId=$remote, UpdatedUTC=$now

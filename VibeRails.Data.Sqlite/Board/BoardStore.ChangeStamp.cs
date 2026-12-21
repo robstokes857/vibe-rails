@@ -35,7 +35,7 @@ public sealed partial class BoardStore
         "BoardAttachmentContents", "BoardAttentionRequests", "BoardCardSequences", "BoardChecks",
         "BoardCodeQualityExemptions", "BoardCodeQualityIgnoreHistory", "BoardCodeQualityIgnores",
         "BoardContextSettings", "BoardDeletedCards", "BoardDeletedTrackerItems", "BoardDesktopActivity",
-        "BoardDisplaySequences", "BoardHistory", "BoardLaneAdditionalAutomations", "BoardLaneAutomationDispatch",
+        "BoardDisplaySequences", "BoardHistory", "BoardPrunedChanges", "BoardLaneAdditionalAutomations", "BoardLaneAutomationDispatch",
         "BoardLaneAutomations", "BoardLaneStepReports", "BoardLaneWorkflowSteps", "BoardLaneWorkflows",
         "BoardLaunchCardTypeFilters", "BoardLaunchEvents", "BoardLaunchLanes", "BoardLaunchReports", "BoardLaunchSelections",
         "BoardManagerFeature", "BoardManagerSessions", "BoardManagers", "BoardPendingAdditionalAutomations",

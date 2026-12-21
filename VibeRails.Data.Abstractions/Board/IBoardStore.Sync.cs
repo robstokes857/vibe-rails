@@ -27,6 +27,9 @@ public partial interface IBoardStore
     Task<IReadOnlyList<BoardCommentRecord>> GetCardHistoryAsync(string projectPath, string cardId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<BoardHistoryRecord>?> GetHistoryAsync(string projectPath, string boardId, string? cardId, int offset, CancellationToken cancellationToken = default);
 
+    /// <summary>One bounded pass over local layout history and superseded, settled card edits.</summary>
+    Task<BoardHistoryPruneResult> PruneHistoryAsync(BoardHistoryCursor cursor, CancellationToken cancellationToken = default);
+
     /// <summary>The board's link, or null when it was never published.</summary>
     Task<BoardSyncLinkRecord?> GetSyncLinkAsync(string projectPath, string boardId, CancellationToken cancellationToken = default);
 

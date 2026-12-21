@@ -56,8 +56,14 @@ CREATE INDEX IX_BoardColumns_Project ON BoardColumns(ProjectPath, Position);
 -- index IX_BoardComments_Card
 CREATE INDEX IX_BoardComments_Card ON BoardComments(CardId, CreatedUTC);
 
+-- index IX_BoardComments_History
+CREATE INDEX IX_BoardComments_History ON BoardComments(CardId, Kind, CreatedUTC, SyncBoardId, RemoteSeq, TransferRemoteSeq, Id) WHERE Kind IN ('created', 'change', 'deleted');
+
 -- index IX_BoardComments_RemoteSeq
 CREATE INDEX IX_BoardComments_RemoteSeq ON BoardComments(RemoteSeq) WHERE RemoteSeq > 0;
+
+-- index IX_BoardComments_SettledChanges
+CREATE INDEX IX_BoardComments_SettledChanges ON BoardComments(CardId, RemoteSeq) WHERE Kind = 'change' AND SyncBoardId IS NULL AND RemoteSeq > 0;
 
 -- index IX_BoardComments_TransferRemoteSeq
 CREATE INDEX IX_BoardComments_TransferRemoteSeq ON BoardComments(TransferRemoteSeq) WHERE SyncBoardId IS NOT NULL;
@@ -121,6 +127,12 @@ CREATE INDEX IX_BoardPendingAutomations_Due ON BoardPendingAutomations(DueUnixMs
 
 -- index IX_BoardProjectKeys_Prefix
 CREATE INDEX IX_BoardProjectKeys_Prefix ON BoardProjectKeys(Prefix);
+
+-- index IX_BoardPrunedChanges_Card
+CREATE INDEX IX_BoardPrunedChanges_Card ON BoardPrunedChanges(CardId);
+
+-- index IX_BoardPrunedChanges_Sequence
+CREATE INDEX IX_BoardPrunedChanges_Sequence ON BoardPrunedChanges(BoardId, RemoteSeq);
 
 -- index IX_BoardResearchProgress_Requested
 CREATE INDEX IX_BoardResearchProgress_Requested ON BoardResearchProgress(RequestedUTC) WHERE RequestedUTC IS NOT NULL;
@@ -319,6 +331,9 @@ CREATE TABLE BoardPendingAutomations ( CardId TEXT PRIMARY KEY REFERENCES BoardC
 
 -- table BoardProjectKeys
 CREATE TABLE BoardProjectKeys ( ProjectPath TEXT PRIMARY KEY COLLATE NOCASE, Prefix TEXT NOT NULL, CreatedUTC TEXT NOT NULL );
+
+-- table BoardPrunedChanges
+CREATE TABLE BoardPrunedChanges ( Id TEXT PRIMARY KEY, BoardId TEXT NOT NULL REFERENCES Boards(Id) ON DELETE CASCADE, CardId TEXT NOT NULL REFERENCES BoardCards(Id) ON DELETE CASCADE, RemoteSeq INTEGER ) WITHOUT ROWID;
 
 -- table BoardRecallEmbeddings
 CREATE TABLE BoardRecallEmbeddings ( CardId TEXT PRIMARY KEY REFERENCES BoardCards(Id) ON DELETE CASCADE, Version TEXT NOT NULL, Embedding TEXT NOT NULL);

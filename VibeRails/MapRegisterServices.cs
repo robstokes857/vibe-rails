@@ -504,6 +504,7 @@ namespace VibeRails
                     if (!isFakeCliTestProcess) serviceCollection.AddHostedService<DecoyCleanupJob>();
                     // A UI-test host shares the developer's board.db; it must not process real cards.
                     if (!isFakeCliTestProcess) serviceCollection.AddHostedService<BoardCardPostProcessingJob>();
+                    if (!isFakeCliTestProcess) serviceCollection.AddHostedService<BoardHistoryRetentionJob>();
                     serviceCollection.AddHttpClient(Services.Board.Research.BoardResearchClient.ClientName,
                             client => client.Timeout = TimeSpan.FromSeconds(65))
                         .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler

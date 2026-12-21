@@ -2243,6 +2243,8 @@ public sealed partial class BoardStore : IBoardStore
         // Additive, no backfill (BoardStore.TrackerReconnect.cs).
         SqliteMigrationRunner.Apply(connection, "board-tracker-reconnect", 1, MigrationKind.Additive, (db, transaction) =>
             SqliteSchema.Execute(db, transaction, TrackerReconnectSchemaSql));
+        SqliteMigrationRunner.Apply(connection, "board-history", 1, MigrationKind.Additive, (db, transaction) =>
+            SqliteSchema.Execute(db, transaction, HistoryRetentionSchemaSql));
         ReconcileDerivedRows(connection);
     }
 

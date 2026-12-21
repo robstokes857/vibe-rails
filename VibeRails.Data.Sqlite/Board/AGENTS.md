@@ -1,5 +1,13 @@
 # Board persistence
 
+Local History (VIBE-433) has a [retention contract](../../VibeRails/Services/Board/SYNC.md#local-history-retention-vibe-433).
+`board-history/1` adds indexes and `BoardPrunedChanges` without rewriting existing rows.
+`BoardStore.HistoryRetention.cs` is the only maintenance path for superseded edits. Keep
+its selection and receipt insertion in the same snapshot as the delete. Preserve the
+server sequence and the local outbox order independently. The compact receipts participate
+in pull deduplication, acknowledgement checks, account changes and recovery. Never prune
+research, discussion, unsent entries or deletion markers to satisfy a display limit.
+
 Research versions (VIBE-410, `BoardStore.ResearchVersions.cs`) add no schema. A version is a
 BoardComments row: the Research comment automatic research writes (`Kind='comment'`, system author
 `Card research`), or a `change` row whose `Changes` has `research.to` (`text`, `summary`; a null

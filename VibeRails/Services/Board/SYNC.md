@@ -281,15 +281,17 @@ shared boards on the website only.
 ## Conversation and history
 
 Comments includes agent checkpoints and legacy notes. Card settings and Board settings each have a
-collapsed History view, fetched only when opened and paged in groups of 100. History includes
+collapsed History view, fetched only when opened. The desktop shows the first 100 events in
+each view, including across offset requests. History includes
 card creation, supported field changes, deletion, and board/lane layout changes. Recorded field
 values can be expanded for inspection. Routine card reads, MCP tools, and launch prompts never
 include History. There is no History MCP tool.
 
-History is diagnostic, not an undo mechanism. Description entries retain the new description;
-older entries remain available. Existing data is retained without a historical conversion.
-Board/lane history is local on each side; the website records layout snapshots as it receives
-them. Reordering cards within a lane and machine-local resources are outside the sync protocol.
+History is diagnostic. Description entries contain the new description. Older superseded
+edits can expire under [local history retention](#local-history-retention-vibe-433).
+Each side records its own board and lane history. The website records layout snapshots as
+it receives them. Reordering cards within a lane and machine-local resources are outside the
+sync protocol.
 
 Synchronized card history follows the server sequence, so clock skew and offline timestamps
 cannot reverse the order that decides a conflict. The desktop places local-only, rejected and
@@ -302,6 +304,33 @@ sequence. A snapshot pins the two streams while paging. SQL selects at most 101 
 rows before loading the selected payloads; History and sync pull responses use a conservative
 8 MiB budget. Hosted comments/notes load in pages of 20 with a sequence cursor. Board polling
 reads summaries with at most 180 description characters per card.
+
+### Local history retention (VIBE-433)
+
+The desktop selects up to 100 events from indexed metadata before loading message bodies
+and changed values. This limit applies to the settings views. It leaves sync paging, the
+discussion and the dedicated research version history independent.
+
+While a root backend is open, a low-priority job starts a sweep every five minutes and yields
+to Board sync. Each pass in `board.db` removes at most 128 old layout rows and compacts up to
+64 old edits. A pass with more work resumes after two seconds. A busy writer leaves the
+scan position unchanged for a later attempt. Compaction preserves the poll change stamp
+within the same transaction, since it only removes edits that the editor and tiles never
+load. Opening a board, polling, reordering lanes and writing cards never run the sweep.
+
+- Keep the newest 100 `BoardHistory` entries per board. A deleted board needs no layout history.
+- Preserve the newest 100 confirmed, non-transferred changes per card. Only a plain single-field
+  edit with a confirmed replacement for the same field later in both server and insertion order
+  can lose its text. The pull cursor must cover the replacement and at least 100 later changes.
+  Keep pending, rejected, local-only, transferred, compound and unknown changes, research,
+  discussion, deletion markers and creation baselines. Skip shared copies and active rebuilds.
+- `BoardPrunedChanges` retains the entry, card and board IDs and delivery sequence in the same
+  transaction that releases the text. It blocks duplicate pulls and sequence collisions.
+  Recovery remaps receipts. A fresh destination gets the surviving edits, which include the
+  replacement values. Expired text is unavailable for later history exports and replays.
+- The limit controls diagnostic history and redundant text. Storage still grows with cards,
+  pending work, required records and compact receipts. SQLite can reuse freed pages. Cleanup
+  never vacuums the file or changes an existing backup, hosted record or legacy `state.db` table.
 
 ## What leaves the machine
 
@@ -423,9 +452,10 @@ Recovery retries a rate-limited page after the bounded standard `Retry-After` de
 the history already read; cancellation and repeated refusal leave local receipts untouched.
 The actual hosted history must corroborate a conflicting receipt; a malformed acknowledgement
 alone never resets the ledger. `IBoardStore.ReconcileOwnedSyncHistoryAsync` proves the fork and
-atomically remaps ordinary receipts by immutable entry identity, requeues missing local events,
-and appends fresh current-state baselines plus final local field/liveness corrections. Existing
-content, rejected entries and local-only metadata remain stored. When the server confirms the
+atomically remaps receipts by immutable entry identity, requeues missing retained events,
+and appends fresh current-state baselines plus final local field/liveness corrections.
+Compact receipts have no payload to requeue. Rejected entries and local-only metadata
+remain stored. When the server confirms the
 exact board's owner, the desktop records replacement intent, deletes that conflicting remote
 board, and publishes a fresh copy from the local host. `board-sync-rebuild/1` adds the resumable
 `BoardSyncRebuilds` ledger automatically; it does not rewrite existing application data at startup.
