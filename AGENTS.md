@@ -40,6 +40,15 @@ build/install scripts, and component documentation in this repository.
 [API_SEC.md](API_SEC.md) stays here as the API security contract and review gate.
 Read it before changing API exposure, authentication, or production listeners.
 
+## Repository identity and knowledge access
+
+Before changing sign-in, repository matching or knowledge sharing, consult the
+enterprise identity guidance in the [topic index](../vibe-books/INDEX.md) when
+the sibling checkout is available. Keep identity providers and Git hosts replaceable.
+Design for stable repository identities managed by the organization. A local Git
+remote or its hash can help match clones. It never proves membership or grants
+access to a knowledge base. VibeRails must enforce permissions on the server.
+
 ## Public repository boundary
 
 Treat tracked files as public, including terminal fixtures, generated documents and
