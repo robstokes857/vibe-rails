@@ -6,7 +6,7 @@ namespace VibeRails.Services.Board.Research;
 
 /// <summary>
 /// Writes a research line to the application log (<c>logs/vb-*.log</c>). Owner decision (VIBE-402,
-/// 2026-12-09): every request and response with viberails.ai is logged with its body, so a failed
+/// 2026-12-09): log exchanges with viberails.ai, omitting rich source exchange bodies, so a failed
 /// attempt can be diagnosed from the file. The API key travels only in a header, which is never logged.
 /// </summary>
 public delegate void BoardResearchLog(LogEventLevel level, string line);
@@ -18,10 +18,10 @@ public sealed partial class BoardResearchClient
 
     private readonly BoardResearchLog write = log ?? FileLog;
 
-    /// <summary>Sends one request and buffers at most <paramref name="limit"/> bytes, logging both sides in full.</summary>
+    /// <summary>Sends one request and logs the caller's diagnostic and the bounded response.</summary>
     /// <returns>The response (the caller disposes it) and its body, or null when the body could not be read.</returns>
     private async Task<(HttpResponseMessage Response, byte[]? Body)> ExchangeAsync(HttpRequestMessage request, string? requestBody,
-        int limit, CancellationToken ct)
+        int limit, CancellationToken ct, bool omitResponseBody = false)
     {
         var target = $"{request.Method} {request.RequestUri}";
         write(LogEventLevel.Information, $"[BoardResearch] Request {target}"
@@ -44,7 +44,7 @@ public sealed partial class BoardResearchClient
             {
                 await response.Content.LoadIntoBufferAsync(limit, ct);
                 body = await response.Content.ReadAsByteArrayAsync(ct);
-                text = Encoding.UTF8.GetString(body);
+                text = omitResponseBody ? $"[{body.Length} bytes, source response omitted]" : Encoding.UTF8.GetString(body);
             }
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)

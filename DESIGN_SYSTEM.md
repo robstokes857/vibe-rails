@@ -112,12 +112,14 @@ their existing exclusions.
 
 ## Automatic card research
 
-The desktop's Board settings offer an initially off **Automatically research new cards** switch.
-Explain before enabling that selected card details, related-card discussion and committed text
-files are sent through viberails.ai to OpenAI and retained by viberails.ai. Research covers future
-human-created cards, including hosted browser cards after desktop sync and items pulled from Jira
-or Azure DevOps; an open desktop is required. Say that findings are not posted to the tracker.
-State that uncommitted files are excluded. Preserve the original description.
+Research runs automatically for new human-created cards with a linked account and an open
+desktop. There is no Board switch or Pro requirement. This includes hosted browser cards
+after sync and new items pulled from Jira or Azure DevOps. Keep a read-only disclosure that
+selected card details, project and Board context, attachments, related discussion and relevant text
+files go through viberails.ai to OpenAI. VibeRails retains these exchanges. Research can read
+uncommitted files, other projects and personal folders for all eligible cards, including imports.
+It skips files ignored by Git and protected paths. Board members can see synced findings.
+Preserve the description and keep findings out of the tracker.
 
 Saved cards show a **Research** section directly under the description. It has one
 plain-language status line (waiting for a description, queued, researching, completed, outdated or
@@ -129,11 +131,17 @@ findings. Keep an accessible live status and dispose requests when the editor cl
 In the desktop Board, put a compact status badge at the upper right of the tile and the open
 card, clear of existing controls. Show a neutral clock and **Research in 15s** counting down
 from the last saved change, then **Research queued** until the desktop starts the attempt.
-Only **Researching card** gets an active spinner. Use a static icon for reduced motion.
+During either countdown, reveal **Send now** in place on hover or keyboard focus. Keep the
+action visible on touch screens. It skips the remaining wait for this saved card only. Keep
+the badge in place while sending and show **Research queued** if the worker is busy.
+
+Only running research gets an active spinner. Show elapsed time and the current research
+step on the badge, with a plain-language update in the Research section as work advances.
+Use a static icon for reduced motion and keep ticking seconds out of live announcements.
 Briefly show **Research complete** in the success tone when an attempt finishes. Show
 **Research failed** in the danger tone for a final failure. The one automatic retry waits
-a minute and shows its own countdown. Keep the ticking seconds out of live announcements.
-Hide the badge for cards that need a longer description, have been skipped or have research off.
+a minute and shows its own countdown. Hide the badge for cards that need a longer description,
+have been skipped or are ineligible.
 
 Findings are shown once (VIBE-409). The Research section draws the current research as a comment
 entry: the mark and name of whoever last changed it (**Card research** for the automatic

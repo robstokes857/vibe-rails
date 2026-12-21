@@ -17,7 +17,17 @@ public sealed record ResearchTurn(IReadOnlyList<ResearchCall> Calls, IReadOnlyLi
 /// The card snapshot and previous tool turns for one stateless provider step. The attempt id (the local
 /// run id) and the one-based step let viberails.ai group a run's stored steps under its card (VIBE-402).
 /// </summary>
-public sealed record ResearchRequest(ResearchCard Card, IReadOnlyList<ResearchTurn> Turns, string? AttemptId = null, int? Step = null);
+public sealed record ResearchRequest(ResearchCard Card, IReadOnlyList<ResearchTurn> Turns, string? AttemptId = null, int? Step = null)
+{
+    /// <summary>Only present when the linked service advertised support for rich sources.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ResearchSources? Sources { get; init; }
+}
+/// <summary>Bounded desktop context, prepared once for the entire attempt.</summary>
+public sealed record ResearchSources(string Project, string Board, string Context,
+    IReadOnlyList<ResearchAttachment> Attachments, bool LocalFiles);
+/// <summary>Metadata for every file on the current card and, where permitted, inline content.</summary>
+public sealed record ResearchAttachment(string Id, string Name, long Size, int? Lines, string? Text, string? Image, string Status);
 /// <summary>Either requested tool calls or a final brief, with confirmed usage for this step.</summary>
 public sealed record ResearchResponse(IReadOnlyList<ResearchCall> Calls, string? Brief, int InputTokens, int OutputTokens);
 
@@ -35,6 +45,8 @@ public interface IBoardResearchClient
     bool CanContinue(string accountFingerprint);
     /// <summary>Checks cached hosted availability before sending any card or source content.</summary>
     Task<bool> IsEnabledAsync(string accountFingerprint, CancellationToken ct);
+    /// <summary>Older relays only understand the original five tools.</summary>
+    bool SupportsSources(string accountFingerprint) => false;
     /// <summary>Sends one bounded provider step without automatically retrying uncertain outcomes.</summary>
     Task<ResearchResponse> StepAsync(string accountFingerprint, ResearchRequest request, CancellationToken ct);
 }
@@ -59,6 +71,12 @@ public sealed partial class BoardResearchClient(HttpClient http, Func<Settings>?
     /// <inheritdoc />
     public bool CanContinue(string accountFingerprint) => accountKeys.SameAccount(accountFingerprint, AccountFingerprint());
 
+    private static readonly ResearchJson SourceJson = new(new JsonSerializerOptions(JsonSerializerDefaults.Web)
+    {
+        // This is a JSON HTTP body only. Leave base64 '+' and non-ASCII text unexpanded.
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    });
+
     /// <inheritdoc />
     public async Task<ResearchResponse> StepAsync(string accountFingerprint, ResearchRequest request, CancellationToken ct)
     {
@@ -68,14 +86,18 @@ public sealed partial class BoardResearchClient(HttpClient http, Func<Settings>?
             throw new InvalidOperationException("Research account is unavailable.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(65));
-        // Serialized once so the log shows exactly the bytes sent.
-        var body = JsonSerializer.Serialize(request, ResearchJson.Default.ResearchRequest);
+        var body = JsonSerializer.Serialize(request, (request.Sources is null ? ResearchJson.Default : SourceJson).ResearchRequest);
+        if (System.Text.Encoding.UTF8.GetByteCount(body) > 8 * 1024 * 1024)
+            throw new InvalidOperationException("Research request was over the size limit.");
         using var message = new HttpRequestMessage(HttpMethod.Post, Endpoint)
         { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
         message.Headers.Add("X-Api-Key", current.ApiKey);
-        var (response, content) = await ExchangeAsync(message, body, 128 * 1024, deadline.Token);
+        var diagnostic = request.Sources is null ? body
+            : $"[card {request.Card.Key}, step {request.Step}, {request.Sources.Attachments.Count} attachments, source content omitted]";
+        var (response, content) = await ExchangeAsync(message, diagnostic, 128 * 1024, deadline.Token,
+            omitResponseBody: request.Sources is not null);
         using var _ = response;
-        // The status only: the body is in the log, and this message is what the attempt's outcome line repeats.
+        // The attempt outcome repeats the status only. A response might echo source data.
         if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"Research request failed: HTTP {(int)response.StatusCode}.");
         if (content is null) throw new InvalidOperationException("Research response was over the size limit.");
         if (!CanContinue(accountFingerprint)) throw new InvalidOperationException("Research account changed.");

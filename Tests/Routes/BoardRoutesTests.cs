@@ -292,6 +292,10 @@ public sealed partial class BoardRoutesTests : IAsyncLifetime
         commits.Setup(c => c.GetDiffAsync(It.IsAny<string>(), "abc1234abc1234abc1234abc1234abc1234abc12", It.IsAny<CancellationToken>()))
             .ReturnsAsync(new BoardCommitDiff([new BoardCommitDiffFile("a.cs", "csharp", "old", "new")], 1));
         builder.Services.AddSqliteBoardStorage(_ => Path.Combine(_root, "state.db"));
+        var research = new Mock<VibeRails.Services.Board.Research.IBoardResearchClient>(MockBehavior.Strict);
+        research.Setup(client => client.AccountFingerprint()).Returns("test-account");
+        builder.Services.AddSingleton(sp => new VibeRails.Services.Board.Research.BoardResearchService(
+            sp.GetRequiredService<IBoardStore>(), research.Object, null!));
         builder.Services.AddSingleton<ISearchIndexStore>(new SqliteSearchIndexStore(
             Path.Combine(_root, "search.db"), Path.Combine(_root, "state.db")));
         builder.Services.AddSingleton<IJobStore>(sp => new JobStore(_connectionString, sp.GetRequiredService<IBoardStore>()));
@@ -420,8 +424,14 @@ public sealed partial class BoardRoutesTests : IAsyncLifetime
         // VIBE-322: the card's stamp and the response's change token let the poll skip unchanged reads.
         Assert.Matches("^[0-9a-f]{16}$", activity.GetProperty("stamp").GetString());
         Assert.Matches("^[0-9a-f]{16}$", json.RootElement.GetProperty("changeToken").GetString());
-        Assert.Equal(7, activity.EnumerateObject().Count());
-        Assert.True(json.RootElement.GetRawText().Length < 300);
+        // A newly described human card carries a countdown, never its text or findings.
+        Assert.Equal(8, activity.EnumerateObject().Count());
+        var progress = activity.GetProperty("researchProgress");
+        Assert.Equal("queued", progress.GetProperty("state").GetString());
+        Assert.False(progress.TryGetProperty("brief", out _));
+        Assert.False(activity.TryGetProperty("title", out _));
+        Assert.False(activity.TryGetProperty("description", out _));
+        Assert.True(json.RootElement.GetRawText().Length < 512);
         Assert.False(activity.TryGetProperty("desktopAppName", out _));
         Assert.True(await boards.StartDesktopActivityAsync(_project, card.Id, "desktop", "ChatGPT", DateTime.UtcNow.AddMinutes(1), ct));
         await boards.EndDesktopActivityAsync("desktop", card.Id, ct);

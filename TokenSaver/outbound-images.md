@@ -40,6 +40,12 @@ includes declined conversions. No image cache is written to disk.
 
 ## Review measurements
 
+Automatic Board research uses `OutboundImages.OptimizeOpenAiAsync` before upload. It takes
+the effective Codex saver settings and the shared image flag. It shares the text cues,
+precision exclusions, pixel budget, codec, cache and smaller-output checks. Research prepares
+one batch per attempt and reuses it across provider steps. The desktop records content-free
+image metrics in the research log. The original attachments stay unchanged.
+
 The existing local exchange database records `ImagesResized`, `ImageCacheHits`,
 `ImageBytesSaved`, `ImageMicroseconds` and `ImageSkips` (reason counts). For the first
 week, group by provider and status and compare cold and warm processing costs.

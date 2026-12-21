@@ -67,8 +67,6 @@ public sealed class BoardResearchVersionsTests : IDisposable
     /// <summary>A human-made card whose automatic research has just saved <paramref name="brief"/>.</summary>
     private async Task<BoardCardRecord> ResearchedCardAsync(string brief = "Start in src/app.cs.")
     {
-        await store.EnsureDefaultColumnsAsync(root, Ct);
-        await store.SaveResearchSettingsAsync(root, (await store.GetBoardsAsync(root, Ct))[0].Id, true, Ct);
         var card = await CardAsync();
         var settled = (DateTime.UtcNow - TimeSpan.FromMinutes(2)).ToString("O", CultureInfo.InvariantCulture);
         await RowsAsync("UPDATE BoardCards SET UpdatedUTC = $at WHERE Id = $id RETURNING 1", reader => reader.GetInt32(0), ("$at", settled), ("$id", card.Id));
@@ -478,6 +476,21 @@ public sealed class BoardResearchVersionsTests : IDisposable
         var history = await HistoryAsync(card);
         Assert.Equal(new string?[] { "First findings.", "Second findings.", null }, history.Versions.Select(version => version.Text));
         Assert.Equal("user", history.Latest!.Author.Kind);
+    }
+
+    [Fact]
+    public async Task CrossProjectMovePreservesRemovedFindingsInHistoryWithoutRepublishingThem()
+    {
+        var card = await ResearchedCardAsync("Retained only in history.");
+        await service.RemoveResearchAsync(root, card.Id, BoardAuthor.User(), null, Ct);
+        var destination = Path.Combine(root, "website");
+        await store.EnsureDefaultColumnsAsync(destination, Ct);
+        var lane = (await store.GetMoveLanesAsync(null, Ct)).First(x => x.ProjectPath == destination);
+        await store.MoveCardAsync(root, card.Id, lane.ColumnId, null, false, Ct, target: new(lane, false));
+        var history = (await store.GetResearchHistoryAsync(destination, card.Id, 30, Ct))!;
+        Assert.Equal(new string?[] { "Retained only in history.", null }, history.Versions.Select(v => v.Text));
+        Assert.Empty((await store.GetCardDetailAsync(destination, card.Id, Ct))!.Comments);
+        Assert.DoesNotContain(await store.GetUnsentLogEntriesAsync(lane.BoardId, 100, Ct), e => e.Entry.Kind == "comment");
     }
 
     [Fact]

@@ -555,7 +555,8 @@ namespace VibeRails.DTOs
 
     // SkipAutomations (VB-34): move without recording a lane entry for the destination lane's
     // Automations. Per request, never sticky; the skip is recorded as a comment by the user.
-    public record MoveBoardCardRequest(string? ColumnId = null, int? Position = null, bool SkipAutomations = false);
+    public record MoveBoardCardRequest(string? ColumnId = null, int? Position = null, bool SkipAutomations = false,
+        string? BoardId = null, bool RefreshResearch = false);
     public record SetBoardCardPinRequest(bool Pinned);
     public record MergeBoardCardsRequest(string? TargetCard = null);
     // SyncToRemote is the provider-neutral name: false keeps the comment off a linked Jira issue or
@@ -2368,7 +2369,6 @@ namespace VibeRails.DTOs
     [JsonSerializable(typeof(SecurityChallengeResponse))]
     [JsonSerializable(typeof(PinStatusResponse))]
     // Kanban board DTOs
-    [JsonSerializable(typeof(BoardResearchSettings))]
     [JsonSerializable(typeof(BoardResearchStatus))]
     [JsonSerializable(typeof(BoardResearchHistoryResponse))]
     [JsonSerializable(typeof(BoardResearchVersionDto))]
@@ -2461,6 +2461,8 @@ namespace VibeRails.DTOs
     [JsonSerializable(typeof(CreateBoardCardRequest))]
     [JsonSerializable(typeof(UpdateBoardCardRequest))]
     [JsonSerializable(typeof(MoveBoardCardRequest))]
+    [JsonSerializable(typeof(BoardMoveLane[]))]
+    [JsonSerializable(typeof(BoardLaneEntryReport))]
     [JsonSerializable(typeof(MergeBoardCardsRequest))]
     [JsonSerializable(typeof(AddBoardCommentRequest))]
     [JsonSerializable(typeof(AddBoardNoteRequest))]

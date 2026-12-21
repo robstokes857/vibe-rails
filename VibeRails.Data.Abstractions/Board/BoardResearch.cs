@@ -3,10 +3,9 @@ using System.Text;
 
 namespace VibeRails.Services.Board;
 
-/// <summary>Local, explicit permission to research future human-created cards on this board.</summary>
-public sealed record BoardResearchSettings(bool Enabled = false, DateTime? EnabledUtc = null);
 /// <summary>Desktop-only badge state. DueUtc is the earliest possible start, including any retry delay.</summary>
-public sealed record BoardResearchProgress(string State, DateTime? DueUtc = null, DateTime? EndedUtc = null, bool Retry = false);
+public sealed record BoardResearchProgress(string State, DateTime? DueUtc = null, DateTime? EndedUtc = null,
+    bool Retry = false, DateTime? StartedUtc = null, int? Step = null, int? SourceCount = null);
 /// <summary>
 /// Current research attempt; the brief is also saved as an ordinary, syncable comment. Besides the
 /// stored states, <c>queued</c> means an automatic attempt is due, <c>waiting</c> that the description
@@ -68,17 +67,17 @@ public partial interface IBoardStore
 {
     /// <summary>Reads at most three recent visible discussion excerpts, bounded before materialization.</summary>
     Task<IReadOnlyList<string>> GetResearchDiscussionAsync(string projectPath, string cardId, CancellationToken ct = default);
-    /// <summary>Reads the Board's research consent, or null for a foreign or missing Board.</summary>
-    Task<BoardResearchSettings?> GetResearchSettingsAsync(string projectPath, string boardId, CancellationToken ct = default);
-    /// <summary>Changes consent for future cards and cancels pending attempts when disabling it.</summary>
-    Task<BoardResearchSettings?> SaveResearchSettingsAsync(string projectPath, string boardId, bool enabled, CancellationToken ct = default);
     /// <summary>Reads current research state and cumulative confirmed usage for a project-scoped card.</summary>
     Task<BoardResearchStatus?> GetResearchStatusAsync(string projectPath, string cardId, CancellationToken ct = default);
+    /// <summary>Shortens just the displayed countdown, conditional on the card still awaiting that attempt.</summary>
+    Task<BoardResearchStatus?> SendResearchNowAsync(string projectPath, string cardId, DateTime dueUtc, CancellationToken ct = default);
+    /// <summary>Records only the current step number and how many sources the attempt has read.</summary>
+    Task ReportResearchStepAsync(BoardResearchClaim claim, int step, int sourceCount, CancellationToken ct = default);
     /// <summary>Lists a bounded batch of cards an automatic attempt may be due for.</summary>
     Task<IReadOnlyList<string>> GetResearchCandidatesAsync(string projectPath, CancellationToken ct = default);
     /// <summary>Atomically claims a due automatic attempt across root processes, or records a small change.</summary>
     Task<BoardResearchClaim?> ClaimResearchAsync(string projectPath, string cardId, CancellationToken ct = default);
-    /// <summary>Checks the claim, Board consent, description and current research version.</summary>
+    /// <summary>Checks the claim, card eligibility, description and current research version.</summary>
     Task<bool> IsResearchCurrentAsync(BoardResearchClaim claim, CancellationToken ct = default);
     /// <summary>Records cumulative confirmed usage for an attempt, even if that attempt was cancelled or replaced.</summary>
     Task RecordResearchUsageAsync(BoardResearchClaim claim, int inputTokens, int outputTokens, CancellationToken ct = default);

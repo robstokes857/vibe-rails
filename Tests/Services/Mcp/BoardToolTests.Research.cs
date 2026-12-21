@@ -26,14 +26,11 @@ public sealed partial class BoardToolTests
     /// <summary>Saves automatic findings the way the research job does: one Research comment by VibeRails.</summary>
     private async Task SaveAutomaticResearchAsync(BoardCardRecord card, string brief)
     {
-        await _store.SaveResearchSettingsAsync(_project, card.BoardId, true, Ct);
         await using (var db = new SqliteConnection(_connectionString))
         {
             await db.OpenAsync(Ct);
             await using var settle = db.CreateCommand();
-            // Created after research was switched on, and unchanged for longer than 15 seconds.
-            settle.CommandText = "UPDATE BoardCards SET CreatedUTC = $now, UpdatedUTC = $quiet WHERE Id = $id";
-            settle.Parameters.AddWithValue("$now", DateTime.UtcNow.AddSeconds(5).ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+            settle.CommandText = "UPDATE BoardCards SET UpdatedUTC = $quiet WHERE Id = $id";
             settle.Parameters.AddWithValue("$quiet", DateTime.UtcNow.AddMinutes(-2).ToString("O", System.Globalization.CultureInfo.InvariantCulture));
             settle.Parameters.AddWithValue("$id", card.Id);
             await settle.ExecuteNonQueryAsync(Ct);

@@ -404,7 +404,7 @@ public static class BoardPromptComposer
         }
 
         builder.Append("Use add_board_comment for checkpoints, progress, decisions and the final handoff. All discussion belongs in Comments. ")
-            .Append("For relevant listed attachments, use read_board_attachment to view attached images or read Markdown/TXT using their ids. ")
+            .Append("Use read_board_attachment to view attached images or read text, including JSON and source files, by attachment ID. ")
             .Append("If the list says there are more attachments and you need them, get_board_card lists the rest. ")
             .Append("get_board_card lists comments and notes newest first and, on a large card, previews older entries: read them with before=<the id the reply names> or activity=all before repeating work an earlier session may have recorded. ")
             .Append("Legacy agent notes are included in Comments. ");

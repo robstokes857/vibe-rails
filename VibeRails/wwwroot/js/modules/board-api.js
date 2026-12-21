@@ -353,8 +353,16 @@ async function deleteBoardCardAsync(cardId) {
     return { ok: true };
 }
 
-async function moveBoardCardAsync(cardId, { columnId, position }) {
-    return call(`/cards/${enc(cardId)}/move`, 'POST', { columnId, position });
+async function getMoveDestinationsAsync(extra = {}) {
+    return call('/move-destinations', 'GET', null, extra);
+}
+
+async function previewBoardMoveAsync(cardId, boardId, columnId, extra = {}) {
+    return call(`/cards/${enc(cardId)}/move-preview?boardId=${enc(boardId)}&columnId=${enc(columnId)}`, 'GET', null, extra);
+}
+
+async function moveBoardCardAsync(cardId, { columnId, position, boardId, refreshResearch }) {
+    return call(`/cards/${enc(cardId)}/move`, 'POST', { columnId, position, boardId, refreshResearch });
 }
 
 /** Start work: the server opens a terminal tab with the card prepended to the LLM's initial message. */
@@ -582,6 +590,8 @@ export const BoardApi = {
     updateBoardCardAsync,
     deleteBoardCardAsync,
     moveBoardCardAsync,
+    getMoveDestinationsAsync,
+    previewBoardMoveAsync,
     launchBoardCardAsync,
     getCardLinkCandidatesAsync,
     getProjectCardCandidatesAsync,

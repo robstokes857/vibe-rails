@@ -8,7 +8,7 @@ using Xunit;
 namespace Tests.Services.Board;
 
 [Collection("ProcessEnvIsolation")]
-public sealed class BoardResearchTests : IDisposable
+public sealed partial class BoardResearchTests : IDisposable
 {
     private readonly string root = Path.Combine(Path.GetTempPath(), "board-research-" + Guid.NewGuid().ToString("N"));
     private readonly BoardStore store;
@@ -21,11 +21,9 @@ public sealed class BoardResearchTests : IDisposable
     private const string Request = "Original request with enough detail";
 
     /// <summary>A card due for research: described, and unchanged for longer than the quiet period.</summary>
-    private async Task<BoardCardRecord> CardAsync(bool enable = true, bool agent = false, string description = Request)
+    private async Task<BoardCardRecord> CardAsync(bool agent = false, string description = Request)
     {
         await store.EnsureDefaultColumnsAsync(root, Ct);
-        var board = (await store.GetBoardsAsync(root, Ct))[0];
-        if (enable) await store.SaveResearchSettingsAsync(root, board.Id, true, Ct);
         var card = await store.CreateCardAsync(root, new(null, "Research me", description, null, "medium", null, [], false,
             AgentMade: agent), Ct);
         await SettleAsync(card.Id);
@@ -56,6 +54,74 @@ public sealed class BoardResearchTests : IDisposable
     }
 
     [Fact]
+    public async Task SendNowPrioritizesOnlyTheSelectedCardAndConsumesTheExistingRetry()
+    {
+        var ordinary = await CardAsync();
+        var card = await CardAsync();
+        await store.UpdateCardAsync(root, card.Id, new(Title: "Just saved"), Ct);
+        var due = (await ProgressAsync(card))!.DueUtc!.Value;
+        Assert.Equal([ordinary.Id], await store.GetResearchCandidatesAsync(root, Ct));
+        var client = new ScriptedClient((_, _) => throw new InvalidOperationException("Offline"));
+        var service = new BoardResearchService(store, client, null!);
+        var wake = service.WaitForNextPassAsync(Ct);
+        var requested = await service.SendNowAsync(root, card.Id, due, Ct);
+        await wake.WaitAsync(TimeSpan.FromSeconds(2), Ct);
+        Assert.Equal(new BoardResearchProgress("queued"), requested!.Progress);
+        Assert.Equal(requested.Progress, await ProgressAsync(card));
+        Assert.Equal([card.Id, ordinary.Id], await store.GetResearchCandidatesAsync(root, Ct));
+        await Assert.ThrowsAsync<BoardConflictException>(() => service.SendNowAsync(root, card.Id, due, Ct));
+        await service.RunOnceAsync(root, Ct);
+        var retry = (await ProgressAsync(card))!;
+        Assert.True(retry.Retry);
+        Assert.NotNull(retry.DueUtc);
+        Assert.Null(await store.ClaimResearchAsync(root, card.Id, Ct));
+        await Assert.ThrowsAsync<BoardConflictException>(() => service.SendNowAsync(root, card.Id, due, Ct));
+        await service.SendNowAsync(root, card.Id, retry.DueUtc.Value, Ct);
+        Assert.Equal(new BoardResearchProgress("queued", Retry: true), await ProgressAsync(card));
+        await service.RunOnceAsync(root, Ct);
+        Assert.Equal(2, client.Count);
+        Assert.Equal("failed", (await ProgressAsync(card))!.State);
+        await Assert.ThrowsAsync<BoardConflictException>(() => service.SendNowAsync(root, card.Id, retry.DueUtc.Value, Ct));
+        Assert.Equal([ordinary.Id], await store.GetResearchCandidatesAsync(root, Ct));
+    }
+
+    [Fact]
+    public async Task SendNowRequiresALinkedAccountAndCannotResurrectAnIneligibleCard()
+    {
+        var card = await CardAsync();
+        await store.UpdateCardAsync(root, card.Id, new(Title: "Ready for research"), Ct);
+        var due = (await ProgressAsync(card))!.DueUtc!.Value;
+        var unlinked = new ScriptedClient((_, _) => throw new InvalidOperationException()) { Account = null };
+        var service = new BoardResearchService(store, unlinked, null!);
+        await Assert.ThrowsAsync<BoardConflictException>(() => service.SendNowAsync(root, card.Id, due, Ct));
+        Assert.Equal(due, (await ProgressAsync(card))!.DueUtc);
+        Assert.Empty(await store.GetResearchCandidatesAsync(root, Ct));
+        var agent = await CardAsync(agent: true);
+        await Assert.ThrowsAsync<BoardConflictException>(() => store.SendResearchNowAsync(root, agent.Id, due, Ct));
+        Assert.Null(await ProgressAsync(agent));
+    }
+
+    [Fact]
+    public async Task SendNowCannotFollowAnotherEditOrStartOnceAnAgentTakesTheCard()
+    {
+        var card = await CardAsync();
+        await store.UpdateCardAsync(root, card.Id, new(Title: "First edit"), Ct);
+        var due = (await ProgressAsync(card))!.DueUtc!.Value;
+        await store.SendResearchNowAsync(root, card.Id, due, Ct);
+        await store.UpdateCardAsync(root, card.Id, new(Title: "Second edit"), Ct);
+        var next = (await ProgressAsync(card))!.DueUtc!.Value;
+        Assert.NotEqual(due, next);
+        Assert.Null(await store.ClaimResearchAsync(root, card.Id, Ct));
+        await Assert.ThrowsAsync<BoardConflictException>(() => store.SendResearchNowAsync(root, card.Id, due, Ct));
+        await store.SendResearchNowAsync(root, card.Id, next, Ct);
+        await store.LinkSessionAsync(root, card.Id, "session", null, "base:codex", "codex", "Codex", "mcp", Ct);
+        Assert.Null(await ProgressAsync(card));
+        Assert.Empty(await store.GetResearchCandidatesAsync(root, Ct));
+        Assert.Null(await store.ClaimResearchAsync(root, card.Id, Ct));
+        await Assert.ThrowsAsync<BoardConflictException>(() => store.SendResearchNowAsync(root, card.Id, next, Ct));
+    }
+
+    [Fact]
     public async Task TileAndDialogUseTheSameFifteenSecondDeadlineAndIndependentRetry()
     {
         var card = await CardAsync();
@@ -81,8 +147,7 @@ public sealed class BoardResearchTests : IDisposable
         Assert.Equal(new BoardResearchProgress("queued", (await store.GetCardDetailAsync(root, card.Id, Ct))!.Card.UpdatedUtc.AddSeconds(15)),
             await ProgressAsync(card));
         Assert.NotNull(await store.ClaimResearchAsync(root, card.Id, Ct));
-        await store.SaveResearchSettingsAsync(root, card.BoardId, false, Ct);
-        Assert.Null(await ProgressAsync(card));
+        Assert.Equal("running", (await ProgressAsync(card))!.State);
     }
 
     /// <summary>Moves the end of the card's last attempt two minutes back, past the retry delay.</summary>
@@ -96,9 +161,13 @@ public sealed class BoardResearchTests : IDisposable
     }
 
     [Fact]
-    public async Task OptInIncludesOnlyFutureHumanCards_AndClaimsOnceAcrossConnections()
+    public async Task AutomaticResearchIncludesOnlyNewHumanCards_AndClaimsOnceAcrossConnections()
     {
-        var old = await CardAsync(false);
+        var old = await CardAsync();
+        await SqlAsync("""
+            UPDATE BoardCards SET CreatedUTC = $old WHERE Id = $id;
+            INSERT INTO BoardResearchSettings(BoardId, Enabled, EnabledUTC) VALUES ($board, 0, $old);
+            """, ("$old", Ago(TimeSpan.FromDays(1))), ("$id", old.Id), ("$board", old.BoardId));
         var card = await CardAsync();
         var agent = await CardAsync(agent: true);
         Assert.Equal([card.Id], await store.GetResearchCandidatesAsync(root, Ct));
@@ -109,6 +178,8 @@ public sealed class BoardResearchTests : IDisposable
         Assert.Single(claims, c => c is not null);
         Assert.Equal("running", (await store.GetResearchStatusAsync(root, card.Id, Ct))!.State);
         Assert.Equal("off", (await store.GetResearchStatusAsync(root, old.Id, Ct))!.State);
+        Assert.Null(await ProgressAsync(old));
+        Assert.Null(await store.ClaimResearchAsync(root, old.Id, Ct));
         Assert.Equal("off", (await store.GetResearchStatusAsync(root, agent.Id, Ct))!.State);
         Assert.Null(await store.ClaimResearchAsync(root, agent.Id, Ct));
         Assert.Null(await store.ClaimResearchAsync(root + "other", card.Id, Ct));
@@ -128,7 +199,7 @@ public sealed class BoardResearchTests : IDisposable
     }
 
     [Fact]
-    public async Task HostedCreationsOptInThroughThePortableCreationMarker()
+    public async Task HostedCreationsRequireThePortableCreationMarker()
     {
         var local = await CardAsync();
         var index = 0;
@@ -147,8 +218,7 @@ public sealed class BoardResearchTests : IDisposable
 
     /// <summary>
     /// Items pulled from Jira or Azure DevOps are new cards on their board (owner decision, 2026-12-11):
-    /// researched like a typed card once research is on there, while items pulled before that stay old
-    /// cards. The findings stay local: the Research comment is never queued for the tracker.
+    /// researched from the first pull. The Research comment is never queued for the tracker.
     /// </summary>
     [Fact]
     public async Task JiraAndAzureDevOpsImportsAreResearched_AndTheFindingsAreNotSentToTheTracker()
@@ -167,17 +237,12 @@ public sealed class BoardResearchTests : IDisposable
         BoardJiraLinkRecord Issue(int number) =>
             new("", "jira_aaaaaaaaaaaa", (100 + number).ToString(System.Globalization.CultureInfo.InvariantCulture), $"PROJ-{number}", null, DateTime.UtcNow, DateTime.UtcNow);
 
-        var earlier = (await store.CreateJiraCardAsync(root, Pulled(jiraLane, "Pulled before research"), Issue(1), Ct))!;
-        await store.SaveResearchSettingsAsync(root, jiraBoard.Id, true, Ct);
-        await store.SaveResearchSettingsAsync(root, adoBoard.Id, true, Ct);
-        var jira = (await store.CreateJiraCardAsync(root, Pulled(jiraLane, "From Jira"), Issue(2), Ct))!;
+        var jira = (await store.CreateJiraCardAsync(root, Pulled(jiraLane, "From Jira"), Issue(1), Ct))!;
         var ado = (await store.CreateAdoCardAsync(root, Pulled(adoLane, "From Azure DevOps"),
             new("", "ado_aaaaaaaaaaaa", 42, 1, DateTime.UtcNow, null, DateTime.UtcNow), Ct))!;
-        foreach (var card in new[] { earlier, jira, ado }) await SettleAsync(card.Id);
+        foreach (var card in new[] { jira, ado }) await SettleAsync(card.Id);
 
         Assert.Equal([jira.Id, ado.Id], await store.GetResearchCandidatesAsync(root, Ct));
-        Assert.Equal("off", (await store.GetResearchStatusAsync(root, earlier.Id, Ct))!.State);
-        Assert.Null(await ProgressAsync(earlier));
         foreach (var card in new[] { jira, ado })
         {
             Assert.Equal("queued", (await ProgressAsync(card))!.State);
@@ -219,8 +284,13 @@ public sealed class BoardResearchTests : IDisposable
         var shared = await store.ImportSharedBoardAsync(root,
             new(Guid.NewGuid().ToString("D"), "Shared", "VB", null, [new("col_shared", "Todo", null, 0)], false, 0), "test-account", Ct);
         var target = (await store.CreateSyncedCardAsync(root, "card_000000000077", "VB-ZZZZZ-7",
-            new("col_shared", "Read-only evidence", "Source", null, "medium", null, [], false, BoardId: shared.Id),
-            BoardAuthor.User(), new("log_shared_created", 1, DateTime.UtcNow, BoardId: shared.Id), Ct))!;
+            new("col_shared", "Read-only evidence", Request, null, "medium", null, [], false, BoardId: shared.Id),
+            BoardAuthor.User(), new("log_shared_created", 1, DateTime.UtcNow, "Created remotely",
+                """{"researchEligible":{"to":true}}""", shared.Id), Ct))!;
+        await SettleAsync(target.Id);
+        Assert.Equal("off", (await store.GetResearchStatusAsync(root, target.Id, Ct))!.State);
+        Assert.Null(await store.ClaimResearchAsync(root, target.Id, Ct));
+        Assert.Equal([card.Id], await store.GetResearchCandidatesAsync(root, Ct));
         var claim = (await store.ClaimResearchAsync(root, card.Id, Ct))!;
         var tools = new BoardResearchTools(store, null!, claim);
         await tools.ExecuteAsync(new("read", "read_card", "{\"key\":\"" + target.Key + "\"}"), Ct);
@@ -233,15 +303,12 @@ public sealed class BoardResearchTests : IDisposable
         Assert.Empty(saved.LinkedCards);
     }
 
-    [Theory]
-    [InlineData("edit")]
-    [InlineData("disable")]
-    public async Task LateResultsCannotOverwriteALargeEditOrDisabledSetting(string change)
+    [Fact]
+    public async Task LateResultsCannotOverwriteALargeEdit()
     {
         var card = await CardAsync();
         var claim = (await store.ClaimResearchAsync(root, card.Id, Ct))!;
-        if (change == "edit") await store.UpdateCardAsync(root, card.Id, new(Description: "Something else entirely: rewrite the export"), Ct);
-        if (change == "disable") await store.SaveResearchSettingsAsync(root, card.BoardId, false, Ct);
+        await store.UpdateCardAsync(root, card.Id, new(Description: "Something else entirely: rewrite the export"), Ct);
         Assert.False(await store.IsResearchCurrentAsync(claim, Ct));
         Assert.False(await store.FinishResearchAsync(claim, "complete", "STALE RESEARCH", [], 10, 2, null, Ct));
         Assert.DoesNotContain((await store.GetCardDetailAsync(root, card.Id, Ct))!.Comments, c => c.Body.Contains("STALE RESEARCH"));
@@ -434,16 +501,23 @@ public sealed class BoardResearchTests : IDisposable
     public async Task StepsCarryTheAttemptIdAndStepNumber()
     {
         var card = await CardAsync();
+        var related = await CardAsync(agent: true);
         var requests = new List<ResearchRequest>();
-        var client = new ScriptedClient((request, _) =>
+        var progress = new List<BoardResearchProgress>();
+        var client = new ScriptedClient(async (request, _) =>
         {
+            progress.Add((await ProgressAsync(card))!);
             requests.Add(request with { Turns = [.. request.Turns] });
-            return Task.FromResult(request.Turns.Count == 0
-                ? new ResearchResponse([new("read", "read_card", "{\"key\":\"" + card.Key + "\"}")], null, 1, 1)
-                : new ResearchResponse([], "Findings", 1, 1));
+            return request.Turns.Count == 0
+                ? new ResearchResponse([new("read", "read_card", "{\"key\":\"" + related.Key + "\"}")], null, 1, 1)
+                : new ResearchResponse([], "Findings", 1, 1);
         });
         await new BoardResearchService(store, client, null!).RunOnceAsync(root, Ct);
         Assert.Equal([1, 2], requests.Select(r => r.Step!.Value));
+        Assert.Equal([1, 2], progress.Select(p => p.Step!.Value));
+        Assert.Equal([0, 1], progress.Select(p => p.SourceCount!.Value));
+        Assert.NotNull(Assert.Single(progress.Select(p => p.StartedUtc).Distinct()));
+        Assert.Null((await ProgressAsync(card))!.Step);
         Assert.Single(requests.Select(r => r.AttemptId).Distinct());
         Assert.StartsWith("research_", requests[0].AttemptId);
         Assert.Equal(card.Key, requests[0].Card.Key);
@@ -583,6 +657,22 @@ public sealed class BoardResearchTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task ExistingAttemptSurvivesUpgradeAndMoveToAnotherLocalBoard()
+    {
+        var card = await CardAsync();
+        var claim = (await store.ClaimResearchAsync(root, card.Id, Ct))!;
+        await SqlAsync("UPDATE BoardCards SET CreatedUTC = $old WHERE Id = $id", ("$old", Ago(TimeSpan.FromDays(1))), ("$id", card.Id));
+        var other = await store.CreateBoardAsync(root, "Another board", Ct);
+        var lane = (await store.GetColumnsAsync(root, Ct, other.Id))[0];
+        await store.MoveCardAsync(root, card.Id, lane.Id, null, Ct);
+        Assert.True(await store.IsResearchCurrentAsync(claim, Ct));
+        Assert.Equal("running", (await store.GetResearchStatusAsync(root, card.Id, Ct))!.State);
+        Assert.True(await store.FinishResearchAsync(claim, "complete", "Findings", [], 1, 2, null, Ct));
+        await EditAsync(card.Id, "A completely different request for another round of research");
+        Assert.Equal([card.Id], await store.GetResearchCandidatesAsync(root, Ct));
+    }
+
     [Theory]
     [InlineData("status")]
     [InlineData("candidates")]
@@ -592,13 +682,12 @@ public sealed class BoardResearchTests : IDisposable
         var card = await CardAsync();
         var claim = (await store.ClaimResearchAsync(root, card.Id, Ct))!;
         await store.RecordResearchUsageAsync(claim, 20, 5, Ct);
-        var other = await store.CreateBoardAsync(root, "No research", Ct);
-        var lane = (await store.GetColumnsAsync(root, Ct, other.Id))[0];
-        await store.MoveCardAsync(root, card.Id, lane.Id, null, Ct);
+        // Simulate a source correction by a sync writer. A remote card without a creation marker is excluded.
+        await SqlAsync("UPDATE BoardCards SET RemoteCreated = 1 WHERE Id = $id", ("$id", card.Id));
         if (entry == "status") Assert.False((await store.GetResearchStatusAsync(root, card.Id, Ct))!.Pending);
         if (entry == "candidates") Assert.Empty(await store.GetResearchCandidatesAsync(root, Ct));
         if (entry == "claim") Assert.Null(await store.ClaimResearchAsync(root, card.Id, Ct));
-        await store.MoveCardAsync(root, card.Id, card.ColumnId, null, Ct);
+        await SqlAsync("UPDATE BoardCards SET RemoteCreated = 0 WHERE Id = $id", ("$id", card.Id));
         var status = (await store.GetResearchStatusAsync(root, card.Id, Ct))!;
         Assert.Equal("cancelled", status.State);
         Assert.Equal("ineligible", status.Reason);
@@ -658,7 +747,6 @@ public sealed class BoardResearchTests : IDisposable
         await CommitAsync(root, ["outside.cs", "app/inside.cs"], "code");
         var app = Path.Combine(root, "app");
         await store.EnsureDefaultColumnsAsync(app, Ct);
-        await store.SaveResearchSettingsAsync(app, (await store.GetBoardsAsync(app, Ct))[0].Id, true, Ct);
         var card = await store.CreateCardAsync(app, new(null, "Research me", Request, null, "medium", null, [], false), Ct);
         await SettleAsync(card.Id);
         var tool = new BoardResearchTools(store, null!, (await store.ClaimResearchAsync(app, card.Id, Ct))!);
@@ -691,7 +779,10 @@ public sealed class BoardResearchTests : IDisposable
         public int Count { get; private set; }
         public int Checks { get; private set; }
         public bool Enabled { get; init; } = true;
-        public string AccountFingerprint() => "account";
+        public bool Enhanced { get; init; }
+        public bool SupportsSources(string accountFingerprint) => Enhanced;
+        public string? Account { get; init; } = "account";
+        public string? AccountFingerprint() => Account;
         public bool CanContinue(string accountFingerprint) => true;
         public Task<bool> IsEnabledAsync(string accountFingerprint, CancellationToken ct) { Checks++; return Task.FromResult(Enabled); }
         public Task<ResearchResponse> StepAsync(string account, ResearchRequest request, CancellationToken ct) { Count++; return next(request, ct); }

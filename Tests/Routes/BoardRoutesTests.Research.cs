@@ -9,13 +9,56 @@ namespace Tests.Routes;
 public sealed partial class BoardRoutesTests
 {
     [Fact]
+    public async Task ResearchSendNowRequiresDashboardCredentialsProjectAndTheDisplayedCountdown()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = _app.Services.GetRequiredService<IBoardStore>();
+        await store.EnsureDefaultColumnsAsync(_project, ct);
+        await store.EnsureDefaultColumnsAsync(_project + "-foreign", ct);
+        var card = await store.CreateCardAsync(_project, new(null, "Card", "New card with enough detail", null, "medium", null, [], false), ct);
+        var foreign = await store.CreateCardAsync(_project + "-foreign", new(null, "Other", "Foreign card with enough detail", null, "medium", null, [], false), ct);
+        var waiting = await store.CreateCardAsync(_project, new(null, "Waiting", "", null, "medium", null, [], false), ct);
+        var path = $"/api/v1/board/cards/{card.Id}/research";
+        using var read = await SendAsync(HttpMethod.Get, path, "test-session", "test-tab");
+        using var json = await ReadJsonAsync(read);
+        var due = json.RootElement.GetProperty("progress").GetProperty("dueUtc").GetString();
+        var send = $"{path}/send-now?dueUtc={Uri.EscapeDataString(due!)}";
+        foreach (var credentials in new[] { (Session: (string?)null, Tab: (string?)null), ("test-session", null), (null, "test-tab") })
+        {
+            using var denied = await SendAsync(HttpMethod.Post, send, credentials.Session, credentials.Tab);
+            Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        }
+        using var tool = await SendAsContact(BoundToolContact("agent-tab"), send, "{}");
+        Assert.Equal(HttpStatusCode.Unauthorized, tool.StatusCode);
+        using var outside = await SendAsync(HttpMethod.Post, send.Replace(card.Id, foreign.Id), "test-session", "test-tab");
+        Assert.Equal(HttpStatusCode.NotFound, outside.StatusCode);
+        using var shortCard = await SendAsync(HttpMethod.Post, send.Replace(card.Id, waiting.Id), "test-session", "test-tab");
+        Assert.Equal(HttpStatusCode.Conflict, shortCard.StatusCode);
+        using var good = await SendAsync(HttpMethod.Post, send, "test-session", "test-tab");
+        good.EnsureSuccessStatusCode();
+        Assert.Equal(new BoardResearchProgress("queued"), (await store.GetResearchStatusAsync(_project, card.Id, ct))!.Progress);
+        using var duplicate = await SendAsync(HttpMethod.Post, send, "test-session", "test-tab");
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        var claim = await store.ClaimResearchAsync(_project, card.Id, ct);
+        Assert.NotNull(claim);
+        Assert.Null(await store.ClaimResearchAsync(_project, card.Id, ct));
+        await store.ReportResearchStepAsync(claim, 2, 3, ct);
+        using var activity = await PostJsonAsync("/api/v1/board/cards/activity", new { boardId = card.BoardId, cardIds = new[] { card.Id } });
+        using var cards = await ReadJsonAsync(activity);
+        var progress = cards.RootElement.GetProperty("cards")[0].GetProperty("researchProgress");
+        Assert.Equal(2, progress.GetProperty("step").GetInt32());
+        Assert.Equal(3, progress.GetProperty("sourceCount").GetInt32());
+        Assert.True(progress.GetProperty("startedUtc").GetDateTime() <= DateTime.UtcNow);
+        Assert.DoesNotContain(claim.RunId, progress.GetRawText());
+    }
+
+    [Fact]
     public async Task ResearchProgressIsScopedAndMatchesTheDialogWithoutSendingCardText()
     {
         var ct = TestContext.Current.CancellationToken;
         var store = _app.Services.GetRequiredService<IBoardStore>();
         await store.EnsureDefaultColumnsAsync(_project, ct);
         var boardId = (await store.GetBoardsAsync(_project, ct))[0].Id;
-        await store.SaveResearchSettingsAsync(_project, boardId, true, ct);
         var card = await store.CreateCardAsync(_project, new(null, "Test", "A private description with details", null, "medium", null, [], false), ct);
         var other = await store.CreateBoardAsync(_project, "Other board", ct);
         var outside = await store.CreateCardAsync(_project, new(null, "Other", "Excluded from this request", null, "medium", null, [], false, BoardId: other.Id), ct);
@@ -34,31 +77,32 @@ public sealed partial class BoardRoutesTests
     }
 
     [Fact]
-    public async Task ResearchRoutesRequireBothCredentialsAndScopeEveryReadAndWrite()
+    public async Task ResearchStatusRequiresBothCredentialsAndProjectScope_AndSettingsAreGone()
     {
         var ct = TestContext.Current.CancellationToken;
         var store = _app.Services.GetRequiredService<IBoardStore>();
         await store.EnsureDefaultColumnsAsync(_project, ct);
         await store.EnsureDefaultColumnsAsync(_project + "-foreign", ct);
         var board = (await store.GetBoardsAsync(_project, ct))[0];
-        var foreignBoard = (await store.GetBoardsAsync(_project + "-foreign", ct))[0];
-        await store.SaveResearchSettingsAsync(_project, board.Id, true, ct);
         var card = await store.CreateCardAsync(_project, new(null, "Research", "", null, "medium", null, [], false), ct);
         var foreign = await store.CreateCardAsync(_project + "-foreign", new(null, "Private", "", null, "medium", null, [], false), ct);
-        foreach (var (method, path, other, body) in new[] {
-            (HttpMethod.Get, $"boards/{board.Id}/research", $"boards/{foreignBoard.Id}/research", (object?)null),
-            (HttpMethod.Put, $"boards/{board.Id}/research", $"boards/{foreignBoard.Id}/research", new BoardResearchSettings(true)),
-            (HttpMethod.Get, $"cards/{card.Id}/research", $"cards/{foreign.Id}/research", null) })
+        var path = $"/api/v1/board/cards/{card.Id}/research";
+        foreach (var credentials in new[] { (Session: (string?)null, Tab: (string?)null), ("test-session", null), (null, "test-tab") })
         {
-            foreach (var credentials in new[] { (Session: (string?)null, Tab: (string?)null), ("test-session", null), (null, "test-tab") })
-            {
-                using var denied = await SendAsync(method, "/api/v1/board/" + path, credentials.Session, credentials.Tab, body);
-                Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
-            }
-            using var good = await SendAsync(method, "/api/v1/board/" + path, "test-session", "test-tab", body);
-            good.EnsureSuccessStatusCode();
-            using var outside = await SendAsync(method, "/api/v1/board/" + other, "test-session", "test-tab", body);
-            Assert.Equal(HttpStatusCode.NotFound, outside.StatusCode);
+            using var denied = await SendAsync(HttpMethod.Get, path, credentials.Session, credentials.Tab);
+            Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        }
+        using var good = await SendAsync(HttpMethod.Get, path, "test-session", "test-tab");
+        good.EnsureSuccessStatusCode();
+        using var outside = await SendAsync(HttpMethod.Get, $"/api/v1/board/cards/{foreign.Id}/research", "test-session", "test-tab");
+        Assert.Equal(HttpStatusCode.NotFound, outside.StatusCode);
+        foreach (var method in new[] { HttpMethod.Get, HttpMethod.Put })
+        {
+            var settings = $"/api/v1/board/boards/{board.Id}/research";
+            using var removed = method == HttpMethod.Put
+                ? await SendJsonAsync(method, settings, new { enabled = false })
+                : await SendAsync(method, settings, "test-session", "test-tab");
+            Assert.True(removed.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed, $"{method}: {removed.StatusCode}");
         }
         // Research has no Retry or Cancel (VIBE-402): those routes are gone.
         foreach (var action in new[] { "retry", "cancel" })

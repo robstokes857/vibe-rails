@@ -41,6 +41,9 @@ CREATE INDEX IX_BoardCards_Column ON BoardCards(ColumnId, Position);
 -- index IX_BoardCards_PostProcessPending
 CREATE INDEX IX_BoardCards_PostProcessPending ON BoardCards(ColumnId) WHERE PostProcessed = 0;
 
+-- index IX_BoardCards_ResearchQueue
+CREATE INDEX IX_BoardCards_ResearchQueue ON BoardCards(ProjectPath COLLATE NOCASE, CreatedUTC, Id) WHERE DeletedUTC IS NULL AND AgentMade = 0;
+
 -- index IX_BoardChecks_Card
 CREATE INDEX IX_BoardChecks_Card ON BoardChecks(CardId, StartedUTC DESC);
 
@@ -118,6 +121,9 @@ CREATE INDEX IX_BoardPendingAutomations_Due ON BoardPendingAutomations(DueUnixMs
 
 -- index IX_BoardProjectKeys_Prefix
 CREATE INDEX IX_BoardProjectKeys_Prefix ON BoardProjectKeys(Prefix);
+
+-- index IX_BoardResearchProgress_Requested
+CREATE INDEX IX_BoardResearchProgress_Requested ON BoardResearchProgress(RequestedUTC) WHERE RequestedUTC IS NOT NULL;
 
 -- index IX_BoardResearchUsage_Card
 CREATE INDEX IX_BoardResearchUsage_Card ON BoardResearchUsage(CardId);
@@ -316,6 +322,9 @@ CREATE TABLE BoardProjectKeys ( ProjectPath TEXT PRIMARY KEY COLLATE NOCASE, Pre
 
 -- table BoardRecallEmbeddings
 CREATE TABLE BoardRecallEmbeddings ( CardId TEXT PRIMARY KEY REFERENCES BoardCards(Id) ON DELETE CASCADE, Version TEXT NOT NULL, Embedding TEXT NOT NULL);
+
+-- table BoardResearchProgress
+CREATE TABLE BoardResearchProgress ( CardId TEXT PRIMARY KEY REFERENCES BoardCards(Id) ON DELETE CASCADE, RunId TEXT, CardUpdatedUTC TEXT, RequestedUTC TEXT, Step INTEGER, SourceCount INTEGER );
 
 -- table BoardResearchRuns
 CREATE TABLE BoardResearchRuns ( CardId TEXT PRIMARY KEY REFERENCES BoardCards(Id) ON DELETE CASCADE, RunId TEXT NOT NULL, State TEXT NOT NULL, Snapshot TEXT NOT NULL, StartedUTC TEXT NOT NULL, Brief TEXT NULL, Reason TEXT NULL , Basis TEXT, Tries INTEGER, EndedUTC TEXT, CheckedUTC TEXT);
@@ -700,4 +709,3 @@ CREATE TRIGGER TR_BoardComments_KeepTransferLocal AFTER UPDATE OF RemoteSeq ON B
 
 -- view BoardSyncLog
 CREATE VIEW BoardSyncLog AS SELECT rowid, Id, CardId, AuthorKind, AuthorLabel, AuthorCli, SessionId, Body, CreatedUTC, Kind, Changes, SyncBoardId, DiscussionHidden, CASE WHEN SyncBoardId IS NULL THEN RemoteSeq ELSE TransferRemoteSeq END AS RemoteSeq FROM BoardComments;
-

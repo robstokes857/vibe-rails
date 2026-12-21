@@ -269,9 +269,24 @@ public static partial class BoardRoutes
                 : NotFound("Card", card)))
             .WithName("DeleteBoardCard");
 
+        app.MapGet("/api/v1/board/move-destinations", (IBoardStore store, HttpContext context, CancellationToken ct) =>
+            RunAsync(async () =>
+            {
+                context.Response.Headers.CacheControl = "no-store";
+                return Results.Ok((await store.GetMoveLanesAsync(null, ct)).ToArray());
+            })).WithName("GetBoardMoveDestinations");
+
+        app.MapGet("/api/v1/board/cards/{card}/move-preview", (IBoardService board, string card, string boardId, string columnId,
+            HttpContext context, CancellationToken ct) => RunAsync(async () =>
+            {
+                context.Response.Headers.CacheControl = "no-store";
+                return OkOrNotFound(await board.PreviewMoveAsync(Project(), card, columnId, false, ct, boardId), "Card");
+            })).WithName("PreviewBoardCardMove");
+
         app.MapPost("/api/v1/board/cards/{card}/move", (IBoardService board, string card, MoveBoardCardRequest request, CancellationToken cancellationToken) =>
             RunAsync(async () => OkOrNotFound((await board.MoveCardAsync(Project(), card,
-                new BoardCardMoveRequest(request.ColumnId ?? string.Empty, request.Position, request.SkipAutomations, BoardAuthor.User()), cancellationToken))?.Card, "Card")))
+                new BoardCardMoveRequest(request.ColumnId ?? string.Empty, request.Position, request.SkipAutomations, BoardAuthor.User(),
+                    BoardId: request.BoardId, RefreshResearch: request.RefreshResearch), cancellationToken))?.Card, "Card")))
             .WithName("MoveBoardCard");
 
         app.MapPost("/api/v1/board/cards/{card}/merge", (IBoardService board, string card, MergeBoardCardsRequest request, CancellationToken cancellationToken) =>

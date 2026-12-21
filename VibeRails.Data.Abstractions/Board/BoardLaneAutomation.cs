@@ -1,5 +1,11 @@
 namespace VibeRails.Services.Board;
 
+/// <summary>A writable local move target. The project path is for display, never a request parameter.</summary>
+public sealed record BoardMoveLane(string ProjectPath, string BoardId, string BoardName, string ColumnId, string ColumnName, bool CanSync);
+
+/// <summary>Explicitly selected board and lane, resolved from local records and rechecked at commit.</summary>
+public sealed record BoardMoveTarget(BoardMoveLane Lane, bool RefreshResearch);
+
 /// <summary>Existing Automations selected for a lane. Only future lane entries trigger them.</summary>
 public sealed record BoardLaneAutomation(IReadOnlyList<long> JobIds, int Revision = 0)
 {
@@ -110,7 +116,10 @@ public partial interface IBoardStore
     /// records are removed inside the same transaction, so the destination lane's Automations
     /// never queue for this entry. The move itself is unchanged.
     /// </summary>
-    Task<BoardCardRecord?> MoveCardAsync(string projectPath, string cardId, string columnId, int? position, bool skipLaneAutomations, CancellationToken cancellationToken = default, BoardAuthor? author = null);
+    Task<BoardCardRecord?> MoveCardAsync(string projectPath, string cardId, string columnId, int? position, bool skipLaneAutomations, CancellationToken cancellationToken = default, BoardAuthor? author = null, BoardMoveTarget? target = null);
+
+    /// <summary>All writable local destinations, optionally filtered to a single board ID. Never seeds a project.</summary>
+    Task<IReadOnlyList<BoardMoveLane>> GetMoveLanesAsync(string? boardId, CancellationToken cancellationToken = default);
 }
 
 /// <summary>Immutable run identity used to authorize a workflow result.</summary>

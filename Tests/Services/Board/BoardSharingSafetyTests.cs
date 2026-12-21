@@ -168,6 +168,8 @@ public sealed class BoardSharingSafetyTests : IDisposable
         await PulledAsync(imported, "VB-QWERT-2", "Second owner card", cardId: SecondSharedCard, seq: 2);
         Assert.Equal(imported.Id, (await store.FindCardAsync(root, SharedCard, Ct))!.BoardId);
         Assert.NotEqual(own.Id, imported.Id);
+        Assert.DoesNotContain(await store.GetMoveLanesAsync(null, Ct), lane => lane.BoardId == imported.Id);
+        Assert.Empty(await store.GetMoveLanesAsync(imported.Id, Ct));
 
         // Out of the imported board, by both write paths a move can take.
         var refused = await Assert.ThrowsAsync<BoardValidationException>(() => store.MoveCardAsync(root, SharedCard, ownLane.Id, null, Ct));

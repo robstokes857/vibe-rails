@@ -28,6 +28,8 @@ public sealed class BoardSimplificationMigrationTests : IDisposable
         Assert.Equal(1L, Scalar(db, "SELECT COUNT(*) FROM SchemaMigrations WHERE Component='board' AND Version = 11;"));
         Assert.Equal(1L, Scalar(db, "SELECT COUNT(*) FROM SchemaMigrations WHERE Component='board-desktop-activity' AND Version = 1;"));
         Assert.Equal(0L, Scalar(db, "SELECT COUNT(*) FROM BoardDesktopActivity;"));
+        Assert.Equal(2L, Scalar(db, "SELECT COUNT(*) FROM SchemaMigrations WHERE Component='board-research' AND Version IN (4,5);"));
+        Assert.Equal(0L, Scalar(db, "SELECT COUNT(*) FROM BoardResearchProgress;"));
         Assert.Equal("VB", Scalar(db, "SELECT Prefix FROM BoardProjectKeys;"));
     }
 
@@ -78,6 +80,9 @@ public sealed class BoardSimplificationMigrationTests : IDisposable
         using var command = db.CreateCommand();
         command.CommandText = """
             -- Remove newer-only objects before reconstructing the old installed schema.
+            DROP TABLE BoardResearchProgress;
+            DROP INDEX IX_BoardCards_ResearchQueue;
+            DELETE FROM SchemaMigrations WHERE Component = 'board-research' AND Version IN (4,5);
             DROP TRIGGER BoardCards_Launch_Insert;
             DROP TRIGGER BoardCards_Launch_Move;
             DROP TRIGGER BoardCards_Launch_Delete;

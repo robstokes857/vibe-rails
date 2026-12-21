@@ -19,7 +19,8 @@ public sealed class ImageReport
     internal void Skip(string reason) => Skips[reason] = Skips.GetValueOrDefault(reason) + 1;
 }
 
-internal static class OutboundImages
+/// <summary>Shared conservative image pass for proxy requests and desktop research.</summary>
+public static class OutboundImages
 {
     private readonly record struct Part(JsonElement Token, string? Mime);
     private readonly record struct Edit(int Start, int Length, byte[] Replacement);
@@ -68,6 +69,47 @@ internal static class OutboundImages
     }
 
     private const int MaxImages = 8;
+    private const long MaxPixels = 12_000_000;
+
+    /// <summary>
+    /// Optimize a batch of inline OpenAI user images before serializing an outbound request.
+    /// Reuse the result across stateless turns. Inputs and original attachments stay unchanged.
+    /// </summary>
+    public static async Task<IReadOnlyList<string>> OptimizeOpenAiAsync(IReadOnlyList<string> images, string userText,
+        LlmProxySettings settings, DesktopFlags flags, ImageReport report, CancellationToken ct)
+    {
+        if (images.Count == 0 || !settings.CodexTokenSaverEnabled || settings.ResolvedPlan.IsNoOp ||
+            !(await flags.ReadAsync(DesktopFlags.Images, ct)).Enabled)
+        {
+            report.Skip("disabled");
+            return images;
+        }
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            bool cue = false, sensitive = Encoding.UTF8.GetByteCount(userText) > 8192;
+            if (!sensitive) ReadTextCues(userText, ref cue, ref sensitive);
+            if (sensitive || !cue || images.Count > MaxImages)
+            {
+                report.Skip(sensitive ? "precision" : !cue ? "uncertain" : "image_limit");
+                return images;
+            }
+            var result = images.ToArray();
+            long pixels = MaxPixels;
+            for (var i = 0; i < result.Length; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var original = images[i];
+                var smaller = ResizeToken(original, null, ref pixels, report);
+                if (smaller is null || smaller.Length >= original.Length) continue;
+                result[i] = smaller;
+                report.Resized++;
+                report.BytesSaved += original.Length - smaller.Length;
+            }
+            return result;
+        }
+        finally { report.Microseconds = (long)Stopwatch.GetElapsedTime(started).TotalMicroseconds; }
+    }
     // Store decisions only. An image can recur after context compaction or a change in
     // tools, so the current request alone may no longer contain the original cues.
     private static readonly MemoryCache Decisions = new(new MemoryCacheOptions { SizeLimit = 16_384 });
@@ -151,7 +193,7 @@ internal static class OutboundImages
 
     private static byte[] ApplyImages(byte[] body, List<Part> parts, ImageReport report, CancellationToken ct)
     {
-        long pixels = 12_000_000;
+        long pixels = MaxPixels;
         List<Edit> edits = [];
         foreach (var part in parts)
         {
@@ -232,7 +274,11 @@ internal static class OutboundImages
         }
         if (content.ValueKind != JsonValueKind.String) return;
         if (JsonMarshal.GetRawUtf8Value(content).Length > 8192) { risk = true; return; }
-        var text = content.GetString()!;
+        ReadTextCues(content.GetString()!, ref cue, ref risk);
+    }
+
+    private static void ReadTextCues(string text, ref bool cue, ref bool risk)
+    {
         cue |= ContainsAny(text, ["screenshot", "preview", "mockup", "dashboard", "overview", "color palette"]);
         risk |= ContainsAny(text, RiskyTools) || ContainsAny(text, ["pixel", "compare", "comparison", "exact", "layout", "diff",
             "code", "log", "terminal", "small text", "fine text", "read text", "ocr", "transcribe", "debug", "position",
@@ -268,9 +314,14 @@ internal static class OutboundImages
     private static byte[]? TryResize(Part part, ref long pixels, ImageReport report)
     {
         if (JsonMarshal.GetRawUtf8Value(part.Token).Length > 8 * 1024 * 1024) { report.Skip("size"); return null; }
-        var token = part.Token.GetString()!;
+        var smaller = ResizeToken(part.Token.GetString()!, part.Mime, ref pixels, report);
+        return smaller is null ? null : Encoding.ASCII.GetBytes("\"" + smaller + "\"");
+    }
+
+    private static string? ResizeToken(string token, string? mime, ref long pixels, ImageReport report)
+    {
+        if (token.Length > 8 * 1024 * 1024) { report.Skip("size"); return null; }
         var prefix = "";
-        var mime = part.Mime;
         if (mime is null)
         {
             if (token.StartsWith("data:image/png;base64,", StringComparison.Ordinal)) mime = "image/png";
@@ -287,7 +338,7 @@ internal static class OutboundImages
             if (result is null) return null;
             var encoded = Convert.ToBase64String(result);
             if (encoded.Length >= payload.Length) { report.Skip("growth"); return null; }
-            return Encoding.ASCII.GetBytes("\"" + prefix + encoded + "\"");
+            return prefix + encoded;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

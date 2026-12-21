@@ -1,6 +1,11 @@
 # Web UI Frontend
 
-`board-research.js` mounts the opt-in Board setting and the saved card's Research section.
+`board-research.js` supplies the read-only Board disclosure and mounts the saved card's Research section.
+The new-card editor and Board settings share a disclosure. Every eligible card, including an
+import, can use uncommitted files, other projects and personal folders. Research skips files
+ignored by Git and protected paths. Keep the disclosure clear about selected text, attachments,
+project and Board context, retention at viberails.ai and who sees synced findings. There is
+no local-file switch in App settings.
 It uses the shared request helper, preserves editor drafts and aborts its polling on disposal.
 The desktop owns the status; the same final Research comment syncs to the hosted Board.
 `board-research-progress.js` renders the badge in the tile's key row and the saved card's
@@ -9,6 +14,10 @@ or the later retry deadline), then wait for an actual `running` state before spi
 The normal activity batch discovers new attempts. Between polls only pending tiles refresh
 every two seconds in batches of up to 100. The dialog uses its existing status request.
 Keep the ticking seconds out of the section's live region and the Board snapshot.
+Show **Send now** on hover and keyboard focus during a countdown, and directly on touch
+screens. Pass the original `dueUtc` string unchanged, including fractional seconds. Send the
+saved card only. Tick elapsed time from `startedUtc` and keep focus and the spinner intact
+between updates. The section announces changes to the actual step and source count.
 
 Research is shown once (VIBE-409), in a section directly under the description. The card response
 carries it as `card.research` (`latest`: the newest version with its author, time, text and
@@ -28,7 +37,7 @@ open. The section records what it drew in `data-research-view`, which the status
 disclosure, and never insert provider HTML directly.
 `mountCardResearch` returns `{ render, dispose }`; `onFindings` tells the controller to read the
 card again when an attempt saves findings while the editor is open. A card with research shows
-the section even when its board has research switched off.
+the section even when the card is ineligible for automatic research.
 
 **History** appears under the entry once there are two versions. It is a closed `<details>` whose
 label counts the changes; `ResearchSection` reads `GET …/research/versions` when it is first
@@ -295,9 +304,12 @@ starting a different session clears local state. Clearing the card flag clears i
 
 ## VIBE-1 card actions
 
-`board-card-organize.js` renders the saved card's **Move or merge** section. It offers project
-boards/lanes and a card search, confirms the destination and lane Automation count, and refuses
-to replace an editor with unsaved drafts. Dispose it on close/replacement/unload. The existing
+`board-card-organize.js` renders the saved card's **Move or merge** section. Its
+`board-move-picker.js` loads the writable local Project, Board and Lane selectors on demand.
+Confirm the destination, publication implications and lane Automation count, offer research
+refresh for cross-project moves and keep drafts intact. The server resolves the project from
+the selected board and lane IDs. After a transfer, refresh the open project and display the card
+in the local cross-project editor. Dispose the pickers on close/replacement/unload. The existing
 navbar **Sign in** opens the device approval flow when signed out. The top navigation is the
 only application navigation. Quality is third and Rules fourth; they are separate destinations.
 AI Agents follows Rules, then MCP. The account menu opens **Review requests**, the
@@ -734,7 +746,7 @@ a two-line match preview. Cards from another project use the local editor below 
 project-scoped launch or assignment actions. Current-board results join the normal activity poll.
 Each tile rises into view once during the search. Keyboard focus and reduced motion skip the
 entrance. Header counts reflect the active search. The linked-card picker uses the same local scope,
-while Move or merge and `!`/`#` card reference pickers request `currentProjectOnly=true` before
+while the merge target and `!`/`#` card reference pickers request `currentProjectOnly=true` before
 the server's search limit; already-linked local cards stay eligible. `@` is file-only.
 Search and links visibly label the
 owning board and warn on another project. Current-project cards use the normal editor. Foreign
@@ -907,12 +919,12 @@ brand-blue tile like the Jira icon; local boards reuse `logo.png`.
 The current selection is still recorded in `localStorage` (`viberails.board.selected.v1`) for compatibility,
 and every list call carries the board id. Refresh generations discard stale catalog, lane, card, and error
 responses; switching boards clears the previous lanes/cards until the new board loads. The card
-editor's Lane field offers lanes on the current board. Create a new card to work on another board;
-cross-board transfers are rejected. Card keys stay per project.
+editor's Lane field offers lanes on the current board. Use **Move or merge** to transfer a card
+to another writable board. The permanent ID stays with the card.
 
 **The board is per project and server-backed.** `board-api.js` is a thin client over
-`/api/v1/board/*` (`VibeRails/Routes/BoardRoutes.cs`, root backend only); the server scopes every
-call to the open workspace, so the client never sends a project path. The list endpoint returns
+`/api/v1/board/*` (`VibeRails/Routes/BoardRoutes.cs`, root backend only). The server resolves
+all ownership, so the client never sends a project path. The list endpoint returns
 card **summaries** (including the canonical `type`, but no comments/commits/sessions/attachments,
 plus `commentCount`, `activeSessionId`, `activeTabId`); `getBoardCardAsync` returns the full card, which is why
 `openCardEditor` always re-fetches — an LLM may have commented on or moved the card since the

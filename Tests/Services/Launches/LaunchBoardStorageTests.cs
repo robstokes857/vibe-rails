@@ -30,7 +30,6 @@ public sealed class LaunchBoardStorageTests : IDisposable
         var preset = (await launches.SavePresetAsync(null, new("After research", "", "codex", InitialPrompt: "Work"), Ct)).Preset;
         await board.EnsureDefaultColumnsAsync(root, Ct);
         var lane = (await board.GetColumnsAsync(root, Ct))[0];
-        await board.SaveResearchSettingsAsync(root, lane.BoardId, true, Ct);
         await board.SaveLaunchLaneAsync(root, lane.Id, new([new(preset.Id, "preset")], 0), Ct);
         var card = await board.CreateCardAsync(root, new(lane.Id, "New card", ResearchableDescription, null, "medium", null, [], false), Ct);
         await using (var db = new SqliteConnection($"Data Source={Path.Combine(root, "board.db")};Pooling=False"))
@@ -56,7 +55,6 @@ public sealed class LaunchBoardStorageTests : IDisposable
         var preset = (await launches.SavePresetAsync(null, new("After research", "", "codex", InitialPrompt: "Work"), Ct)).Preset;
         await board.EnsureDefaultColumnsAsync(root, Ct);
         var lane = (await board.GetColumnsAsync(root, Ct))[0];
-        await board.SaveResearchSettingsAsync(root, lane.BoardId, true, Ct);
         var card = await board.CreateCardAsync(root, new(lane.Id, "New card", ResearchableDescription, null, "medium", null, [], false), Ct);
         Assert.True((await board.GetResearchStatusAsync(root, card.Id, Ct))!.Pending);
         var run = (await new BoardLaunchWorkflow(board, runs, launches, null!).EnqueueCardAsync(root, card.Id, new(preset.Id), Ct))!;

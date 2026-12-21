@@ -1,11 +1,13 @@
 # Working on Vibe Board
 
-Automatic research for new human-created cards is opt-in per Board; agent-made cards are never
-researched (VIBE-402). Items pulled from Jira or Azure DevOps count as new cards on their dedicated
-board once its switch is on, and their findings are never posted to the tracker (2026-12-11).
+Research runs automatically for new human-created cards on every writable Board with a linked
+account. It is free and has no Board switch. Agent-made cards are never researched (VIBE-402).
+Items pulled from Jira or Azure DevOps count from the first pull, and findings stay off the tracker.
 It runs in the open root, by itself (no Retry or Cancel): after a 20-character description and a
-quiet period of 15 seconds, once more a minute after a failure, again after a change of more than half the description,
-and never after agent work starts. It never holds a launch, uses bounded local tools and saves a
+quiet period of 15 seconds, once more a minute after a failure, again after attachments change,
+an explicit refresh on project transfer or a change of more than half the description,
+and never after agent work starts. **Send now** shortens only the displayed countdown.
+It never holds a launch, uses bounded local tools and saves a
 separate Research comment, never replacing the description.
 Read [the research contract](Research/README.md) before changing eligibility, provider calls,
 file access, cancellation or launch coordination. Enterprise policy injection is not implemented.
@@ -243,8 +245,9 @@ Cross-project related-card links are local relationships and are excluded from h
 projection. Source operations remain scoped; foreign targets require immutable row IDs or full
 permanent keys and both ends are checked in the transaction. `/local-cards/{identity}` is an
 explicit authenticated edit/comment/link surface using stored ownership, with visible foreign
-repository context. Existing repository-scoped routes, moves/merges, launches and session links
-retain their scope. Never accept a client-selected project path to widen an operation.
+repository context. Lane-only moves, merges, launches and session links retain their project
+scope. The explicit destination board ID on a transfer resolves to its stored project.
+Never accept a client-selected project path to widen an operation.
 
 ## Attention requests (VIBE-40)
 
@@ -576,9 +579,12 @@ Comments is the one discussion stream, including retained legacy `note` rows. Ne
 whole discussion. The old `notes[]` response remains empty for older clients. Checkpoints and
 handoffs both use `add_board_comment`. History stays separate and absent from agent context.
 
-The card editor's **Move or merge** section can move to any lane in this project, or merge into
-another project card. Both ends are checked transactionally. Moving keeps identity, attachments,
-sessions and commits; the destination's normal lane Automations still apply. Merge keeps the
+The card editor's **Move or merge** section can move to a writable local project, board and lane
+(VIBE-434). Merges stay in the current project. A move across projects requires an explicit board
+ID and an owned lane, checked in the transaction. It keeps the permanent key, row ID, history,
+attachments, sessions and commits, allocates the destination number and display ID and queues
+the destination's normal lane Automations. Only an eligible card can refresh research when
+requested. Tracker-linked cards stay in the tracker connection's project. Merge keeps the
 destination fields, appends the source description, copies discussion/files/sessions/commits/links,
 adds the source's research to the destination's as one new version (VIBE-410; never a copied
 Research comment), then soft deletes the source and clears its pending lane events. Duplicate sessions/commits/links
@@ -825,8 +831,8 @@ fixed error text, while explicit validation and conflict exceptions retain their
 Current limits include title 300, description 100,000, comment/note 50,000, 20 tags of 40 characters,
 40 current attachments, and 500,000 characters for an MCP-written TXT/Markdown attachment.
 `read_board_attachment` returns raster images through MCP only up to 5 MiB; larger images stay
-available through the Board viewer. That is a tool-result/transport bound, not an upload or storage
-quota. The metadata preflight must happen before reading the attachment BLOB.
+available through the Board viewer. Text attachments use content detection and paged reads up
+to a 16 MiB source limit, including JSON. The metadata preflight must happen before reading the attachment BLOB.
 The UI's 12-file limit is a known bug (F7), not the contract. Human file uploads deliberately have
 no byte quota. Do not restore the removed byte-budget policy as an incidental “security fix”;
 design streaming/concurrency/retention improvements explicitly. MCP text reads are chunked, but

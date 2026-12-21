@@ -50,17 +50,44 @@ public sealed partial class BoardStore
         "ALTER TABLE BoardResearchRuns ADD COLUMN CheckedUTC TEXT"
     ];
 
+    // One local row per card. Send now is bound to the saved edit and preceding attempt (possibly none).
+    // A claim changes the run id, so even older workers consume the request exactly once.
+    private const string ResearchProgressSchemaSql = """
+        CREATE TABLE IF NOT EXISTS BoardResearchProgress (
+            CardId TEXT PRIMARY KEY REFERENCES BoardCards(Id) ON DELETE CASCADE,
+            RunId TEXT, CardUpdatedUTC TEXT, RequestedUTC TEXT, Step INTEGER, SourceCount INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS IX_BoardResearchProgress_Requested
+            ON BoardResearchProgress(RequestedUTC) WHERE RequestedUTC IS NOT NULL;
+        """;
+
+    private const string ResearchProgressJoin = """
+        LEFT JOIN BoardResearchProgress p ON p.CardId = c.Id AND p.RunId IS r.RunId
+            AND (p.RequestedUTC IS NULL OR p.CardUpdatedUTC = c.UpdatedUTC)
+        """;
+
     private static string ResearchRunTable(bool agentMade) => agentMade ? "BoardAgentResearchRuns" : "BoardResearchRuns";
 
     // Human-created cards only. An agent that makes a card has usually done the research already.
     // Jira and Azure DevOps imports count as new cards on their board (owner decision, 2026-12-11).
-    private const string ResearchEligibleSql = """
+    private const string ResearchSourceSql = """
         c.DeletedUTC IS NULL AND c.AgentMade = 0
-        AND s.Enabled = 1 AND c.CreatedUTC >= s.EnabledUTC
         AND (COALESCE(c.RemoteCreated, 0) = 0 OR EXISTS
             (SELECT 1 FROM BoardComments m WHERE m.CardId = c.Id AND m.Kind = 'created'
                 AND json_valid(m.Changes) AND json_extract(m.Changes, '$.researchEligible.to') = 1))
         AND NOT EXISTS (SELECT 1 FROM BoardSharedOrigins o WHERE o.BoardId = k.BoardId)
+        """;
+
+    // Keep existing attempts, including retries and later large edits. A pre-upgrade card with
+    // no attempts can enter the queue only through its own explicit project-transfer refresh.
+    // Step zero with no run marks that choice, independently of the edit-bound Send now request.
+    private const string ResearchCutoffSql =
+        "(SELECT AppliedUTC FROM SchemaMigrations WHERE Component = 'board-research' AND Version = 4)";
+    private const string ResearchEligibleSql = $"""
+        {ResearchSourceSql}
+        AND (r.CardId IS NOT NULL OR c.CreatedUTC >= {ResearchCutoffSql} OR EXISTS (
+            SELECT 1 FROM BoardResearchProgress transfer
+            WHERE transfer.CardId = c.Id AND transfer.RunId IS NULL AND transfer.Step = 0))
         """;
 
     // When an automatic attempt starts (owner decisions, VIBE-402, 2026-12-10). There is no Retry or
@@ -87,7 +114,8 @@ public sealed partial class BoardStore
 
     // The one retry, after a failed attempt or one whose backend died while it ran.
     private const string ResearchRetrySql = """
-        (r.Tries = 1 AND ((r.State = 'failed' AND r.EndedUTC <= $retry) OR (r.State = 'running' AND r.StartedUTC <= $expired)))
+        (r.Tries = 1 AND ((r.State = 'failed' AND (r.EndedUTC <= $retry OR p.RequestedUTC IS NOT NULL))
+            OR (r.State = 'running' AND r.StartedUTC <= $expired)))
         """;
 
     private const string ResearchCompareSql = """
@@ -98,8 +126,9 @@ public sealed partial class BoardStore
     // version's Retry). The claim judges how much the description changed; CheckedUTC skips an edit
     // already judged small, so it is not read again every pass.
     private static readonly string ResearchDueSql = $"""
-        {ResearchEligibleSql} AND (r.State = 'queued' OR ({ResearchDescribedSql} AND c.UpdatedUTC <= $quiet
+        {ResearchEligibleSql} AND (r.State = 'queued' OR ({ResearchDescribedSql} AND (c.UpdatedUTC <= $quiet OR p.RequestedUTC IS NOT NULL)
             AND NOT {ResearchWorkStartedSql} AND (r.CardId IS NULL OR {ResearchRetrySql}
+                OR (r.State = 'stale' AND r.Reason IN ('attachments_changed','project_changed'))
                 OR ({ResearchCompareSql}
                     AND (r.State IN ('complete', 'failed', 'stale') OR (r.State = 'running' AND r.StartedUTC <= $expired))))))
         """;
@@ -136,50 +165,13 @@ public sealed partial class BoardStore
         return excerpts;
     }
 
-    /// <inheritdoc />
-    public async Task<BoardResearchSettings?> GetResearchSettingsAsync(string projectPath, string boardId, CancellationToken ct = default)
-    {
-        await using var db = await OpenAsync(ct);
-        if (await ReadBoardAsync(db, null, NormalizeProjectPath(projectPath), boardId, ct) is null) return null;
-        await using var cmd = db.CreateCommand();
-        cmd.CommandText = "SELECT Enabled, EnabledUTC FROM BoardResearchSettings WHERE BoardId = $id";
-        cmd.Parameters.AddWithValue("$id", boardId);
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-        return await reader.ReadAsync(ct) ? new(reader.GetBoolean(0), ParseDb(reader.GetString(1))) : new();
-    }
-
-    /// <inheritdoc />
-    public async Task<BoardResearchSettings?> SaveResearchSettingsAsync(string projectPath, string boardId, bool enabled, CancellationToken ct = default)
-    {
-        await using var db = await OpenAsync(ct);
-        await using var tx = db.BeginTransaction();
-        var project = NormalizeProjectPath(projectPath);
-        if (await ReadBoardAsync(db, tx, project, boardId, ct) is null) return null;
-        await RequireWritableBoardAsync(db, tx, boardId, ct);
-        var now = DateTime.UtcNow;
-        await ResearchExecuteAsync(db, tx, """
-            INSERT INTO BoardResearchSettings (BoardId, Enabled, EnabledUTC) VALUES ($id, $enabled, $now)
-            ON CONFLICT(BoardId) DO UPDATE SET Enabled = excluded.Enabled,
-                EnabledUTC = CASE WHEN BoardResearchSettings.Enabled = 0 AND excluded.Enabled = 1
-                    THEN excluded.EnabledUTC ELSE BoardResearchSettings.EnabledUTC END;
-            """, ct, ("$id", boardId), ("$enabled", enabled), ("$now", ToDb(now)));
-        if (!enabled)
-            await ResearchExecuteAsync(db, tx, """
-                UPDATE BoardResearchRuns SET State = 'cancelled', Reason = 'disabled'
-                WHERE State IN ('queued','running') AND CardId IN
-                    (SELECT c.Id FROM BoardCards c JOIN BoardColumns k ON k.Id = c.ColumnId WHERE k.BoardId = $id);
-                """, ct, ("$id", boardId));
-        await tx.CommitAsync(ct);
-        return await GetResearchSettingsAsync(projectPath, boardId, ct);
-    }
-
     private static async Task<bool> ResearchEligibleAsync(SqliteConnection db, SqliteTransaction? tx, string cardId, CancellationToken ct)
     {
         await using var cmd = db.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = $"""
             SELECT 1 FROM BoardCards c JOIN BoardColumns k ON k.Id = c.ColumnId
-            JOIN BoardResearchSettings s ON s.BoardId = k.BoardId WHERE c.Id = $id AND {ResearchEligibleSql};
+            WHERE c.Id = $id AND {ResearchSourceSql};
             """;
         cmd.Parameters.AddWithValue("$id", cardId);
         return await cmd.ExecuteScalarAsync(ct) is not null;
@@ -192,14 +184,58 @@ public sealed partial class BoardStore
         var card = await ReadCardAsync(db, null, NormalizeProjectPath(projectPath), cardId, ct);
         if (card is null) return null;
         await ReconcileResearchAsync(db, null, projectPath, card.Id, ct);
+        return await ReadResearchDetailAsync(db, null, card, ct);
+    }
+
+    /// <inheritdoc />
+    public async Task<BoardResearchStatus?> SendResearchNowAsync(string projectPath, string cardId, DateTime dueUtc, CancellationToken ct = default)
+    {
+        await using var db = await OpenAsync(ct);
+        await using var tx = db.BeginTransaction();
+        var card = await ReadCardAsync(db, tx, NormalizeProjectPath(projectPath), cardId, ct);
+        if (card is null) return null;
+        var status = await ReadResearchDetailAsync(db, tx, card, ct);
+        if (status.Progress is not { State: "queued", DueUtc: { } due } || due != dueUtc || due <= DateTime.UtcNow)
+            throw new BoardConflictException("The research countdown changed. Check the current status.");
+
+        await ResearchExecuteAsync(db, tx, """
+            INSERT INTO BoardResearchProgress (CardId, RunId, CardUpdatedUTC, RequestedUTC)
+            SELECT c.Id, r.RunId, c.UpdatedUTC, $now FROM BoardCards c
+            LEFT JOIN BoardResearchRuns r ON r.CardId = c.Id WHERE c.Id = $id
+            ON CONFLICT(CardId) DO UPDATE SET RunId = excluded.RunId, CardUpdatedUTC = excluded.CardUpdatedUTC,
+                RequestedUTC = excluded.RequestedUTC, SourceCount = NULL,
+                Step = CASE WHEN excluded.RunId IS NULL AND BoardResearchProgress.Step = 0 THEN 0 END;
+            """, ct, ("$id", card.Id), ("$now", ToDb(DateTime.UtcNow)));
+        await tx.CommitAsync(ct);
+        return status with { Progress = status.Progress with { DueUtc = null } };
+    }
+
+    /// <inheritdoc />
+    public async Task ReportResearchStepAsync(BoardResearchClaim claim, int step, int sourceCount, CancellationToken ct = default)
+    {
+        await using var db = await OpenAsync(ct);
+        await ResearchExecuteAsync(db, null, """
+            INSERT INTO BoardResearchProgress (CardId, RunId, Step, SourceCount)
+            SELECT CardId, RunId, $step, $sources FROM BoardResearchRuns
+            WHERE CardId = $id AND RunId = $run AND State = 'running'
+            ON CONFLICT(CardId) DO UPDATE SET RunId = excluded.RunId, CardUpdatedUTC = NULL,
+                RequestedUTC = NULL, Step = excluded.Step, SourceCount = excluded.SourceCount;
+            """, ct, ("$id", claim.Card.Id), ("$run", claim.RunId), ("$step", step), ("$sources", sourceCount));
+    }
+
+    private static async Task<BoardResearchStatus> ReadResearchDetailAsync(SqliteConnection db, SqliteTransaction? tx,
+        BoardCardRecord card, CancellationToken ct)
+    {
         await using var cmd = db.CreateCommand();
+        cmd.Transaction = tx;
         cmd.CommandText = $"""
             SELECT {ResearchStatusColumns(card.AgentMade)}, r.Brief,
                 COALESCE((SELECT SUM(InputTokens) FROM BoardResearchUsage WHERE CardId = c.Id), 0) AS InputTokens,
                 COALESCE((SELECT SUM(OutputTokens) FROM BoardResearchUsage WHERE CardId = c.Id), 0) AS OutputTokens,
-                EXISTS (SELECT 1 FROM BoardColumns k JOIN BoardResearchSettings s ON s.BoardId = k.BoardId
+                EXISTS (SELECT 1 FROM BoardColumns k
                     WHERE k.Id = c.ColumnId AND {ResearchEligibleSql}) AS Eligible
-            FROM BoardCards c LEFT JOIN {ResearchRunTable(card.AgentMade)} r ON r.CardId = c.Id WHERE c.Id = $id;
+            FROM BoardCards c LEFT JOIN {ResearchRunTable(card.AgentMade)} r ON r.CardId = c.Id
+            {ResearchProgressJoin} WHERE c.Id = $id;
             """;
         cmd.Parameters.AddWithValue("$id", card.Id);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
@@ -217,7 +253,8 @@ public sealed partial class BoardStore
     // for a changed description the worker hasn't already judged small. Legacy agent rows have
     // no round columns and never start another attempt.
     private static string ResearchStatusColumns(bool agentMade) => $"""
-        r.State, r.Reason, r.StartedUTC, c.UpdatedUTC, {ResearchDescribedSql} AS Described, {ResearchWorkStartedSql} AS Working,
+        r.State, r.Reason, r.StartedUTC, c.UpdatedUTC, p.RequestedUTC, p.Step, p.SourceCount,
+        {ResearchDescribedSql} AS Described, {ResearchWorkStartedSql} AS Working,
         {(agentMade ? "NULL AS EndedUTC" : $"""
             r.EndedUTC, CASE WHEN r.Basis IS NOT NULL THEN r.Tries END AS Tries,
             CASE WHEN {ResearchCompareSql} THEN r.Basis END AS Basis,
@@ -234,7 +271,12 @@ public sealed partial class BoardStore
         if (!eligible) return new(state ?? "off", Reason: reason);
 
         if (state == "queued") return QueuedResearch(reason, null); // An older version's explicit Retry.
-        if (state == "running") return new(state, Reason: reason) { Progress = new(state) };
+        if (state == "running") return new(state, Reason: reason)
+        {
+            Progress = new(state, StartedUtc: ParseDb((string)row["StartedUTC"]),
+                Step: row["Step"] is long step ? (int)step : null,
+                SourceCount: row["SourceCount"] is long count ? (int)count : null)
+        };
         var working = row.GetBoolean(row.GetOrdinal("Working"));
         var described = row.GetBoolean(row.GetOrdinal("Described"));
         if (state is null)
@@ -254,12 +296,15 @@ public sealed partial class BoardStore
     private static BoardResearchStatus QueuedResearch(string? reason, DateTime? due) =>
         new("queued", Reason: reason) { Progress = new("queued", due, Retry: reason == "retry") };
 
-    private static DateTime QuietUntil(SqliteDataReader row) => ParseDb((string)row["UpdatedUTC"]) + ResearchQuiet;
+    private static DateTime? QuietUntil(SqliteDataReader row) =>
+        row["RequestedUTC"] is string ? null : ParseDb((string)row["UpdatedUTC"]) + ResearchQuiet;
 
     // A large change gets a fresh round even during the retry delay, just as in ResearchTry.
     private static BoardResearchStatus? NextResearchAttempt(SqliteDataReader row, string state, DateTime? ended)
     {
         if (state is not ("complete" or "failed" or "stale")) return null;
+        if (state == "stale" && row["Reason"] is string reason && reason is "attachments_changed" or "project_changed")
+            return QueuedResearch(reason, QuietUntil(row));
         if (row["Basis"] is string basis && BoardResearchChange.IsLarge(basis, (string)row["Description"]))
             return QueuedResearch("changed", QuietUntil(row));
         if (state != "failed" || row["Tries"] is not 1L) return null;
@@ -277,8 +322,8 @@ public sealed partial class BoardStore
         cmd.CommandText = $"""
             SELECT {ResearchStatusColumns(false)}, c.Id
             FROM BoardCards c JOIN BoardColumns k ON k.Id = c.ColumnId AND k.ProjectPath = c.ProjectPath
-            JOIN BoardResearchSettings s ON s.BoardId = k.BoardId
             LEFT JOIN BoardResearchRuns r ON r.CardId = c.Id
+            {ResearchProgressJoin}
             WHERE k.BoardId = $board AND c.ProjectPath = $project{ProjectPathCollation}
                 AND c.Id IN (SELECT value FROM json_each($cards)) AND {ResearchEligibleSql};
             """;
@@ -299,12 +344,28 @@ public sealed partial class BoardStore
         await using var db = await OpenAsync(ct);
         await ReconcileResearchAsync(db, null, projectPath, null, ct);
         await using var cmd = db.CreateCommand();
-        cmd.CommandText = $"""
-            SELECT c.Id FROM BoardCards c JOIN BoardColumns k ON k.Id = c.ColumnId
-            JOIN BoardResearchSettings s ON s.BoardId = k.BoardId
+        // CROSS JOIN makes SQLite start at the small request index, even when it is empty.
+        // The ordinary queue keeps its creation index and never sorts the entire backlog.
+        var joins = """
+            JOIN BoardColumns k ON k.Id = c.ColumnId
             LEFT JOIN BoardResearchRuns r ON r.CardId = c.Id
-            WHERE c.ProjectPath = $project{ProjectPathCollation} AND {ResearchDueSql}
-            ORDER BY c.CreatedUTC, c.Id LIMIT 10;
+            """;
+        var due = $"c.ProjectPath = $project{ProjectPathCollation} AND {ResearchDueSql}";
+        cmd.CommandText = $"""
+            SELECT * FROM (
+                SELECT c.Id FROM BoardResearchProgress p
+                CROSS JOIN BoardCards c ON c.Id = p.CardId AND c.UpdatedUTC = p.CardUpdatedUTC
+                {joins}
+                WHERE p.RequestedUTC IS NOT NULL AND p.RunId IS r.RunId AND {due}
+                ORDER BY p.RequestedUTC LIMIT 10
+            )
+            UNION ALL
+            SELECT * FROM (
+                SELECT c.Id FROM BoardCards c {joins} {ResearchProgressJoin}
+                WHERE p.RequestedUTC IS NULL AND {due}
+                ORDER BY c.CreatedUTC, c.Id LIMIT 10
+            )
+            LIMIT 10;
             """;
         cmd.Parameters.AddWithValue("$project", NormalizeProjectPath(projectPath));
         AddResearchTimes(cmd, DateTime.UtcNow);
@@ -314,17 +375,17 @@ public sealed partial class BoardStore
         return ids;
     }
 
-    private sealed record DueResearch(string? RunId, string? State, string? Basis, bool Retry, string CardUpdated);
+    private sealed record DueResearch(string? RunId, string? State, string? Basis, bool Retry, string CardUpdated, string? Reason);
 
     private static async Task<DueResearch?> ReadDueResearchAsync(SqliteConnection db, SqliteTransaction tx, string cardId, CancellationToken ct)
     {
         await using var cmd = db.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = $"""
-            SELECT r.RunId, r.State, r.Basis, {ResearchRetrySql}, c.UpdatedUTC
+            SELECT r.RunId, r.State, r.Basis, {ResearchRetrySql}, c.UpdatedUTC, r.Reason
             FROM BoardCards c JOIN BoardColumns k ON k.Id = c.ColumnId
-            JOIN BoardResearchSettings s ON s.BoardId = k.BoardId
             LEFT JOIN BoardResearchRuns r ON r.CardId = c.Id
+            {ResearchProgressJoin}
             WHERE c.Id = $id AND {ResearchDueSql};
             """;
         cmd.Parameters.AddWithValue("$id", cardId);
@@ -332,7 +393,8 @@ public sealed partial class BoardStore
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) return null;
         return new(reader.IsDBNull(0) ? null : reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1),
-            reader.IsDBNull(2) ? null : reader.GetString(2), !reader.IsDBNull(3) && reader.GetBoolean(3), reader.GetString(4));
+            reader.IsDBNull(2) ? null : reader.GetString(2), !reader.IsDBNull(3) && reader.GetBoolean(3), reader.GetString(4),
+            reader.IsDBNull(5) ? null : reader.GetString(5));
     }
 
     /// <inheritdoc />
@@ -362,8 +424,34 @@ public sealed partial class BoardStore
 
     // Try 1 of a new round for a new card, an older version's Retry or a large change; else the one retry, or none.
     private static int? ResearchTry(DueResearch due, string description) =>
-        due.State is null or "queued" || (due.Basis is not null && BoardResearchChange.IsLarge(due.Basis, description)) ? 1
+        due.State is null or "queued" || (due.State == "stale" && due.Reason is "attachments_changed" or "project_changed")
+        || (due.Basis is not null && BoardResearchChange.IsLarge(due.Basis, description)) ? 1
         : due.Retry ? 2 : null;
+
+    // Keep findings and the append-only history intact. Invalidate the claim in the same
+    // transaction as the evidence change. Normal eligibility, work and quiet checks still apply.
+    private static Task<int> ResearchAttachmentsChangedAsync(SqliteConnection db, SqliteTransaction tx, string id, CancellationToken ct) =>
+        ResearchExecuteAsync(db, tx, """
+            UPDATE BoardResearchRuns SET State = 'stale', Reason = 'attachments_changed'
+            WHERE CardId = $id AND State IN ('running','complete','failed','stale','queued');
+            """, ct, ("$id", id));
+
+    private static Task<int> RequeueTransferredResearchAsync(SqliteConnection db, SqliteTransaction tx, string id, bool refresh, CancellationToken ct) =>
+        // An unchecked second move must not inherit the first destination's request. Do not create
+        // a synthetic attempt or use 'queued', which means an older client's immediate Retry.
+        ResearchExecuteAsync(db, tx, $"""
+            UPDATE BoardResearchProgress SET Step = NULL, RequestedUTC = NULL, CardUpdatedUTC = NULL
+            WHERE CardId = $id AND RunId IS NULL AND Step = 0;
+            INSERT INTO BoardResearchProgress (CardId, Step)
+            SELECT c.Id, 0 FROM BoardCards c JOIN BoardColumns k ON k.Id = c.ColumnId
+            WHERE c.Id = $id AND $refresh AND c.CreatedUTC < {ResearchCutoffSql}
+                AND {ResearchSourceSql} AND NOT {ResearchWorkStartedSql}
+                AND NOT EXISTS (SELECT 1 FROM BoardResearchRuns r WHERE r.CardId = c.Id)
+            ON CONFLICT(CardId) DO UPDATE SET RunId = NULL, Step = 0, SourceCount = NULL,
+                RequestedUTC = NULL, CardUpdatedUTC = NULL;
+            UPDATE BoardResearchRuns SET State = 'stale', Reason = CASE WHEN $refresh THEN 'project_changed' ELSE 'transferred' END
+            WHERE CardId = $id AND ($refresh OR State IN ('running','queued'));
+            """, ct, ("$refresh", refresh), ("$id", id));
 
     // A small change since the last attempt read the card: judged once, until the next edit.
     private static Task<int> RecordSmallChangeAsync(SqliteConnection db, SqliteTransaction tx, string cardId, DueResearch due, CancellationToken ct) =>
@@ -462,7 +550,7 @@ public sealed partial class BoardStore
         return updated == 1 && staleReason is null;
     }
 
-    // Eligibility can disappear through a cross-board move, tracker connection or an older writer.
+    // A card may lose its eligible source, for example if it belongs to a read-only shared copy.
     // Persist cancellation so later reads/moves cannot resurrect a pending attempt we already released.
     private static async Task ReconcileResearchAsync(SqliteConnection db, SqliteTransaction? tx, string project,
         string? cardId, CancellationToken ct)
@@ -474,8 +562,7 @@ public sealed partial class BoardStore
                 AND CardId IN (SELECT Id FROM BoardCards WHERE ProjectPath = $project{ProjectPathCollation})
                 AND NOT EXISTS (
                     SELECT 1 FROM BoardCards c JOIN BoardColumns k ON k.Id = c.ColumnId
-                    JOIN BoardResearchSettings s ON s.BoardId = k.BoardId
-                    WHERE c.Id = {table}.CardId AND {ResearchEligibleSql});
+                    WHERE c.Id = {table}.CardId AND {ResearchSourceSql});
             """, ct, ("$project", NormalizeProjectPath(project)), ("$id", cardId));
     }
 

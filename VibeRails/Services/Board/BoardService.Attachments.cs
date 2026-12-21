@@ -1,4 +1,4 @@
-using System.Text;
+using VibeRails.Services.Board.Research;
 
 namespace VibeRails.Services.Board;
 
@@ -63,13 +63,13 @@ public sealed partial class BoardService
 
     public static string ReadAttachmentText(BoardAttachmentContent attachment, int offset = 0, int maxCharacters = DefaultAttachmentReadCharacters)
     {
-        if (attachment.Attachment.MimeType is not ("text/plain" or "text/markdown"))
-            throw new BoardValidationException("Only Markdown and TXT attachments can be read as text. Download other file types from the card.");
         if (offset < 0 || maxCharacters is < 1 or > MaxAttachmentTextCharacters)
             throw new BoardValidationException($"Offset must be nonnegative and maxCharacters must be 1–{MaxAttachmentTextCharacters}.");
-        string text;
-        try { text = new UTF8Encoding(false, true).GetString(attachment.Content).TrimStart('\uFEFF'); }
-        catch (DecoderFallbackException) { throw new BoardValidationException("This text file is not valid UTF-8. Download it to open with another encoding."); }
+        // Explicit card and launch reads already checked attachment membership. Automatic
+        // research applies its own stricter name and content policy before sending evidence.
+        if (Path.GetExtension(attachment.Attachment.Name).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp"
+            || BoardResearchTextFiles.DecodePlainText(attachment.Content) is not { } text)
+            throw new BoardValidationException("Binary or unsupported text attachment. Open it in the viewer.");
         if (offset >= text.Length) return string.Empty;
         var length = Math.Min(maxCharacters, text.Length - offset);
         return text.Substring(offset, length);

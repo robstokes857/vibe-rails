@@ -1,4 +1,5 @@
 using Serilog.Events;
+using TokenSaver;
 using VibeRails.Utils;
 
 namespace VibeRails.Services.Board.Research;
@@ -8,9 +9,23 @@ namespace VibeRails.Services.Board.Research;
 /// failed attempt is tried once more after a minute, but a provider call itself is never replayed.
 /// </summary>
 public sealed class BoardResearchService(IBoardStore store, IBoardResearchClient client, BoardSearchService search,
-    BoardResearchLog? log = null)
+    BoardResearchLog? log = null, ILlmProxySettingsService? proxy = null, DesktopFlags? flags = null,
+    IServiceScopeFactory? scopes = null)
 {
     private readonly BoardResearchLog write = log ?? BoardResearchClient.FileLog;
+    private readonly SemaphoreSlim wake = new(0);
+
+    /// <summary>Wakes the existing worker without tying a provider request to the browser connection.</summary>
+    public async Task<BoardResearchStatus?> SendNowAsync(string projectPath, string card, DateTime dueUtc, CancellationToken ct)
+    {
+        if (client.AccountFingerprint() is null)
+            throw new BoardConflictException("Link your viberails.ai account to research cards.");
+        var status = await store.SendResearchNowAsync(projectPath, card, dueUtc, ct);
+        if (status is not null) wake.Release();
+        return status;
+    }
+
+    internal Task WaitForNextPassAsync(CancellationToken ct) => wake.WaitAsync(TimeSpan.FromSeconds(5), ct);
 
     /// <summary>Claims and researches at most one eligible card in this project.</summary>
     public async Task RunOnceAsync(string projectPath, CancellationToken ct)
@@ -65,7 +80,7 @@ public sealed class BoardResearchService(IBoardStore store, IBoardResearchClient
         {
             // Failed either way, so an attempt cut short by a closing backend gets the same one retry.
             attempt.End("interrupted", ct.IsCancellationRequested ? "the backend is stopping"
-                : "stopped by the four-minute deadline, a large description change, a research edit, disabled research or an account change");
+                : "stopped by the four-minute deadline, a large description change, a research edit, lost eligibility or an account change");
         }
         // The stored reason stays generic; the outcome line and the client's request/response lines carry the detail.
         catch (Exception ex) { attempt.End("unavailable", $"{ex.GetType().Name}: {ex.Message}"); }
@@ -86,12 +101,18 @@ public sealed class BoardResearchService(IBoardStore store, IBoardResearchClient
         var ids = new HashSet<string>(StringComparer.Ordinal);
         var card = new ResearchCard(claim.Card.Key, claim.Card.Title,
             BoardResearchTools.Bound(claim.Card.Description, 30_000), claim.Card.Type);
+        tools.Enhanced = client.SupportsSources(fingerprint);
+        var sources = tools.Enhanced
+            ? await BoardResearchSources.PrepareAsync(store, claim.Card, tools, proxy, flags, scopes, write, ct)
+            : null;
         for (var round = 0; round <= 6; round++)
         {
             ct.ThrowIfCancellationRequested();
+            if (!client.CanContinue(fingerprint)) { attempt.End("access_revoked"); return; }
             if (!await store.IsResearchCurrentAsync(claim, ct)) { attempt.End("card_changed"); return; }
             attempt.Rounds = round + 1;
-            var response = await client.StepAsync(fingerprint, new(card, turns, claim.RunId, round + 1), ct);
+            await store.ReportResearchStepAsync(claim, attempt.Rounds, tools.Sources.Count, ct);
+            var response = await client.StepAsync(fingerprint, new(card, turns, claim.RunId, round + 1) { Sources = sources }, ct);
             attempt.InputTokens += response.InputTokens;
             attempt.OutputTokens += response.OutputTokens;
             using (var usageDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
@@ -105,7 +126,7 @@ public sealed class BoardResearchService(IBoardStore store, IBoardResearchClient
             }
             if (round == 6 || response.Calls.Count == 0 || ids.Count + response.Calls.Count > 16
                 || attempt.InputTokens + attempt.OutputTokens > 150_000) { attempt.End("budget_reached"); return; }
-            var results = await ExecuteCallsAsync(response.Calls, ids, claim, tools, ct);
+            var results = await ExecuteCallsAsync(response.Calls, ids, claim, tools, fingerprint, ct);
             if (results is null) { attempt.End("card_changed"); return; }
             turns.Add(new(response.Calls, results));
         }
@@ -113,12 +134,13 @@ public sealed class BoardResearchService(IBoardStore store, IBoardResearchClient
 
     /// <summary>Runs one round's tool calls, or returns null when the card changed part way.</summary>
     private async Task<List<ResearchResult>?> ExecuteCallsAsync(IReadOnlyList<ResearchCall> calls, HashSet<string> ids,
-        BoardResearchClaim claim, BoardResearchTools tools, CancellationToken ct)
+        BoardResearchClaim claim, BoardResearchTools tools, string fingerprint, CancellationToken ct)
     {
         var results = new List<ResearchResult>();
         foreach (var call in calls)
         {
             if (call is null || !ids.Add(call.Id)) throw new InvalidOperationException("Repeated tool call.");
+            if (!client.CanContinue(fingerprint)) return null;
             ct.ThrowIfCancellationRequested();
             if (!await store.IsResearchCurrentAsync(claim, ct)) return null;
             results.Add(new(call.Id, await tools.ExecuteAsync(call, ct)));
@@ -160,7 +182,7 @@ public sealed class BoardResearchJob(BoardResearchService service) : BackgroundS
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             // Serilog, not ILogger: the host clears MEL providers, so an ILogger warning never reached a file.
             catch (Exception ex) { Serilog.Log.Warning(ex, "[BoardResearch] Card research could not finish a pass."); }
-            try { await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken); }
+            try { await service.WaitForNextPassAsync(stoppingToken); }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
         }
     }

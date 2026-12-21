@@ -395,6 +395,35 @@ public sealed class LaunchTests : IDisposable
     }
 
     [Fact]
+    public async Task ExplicitLaunchAttachmentReadsKeepSetupExamplesAndScreenshotsAvailable()
+    {
+        var preset = (await Preset()).Preset;
+        var resolver = new Mock<IBoardProjectResolver>();
+        resolver.Setup(x => x.ResolveAsync(It.IsAny<CancellationToken>())).ReturnsAsync(root);
+        var tool = new LaunchTool(service, store, resolver.Object);
+        const string sample = "api_key: YOUR_KEY\npassword: changeme";
+        var text = "data:text/plain;base64," + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("setup\n" + sample + "\nend"));
+        var token = await tool.AddLaunchAttachment(preset.Id, new("token.md", text), Ct);
+        var setup = await tool.AddLaunchAttachment(preset.Id, new("api-key-setup.md", text), Ct);
+        var image = await tool.AddLaunchAttachment(preset.Id, new("password-reset.png",
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5XcAAAAASUVORK5CYII="), Ct);
+        var run = await Enqueue(preset.Id);
+        foreach (var file in new[] { token, setup })
+        {
+            var current = await tool.ReadLaunchAttachment(preset.Id, file.Id, 6, sample.Length, Ct);
+            await tool.RemoveLaunchAttachment(preset.Id, file.Id, Ct);
+            var retained = await tool.ReadLaunchRunAttachment(run.Id, file.Id, 6, sample.Length, Ct);
+            foreach (var result in new[] { current, retained })
+            {
+                Assert.False(result.IsError);
+                Assert.EndsWith(sample, Assert.IsType<ModelContextProtocol.Protocol.TextContentBlock>(Assert.Single(result.Content)).Text);
+            }
+        }
+        var screenshot = await tool.ReadLaunchAttachment(preset.Id, image.Id, ct: Ct);
+        Assert.Equal("image/png", Assert.IsType<ModelContextProtocol.Protocol.ImageContentBlock>(screenshot.Content[1]).MimeType);
+    }
+
+    [Fact]
     public async Task OpenProjectPresenceExpiresWithoutReadingLegacyJobs()
     {
         var now = DateTime.UtcNow;

@@ -61,7 +61,7 @@ import { cardSharingSection, bindCardSharing } from './board-card-sharing.js';
 import { requestReviewSection, bindRequestReview, commitApprovalBadge } from './board-card-request-review.js';
 import { cardReviewsSection, bindCardReviews } from './board-card-reviews.js';
 import { contextSectionMarkup, bindCardContext } from './board-card-context.js';
-import { researchSettingsMarkup, mountResearchSettings, researchSectionMarkup, mountCardResearch, researchView, researchStamp } from './board-research.js';
+import { newCardResearchMarkup, researchDisclosureMarkup, researchSectionMarkup, mountCardResearch, researchView, researchStamp, sendResearchNow } from './board-research.js';
 import { mountResearchBadge, ResearchTiles } from './board-research-progress.js';
 import { ResearchSection } from './board-research-view.js';
 import { cardDisplayId, cardLabel } from './board-card-label.js';
@@ -1692,6 +1692,10 @@ export class BoardController {
         }
 
         switch (action) {
+            case 'send-research':
+                event.stopPropagation();
+                if (cardEl) void this.sendResearchFromTile(cardEl.dataset.cardId, trigger);
+                break;
             case 'toggle-pin': {
                 event.stopPropagation();
                 if (cardEl) void this.toggleCardPin(cardEl.dataset.cardId, trigger);
@@ -1884,7 +1888,7 @@ export class BoardController {
                             variables: true
                         })}
                     </section>
-                    ${card ? researchSectionMarkup(researchView(card)) : '<p class="board-editor-muted">Automatic research follows Board settings; its findings appear here once the card is saved.</p>'}
+                    ${card ? researchSectionMarkup(researchView(card)) : newCardResearchMarkup()}
 
 `,
                     attachments: attachmentSection(card?.attachments?.length || 0),
@@ -2213,8 +2217,12 @@ export class BoardController {
         this.cardOrganizeDispose = bindCardOrganization(editor, card, {
             // Organization owns this busy flag; its confirmation must still check real drafts.
             hasDraft: () => this.cardHasDraft(editor, { ignoreOrganizing: true }),
-            onChanged: async result => {
+            onChanged: async (result, anotherProject) => {
                 this.app.closeModal();
+                if (anotherProject) {
+                    await this.refresh();
+                    return this.openLocalCard(result.id);
+                }
                 if (result.boardId !== this.state.boardId) await this.switchBoard(result.boardId);
                 else await this.refresh();
                 await this.openCardEditor(result.id);
@@ -2574,7 +2582,7 @@ export class BoardController {
     mountResearch(editor, card) {
         const root = editor.querySelector('[data-card-research]');
         const header = editor.closest('.modal-content')?.querySelector('.modal-header');
-        const badge = root && card?.id ? mountResearchBadge(cardHeaderSlot(header)) : null;
+        const badge = root && card?.id ? mountResearchBadge(cardHeaderSlot(header), button => research.sendNow(button)) : null;
         const research = mountCardResearch(this.app, root, card, {
             onProgress: progress => badge?.update(progress),
             onFindings: () => void this.refreshCardDiscussion(editor)
@@ -3524,6 +3532,15 @@ export class BoardController {
         }
     }
 
+    async sendResearchFromTile(id, button) {
+        const progress = this.researchTiles.progress(id);
+        const result = await sendResearchNow(this.app, id, progress, button);
+        // Do not overwrite a newer edit or an attempt already discovered by the activity poll.
+        if (result && progress?.dueUtc === this.researchTiles.progress(id)?.dueUtc)
+            this.researchTiles.update(this.root, [{ id, researchProgress: result.progress }], [id]);
+        if (this.researchTiles.pending(id)) void this.refreshSessionActivity({ researchOnly: true });
+    }
+
     async toggleCardPin(cardId, button) {
         const card = this.cardForTile(cardId);
         if (!card || button.disabled) return;
@@ -3587,7 +3604,7 @@ export class BoardController {
                     ? 'Create a new card to work on another board. Cards can move between lanes on this board.'
                     : 'A new board starts with the default lanes. Card keys stay unique across the whole project.'}</p>
                 ${board ? boardSyncSection() : '<p class="board-editor-muted">New boards stay local until you enable viberails.ai sync in Board settings. Save the board to configure its agent context.</p>'}
-                ${board ? researchSettingsMarkup() : ''}
+                ${board && !board.shared ? researchDisclosureMarkup() : ''}
                 <div class="board-editor-actions mt-4">
                     ${board ? `<button type="button" class="btn btn-sm btn-outline-danger" data-board-delete-board>
                         <i class="fa-solid fa-trash" aria-hidden="true"></i> Delete board
@@ -3678,11 +3695,9 @@ export class BoardController {
                 });
             };
             reloadSync();
-            const disposeResearch = mountResearchSettings(this.app, editor.querySelector('[data-research-settings]'), board);
             this.boardSettingsDispose = () => {
                 navigation.dispose();
                 disposeSync();
-                disposeResearch();
                 trackers.forEach(({ panel }) => panel.dispose());
                 disposeManager();
                 disposeHistory();

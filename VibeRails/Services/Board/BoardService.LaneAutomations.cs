@@ -34,7 +34,7 @@ public sealed record BoardPendingLaneAutomationInfo(BoardLaneAutomationInfo Auto
 /// <see cref="SkipReason"/> (an agent must give one, VIBE-338).
 /// </summary>
 public sealed record BoardCardMoveRequest(string ColumnIdOrName, int? Position = null, bool SkipLaneAutomations = false, BoardAuthor? Author = null,
-    string? SkipReason = null);
+    string? SkipReason = null, string? BoardId = null, bool RefreshResearch = false);
 
 /// <summary>
 /// What a lane entry does (or did) beyond moving the card. <see cref="EnteredLane"/> is false for
@@ -47,7 +47,7 @@ public sealed record BoardLaneEntryReport(
     bool EnteredLane,
     bool SkippedByCaller,
     IReadOnlyList<BoardLaneAutomationInfo> Automations,
-    DateTime AtUtc);
+    DateTime AtUtc, BoardMoveLane? Destination = null);
 
 public sealed record BoardCardMoveResult(BoardCardResponse Card, BoardLaneEntryReport LaneEntry);
 
@@ -56,7 +56,7 @@ public partial interface IBoardService
     /// <summary>Moves a card and reports what the destination lane triggers. Same validation as the plain move.</summary>
     Task<BoardCardMoveResult?> MoveCardAsync(string projectPath, string idOrKey, BoardCardMoveRequest move, CancellationToken cancellationToken = default);
     /// <summary>The lane-entry report a move would produce, without moving.</summary>
-    Task<BoardLaneEntryReport?> PreviewMoveAsync(string projectPath, string idOrKey, string columnIdOrName, bool skipLaneAutomations = false, CancellationToken cancellationToken = default);
+    Task<BoardLaneEntryReport?> PreviewMoveAsync(string projectPath, string idOrKey, string columnIdOrName, bool skipLaneAutomations = false, CancellationToken cancellationToken = default, string? boardId = null);
     Task<IReadOnlyList<BoardLaneAutomationInfo>> GetLaneAutomationsAsync(string projectPath, string columnId, CancellationToken cancellationToken = default);
     /// <summary>Lane Automations for several lanes with one definition read; every requested lane is a key.</summary>
     Task<IReadOnlyDictionary<string, IReadOnlyList<BoardLaneAutomationInfo>>> GetLaneAutomationsByLaneAsync(string projectPath, IReadOnlyList<string> columnIds, CancellationToken cancellationToken = default);
@@ -72,51 +72,70 @@ public sealed partial class BoardService
     private const int AutomationNameChars = 80;
     private const int WorkerPromptChars = 120;
 
+    private async Task<(string Project, string Id, string Name, BoardMoveLane? Target)> ResolveMoveLaneAsync(
+        BoardCardRecord card, string columnIdOrName, string? boardId, CancellationToken ct)
+    {
+        // Preserve repository scoping on drag/drop, legacy requests and lane-only MCP calls.
+        if (boardId is null)
+        {
+            var lane = await FindColumnAsync(card.ProjectPath, columnIdOrName, ct, NormalizeBoardId(card.BoardId))
+                ?? throw new BoardValidationException($"Lane not found: {columnIdOrName}");
+            return (card.ProjectPath, lane.Id, lane.Name, null);
+        }
+        var lanes = await store.GetMoveLanesAsync(boardId, ct);
+        var wanted = columnIdOrName.Trim();
+        var target = lanes.FirstOrDefault(x => x.ColumnId == wanted)
+            ?? lanes.FirstOrDefault(x => string.Equals(x.ColumnName, wanted, StringComparison.OrdinalIgnoreCase))
+            ?? throw new BoardValidationException("Choose a lane on a writable destination board.");
+        if (!IsProject(target.ProjectPath, card.ProjectPath) && (card.JiraIssueKey is not null || card.AdoWorkItemId is not null))
+            throw new BoardValidationException("A linked tracker card must stay in its connection's project.");
+        return (target.ProjectPath, target.ColumnId, target.ColumnName, target);
+    }
+
     public async Task<BoardCardMoveResult?> MoveCardAsync(string projectPath, string idOrKey, BoardCardMoveRequest move, CancellationToken cancellationToken = default)
     {
         var existing = await store.FindCardAsync(projectPath, idOrKey, cancellationToken);
         if (existing is null)
             return null;
-        // A lane name means a lane on the card's own board. An id is resolved project-wide, but the
-        // store validates both ends in the same project, including cross-board transfers.
-        var column = await FindColumnAsync(projectPath, move.ColumnIdOrName, cancellationToken, NormalizeBoardId(existing.BoardId))
-            ?? throw new BoardValidationException($"Lane not found: {move.ColumnIdOrName}");
+        var column = await ResolveMoveLaneAsync(existing, move.ColumnIdOrName, move.BoardId, cancellationToken);
+        if (move.RefreshResearch && IsProject(column.Project, projectPath))
+            throw new BoardValidationException("Research refresh is available when transferring to a different project.");
         if (move.Position is < 0)
             throw new BoardValidationException("Position cannot be negative.");
         var entering = !string.Equals(column.Id, existing.ColumnId, StringComparison.Ordinal);
-        var moved = await store.MoveCardAsync(projectPath, existing.Id, column.Id, move.Position, move.SkipLaneAutomations, cancellationToken, move.Author);
+        var moved = await store.MoveCardAsync(projectPath, existing.Id, column.Id, move.Position, move.SkipLaneAutomations,
+            cancellationToken, move.Author, column.Target is null ? null : new(column.Target, move.RefreshResearch));
         if (moved is null)
             return null;
         var automations = entering
-            ? await DescribeLaneAutomationsAsync(store, projectPath, column.Id, cancellationToken, moved.Type)
+            ? await DescribeLaneAutomationsAsync(store, moved.ProjectPath, column.Id, cancellationToken, moved.Type)
             : [];
         if (entering && move.SkipLaneAutomations && automations.Count > 0 && move.Author is not null)
         {
             // The skip leaves no pending row behind, so the card itself must say why no run
             // followed this entry. Best effort after the move commits, like other rail writes.
             // A lane workflow note, like skip_lane_step's: it stays out of Jira and Azure DevOps.
-            await store.AddCommentAsync(projectPath, existing.Id, move.Author, SkipComment(column.Name, automations, move.SkipReason),
+            await store.AddCommentAsync(moved.ProjectPath, existing.Id, move.Author, SkipComment(column.Name, automations, move.SkipReason),
                 cancellationToken, syncToJira: false);
         }
-        var card = await GetCardAsync(projectPath, moved.Id, cancellationToken);
+        var card = await GetCardAsync(moved.ProjectPath, moved.Id, cancellationToken);
         return card is null
             ? null
-            : new BoardCardMoveResult(card, new BoardLaneEntryReport(column.Name, entering, move.SkipLaneAutomations, automations, moved.UpdatedUtc));
+            : new BoardCardMoveResult(card, new BoardLaneEntryReport(column.Name, entering, move.SkipLaneAutomations, automations, moved.UpdatedUtc, column.Target));
     }
 
     public async Task<BoardLaneEntryReport?> PreviewMoveAsync(
-        string projectPath, string idOrKey, string columnIdOrName, bool skipLaneAutomations = false, CancellationToken cancellationToken = default)
+        string projectPath, string idOrKey, string columnIdOrName, bool skipLaneAutomations = false, CancellationToken cancellationToken = default, string? boardId = null)
     {
         var existing = await store.FindCardAsync(projectPath, idOrKey, cancellationToken);
         if (existing is null)
             return null;
-        var column = await FindColumnAsync(projectPath, columnIdOrName, cancellationToken, NormalizeBoardId(existing.BoardId))
-            ?? throw new BoardValidationException($"Lane not found: {columnIdOrName}");
+        var column = await ResolveMoveLaneAsync(existing, columnIdOrName, boardId, cancellationToken);
         var entering = !string.Equals(column.Id, existing.ColumnId, StringComparison.Ordinal);
         var automations = entering
-            ? await DescribeLaneAutomationsAsync(store, projectPath, column.Id, cancellationToken, existing.Type)
+            ? await DescribeLaneAutomationsAsync(store, column.Project, column.Id, cancellationToken, existing.Type)
             : [];
-        return new BoardLaneEntryReport(column.Name, entering, skipLaneAutomations, automations, DateTime.UtcNow);
+        return new BoardLaneEntryReport(column.Name, entering, skipLaneAutomations, automations, DateTime.UtcNow, column.Target);
     }
 
     public Task<IReadOnlyList<BoardLaneAutomationInfo>> GetLaneAutomationsAsync(string projectPath, string columnId, CancellationToken cancellationToken = default) =>

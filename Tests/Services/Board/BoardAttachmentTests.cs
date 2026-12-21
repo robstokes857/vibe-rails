@@ -136,11 +136,33 @@ public sealed class BoardAttachmentTests : IDisposable
     }
 
     [Fact]
-    public async Task McpReadsImagesWithoutPathsOrDatabaseAccess_AndEnforcesCardScope()
+    public async Task McpPagesTextAttachmentsWithoutApplyingAutomaticResearchFilters()
+    {
+        var card = await _service.CreateCardAsync(_project, new CreateBoardCardRequest(Title: "Inspect evidence"), Ct);
+        var resolver = new Mock<IBoardProjectResolver>();
+        resolver.Setup(x => x.ResolveAsync(It.IsAny<CancellationToken>())).ReturnsAsync(_project);
+        var tool = new BoardTool(_service, resolver.Object, _store, new BoardWorkflowService());
+        foreach (var name in new[] { "report.json", "Index.cshtml", "README", "fixture.unknown", "token.md", "api-key-setup.md" })
+        {
+            const string sample = "api_key: YOUR_KEY\npassword: changeme";
+            var bytes = Encoding.UTF8.GetBytes("page-one\n" + sample + "\npage-three");
+            var file = (await _service.AddAttachmentAsync(_project, card.Id, Request(name, bytes), Ct))!;
+            var result = await tool.ReadBoardAttachment(file.Id, card.Key, 9, sample.Length, Ct);
+            Assert.False(result.IsError == true);
+            Assert.DoesNotContain("page-one", AttachmentText(result));
+            Assert.EndsWith(sample, AttachmentText(result));
+        }
+    }
+
+    [Theory]
+    [InlineData("screenshot.png")]
+    [InlineData("password-reset.png")]
+    [InlineData("auth.png")]
+    public async Task McpReadsImagesWithoutPathsOrDatabaseAccess_AndEnforcesCardScope(string name)
     {
         var card = await _service.CreateCardAsync(_project, new CreateBoardCardRequest(Title: "Screenshot"), Ct);
         var bytes = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5XcAAAAASUVORK5CYII=");
-        var file = (await _service.AddAttachmentAsync(_project, card.Id, Request("screenshot.png", bytes), Ct))!;
+        var file = (await _service.AddAttachmentAsync(_project, card.Id, Request(name, bytes), Ct))!;
         var resolver = new Mock<IBoardProjectResolver>();
         resolver.Setup(x => x.ResolveAsync(It.IsAny<CancellationToken>())).ReturnsAsync(_project);
         var tool = new BoardTool(_service, resolver.Object, _store, new BoardWorkflowService());

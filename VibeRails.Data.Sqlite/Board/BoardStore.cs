@@ -893,26 +893,31 @@ public sealed partial class BoardStore : IBoardStore
     public Task<BoardCardRecord?> MoveCardAsync(string projectPath, string cardId, string columnId, int? position, CancellationToken cancellationToken = default, BoardAuthor? author = null) =>
         MoveCardAsync(projectPath, cardId, columnId, position, skipLaneAutomations: false, cancellationToken, author);
 
-    public async Task<BoardCardRecord?> MoveCardAsync(string projectPath, string cardId, string columnId, int? position, bool skipLaneAutomations, CancellationToken cancellationToken = default, BoardAuthor? author = null)
+    public async Task<BoardCardRecord?> MoveCardAsync(string projectPath, string cardId, string columnId, int? position, bool skipLaneAutomations, CancellationToken cancellationToken = default, BoardAuthor? author = null, BoardMoveTarget? target = null)
     {
         var project = NormalizeProjectPath(projectPath);
         await using var connection = await OpenAsync(cancellationToken);
         await using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
-        var moved = await MoveCardInTransactionAsync(connection, transaction, project, cardId, columnId, position, skipLaneAutomations, cancellationToken, author);
+        var moved = await MoveCardInTransactionAsync(connection, transaction, project, cardId, columnId, position, skipLaneAutomations, cancellationToken, author, target);
         await transaction.CommitAsync(cancellationToken);
         return moved;
     }
 
     private static async Task<BoardCardRecord?> MoveCardInTransactionAsync(SqliteConnection connection, SqliteTransaction transaction,
         string project, string cardId, string columnId, int? position, bool skipLaneAutomations,
-        CancellationToken cancellationToken, BoardAuthor? author)
+        CancellationToken cancellationToken, BoardAuthor? author, BoardMoveTarget? target = null)
     {
         var existing = await ReadCardForWriteAsync(connection, transaction, project, cardId, cancellationToken);
         if (existing is null)
             return null;
-        var column = await ReadColumnAsync(connection, transaction, project, columnId, cancellationToken)
+        var destination = target?.Lane.ProjectPath ?? project;
+        var column = await ReadColumnAsync(connection, transaction, destination, columnId, cancellationToken)
             ?? throw new BoardValidationException($"Lane not found: {columnId}");
+        if (target is not null && (column.BoardId != target.Lane.BoardId || column.Id != target.Lane.ColumnId))
+            throw new BoardValidationException("The lane does not belong to the selected board.");
         await RequireSameSideOfSharingAsync(connection, transaction, existing.BoardId, column.BoardId, cancellationToken);
+        if (existing.BoardId != column.BoardId)
+            await ValidateAgentWorkflowAsync(connection, transaction, destination, existing.WorkflowMode, existing.ManagerSelection, column.BoardId, cancellationToken);
 
         var sourceIds = (await ReadColumnCardIdsAsync(connection, transaction, existing.ColumnId, cancellationToken))
             .Where(id => id != existing.Id).ToList();
@@ -924,8 +929,15 @@ public sealed partial class BoardStore : IBoardStore
         targetIds.Insert(index, existing.Id);
 
         var nowUtc = DateTime.UtcNow;
-        await using (var move = connection.CreateCommand())
+        var updated = existing with { ColumnId = column.Id, BoardId = column.BoardId, UpdatedUtc = nowUtc };
+        if (!string.Equals(project, destination, BoardPaths.ProjectPathComparison))
         {
+            updated = await TransferProjectAsync(connection, transaction, updated, destination, cancellationToken);
+            await RequeueTransferredResearchAsync(connection, transaction, existing.Id, target!.RefreshResearch, cancellationToken);
+        }
+        else
+        {
+            await using var move = connection.CreateCommand();
             move.Transaction = transaction;
             move.CommandText = "UPDATE BoardCards SET ColumnId = $column, UpdatedUTC = $updated WHERE Id = $id;";
             move.Parameters.AddWithValue("$column", column.Id);
@@ -933,7 +945,7 @@ public sealed partial class BoardStore : IBoardStore
             move.Parameters.AddWithValue("$id", existing.Id);
             await move.ExecuteNonQueryAsync(cancellationToken);
         }
-        await TransferCardLogAsync(connection, transaction, existing, existing with { ColumnId = column.Id, BoardId = column.BoardId, UpdatedUtc = nowUtc }, author ?? BoardAuthor.User(), cancellationToken);
+        await TransferCardLogAsync(connection, transaction, existing, updated, author ?? BoardAuthor.User(), cancellationToken);
         // A reorder within the lane is not history; only a lane change is logged.
         if (!sameColumn && await ReadColumnAsync(connection, transaction, project, existing.ColumnId, cancellationToken) is { } source)
             await LogCardMovedAsync(connection, transaction, existing.Id, source, column, author ?? BoardAuthor.User(), nowUtc, cancellationToken);
@@ -967,7 +979,7 @@ public sealed partial class BoardStore : IBoardStore
         await WriteCardPositionsAsync(connection, transaction, targetIds, cancellationToken);
         if (!sameColumn)
             await WriteCardPositionsAsync(connection, transaction, sourceIds, cancellationToken);
-        return await ReadCardAsync(connection, transaction, project, existing.Id, cancellationToken);
+        return await ReadCardAsync(connection, transaction, destination, existing.Id, cancellationToken);
     }
 
     // ------------------------------------------------------------------ comments
@@ -1304,6 +1316,7 @@ public sealed partial class BoardStore : IBoardStore
         if (removed)
         {
             await TouchCardAsync(connection, transaction, card.Id, cancellationToken);
+            await ResearchAttachmentsChangedAsync(connection, transaction, card.Id, cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
         return removed;
@@ -2217,6 +2230,15 @@ public sealed partial class BoardStore : IBoardStore
         {
             foreach (var statement in ResearchRoundColumnsSql) SqliteSchema.AdoptStatement(db, transaction, statement);
         });
+        // Every board now participates. Index the worker's project and queue order. This receipt's
+        // timestamp is the durable boundary for new cards, shared by all roots using this database.
+        SqliteMigrationRunner.Apply(connection, "board-research", 4, MigrationKind.Additive, (db, transaction) =>
+            SqliteSchema.Execute(db, transaction, $"""
+                CREATE INDEX IF NOT EXISTS IX_BoardCards_ResearchQueue
+                ON BoardCards(ProjectPath{ProjectPathCollation}, CreatedUTC, Id) WHERE DeletedUTC IS NULL AND AgentMade = 0;
+                """));
+        SqliteMigrationRunner.Apply(connection, "board-research", 5, MigrationKind.Additive, (db, transaction) =>
+            SqliteSchema.Execute(db, transaction, ResearchProgressSchemaSql));
         // VIBE-423: which source an unlinked tracker connection pulled, so a reconnect reuses its id.
         // Additive, no backfill (BoardStore.TrackerReconnect.cs).
         SqliteMigrationRunner.Apply(connection, "board-tracker-reconnect", 1, MigrationKind.Additive, (db, transaction) =>

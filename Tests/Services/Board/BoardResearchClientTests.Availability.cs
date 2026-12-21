@@ -10,6 +10,35 @@ namespace Tests.Services.Board;
 public sealed partial class BoardResearchClientTests
 {
     [Fact]
+    public async Task NewSourcesIncludeLocalFilesWithNegotiationAndLiveAccountAccess()
+    {
+        var settings = new Settings { RemoteAccess = true, ApiKey = "test-only-key" };
+        var lines = new List<string>();
+        using var handler = new Handler(request =>
+        {
+            if (request.Method == HttpMethod.Get)
+            {
+                Assert.Equal("1", Assert.Single(request.Headers.GetValues("X-Board-Research-Sources")));
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { enabled = true, sources = true }) };
+            }
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new ResearchResponse([], "Echoed private-context", 1, 2)) };
+        });
+        using var http = new HttpClient(handler);
+        var client = new BoardResearchClient(http, () => settings, new(directory), log: (_, line) => lines.Add(line));
+        var account = client.AccountFingerprint()!;
+        Assert.False(client.SupportsSources(account));
+        Assert.True(await client.IsEnabledAsync(account, Ct));
+        Assert.True(client.SupportsSources(account));
+        var request = Request with { Sources = new("project", "board", "private-context",
+            [new("a", "file.png", 4, null, null, "data:image/png;base64,AAAA", "included image")], true) };
+        Assert.Equal("Echoed private-context", (await client.StepAsync(account, request, Ct)).Brief);
+        Assert.DoesNotContain(lines, line => line.Contains("base64") || line.Contains("private-context"));
+        settings.RemoteAccess = false;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.StepAsync(account, request, Ct));
+        Assert.Equal(2, handler.Calls);
+    }
+
+    [Fact]
     public async Task AvailabilityUsesBodylessHeaderAuthenticatedCheckAndCachesForFifteenMinutes()
     {
         var clock = new Clock();
@@ -27,6 +56,7 @@ public sealed partial class BoardResearchClientTests
         var account = client.AccountFingerprint()!;
         Assert.Equal(0, handler.Calls);
         Assert.True(await client.IsEnabledAsync(account, Ct));
+        Assert.False(client.SupportsSources(account));
         enabled = false;
         clock.Now += TimeSpan.FromMinutes(14);
         for (var i = 0; i < 100; i++) Assert.True(await client.IsEnabledAsync(account, Ct));

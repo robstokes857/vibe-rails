@@ -31,12 +31,28 @@ an attempt read), `Tries`, `EndedUTC` and `CheckedUTC` (the card edit already ju
 change). The candidate query and claim apply the start, retry, large-change and work-started rules
 in SQL, except the size of a change, which the claim judges in its transaction. Older rows keep
 NULLs and are never restarted; older versions ignore the columns.
-Consent starts with future human-created cards, Jira and Azure DevOps imports included (no
-tracker-board exclusion since 2026-12-11; no schema change); claims and
-completion are conditional and cross-process. The usage ledger keeps confirmed counts after
+`board-research/4` adds a partial index for the queue. Its `AppliedUTC` marks the start of
+automatic research for new human-created cards, including Jira and Azure DevOps imports.
+Existing attempts keep their normal retry and change rules. Never enqueue an untouched
+backlog on upgrade. Leave the legacy settings table and trigger for older clients. This
+version neither reads nor writes the preference. Claims and completion are conditional
+and cross-process. The usage ledger keeps confirmed counts after
 cancellation/retry. These tables have their own UI polling and are intentionally unstamped;
 successful results also write an ordinary stamped comment. See
 [the research contract](../../VibeRails/Services/Board/Research/README.md).
+
+Attachment additions, removals and merged files invalidate the claim within the write transaction.
+An explicit cross-project refresh also marks the old attempt stale. The existing eligibility,
+quiet and work-started checks apply before a new round. A transfer retires only republished
+discussion rows, so previously removed research remains in local history.
+
+`board-research/5` adds `BoardResearchProgress` and a partial index on request time.
+The local, unstamped row holds a Send now request scoped to the card's saved update
+and preceding run ID, or a running attempt's step and source count. Step zero with a null
+run ID records an explicit transfer refresh on an older card without an attempt. Send now
+preserves that request and another transfer without refresh clears it. The deadline check and
+request write share a transaction. Recheck eligibility at claim time and match progress
+to the run ID so an older worker cannot affect a newer attempt. No backfill is required.
 
 `board-session-commits/1` and `board-agent-skips/1` (VIBE-338, additive, no backfill;
 `BoardStore.SessionCommits.cs`). `BoardSessionCommits` keys on card and sha: the post-commit hook
@@ -331,8 +347,12 @@ copies while leaving stored rows intact. `TransferRemoteSeq` holds transferred d
 the legacy ledger even after an older sync backend resets it. Only moves bind existing rows;
 schema setup is automatic and has no backfill.
 Discussion reads/counts include legacy notes and exclude both deletion markers and superseded
-copies. New notes are comments. Move and merge operations validate both endpoints in the project
-inside the writer transaction. Do not expose merge or comment deletion as MCP tools.
+copies. New notes are comments. Move and merge operations validate both endpoints inside the
+writer transaction. Only moves with a resolved `BoardMoveTarget` may span projects (VIBE-434).
+`BoardStore.Transfers.cs` freezes a computed legacy key, reserves the destination number and
+display ID and updates ProjectPath and ColumnId together so lane triggers see the new owner.
+The same transaction invalidates research in flight, optionally queues new research and
+transfers log delivery. Do not expose merge or comment deletion as MCP tools.
 
 Read the cross-layer [Board contributor guide](../../VibeRails/Services/Board/AGENTS.md) and
 [architecture/data model](../../VibeRails/Services/Board/ARCHITECTURE.md), plus the

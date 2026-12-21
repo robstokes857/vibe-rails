@@ -16,6 +16,7 @@ public sealed partial class BoardResearchClient
         public string Fingerprint { get; } = fingerprint;
         public DateTimeOffset RefreshAt;
         public bool Enabled;
+        public bool Sources;
         public Task<bool>? Refresh;
     }
 
@@ -48,22 +49,41 @@ public sealed partial class BoardResearchClient
         return await result.WaitAsync(ct) && CanContinue(accountFingerprint);
     }
 
+    /// <inheritdoc />
+    public bool SupportsSources(string accountFingerprint)
+    {
+        lock (checkSync)
+            return availability is { Enabled: true, Sources: true } cache && clock.GetUtcNow() < cache.RefreshAt
+                && accountKeys.SameAccount(cache.Fingerprint, accountFingerprint);
+    }
+
     private async Task<bool> RefreshAvailabilityAsync(Availability cache, string apiKey)
     {
         var enabled = false;
+        var sources = false;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10), clock);
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, CheckEndpoint);
             request.Headers.Add("X-Api-Key", apiKey);
+            request.Headers.Add("X-Board-Research-Sources", "1");
             var (response, body) = await ExchangeAsync(request, null, 4096, deadline.Token);
             using var _ = response;
             if (response.IsSuccessStatusCode && body is not null)
             {
-                using var json = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 4 });
+                using var json = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
                 var root = json.RootElement;
-                enabled = root.ValueKind == JsonValueKind.Object && root.EnumerateObject().Count() == 1
-                    && root.TryGetProperty("enabled", out var value) && value.ValueKind == JsonValueKind.True;
+                if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("enabled", out var value)
+                    && value.ValueKind == JsonValueKind.True)
+                {
+                    var count = root.EnumerateObject().Count();
+                    enabled = count == 1;
+                    if (count == 2 && root.TryGetProperty("sources", out var support))
+                    {
+                        enabled = support.ValueKind is JsonValueKind.True or JsonValueKind.False;
+                        sources = support.ValueKind == JsonValueKind.True;
+                    }
+                }
             }
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or IOException)
@@ -73,6 +93,7 @@ public sealed partial class BoardResearchClient
         lock (checkSync)
         {
             cache.Enabled = enabled;
+            cache.Sources = sources;
             cache.RefreshAt = clock.GetUtcNow().AddMinutes(15);
         }
         write(enabled ? LogEventLevel.Information : LogEventLevel.Warning,

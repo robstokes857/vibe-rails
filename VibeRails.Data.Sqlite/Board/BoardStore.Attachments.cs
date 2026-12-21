@@ -67,6 +67,7 @@ public sealed partial class BoardStore
             await insert.ExecuteNonQueryAsync(cancellationToken);
         }
         await TouchCardAsync(connection, transaction, card.Id, cancellationToken);
+        await ResearchAttachmentsChangedAsync(connection, transaction, card.Id, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return record;
     }

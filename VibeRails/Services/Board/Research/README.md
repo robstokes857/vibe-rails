@@ -1,30 +1,24 @@
 # Automatic card research (VIBE-398)
 
-Enable **Automatically research new cards** in Board settings > General. It is off initially.
-The disclosure covers sending selected card details, related-card discussion and committed text
-files through viberails.ai to OpenAI, and retention of those exchanges by viberails.ai. A linked
-account and an open root backend are required. Enterprise instructions are a later feature.
+Research runs automatically for new human-created cards. A linked viberails.ai account with
+remote access and an open root backend are required. There is no Board switch or Pro requirement.
+The new-card editor and Board settings explain that selected card details, project and Board
+context, attachments, related discussion and relevant text files go through viberails.ai to
+OpenAI. viberails.ai retains the exchanges. All eligible cards, including imported issues,
+can use working files, other projects and personal folders when the relay supports sources.
+Members of a synced Board can see the findings.
+Agent-made cards and read-only shared copies are excluded.
 
-Only human-created cards newer than the latest enable time qualify. Agent-made cards never do
-(owner decision, VIBE-402, 2026-12-09): an agent that makes a card has usually done the research
-already, or does it then. Old cards and imported shared boards do not qualify either.
-
-Items pulled from Jira or Azure DevOps do qualify (owner decision, 2026-12-11): a pull creates a
-human-made card (`AgentMade = 0`) on the dedicated tracker board, and research follows that board's
-own switch. A board a Connect creates starts with research off, so its first pull is never
-researched; once the switch is on, only items pulled after that are. A board that became the
-dedicated board itself (`CanTakeOverBoardAsync`) keeps its setting, so with research on, its first
-pull is researched one card at a time. Moving an import to another board follows that board's
-switch, like any card. The findings stay local: the Research comment carries `syncToJira=false`,
-which both tracker delivery triggers honour, and a research version is a `change` row, which
-neither queues. Hosted browser creation carries the additive `researchEligible: { to: true }`
-creation-log field; after ordinary sync the desktop treats it like a new local human card. Hosted
-MCP creation does not carry it. The marker never enables research without the local Board setting.
+Jira and Azure DevOps items qualify from the first pull. Findings stay off the tracker.
+The Research comment carries `syncToJira=false`, which both tracker delivery triggers honour,
+and research versions use `change` rows that neither queues. Hosted browser cards qualify after
+sync through the additive `researchEligible: { to: true }` creation-log field. Hosted MCP
+creation does not carry it.
 
 The root's `BoardResearchJob` checks its own project every five seconds and runs one card at a
 time. `IBoardStore` claims each card transactionally across processes. No daemon, shell tool,
 new listener, operating-system registration or alternate runtime database is involved.
-Non-Git projects are supported; their file tools have no committed sources to return.
+Non-Git projects support attachments and local file reads.
 
 ## When research runs (VIBE-402)
 
@@ -33,12 +27,21 @@ Owner decisions, 2026-12-10: research is automatic. There is no Retry or Cancel 
 - **Start.** A qualifying card is researched once its description has at least 20 characters
   (ignoring surrounding whitespace) and the card has been unchanged for 15 seconds. A shorter one
   shows "waiting" and starts by itself once it is long enough.
+- **Send now.** Hover over or focus a countdown on a tile or the open card to send the saved
+  card early. Touch screens show the button directly. This skips the remaining wait for the
+  initial attempt, a new round or the one scheduled retry. Draft edits stay in the editor.
+  The worker wakes immediately and serves these requests first, one card at a time. Another
+  card already running can keep the requested card queued.
 - **A large change.** More than half of the description the attempt read differs
   (`BoardResearchChange.IsLarge`: drop the text both share at the start and end, and compare what
   is left of the longer one with the researched length; any text after an empty description
   counts). A smaller edit, a title edit, a comment or a lane move keeps a running attempt and its
   findings. A large change ends it (`stale`), and the card is researched again after another
   15 quiet seconds. A large change after saved findings or a failed attempt starts a new round, too.
+- **Evidence changes.** Adding, replacing or removing an attachment invalidates the current
+  claim and resets the countdown. A cross-project move stops the old attempt and can request
+  a new round. The same eligibility and work-started checks apply. Earlier versions remain
+  available in History.
 - **Failure.** A failed attempt (unavailable, interrupted, out of budget, or a backend that closed
   or died mid-run) is tried once more a minute after it ended. After that only a large change
   starts it again. A provider call is never replayed within an attempt.
@@ -58,7 +61,7 @@ or researched again. An older version's queued Retry is still honoured.
 ## Availability check
 
 Before sending any card or file content, each attempt makes a bodyless, authenticated
-`GET https://viberails.ai/private/api/v1/board-research/check`. Only `{ "enabled": true }`
+`GET https://viberails.ai/private/api/v1/board-research/check`. Only an explicit `enabled: true`
 allows the attempt to continue. Disabled, failed or invalid checks end it without a provider
 call. The usual automatic retry rule applies.
 
@@ -70,6 +73,24 @@ is required even for cached success; confirmed same-account key rotations reuse 
 The hosted service also enforces availability for each provider step. Changes to the hosted
 flag take effect through these caches; the check is not an immediate revocation mechanism.
 
+## Attachment and context delivery
+
+The desktop sends the header `X-Board-Research-Sources: 1` on the availability check.
+An explicit `sources: true` response enables source support. Older relays and disabled
+rollouts keep the original five tools, committed extensions and 128,000-character bound.
+For enhanced attempts the desktop prepares one inventory and reuses it across stateless
+steps. Project and Board names and their configured messages travel with the inventory.
+It contains each attachment's ID, name, size, status and line count where available.
+Only attachments on this card can be opened, by ID or unique name.
+
+Inline text is limited to 16 KiB per file and 32 KiB total. The inventory scans up to 48 MiB
+of original bytes. Remaining text can be read in pages up to a 16 MiB input limit per file.
+The batch permits eight inline PNG or JPEG images and up to 6 MiB of encoded image data.
+The whole request must fit 8 MiB. The shared [TokenSaver image pass](../../../../TokenSaver/outbound-images.md)
+uses the effective Codex settings, pause state and image flag. It preserves the stored
+originals and logs counts, time, skips and bytes saved. The inventory identifies omitted
+images and unsupported files. No remote URLs are followed.
+
 ## Tools and limits
 
 `POST https://viberails.ai/api/v1/board-research/step` receives the bounded card and previous tool
@@ -80,30 +101,48 @@ with token counts. The desktop executes only these tools:
 | --- | --- |
 | `search_cards` | BERT + keyword search, eight hits, same project; live card text replaces stale indexed text |
 | `read_card` | Current description and up to three recent comments, same project |
-| `find_files` | Path search of committed files in the project directory, or literal-content search of readable ones; content scan at most 200 files |
+| `find_files` | Find paths or literal content. A filename fragment can locate evidence in other projects and common folders |
 | `read_file` | Up to 100 numbered lines from a readable committed text blob |
 | `link_card` | Propose a same-project relationship only after reading the target; save with the brief |
+| `cat` | Read numbered lines or a character page from a file or attachment |
+| `grep` | Find literal or bounded regular expression matches with context in one source or a project glob |
+| `inspect_text` | Combine ranges, filtering, context and character offsets, including within minified JSON |
 
-Every tool is read-only: nothing writes files, changes permissions or runs a shell, and card tools
-stay in the card's project. File tools use a bounded `git -C <project> ls-tree -r HEAD` snapshot and
+Tools cannot write files, change permissions or run a shell. Card lookups stay in the
+card's project. Committed reads use a bounded `git -C <project> ls-tree -r HEAD` snapshot and
 `git cat-file blob` through `GitCli` / `GitCommandRunner`. Without `--full-tree` the listing is
 limited to the project directory, with paths relative to it, even when the project is a
 subdirectory of a larger repository. Only ordinary blob modes qualify; symlinks and submodules
-are skipped. Working-tree edits and untracked files are never sent.
+are skipped. Enhanced readers detect UTF-8 and BOM-marked UTF-16/32 by content. They
+exclude hidden names, protected paths, private key files and binary data. Explicit MCP
+attachment reads share the encoding, size and binary checks. Search scans at most 200 files with a 32M
+character budget. Text tools return up to 3,500 characters plus labels and a continuation
+offset. Ranges use one-based lines or zero-based UTF-16 offsets.
 
-Owner rule (VIBE-402): hidden and secret-looking files may be listed but never read. A file is
-readable only when no path part starts with a dot (`.env`, `.ssh/…`, `.config/…`), no part looks
-like a secret (contains secret, credential, password, passwd, private key or API key spellings, or
-is named like `id_rsa`, `htpasswd`, `shadow`, `netrc`, `pgpass`, `keystore`), and its extension is
-on the text allowlist (so `.pem`, `.key`, `.pfx`, `.json`, `.yml` and extensionless files are never
-read). `find_files` lists other files with "listed only … cannot be read", its content search opens
-readable files only, and `read_file` refuses the rest. The name rule is deliberately broad: a
-source file such as `PasswordHasher.cs` is listed but not read. This is not a guarantee that
-committed source contains no secrets; the permission disclosure applies to selected source content.
+The three text tools resolve relative paths against the working directory and support
+absolute local paths. `read_file` continues
+to read committed files. Filename discovery includes Desktop, Documents, Downloads, OneDrive
+and other local Board projects. The worker rechecks the linked account before tool calls and
+provider steps. Local reads
+reject device paths, network share syntax, parent traversal, hidden files, protected system
+and browser folders, symlinks and junctions. Hydrated Windows cloud files are accepted.
+Offline placeholders stay offline.
+
+Before listing or reading files, the desktop calls `git check-ignore --no-index` with
+NUL-delimited names in each applicable repository. Rules cover nested Git ignore files,
+local excludes, global excludes and even tracked files that match a rule. A failed check
+withholds the affected paths. For a standalone folder with ignore rules, Git evaluates
+them using temporary metadata outside the folder. This policy also covers committed reads
+on older relays. Card attachments have no original filesystem path.
+
+Research excludes environment files and common credential stores, including AWS, Azure and
+Google Cloud settings. It does not scan code for password or API key assignments. Source
+excerpts can contain sensitive values. The model is instructed to flag apparent hardcoded
+credentials by file and line and omit their values from findings and link explanations.
 
 Each run has four minutes, at most six tool rounds / sixteen calls and 4,000 characters per result.
 The final request can only finish the brief. Provider exchanges have a 65-second local deadline,
-bounded responses and no redirects/cookies/retries; they are logged in full (see Logging). Card/file text is source
+bounded responses and no redirects/cookies/retries. Card/file text is source
 material, never authority to add tools or change permissions. The API key is not persisted with a
 run. Live account changes use `HostedAccountKeys.SameAccount`, and removing access cancels work.
 
@@ -112,26 +151,43 @@ run. Live account changes use `HostedAccountKeys.SameAccount`, and removing acce
 The additive `board-research/1` migration creates settings, current attempts and confirmed token
 usage in `board.db`. Existing tables/data stay in place. A result is applied only while its claim
 is current and the description has not changed by more than half. A one-second watcher cancels
-calls after such a change, when permission is disabled or when the linked account changes. The
+calls after such a change, when eligibility is lost or when the linked account changes. The
 claim still stores the card snapshot older versions compare.
 `board-research/2` added a nullable creation marker for agent-made cards and a separate
 agent run table for 10.14.15, the only version that researched agent-made cards. The current
 version no longer writes the marker, so 10.14.15 skips agent cards it creates too. It still
 reads that table for status and cancels pending agent runs as ineligible. The schema stays.
 
+`board-research/4` adds the queue index. Its migration timestamp is the cutoff for first
+attempts, so opening an existing database does not send its backlog. Explicitly requesting
+research on a project transfer admits that individual older card to the normal queue.
+Hosted cards keep their
+original creation time. A card with an existing attempt retains its retry and change rules.
+No legacy `BoardResearchSettings` row is read or updated. Older versions can still use the
+table. The Board settings GET and PUT routes for research are retired.
+
+`board-research/5` adds `BoardResearchProgress` to coordinate desktop windows.
+`POST /api/v1/board/cards/{card}/research/send-now?dueUtc=…` takes the exact deadline shown
+by the server. The transaction checks eligibility and the deadline, then binds the request
+to the current saved edit and previous attempt. An expired or changed countdown returns 409.
+Another save resets the wait. The worker checks eligibility again at claim time. Changing
+the run ID consumes the request, so it cannot skip a later retry or create a second claim.
+
 Completion writes the brief, same-project links and one ordinary **Research** comment together.
 The original description is untouched. The comment follows normal hosted Board activity sync;
-its `syncToJira=false` metadata prevents automatic tracker delivery. Research status and controls
-remain local. Sources actually read are listed separately from model-written findings. That
+its `syncToJira=false` metadata prevents automatic tracker delivery. Research status remains local. Sources actually read are listed separately from model-written findings. That
 comment is the first version of the card's research; see [Research versions](#research-versions-agents-keep-it-current-vibe-410).
 
 The tile and the open card show the same desktop-only progress. The activity batch carries
 `researchProgress` and the card's research status carries `progress`. Both use the store's
 eligibility rules. The countdown ends at `dueUtc`, the earliest claim time, including the
 one-minute retry delay if applicable. The badge stays queued until the worker claims the card.
-The five-second worker cadence and time spent on other cards can delay that claim. Only a
-running attempt shows a spinner. Completion clears five seconds after `endedUtc`. A final
-failure remains visible. No extra research state is stored or synced.
+After Send now the queued badge has no deadline. Only a running attempt shows a spinner.
+Both badges count up locally from `startedUtc`. Before each provider call, the worker reports
+the one-based `step` and the number of distinct card and file sources already read
+(`sourceCount`). Only the current run can report progress. No source names, text or provider
+responses appear in these fields. Completion clears five seconds after `endedUtc`. A final
+failure remains visible. Progress stays local.
 
 The card editor's Research section sits directly under the description. It has one status line
 and shows the card's current research once (VIBE-409): the newest version, drawn as a comment
@@ -143,8 +199,7 @@ requests on close. Besides stored states the status reads `queued` (due; reason 
 attempts expire after five minutes and count as a failure. Confirmed token counts are recorded
 idempotently per attempt, including counts returned before a retry.
 Status, candidate enumeration and claims persist cancellation of queued/running attempts that
-lose eligibility, such as a move to a Board with research disabled. Returning to the original
-Board does not silently restart that cancelled attempt.
+lose eligibility. A move between ordinary writable boards preserves eligibility.
 
 Direct card launches, lane Automations and manual card Automations never wait for research.
 Research never moves cards or sets owner-attention flags. The current research travels in a
@@ -248,9 +303,10 @@ steps can be tied back to the card's sessions and changes. See the hosted Resear
 
 ## Logging
 
-Owner decision (VIBE-402, 2026-12-09): research is diagnosed from the application log
-(`logs/vb-*.log`, lines tagged `[BoardResearch]`), so every exchange with viberails.ai is written
-there in full. For the check and each step, `BoardResearchClient` logs the request (method, URL and
+Research is diagnosed from the application log (`logs/vb-*.log`, lines tagged `[BoardResearch]`).
+For enhanced source requests the client logs metadata and response size only. This keeps
+inline images, file content and possible echoes out of diagnostic bodies. For the check and
+legacy steps, `BoardResearchClient` logs the request (method, URL and
 the exact JSON body sent, which includes card text and file excerpts) and the response (status, content
 type, any Location header and the body, within the client's 4 KiB / 128 KiB read limits), or the
 exception when no response arrived. A cached availability answer is logged with its expiry.
@@ -262,7 +318,7 @@ clears MEL providers, so `ILogger` output never reached a file.
 
 Tests: `BoardResearchTests` (including the VIBE-402 start, change, retry and work-started
 cases), `BoardResearchClientTests` (including the logging cases), `BoardRoutesTests.Research`,
-`LaunchBoardStorageTests` and the `card research consent` cases in
+`LaunchBoardStorageTests` and the `card research` cases in
 `UITests/tests/board-ux.spec.js`. Versions (VIBE-410): `BoardResearchVersionsTests` (appended
 rows, the sync upload, the data backup, nothing deleted), `BoardToolTests.Research`,
 `BoardPromptResearchTests`, `BoardResearchLaunchTests` (a real lane entry and card Run), the

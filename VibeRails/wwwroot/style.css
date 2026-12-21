@@ -20084,17 +20084,44 @@ body.performance-mode .brand-text-sm {
 .board-card-id-status:not(.visually-hidden) { flex-basis: 100%; color: var(--feedback-error-fg, var(--tone-danger-fg)); white-space: normal; }
 .board-card-header-extras, .board-card-header-actions { display: inline-flex; flex: none; align-items: center; gap: var(--space-2); }
 .board-card-header-extras:empty, .board-card-header-actions:empty { display: none; }
-.board-research-slot { display: inline-flex; flex: none; margin-left: auto; }
+.board-research-slot { display: inline-grid; flex: none; margin-left: auto; align-items: center; }
 .board-research-slot:empty,
 .board-card-header-extras:has(> .board-research-slot:only-child:empty) { display: none; }
 .board-card-top .board-research-slot:not(:empty) + .board-card-pin { margin-left: 0; }
 .board-research-badge {
+    grid-area: 1 / 1;
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
     font-variant-numeric: tabular-nums;
     color: var(--tone-neutral-fg);
     background: var(--tone-neutral-bg);
+}
+/* The button shares the countdown's footprint so hover and focus never move the card controls. */
+.board-research-send {
+    grid-area: 1 / 1;
+    z-index: 1;
+    opacity: 0;
+    pointer-events: none;
+    border: 0;
+    font-weight: 600;
+    color: var(--action-primary-fg);
+    background: var(--action-primary-hover);
+}
+.board-research-slot:hover .board-research-send,
+.board-research-send:is(:focus, :disabled) { opacity: 1; pointer-events: auto; }
+.board-research-send:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.board-research-send:active { background: var(--action-primary-active); }
+.board-research-send:disabled { cursor: progress; }
+@media (hover: none), (pointer: coarse) {
+    .board-research-send { grid-area: 1 / 2; opacity: 1; pointer-events: auto; min-height: var(--space-6); }
+    /* In narrow lanes, keep the ID and pin beside the clock and put the action below it. */
+    .board-card-top:has(.board-research-send) { container-type: inline-size; }
+    @container (max-width: 340px) {
+        .board-card-top .board-research-slot { row-gap: var(--space-1); }
+        .board-card-top .board-research-send { grid-area: 2 / 1; }
+        .board-card-top:has(.board-research-send) :is(.board-key, .board-card-pin) { align-self: flex-start; }
+    }
 }
 .board-research-badge[data-research-badge="running"] { color: var(--tone-active-fg); background: var(--tone-active-bg); }
 .board-research-badge[data-research-badge="complete"] { color: var(--tone-success-fg); background: var(--tone-success-bg); }

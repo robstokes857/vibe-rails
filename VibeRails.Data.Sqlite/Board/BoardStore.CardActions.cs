@@ -140,6 +140,8 @@ public sealed partial class BoardStore
             copy.Parameters.AddWithValue("$target", target.Id);
             await copy.ExecuteNonQueryAsync(cancellationToken);
         }
+        if (attachmentIds.Count > 0)
+            await ResearchAttachmentsChangedAsync(connection, transaction, target.Id, cancellationToken);
         await CopyDiscussionAsync(connection, transaction, source.Id, target.Id, Remap, cancellationToken);
         await MergeResearchAsync(connection, transaction, new(source, target, Remap), cancellationToken);
 
@@ -272,14 +274,19 @@ public sealed partial class BoardStore
         await InsertLogEntryAsync(connection, transaction, after.Id, author, "restored", "Moved to this board", null, DateTime.UtcNow, ct);
         await CopyDiscussionAsync(connection, transaction, before.Id, after.Id, text => text, ct);
         var retiredComments = new List<string>();
-        bind.CommandText = "SELECT Id FROM BoardComments WHERE CardId = $card AND SyncBoardId = $board AND Kind IN ('comment', 'note') AND DiscussionHidden = 0;";
+        // Retire only entries actually republished by CopyDiscussionAsync. A deleted automatic
+        // finding still belongs in local research history, but has no copy on the new board.
+        bind.CommandText = """
+            UPDATE BoardComments SET DiscussionHidden = 1
+            WHERE CardId = $card AND SyncBoardId = $board AND Kind IN ('comment', 'note') AND DiscussionHidden = 0
+              AND NOT EXISTS (SELECT 1 FROM BoardDeletedComments d WHERE d.CommentId = BoardComments.Id)
+            RETURNING Id;
+            """;
         await using (var reader = await bind.ExecuteReaderAsync(ct))
             while (await reader.ReadAsync(ct)) retiredComments.Add(reader.GetString(0));
         foreach (var id in retiredComments)
             await InsertLogEntryAsync(connection, transaction, before.Id, BoardAuthor.System(), BoardCommentKinds.Change,
                 "Discussion moved to another board", DeletedCommentChanges(id), DateTime.UtcNow, ct, syncBoardId: before.BoardId);
-        bind.CommandText = "UPDATE BoardComments SET DiscussionHidden = 1 WHERE CardId = $card AND SyncBoardId = $board AND Kind IN ('comment', 'note');";
-        await bind.ExecuteNonQueryAsync(ct);
         // Route the departure to the old board even though the card now belongs to the new one.
         await InsertLogEntryAsync(connection, transaction, before.Id, author, BoardCommentKinds.Deleted,
             "Moved to another board", null, DateTime.UtcNow, ct, syncBoardId: before.BoardId);

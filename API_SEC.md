@@ -414,9 +414,14 @@ middleware serves their paths rather than registering individual API endpoints.
 | GET | `/api/v1/board/cards/{card}/links/candidates` | [BoardRoutes.cs](VibeRails/Routes/BoardRoutes.cs) |
 | DELETE | `/api/v1/board/cards/{card}/links/{linkedCard}` | [BoardRoutes.cs](VibeRails/Routes/BoardRoutes.cs) |
 | POST | `/api/v1/board/cards/{card}/merge` | [BoardRoutes.cs](VibeRails/Routes/BoardRoutes.cs) |
-| POST | `/api/v1/board/cards/{card}/move` | [BoardRoutes.cs](VibeRails/Routes/BoardRoutes.cs) |
+| GET | `/api/v1/board/move-destinations` | [BoardRoutes.cs](VibeRails/Routes/BoardRoutes.cs) · writable local projects, boards and lanes |
+| GET | `/api/v1/board/cards/{card}/move-preview` | [BoardRoutes.cs](VibeRails/Routes/BoardRoutes.cs) · destination and entry Automations |
+| POST | `/api/v1/board/cards/{card}/move` | [BoardRoutes.cs](VibeRails/Routes/BoardRoutes.cs) · an explicit destination board ID permits transfer to another local project |
 | GET | `/api/v1/board/cards/{card}/notes` | [BoardRoutes.cs](VibeRails/Routes/BoardRoutes.cs) |
 | POST | `/api/v1/board/cards/{card}/notes` | [BoardRoutes.cs](VibeRails/Routes/BoardRoutes.cs) |
+| GET, DELETE | `/api/v1/board/cards/{card}/research` | [BoardRoutes.Research.cs](VibeRails/Routes/BoardRoutes.Research.cs) |
+| GET | `/api/v1/board/cards/{card}/research/versions` | [BoardRoutes.Research.cs](VibeRails/Routes/BoardRoutes.Research.cs) |
+| POST | `/api/v1/board/cards/{card}/research/send-now` | [BoardRoutes.Research.cs](VibeRails/Routes/BoardRoutes.Research.cs) |
 | GET | `/api/v1/board/cards/{card}/reviews` | [BoardRoutes.cs](VibeRails/Routes/BoardRoutes.cs) |
 | POST | `/api/v1/board/cards/{card}/reviews/preview` | [BoardRoutes.cs](VibeRails/Routes/BoardRoutes.cs) |
 | GET | `/api/v1/board/cards/{card}/reviews/settings` | [BoardRoutes.cs](VibeRails/Routes/BoardRoutes.cs) |
@@ -641,7 +646,11 @@ See [Board instructions](VibeRails/Services/Board/AGENTS.md),
   and MCP can address other local projects. Full permanent card keys/row IDs resolve stored
   ownership through `IBoardStore`; short/display aliases stay current-project scoped. Foreign
   projects are visibly labeled. This is the local user's Board capability, not a per-project ACL.
-  It does not broaden launches or permit cross-project moves/merges. Explicit session attachment
+  VIBE-434 allows a move to another project only via an explicit writable Board ID. The service
+  derives the project from stored lane ownership, checks both boards and their lane membership
+  again in the transaction and refuses transfers of tracker-linked cards. The destination may
+  publish the card and linked activity to its audience. Launches and merges remain project scoped.
+  Explicit session attachment
   to another project's card is allowed since VIBE-352 (owner request), below.
 - Search returns bounded current-text snippets (query ≤1,000 characters, ≤50 results); deleted/
   hidden discussion and change history are excluded. Dashboard tile summaries are read only for
@@ -1076,11 +1085,16 @@ see [the component contract](VibeRails/Services/ReviewRequests/README.md).
 
 ### Automatic card research (VIBE-398)
 
-Board settings explicitly opt in to sending future human-created card details, related-card
-discussion and selected committed text files through viberails.ai to OpenAI, with hosted retention.
-The root-only Board research settings and status routes require both existing credentials and
-derive project identity server-side; there are no retry or cancel routes (VIBE-402). Settings,
-claims and results stay behind `IBoardStore`.
+Research runs automatically for new human-created cards with a linked account, including
+synced browser creations and Jira or Azure DevOps imports. The Board discloses that selected
+card details, project and Board context, related discussion, attachments and relevant text files go through viberails.ai to
+OpenAI and that viberails.ai retains these exchanges. No Pro plan or Board switch is required.
+An upgrade does not enqueue previously unresearched old cards. Agent creations and shared
+copies are excluded. The root-only status and Send now routes require both dashboard credentials
+and derive the project server-side. Send now matches the displayed deadline to an eligible
+countdown in the store transaction. The worker rechecks eligibility and account access and
+retains the same attempt limit. There are no settings, retry or cancel routes. Claims and
+results stay behind `IBoardStore`.
 The fixed HTTPS `/api/v1/board-research/step` endpoint receives a header-only Integrations API key;
 the client disables redirects/cookies/retries, bounds responses to 128 KiB and each exchange to
 65 seconds. Account rotation compares recorded account identity; disabling access cancels work.
@@ -1094,9 +1108,23 @@ coalesces concurrent requests and rechecks live account consent even for cached 
 Same-account key rotation retains the cache; a different account does not. There is no idle
 network polling. The server separately enforces its rollout gate on provider steps.
 
-Only five named tools can execute. Card reads and links stay in the card's project; file reads
-use allowlisted ordinary committed Git blobs, never working-tree paths, symlinks or shell text.
-Untrusted tool results cannot grant permissions. Completion atomically checks the claim and that
+The desktop requests source support with `X-Board-Research-Sources: 1`. Without a positive
+`sources` response it keeps the five legacy tools and the committed-file extension list.
+With support, `cat`, `grep` and `inspect_text` can also read ordinary text blobs and current-card
+attachments up to 16 MiB. The request includes attachment metadata, bounded inline text and
+supported raster images. It is capped at 8 MiB. Enhanced exchange bodies stay out of the
+desktop log. The server retains text and strips binary image payloads from diagnostic capture.
+
+Every eligible card, including imports, can use the
+negotiated tools to search and read local working files, other projects and personal folders.
+The worker checks the linked account before calls and sends. Local file tools reject hidden
+and protected paths, traversal, device and network path syntax, links and offline cloud placeholders.
+Git ignore rules are checked before discovery and content reads, including committed blobs.
+Environment files, common credential stores and cloud settings are excluded by name. Source
+text is not scanned for credentials and can include private values. The research prompt asks
+for a warning without the value. Synced findings are visible to Board members.
+Card reads and links remain project-scoped. Tools cannot execute shell text or modify files.
+Untrusted results cannot grant permissions. Completion atomically checks the claim and that
 the description has not changed by more than half, saves the separate brief/comment and validates
 links again. Research does not rewrite descriptions,
 launch commands or set attention flags. See [the component contract](VibeRails/Services/Board/Research/README.md)

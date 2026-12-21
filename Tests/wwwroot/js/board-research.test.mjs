@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-    mountCardResearch, mountResearchSettings, researchSectionMarkup, researchSettingsMarkup, researchStamp, researchStatusText, researchView
+    mountCardResearch, newCardResearchMarkup, researchSectionMarkup, researchDisclosureMarkup, researchStamp, researchStatusText, researchView
 } from '../../../VibeRails/wwwroot/js/modules/board-research.js';
 import { researchBadgeHtml, researchBadgeLabel, ResearchTiles } from '../../../VibeRails/wwwroot/js/modules/board-research-progress.js';
 
@@ -61,10 +61,10 @@ test('status says what the section shows without sending the reader to Comments'
     assert.match(researchStatusText({ state: 'queued', reason: 'retry' }), /Trying once more/);
     assert.match(researchStatusText({ state: 'queued', reason: 'changed' }), /research will run again/);
     assert.match(researchStatusText({ state: 'queued' }), /15 seconds without changes/);
-    assert.match(researchSettingsMarkup(), /15 seconds without changes/);
+    assert.match(researchDisclosureMarkup(), /15 seconds without changes/);
     assert.match(researchStatusText({ state: 'queued', progress: { dueUtc: '2000-01-01T00:00:00Z' } }), /is queued/);
     assert.match(researchStatusText({ state: 'waiting' }), /at least 20 characters/);
-    assert.equal(researchStatusText({ state: 'off' }), 'Automatic research is off for this card.');
+    assert.equal(researchStatusText({ state: 'off' }), 'This card is ineligible for automatic research.');
     assert.equal(researchStatusText({ state: 'skipped' }), 'Not researched: agent work started on this card first.');
     for (const state of ['complete', 'running', 'queued', 'waiting', 'skipped', 'cancelled', 'stale', 'failed', 'off'])
         assert.doesNotMatch(researchStatusText({ state }, 'findings'), /saved in Comments/);
@@ -86,6 +86,21 @@ test('badges count down to eligibility and wait for the server to report a runni
     assert.equal(researchBadgeLabel({ state: 'complete', endedUtc: dueUtc }, due + 5000), '');
     for (const state of ['skipped', 'off', 'waiting', 'cancelled', 'stale', 'complete', '<script>'])
         assert.equal(researchBadgeHtml({ state }), '');
+});
+
+test('only countdowns offer Send now and running steps use the actual start time without ticking announcements', () => {
+    const now = Date.parse('2026-12-15T08:00:00Z');
+    const pending = { state: 'queued', dueUtc: new Date(now + 15000).toISOString() };
+    assert.match(researchBadgeHtml(pending, now), /<button.*Send now/);
+    assert.match(researchBadgeHtml({ ...pending, retry: true }, now), /<button.*Send now/);
+    assert.doesNotMatch(researchBadgeHtml(pending, now + 15000), /<button/);
+    const progress = { state: 'running', startedUtc: new Date(now).toISOString(), step: 3, sourceCount: 2 };
+    assert.equal(researchBadgeLabel(progress, now + 74000), 'Research · Step 3 · 1:14');
+    assert.equal(researchBadgeLabel(progress, now - 2000), 'Research · Step 3 · 0:00');
+    assert.doesNotMatch(researchBadgeHtml(progress, now), /<button|aria-live/);
+    assert.doesNotMatch(researchBadgeHtml({ ...progress, step: '<script>' }, now), /script/);
+    assert.equal(researchStatusText({ state: 'running', progress }), 'Step 3 · 2 sources read · Reviewing the results…');
+    assert.match(researchStatusText({ state: 'running', progress: { ...progress, sourceCount: 1 } }), /1 source read/);
 });
 
 test('a partial activity read updates only pending tiles and a full read drops missing cards', () => {
@@ -115,33 +130,25 @@ test('research an agent saved reads as findings even where automatic research ne
     assert.match(researchStatusText({ state: 'stale', reason: 'research_changed' }, 'findings'), /newer version was kept/);
 });
 
-function settings() {
-    const toggle = { checked: false, disabled: true, addEventListener() {} };
-    const message = { textContent: '' };
-    const root = { isConnected: true, querySelector: selector => selector === 'input' ? toggle : selector === '[data-research-message]' ? message : null };
-    return { root, toggle, message };
-}
-
-// Owner decision, 2026-12-11: items pulled from Jira or Azure DevOps are researched like typed cards.
-test('Jira and Azure DevOps boards can switch research on; a read-only shared copy cannot', async () => {
-    const disclosure = researchSettingsMarkup();
+test('automatic research discloses the account, sources, retention and tracker limits without a switch', () => {
+    const disclosure = researchDisclosureMarkup();
+    assert.match(disclosure, /linked to viberails\.ai/);
     assert.match(disclosure, /items pulled from Jira or Azure DevOps/);
     assert.match(disclosure, /findings are not posted to Jira or Azure DevOps/);
-    const app = { apiCall: async () => ({ enabled: true }) };
-    for (const board of [{ id: 'local' }, { id: 'jira', isJiraBoard: true, remoteProvider: 'jira' }, { id: 'ado', remoteProvider: 'ado' }]) {
-        const { root, toggle, message } = settings();
-        const dispose = mountResearchSettings(app, root, board);
-        await turn();
-        assert.equal(toggle.disabled, false, board.id);
-        assert.equal(toggle.checked, true, board.id);
-        assert.equal(message.textContent, 'Requires a linked viberails.ai account.', board.id);
-        dispose();
+    for (const notice of [disclosure, newCardResearchMarkup()]) {
+        assert.match(notice, /uncommitted files, other projects and personal folders/);
+        assert.match(notice, /every eligible card, including imports/);
+        assert.match(notice, /skips files ignored by Git and protected paths/);
+        assert.match(notice, /project and Board context, attachments/);
+        assert.match(notice, /relevant text files to OpenAI through viberails\.ai, which retains these exchanges/);
+        assert.match(notice, /Board members can see synced findings/);
+        assert.doesNotMatch(notice, /<input|<button|role="switch"|\bPro\b|App settings/);
     }
-    const shared = settings();
-    mountResearchSettings(app, shared.root, { id: 'shared', shared: true });
-    await turn();
-    assert.equal(shared.toggle.disabled, true);
-    assert.equal(shared.message.textContent, 'Research is available on your local boards.');
+    assert.match(disclosure, /attachments change/);
+    assert.match(researchStatusText({ state: 'queued', reason: 'attachments_changed' }), /Attachments changed/);
+    assert.match(researchStatusText({ state: 'queued', reason: 'project_changed' }), /new project/);
+    assert.match(researchStatusText({ state: 'stale', reason: 'transferred' }), /different project/);
+    assert.match(researchStatusText({ state: 'stale', reason: 'attachments_changed' }), /current files/);
 });
 
 function section(view = '') {
@@ -151,7 +158,7 @@ function section(view = '') {
     return { root, status };
 }
 
-test('the status line follows the read, with usage, and stays visible for research on a board with research off', async () => {
+test('the status line follows the read, with usage, and keeps findings visible for an ineligible card', async () => {
     let value = { state: 'complete', brief: 'B', inputTokens: 30654, outputTokens: 1706 };
     const calls = [];
     const app = { apiCall: async (url, method) => { calls.push([url, method]); return value; } };
@@ -175,7 +182,7 @@ test('the status line follows the read, with usage, and stays visible for resear
     const off = section('findings');
     mountCardResearch(app, off.root, { id: 'c' });
     await turn();
-    assert.equal(off.root.hidden, false, 'research stays readable on a board with research off');
+    assert.equal(off.root.hidden, false, 'research stays readable on an ineligible card');
     assert.equal(off.status.textContent, 'Check these findings against your current working files.');
     const none = section();
     mountCardResearch(app, none.root, { id: 'c' });

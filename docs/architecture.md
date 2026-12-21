@@ -825,7 +825,14 @@ for data limits, vendor provenance, themes/CSP, lifecycle and regression tests.
 
 ### Vibe Board
 
-New human-created cards can run opt-in research in the open root backend. The bounded hosted
+The open root backend automatically researches new human-created cards with a linked account.
+Research is free and has no per-board switch. **Send now** wakes the same worker and
+prioritizes the saved card for its pending attempt. Desktop windows share its start time,
+provider step and source count through the Board store. The availability check negotiates
+attachment and source tools with the relay. The desktop prepares project and Board context,
+small text and TokenSaver-processed images once per attempt. Negotiated tools include local
+files across projects, excluding Git-ignored files and protected paths. Changes to attachments invalidate the
+current attempt in the same transaction. The bounded hosted
 tool loop, local source scope, separate Research comment, stale-result guard and launch coordination
 are documented in [Automatic card research](../VibeRails/Services/Board/Research/README.md). The
 same document covers research versions (VIBE-410): the launch prompt carries the current research,

@@ -6,32 +6,40 @@ const IMAGE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAw
 const DESCRIPTION = 'Repro screenshot\n![Screenshot.png](attachment:att_image)\n<img src=x onerror="window.__injected=true">';
 
 for (const width of [1440, 390]) {
-    test(`card research consent, automatic status and results preserve drafts at ${width}px`, async ({ page }, testInfo) => {
+    test(`card research disclosure has no opt-out at ${width}px`, async ({ page }, testInfo) => {
+        await page.setViewportSize({ width, height: 950 });
+        await openBoard(page);
+        let settingsRequests = 0;
+        await page.route('**/api/v1/board/boards/brd_main/research', route => {
+            settingsRequests++;
+            return route.fulfill({ status: 404 });
+        });
+        await page.getByRole('button', { name: 'Board settings', exact: true }).click();
+        await expect(page.getByLabel('Automatically research new cards')).toHaveCount(0);
+        await expect(page.locator('#board-research-disclosure')).toContainText('automatically researches');
+        await expect(page.locator('#board-research-disclosure')).toContainText('OpenAI');
+        await expect(page.locator('#board-research-disclosure')).toContainText('uncommitted files, other projects and personal folders');
+        await expect(page.locator('#board-research-disclosure')).toContainText('files ignored by Git and protected paths');
+        await expect(page.locator('#board-research-disclosure')).toContainText('Board members can see synced findings');
+        await page.screenshot({ path: testInfo.outputPath(`research-settings-${width}.png`) });
+        const summary = page.getByText('Which cards get researched and when?', { exact: true });
+        await summary.press('Enter');
+        await expect(page.getByText('Research covers cards you create here', { exact: false })).toBeVisible();
+        expect(settingsRequests).toBe(0);
+    });
+
+    test(`card research automatic status and results preserve drafts at ${width}px`, async ({ page }, testInfo) => {
         await page.setViewportSize({ width, height: 950 });
         let saved;
         await openBoard(page, { onCard: card => { saved = card; } });
-        let enabled = false;
         let research = { state: 'waiting', reason: 'description' };
         let reads = 0;
         const methods = [];
-        await page.route('**/api/v1/board/boards/brd_main/research', route => {
-            if (route.request().method() === 'PUT') enabled = route.request().postDataJSON().enabled;
-            return route.fulfill({ json: { enabled } });
-        });
         await page.route('**/api/v1/board/cards/card_test/research**', route => {
             methods.push(route.request().method());
             reads++;
             return route.fulfill({ json: research });
         });
-        await page.getByRole('button', { name: 'Board settings', exact: true }).click();
-        const toggle = page.getByLabel('Automatically research new cards');
-        await expect(toggle).not.toBeChecked();
-        await expect(page.locator('#board-research-disclosure')).toContainText('OpenAI');
-        await expect(page.locator('#board-research-disclosure')).toContainText('Uncommitted files are excluded');
-        await toggle.check();
-        await expect.poll(() => enabled).toBe(true);
-        await page.screenshot({ path: testInfo.outputPath(`research-settings-${width}.png`) });
-        await page.locator('#modal-container [data-action="close-modal"]').first().click();
         await page.locator('.board-card').click();
         const editor = page.locator('[data-board-card-editor]');
         const description = editor.locator('[data-board-composer="description"] textarea');
@@ -143,6 +151,109 @@ for (const [width, provider] of [[1440, 'jira'], [390, 'ado']]) {
     });
 }
 
+test('card research Send now on hover submits once from the tile and shows live steps', async ({ page }, info) => {
+    const dueUtc = new Date(Date.now() + 15000).toISOString().replace('Z', '1234Z');
+    let saved;
+    await openBoard(page, { onCard: card => {
+        saved = card;
+        card.researchProgress = { state: 'queued', dueUtc };
+    } });
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    const posts = [];
+    await page.route('**/api/v1/board/cards/card_test/research/send-now**', async route => {
+        posts.push([route.request().method(), new URL(route.request().url()).searchParams.get('dueUtc')]);
+        await pending;
+        saved.researchProgress = { state: 'queued' };
+        await route.fulfill({ json: { state: 'queued', progress: saved.researchProgress } });
+    });
+    const tile = page.locator('.board-card[data-card-id="card_test"]');
+    const badge = tile.locator('[data-research-badge]');
+    const send = tile.getByRole('button', { name: 'Send now' });
+    await expect(send).toHaveCSS('opacity', '0');
+    const pin = await tile.locator('.board-card-pin').boundingBox();
+    await badge.hover();
+    await expect(send).toHaveCSS('opacity', '1');
+    expect(await tile.locator('.board-card-pin').boundingBox()).toEqual(pin);
+    await tile.screenshot({ path: info.outputPath('send-now.png') });
+    await send.click();
+    await expect(tile.getByRole('button', { name: 'Sending…' })).toBeDisabled();
+    await expect(page.locator('[data-board-card-editor]')).toHaveCount(0);
+    release();
+    await expect(badge).toHaveText('Research queued');
+    await expect(send).toHaveCount(0);
+    expect(posts).toEqual([['POST', dueUtc]]);
+    saved.researchProgress = { state: 'running', startedUtc: new Date(Date.now() - 65000).toISOString(), step: 2, sourceCount: 1 };
+    await expect(badge).toHaveText(/^Research · Step 2 · 1:\d\d$/);
+    const initial = await badge.textContent();
+    await expect(badge).not.toHaveText(initial);
+    await tile.screenshot({ path: info.outputPath('running-step.png') });
+    saved.researchProgress.step = 3;
+    await expect(badge).toContainText('Step 3');
+});
+
+test('card research Send now from the keyboard keeps the draft and refreshes status after a failed send', async ({ page }) => {
+    await openBoard(page);
+    let progress = { state: 'queued', retry: true, dueUtc: new Date(Date.now() + 60000).toISOString() };
+    let calls = 0;
+    await page.route('**/api/v1/board/cards/card_test/research**', async route => {
+        if (route.request().method() === 'POST') {
+            if (++calls === 1) return route.fulfill({ status: 409, json: { error: 'The countdown changed.' } });
+            progress = { state: 'running', startedUtc: new Date(Date.now() - 17000).toISOString(), step: 1, sourceCount: 0 };
+        }
+        return route.fulfill({ json: { state: progress.state, progress } });
+    });
+    await page.locator('.board-card').click();
+    const editor = page.locator('[data-board-card-editor]');
+    const description = editor.locator('[data-board-composer="description"] textarea');
+    await description.fill('My unsaved draft');
+    const status = editor.locator('[data-research-status]');
+    const send = page.locator('.modal-header').getByRole('button', { name: 'Send now' });
+    await send.focus();
+    await expect(send).toHaveCSS('opacity', '1');
+    const badge = page.locator('.modal-header [data-research-badge]');
+    const initial = await badge.textContent();
+    await expect(badge).not.toHaveText(initial);
+    await expect(send).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('The countdown changed.', { exact: true }).first()).toBeVisible();
+    await expect(send).toBeEnabled();
+    await send.press('Space');
+    await expect(status).toContainText('Reviewing the card');
+    await expect(send).toHaveCount(0);
+    progress = { ...progress, step: 2, sourceCount: 3 };
+    await expect(status).toContainText('Step 2 · 3 sources read');
+    await expect(description).toHaveValue('My unsaved draft');
+    expect(calls).toBe(2);
+});
+
+test.describe('touch countdown', () => {
+    test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+    test('card research Send now is visible beside the countdown without hover', async ({ page }, info) => {
+        let saved;
+        await openBoard(page, { onCard: card => {
+            saved = card;
+            card.displayId = 'VIBE-424';
+            card.researchProgress = { state: 'queued', retry: true, dueUtc: new Date(Date.now() + 60000).toISOString() };
+        } });
+        const tile = page.locator('.board-card[data-card-id="card_test"]');
+        const send = tile.getByRole('button', { name: 'Send now' });
+        await expect(send).toHaveCSS('opacity', '1');
+        await expect(tile.locator('[data-research-badge]')).toContainText('Research retry in');
+        await tile.screenshot({ path: info.outputPath('touch-countdown.png') });
+        expect(await tile.locator('.board-key').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+        const button = await send.boundingBox();
+        expect(button.x + button.width).toBeLessThanOrEqual((await tile.locator('.board-card-pin').boundingBox()).x);
+        await page.route('**/api/v1/board/cards/card_test/research/send-now**', route => {
+            saved.researchProgress = { state: 'queued' };
+            return route.fulfill({ json: { state: 'queued', progress: saved.researchProgress } });
+        });
+        await send.tap();
+        await expect(tile.locator('[data-research-badge]')).toHaveText('Research queued');
+        await expect(page.locator('[data-board-card-editor]')).toHaveCount(0);
+    });
+});
+
 test('research retries History and refreshes a stale deletion without changing drafts', async ({ page }) => {
     let saved;
     await openBoard(page, { onCard: card => { saved = card; } });
@@ -227,7 +338,7 @@ for (const width of [1440, 390]) {
         expect(deleteBox.x + deleteBox.width, 'Delete is inside the entry').toBeLessThanOrEqual(entryBox.x + entryBox.width + 1);
         expect(deleteBox.x).toBeGreaterThanOrEqual(entryBox.x);
         await expect(section.locator('[data-research-status]')).toHaveText('Check these findings against your current working files.');
-        // Research an agent saved shows on a board with automatic research off, and never in the thread.
+        // Research an agent saved shows even on an ineligible card, and never in the thread.
         await expect(editor.locator('[data-board-comments]')).not.toContainText('board-sync.cs');
         await expect(editor.locator('[data-board-count="comments"]')).toHaveText('1');
 
@@ -2389,16 +2500,59 @@ test('a shared copy never links a non-https address', async ({ page }) => {
     await expect(notice.getByRole('link')).toHaveCount(0);
 });
 
+const moveTargets = [
+    { projectPath: 'C:/board-fixture', boardId: 'brd_main', boardName: 'Main', columnId: 'col_ready', columnName: 'Ready', canSync: true },
+    { projectPath: 'C:/board-fixture', boardId: 'brd_sprint', boardName: 'Sprint 2', columnId: 'col_build', columnName: 'Build', canSync: true },
+    { projectPath: 'C:/website', boardId: 'brd_web', boardName: 'Front-end', columnId: 'web_ready', columnName: 'Ready', canSync: true }
+];
+
+for (const width of [1440, 390]) test(`cross-project move previews sharing and reopens the transferred card at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 950 });
+    let current, moved;
+    await openBoard(page, { onCard: card => { current = card; card.sessions = []; } });
+    await page.route('**/api/v1/board/move-destinations', route => route.fulfill({ json: moveTargets }));
+    await page.route('**/api/v1/board/cards/card_test/move-preview?**', route =>
+        route.fulfill({ json: { destination: moveTargets[2], automations: [] } }));
+    await page.route('**/api/v1/board/cards/card_test/move', route => {
+        moved = route.request().postDataJSON();
+        return route.fulfill({ json: { ...current, ...moved, displayId: 'WEB-4' } });
+    });
+    await page.route('**/api/v1/board/local-cards/card_test', route =>
+        route.fulfill({ json: { card: { ...current, ...moved, displayId: 'WEB-4' }, projectPath: 'C:/website',
+            boardName: 'Front-end', isCurrentProject: false, columns: [{ id: 'web_ready', name: 'Ready' }] } }));
+    await page.getByText('Description images', { exact: true }).click();
+    const editor = page.locator('[data-board-card-editor]');
+    await editor.getByText('Move or merge', { exact: true }).click();
+    await editor.locator('#board-move-project + .ts-wrapper .ts-control').click();
+    await page.getByPlaceholder('Search projects…').fill('website');
+    await page.locator('.ts-dropdown:visible .option').filter({ hasText: 'website' }).click();
+    await expect(page.getByPlaceholder('Search projects…')).toBeHidden();
+    await expect(editor.locator('[data-move-board]')).toHaveValue('brd_web');
+    await expect(editor.locator('[data-move-lane]')).toHaveValue('web_ready');
+    await editor.locator('[data-move-research]').check();
+    await editor.locator('[data-move-card]').scrollIntoViewIfNeeded();
+    await expect(page.locator('.ts-dropdown:visible')).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath(`move-project-${width}.png`) });
+    await editor.locator('[data-move-card]').click();
+    const confirmation = page.getByRole('alertdialog');
+    await expect(confirmation).toContainText('C:/website / Front-end / Ready');
+    await expect(confirmation).toContainText('destination board members');
+    await expect(confirmation).toContainText('new display ID');
+    expect(moved).toBeUndefined();
+    await confirmation.getByRole('button', { name: 'Move', exact: true }).click();
+    await expect.poll(() => moved).toEqual({ boardId: 'brd_web', columnId: 'web_ready', refreshResearch: true });
+    await expect(page.locator('#local-card-title')).toHaveValue('Description images');
+});
+
 test('move and merge use explicit destinations and preserve drafts until saved', async ({ page }, testInfo) => {
     let current;
     await openBoard(page, { relatedCards: true, onCard: card => { current = card; } });
     let moved, merged;
     let finishMove;
     const moveResponse = new Promise(resolve => { finishMove = resolve; });
-    await page.route('**/api/v1/board/columns/col_build/launches', route => route.fulfill({ json: { selections: [
-        { definitionId: 'preset_7', definitionType: 'preset', gate: 'result' },
-        { definitionId: 'paused', definitionType: 'action', cardTypes: [] }
-    ] } }));
+    await page.route('**/api/v1/board/move-destinations', route => route.fulfill({ json: moveTargets }));
+    await page.route('**/api/v1/board/cards/card_test/move-preview?**', route => route.fulfill({
+        json: { destination: moveTargets[1], automations: [{ name: 'Reviewer' }] } }));
     await page.route('**/api/v1/board/cards/card_test/move', async route => {
         moved = route.request().postDataJSON();
         current.boardId = 'brd_sprint'; current.columnId = moved.columnId;
@@ -2412,7 +2566,8 @@ test('move and merge use explicit destinations and preserve drafts until saved',
     await page.getByText('Description images', { exact: true }).click();
     const editor = page.locator('[data-board-card-editor]');
     await editor.getByText('Move or merge', { exact: true }).click();
-    await editor.locator('[data-move-board]').selectOption('brd_sprint');
+    await editor.locator('#board-move-board + .ts-wrapper .ts-control').click();
+    await page.locator('.ts-dropdown:visible .option').filter({ hasText: 'Sprint 2' }).click();
     await expect(editor.locator('[data-move-lane]')).toHaveValue('col_build');
     await editor.locator('#board-card-title').fill('Unsaved title');
     await editor.locator('[data-move-card]').click();
@@ -2423,7 +2578,7 @@ test('move and merge use explicit destinations and preserve drafts until saved',
     const confirmation = page.getByRole('alertdialog');
     await expect(confirmation).toContainText('1 configured Agent or Action');
     await confirmation.getByRole('button', { name: 'Move', exact: true }).click();
-    await expect.poll(() => moved).toEqual({ columnId: 'col_build' });
+    await expect.poll(() => moved).toEqual({ columnId: 'col_build', boardId: 'brd_sprint', refreshResearch: false });
     await expect(editor.locator('#board-card-title')).toBeDisabled();
     finishMove();
     await expect(editor.locator('[data-board-organize] details')).not.toHaveAttribute('open', '');
@@ -2443,10 +2598,11 @@ test('move rechecks edits made while loading the destination before confirmation
     const destinationResponse = new Promise(resolve => { releaseDestination = resolve; });
     let destinationRequested = false;
     let moved = false;
-    await page.route('**/api/v1/board/columns/col_build/launches', async route => {
+    await page.route('**/api/v1/board/move-destinations', route => route.fulfill({ json: moveTargets }));
+    await page.route('**/api/v1/board/cards/card_test/move-preview?**', async route => {
         destinationRequested = true;
         await destinationResponse;
-        return route.fulfill({ json: { jobIds: [] } });
+        return route.fulfill({ json: { destination: moveTargets[1], automations: [] } });
     });
     await page.route('**/api/v1/board/cards/card_test/move', route => {
         moved = true;
@@ -2455,7 +2611,8 @@ test('move rechecks edits made while loading the destination before confirmation
     await page.getByText('Description images', { exact: true }).click();
     const editor = page.locator('[data-board-card-editor]');
     await editor.getByText('Move or merge', { exact: true }).click();
-    await editor.locator('[data-move-board]').selectOption('brd_sprint');
+    await editor.locator('#board-move-board + .ts-wrapper .ts-control').click();
+    await page.locator('.ts-dropdown:visible .option').filter({ hasText: 'Sprint 2' }).click();
     await expect(editor.locator('[data-move-lane]')).toHaveValue('col_build');
     await editor.locator('[data-move-card]').click();
     await expect.poll(() => destinationRequested).toBe(true);
@@ -3063,6 +3220,13 @@ for (const width of [1440, 900, 390]) {
         await expect(page.locator('[data-board-board-editor]')).toBeVisible();
         await page.locator('#modal-container [data-action="close-modal"]').first().click();
         await page.getByRole('button', { name: 'Create card', exact: true }).click();
+        const notice = page.getByText('With a linked account, Vibe Rails automatically', { exact: false });
+        await expect(notice).toBeVisible();
+        await expect(notice).toContainText('OpenAI');
+        await expect(notice).toContainText('viberails.ai, which retains these exchanges');
+        await expect(notice).toContainText('personal folders for every eligible card, including imports');
+        await expect(notice).toContainText('Board members can see synced findings');
+        expect(await notice.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
         await page.locator('#board-card-title').fill('A card in Review');
         await page.locator('#board-card-lane').selectOption('col_2');
         await page.locator('[data-board-save-card]').click();

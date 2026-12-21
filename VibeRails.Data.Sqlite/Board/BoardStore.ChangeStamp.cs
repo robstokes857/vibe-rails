@@ -47,7 +47,7 @@ public sealed partial class BoardStore
         // Shown on the tile, but every write also touches the card (BoardStore.SessionCommits.cs).
         "BoardAgentSkips",
         // Research owns its editor poll; a completed result also writes a stamped comment.
-        "BoardResearchSettings", "BoardResearchRuns", "BoardAgentResearchRuns", "BoardResearchUsage",
+        "BoardResearchSettings", "BoardResearchRuns", "BoardAgentResearchRuns", "BoardResearchUsage", "BoardResearchProgress",
         // Unlinked tracker connections' sources: bookkeeping no view shows (VIBE-423).
         "BoardTrackerRetiredConnections",
     ];

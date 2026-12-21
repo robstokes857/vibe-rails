@@ -200,8 +200,12 @@ Ordinary REST remains bound to the dashboard project. VIBE-6 adds explicit authe
 `/api/v1/board/local-cards/{identity}` reads/edits/comments/links using server-resolved ownership.
 Foreign results open a separate editor with repository and board warnings. Related-card links
 can cross local projects using permanent keys/row IDs; foreign links are omitted from hosted
-activity publication. Moves/attachments still validate both endpoints;
-cross-project card transfer is not introduced. Cross-project session attachment was added later by
+activity publication. VIBE-434 adds writable move destinations from `GetMoveLanesAsync` and
+an explicit destination board ID for moves. Both preview and execution derive the destination
+project from stored ownership. The write transaction rechecks membership and sharing, transfers
+the card log and changes the local number, display ID, project and lane together. Destination
+lane triggers consequently see the new project. The full permanent key still resolves globally.
+Transfers never migrate project-specific settings. Cross-project session attachment uses
 an explicit `attach_board_session` (VIBE-352, see the [contributor guide](AGENTS.md#one-session-several-projects-vibe-352)).
 Cross-project writes do not auto-link sessions or change omitted-target defaults. Commit capture
 uses the caller's actual checkout, then (VIBE-352) the target card's project repository for a
@@ -458,8 +462,9 @@ a defensive content-length check prevents serialization if legacy/corrupt metada
 The size error includes actual/allowed values and directs the caller to the Board viewer.
 
 This is an MCP response budget, not an attachment quota. Human uploads, SQLite storage and Board-viewer
-downloads remain unlimited. Markdown/TXT chunk behavior is unchanged (and still materializes/decodes
-the full text file before slicing). No route, tool name, grant, schema or migration changed.
+downloads remain unlimited. Text reads check metadata up to 16 MiB and decode the file before
+slicing. The reader handles UTF-8 and BOM-marked UTF-16/32, including JSON and source files.
+Explicit attachment reads reject binary data. Filename exclusions apply to automatic research.
 
 ## VB-34: lane Automations visible to agents (2026-09-23)
 
@@ -941,7 +946,7 @@ when a description is supplied. Options have an explicit clear flag.
 | MCP tools (14, both HTTP and stdio) | Capability |
 | --- | --- |
 | `list_boards`, `list_board_columns`, `list_board_cards` | Discovery/filtering; board ID or unambiguous name |
-| `get_board_card`, `get_board_card_history`, `get_board_notes`, `read_board_attachment` | Detail, revision provenance, scratchpad, paged UTF-8 TXT/Markdown reads |
+| `get_board_card`, `get_board_card_history`, `get_board_notes`, `read_board_attachment` | Detail, revision provenance, scratchpad, images and paged Unicode attachment reads |
 | `create_board_card`, `update_board_card`, `move_board_card` | Create/patch/move; omitted card defaults to launching session where supported. Move reports queued/skipped lane Automations and takes `skipAutomations` / `preview` (VB-34) |
 | `add_board_comment`, `append_board_note`, `add_board_attachment`, `link_board_commit` | Append attributed work, bounded text attachment, durable Git capture |
 

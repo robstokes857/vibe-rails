@@ -173,8 +173,12 @@ Use `add_board_comment` for checkpoints, progress and handoffs. `append_board_no
 as a compatibility alias that now writes comments; `get_board_notes` reads all discussion.
 Legacy note data appears in Comments without a backfill. Card reads show one discussion stream;
 History remains excluded. There is no merge or comment-delete tool. `move_board_card` accepts a
-destination lane ID on another board in the same project; names still resolve on the current board.
-Use `list_boards` and `list_board_columns` to discover the destination and its Automations.
+destination lane ID on another board in the same project. Without `board`, names resolve on the
+current board. Use `list_boards` and `list_board_columns` to discover a destination in another
+project, then pass its explicit `board` ID with the lane name or ID (VIBE-434). Preview reports
+the project, publication implications and Automations. Transfers preserve the permanent key,
+assign a destination display ID and allow `refreshResearch=true` for eligible cards. A transfer
+does not automatically attach a session or start desktop agent activity.
 
 VibeRails hosts a Model Context Protocol (MCP) server **inside `vb.exe`** — no separate binary to
 build or ship. The same tools are exposed over **two transports** so each consumer gets its
@@ -304,7 +308,7 @@ MCP normalizes C# method names to **snake_case**, so the wire names differ from 
 | `update_board` | `BoardTool.UpdateBoard` | Rename a board or change its new cards' display ID prefix (an empty prefix returns to the repository default); existing card IDs stay. Shared read-only copies and Jira or Azure DevOps boards refuse. Not in the Board auto-grants. |
 | `list_board_cards` | `BoardTool.ListBoardCards` | Cards on one board (key, lane, type, priority, title, assignee, Agent workflow and its manager, pin, blocked, flagged, ghost, comment count, session open); optional `column`/`assignee`/`type`/`priority`/`flagged`/`blocked`/`ghost` filters, matching the dashboard toolbar (a bare provider name such as `claude` means `base:claude`, as on create and update), and the same optional `board`. Card keys are project-unique, so `get_board_card VB-n` never needs a board. |
 | `get_board_card` | `BoardTool.GetBoardCard` | One card in full: fields, the board's lane names (annotated `Lane (on entry: "Automation")`) and this card's not-yet-settled lane entries (`Pending lane automations:`), description, comments, linked commits, sessions (full session id, ended time/exit code, that session's last comment, its chat summary when one exists), agent notes, attachment ids/names/types/sizes. Comments and notes are newest first (VB-63): when they fit the 24,000-character activity budget nothing is hidden; otherwise the newest entries are full (comments first, notes keep an 8,000-character reserve) and older ones are one-line previews with ids, sessions/commits list the newest 10/30, and the reply names the way back. `card` omitted = the card this terminal was launched for. `since` (ISO-8601) and `before` (a comment/note id the reply names, or an ISO-8601 timestamp) window the activity and count what they hide; the id form is an exact cursor, so entries sharing an instant are never skipped between pages; `activity=all` lifts the budget. Reading never links the session to the card. |
-| `read_board_attachment` | `BoardTool.ReadBoardAttachment` | Current PNG/JPEG/GIF/WebP attachments up to 5 MiB as native MCP image content; larger images remain in the Board viewer. UTF-8 Markdown/TXT is bounded text (40,000 default; 250,000 limit). Accepts attachment id and optional card; offset/maximum length apply to text. Reads remain card/project scoped with no caller-supplied path or direct SQL access. |
+| `read_board_attachment` | `BoardTool.ReadBoardAttachment` | Current PNG/JPEG/GIF/WebP attachments up to 5 MiB as native MCP image content. Unicode text attachments up to 16 MiB use character pages (40,000 default, 250,000 limit), including JSON and source files. Accepts attachment id and optional card with no caller-supplied path or direct SQL access. |
 | `read_board_commit` | `BoardTool.ReadBoardCommit` | The saved snapshot of a commit linked to the card, as the card editor's diff shows it: without `file`, the changed files with each side's size; with `file`, that file's saved before and after text (`side` = before, after or both; `offset` and `maxCharacters` page it, 40,000 default, 250,000 limit). Captured at link time, so it reads the same from any checkout and never runs Git. Untrusted task data. |
 | `create_board_card` | `BoardTool.CreateBoardCard` | New card (title, description, lane, type, priority, tags, `points`, `blocked`, assignee and workflow settings); optional `board` as above. An agent author marks the card agent-made once; a person driving the tool does not, and nothing later changes the mark. Optional `agentName` and `sessionId` record who made it beside the mark (VIBE-96); the launching session wins and an unknown supplied session is dropped with a note in the reply. |
 | `update_board_card` | `BoardTool.UpdateBoardCard` | Partial update, including `flagged=true` only for important unresolved owner decisions/intervention under the [attention policy](../../../AGENTS.md#board-attention-flags), or `false` once resolved (independent of `blocked`). `flagReason` is required with `flagged=true` and is saved as the red attention comment; routine review and compatible additive schema changes do not warrant a flag. `pinned` sets the tile's pin as its own scoped write (alone, it neither edits nor promotes the card), and `displayId` changes the label people use while the permanent key stays. Description replacement accepts the last write; `descriptionAppend` appends to current text atomically with the other fields and cannot be combined with `description`. |
@@ -392,7 +396,7 @@ has `viberails-mcp` registered, with no VibeRails tab involved. Design points:
   `run_launch(card=…)` queues one against a card exactly as the card editor's Run does. The one upload path, `add_board_attachment`, accepts Markdown/TXT text only (MIME from
   the extension, strict UTF-8, ≤ 500,000 characters); binaries still come from the dashboard.
   Attachment reads return untrusted task data, never execute it; raster images through 5 MiB and
-  bounded Markdown/TXT are returned by MCP, while larger images, PDFs and other binaries stay in
+  bounded text excerpts are returned by MCP, while larger images, PDFs and other binaries stay in
   the Board viewer. The only process spawned is `git` with a regex-validated
   hex sha via an argument list (`Services/Git/GitCli.cs`). Failures return `FAIL: …` sentences;
   detail goes to the file log. A `database is locked` failure (SQLite 5/6, or a transient
@@ -738,8 +742,10 @@ uses the signature-derived MIME stored at upload to reject an oversized image be
 its BLOB; the failure reports the actual and allowed sizes and directs the agent to the Board viewer.
 The bytes are re-sniffed after loading, and a second content-length check protects against inconsistent
 legacy/corrupt metadata before MCP serialization. This is a transfer limit only: human
-uploads and Board-viewer access retain the unlimited-byte policy. Markdown/TXT retain their bounded
-text format; tool failures set `IsError`.
+uploads and Board-viewer access retain the unlimited-byte policy. Text detection is shared with
+card research. Strict UTF-8 and BOM-marked UTF-16/32 are accepted up to 16 MiB, regardless of
+the original attachment MIME. Explicit Board and launch attachment requests reject binary
+text inputs and skip the automatic research filename filters. Tool failures set `IsError`.
 Only current attachments on the resolved card/project are readable. SVG, PDFs and arbitrary binary
 files are not returned as images; the Board viewer remains their existing access path. This adds no
 new tool name, grant, database path, SQL operation or filesystem export. The launch prompt directs
