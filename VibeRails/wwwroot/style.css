@@ -296,6 +296,8 @@ html[data-viberails-host="vscode"][data-viberails-vscode-theme="enabled"] body #
     --color-warning: #F66210;
     --color-danger: #ef4444;
     --color-border: #2d2d3f;
+    --control-border: #64748b;
+    --focus-ring: #14b8a6;
 }
 
 /* VS Code already wraps the webview in its own chrome (Explorer, panel borders,
@@ -7535,7 +7537,8 @@ input.form-control:disabled {
     top: 0;
     right: 0;
     bottom: 0;
-    width: 280px;
+    /* An overlay: its width never reaches the terminal under it. Wide enough for every theme's name. */
+    width: 320px;
     background: #111221;
     border-left: 1px solid rgba(255, 255, 255, 0.12);
     display: flex;
@@ -7806,72 +7809,279 @@ input.form-control:disabled {
     max-width: 70px;
 }
 
-/* Modern Theme Selection List */
-#vb-terminal-panel .vb-terminal-settings-theme-list {
+/* Theme and Cursor (terminal-appearance-picker.js). Cards, shapes and swatches are the labels of
+   native radios; each radio covers its label, transparent, so it keeps its focus and its target. */
+.vb-theme-picker,
+.vb-cursor-shapes,
+.vb-cursor-colors {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.vb-cursor-shapes,
+.vb-cursor-colors {
+    margin-top: 14px;
+}
+
+.vb-theme-grid {
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 10px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2, 8px);
+    /* Room for the focus outline: the section clips its overflow while it opens. */
+    padding: 4px 4px 2px;
 }
 
-#vb-terminal-panel .vb-terminal-settings-theme-item {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    cursor: pointer;
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.06);
-    border-radius: 8px;
-    padding: 8px;
-    transition: all 0.2s ease;
-}
-
-#vb-terminal-panel .vb-terminal-settings-theme-item:hover {
-    background: rgba(255, 255, 255, 0.06);
-    border-color: rgba(255, 255, 255, 0.2);
-    transform: translateY(-2px);
-}
-
-#vb-terminal-panel .vb-terminal-settings-theme-item.active {
-    background: rgba(137, 180, 250, 0.1);
-    border-color: #89b4fa;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
-}
-
-#vb-terminal-panel .vb-terminal-settings-theme-preview {
-    width: 100%;
-    height: 40px;
-    border-radius: 6px;
+.vb-theme-card,
+.vb-cursor-shape,
+.vb-cursor-swatch {
     position: relative;
-    overflow: hidden;
-    display: flex;
-    align-items: center;
-    padding: 0 8px;
-    gap: 4px;
+    display: block;
+    margin: 0;
+    cursor: pointer;
 }
 
-#vb-terminal-panel .vb-terminal-settings-theme-preview .accent-pill {
-    width: 12px;
-    height: 4px;
-    border-radius: 2px;
-    opacity: 0.8;
+.vb-theme-card input,
+.vb-cursor-shape input,
+.vb-cursor-swatch input {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    opacity: 0;
+    cursor: pointer;
 }
 
-#vb-terminal-panel .vb-terminal-settings-theme-name {
-    font-size: 0.72rem;
-    font-weight: 500;
-    color: #a6adc8;
-    text-align: center;
-    white-space: nowrap;
+.vb-theme-card-face,
+.vb-cursor-shape-face,
+.vb-cursor-swatch-face {
+    border: 1px solid var(--control-border, #64748b);
+    border-radius: var(--radius-control, 4px);
+    transition: border-color var(--transition-speed, 0.15s) ease;
+}
+
+.vb-theme-card:hover .vb-theme-card-face,
+.vb-cursor-shape:hover .vb-cursor-shape-face,
+.vb-cursor-swatch:hover .vb-cursor-swatch-face {
+    border-color: var(--color-text, #f8fafc);
+}
+
+.vb-theme-card input:checked + .vb-theme-card-face,
+.vb-cursor-shape input:checked + .vb-cursor-shape-face,
+.vb-cursor-swatch-face[data-active] {
+    border-color: var(--color-accent, #14b8a6);
+    box-shadow: 0 0 0 1px var(--color-accent, #14b8a6);
+}
+
+.vb-theme-card input:focus-visible + .vb-theme-card-face,
+.vb-cursor-shape input:focus-visible + .vb-cursor-shape-face,
+.vb-cursor-swatch input:focus-visible + .vb-cursor-swatch-face {
+    outline: 2px solid var(--focus-ring, #14b8a6);
+    outline-offset: 2px;
+}
+
+/* In forced-colors mode these are pictures of colors, not decoration. */
+.vb-theme-card-face,
+.vb-cursor-swatch-face,
+.vb-cursor-preview {
+    forced-color-adjust: none;
+}
+
+/* A card is a small terminal in the theme's own colors (--card-*, set from the catalogue). */
+.vb-theme-card-face {
+    display: block;
     overflow: hidden;
+    background: var(--card-bg);
+    color: var(--card-fg);
+}
+
+.vb-theme-card-name {
+    display: block;
+    padding: 7px 8px 0;
+    overflow: hidden;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.35;
     text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
-#vb-terminal-panel .vb-terminal-settings-theme-item.active .vb-terminal-settings-theme-name {
-    color: #cdd6f4;
+.vb-theme-card-sample {
+    display: block;
+    padding: 3px 8px 7px;
+    overflow: hidden;
+    font-family: var(--font-mono, Consolas, monospace);
+    font-size: 11px;
+    line-height: 1.4;
+    white-space: nowrap;
 }
 
-#vb-terminal-panel .vb-terminal-settings-theme-swatch {
-    display: none; /* Hide old swatch style if still in DOM */
+.vb-theme-card-prompt {
+    color: var(--card-prompt);
+}
+
+.vb-theme-card-cursor {
+    display: inline-block;
+    width: 6px;
+    height: 12px;
+    margin-left: 1px;
+    background: var(--card-cursor);
+    vertical-align: -2px;
+}
+
+.vb-theme-card-ribbon {
+    display: flex;
+    height: 4px;
+}
+
+.vb-theme-card-ribbon > span {
+    flex: 1;
+}
+
+.vb-theme-card-check {
+    position: absolute;
+    right: 7px;
+    bottom: 11px;
+    display: none;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    border-radius: var(--radius-round, 50%);
+    background: var(--color-accent, #14b8a6);
+    color: var(--color-bg-base, #0a0a0f);
+    font-size: 9px;
+}
+
+.vb-theme-card input:checked ~ .vb-theme-card-check {
+    display: grid;
+}
+
+.vb-theme-classics > summary {
+    padding: 10px 4px 6px;
+    color: var(--color-text-muted, #94a3b8);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.vb-theme-classics > summary:hover {
+    color: var(--color-text, #f8fafc);
+}
+
+.vb-appearance-note {
+    margin: 10px 4px 0;
+    color: var(--color-text-muted, #94a3b8);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.vb-cursor-preview {
+    margin: 4px 4px 0;
+    padding: 9px 10px;
+    overflow: hidden;
+    border: 1px solid var(--control-border, #64748b);
+    border-radius: var(--radius-control, 4px);
+    font-family: var(--font-mono, Consolas, monospace);
+    font-size: 13px;
+    line-height: 18px;
+    white-space: pre;
+}
+
+.vb-cursor-cell {
+    display: inline-block;
+    height: 18px;
+    line-height: 18px;
+}
+
+.vb-cursor-cell[data-cursor-shape="block"] {
+    background: var(--cursor-color, currentColor);
+    color: var(--cursor-letter, var(--color-bg-base, #0a0a0f));
+}
+
+.vb-cursor-cell[data-cursor-shape="bar"] {
+    box-shadow: inset 2px 0 0 var(--cursor-color, currentColor);
+}
+
+.vb-cursor-cell[data-cursor-shape="underline"] {
+    box-shadow: inset 0 -2px 0 var(--cursor-color, currentColor);
+}
+
+.vb-cursor-shapes > legend,
+.vb-cursor-colors > legend {
+    float: none;
+    width: auto;
+    margin: 0 4px 6px;
+    padding: 0;
+    color: var(--color-text-muted, #94a3b8);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.vb-cursor-shape-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-2, 8px);
+    padding: 0 4px;
+}
+
+.vb-cursor-shape-face {
+    display: grid;
+    justify-items: center;
+    gap: 3px;
+    padding: 7px 2px 6px;
+    color: var(--color-text, #f8fafc);
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.vb-cursor-shape-face .vb-cursor-cell {
+    min-width: 9px;
+    font-family: var(--font-mono, Consolas, monospace);
+    font-size: 14px;
+    text-align: center;
+}
+
+.vb-cursor-shape-face .vb-cursor-cell[data-cursor-shape="block"] {
+    background: var(--color-text, #f8fafc);
+}
+
+.vb-cursor-swatch-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 4px;
+    padding: 0 4px 2px;
+}
+
+.vb-cursor-swatch-face {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    color: var(--color-text, #f8fafc);
+    font-size: 10px;
+}
+
+@media (hover: none) and (pointer: coarse) {
+    .vb-theme-classics > summary {
+        padding-block: 15px 13px;
+    }
+
+    .vb-cursor-swatch-row {
+        justify-content: flex-start;
+    }
+
+    .vb-cursor-swatch-face {
+        width: 44px;
+        height: 44px;
+        font-size: 14px;
+    }
 }
 
 /* Make the shell container position:relative so the panel can absolute-position */

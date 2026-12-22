@@ -163,6 +163,10 @@ Serves the real frontend from a static server with intercepted APIs and WebSocke
 `terminal-find-links.spec.js` covers the find bar (shortcuts, toolbar button, highlights, count,
 Escape, no PTY resize), Ctrl+G and Ctrl+F reaching the program, and OSC 8 and plain links opening
 without a dialog.
+`terminal-theming.spec.js` covers terminal themes and the cursor's color and shape, read from
+screenshots under WebGL, Canvas and DOM: every choice leaves the PTY, the grid, the text and the
+scroll position alone, a program can hide the cursor or ask for its own shape, and Codex's stays
+hidden while it streams.
 `terminal-cli-update.spec.js` covers the popup for a CLI's own update notice: a live Codex
 event (versions shown), a Claude Code notice restored from tab status (no versions), the
 installer request, nothing typed into the CLI's terminal, and no second offer after a reload

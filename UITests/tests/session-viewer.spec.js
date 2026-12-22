@@ -170,6 +170,19 @@ test('independent instances, patch/events, playback, rewind and complete disposa
     await expect(page.frameLocator('#host iframe').locator('#play')).toBeEnabled();
     expect(errors).toEqual([]);
 });
+test('a light terminal theme keeps a dark-mode CLI\'s pale text readable in the replay', async ({page}) => {
+    await page.addInitScript(() => localStorage.setItem('viberails_terminal_theme', 'salar'));
+    await shell(page);
+    const frame = await mount(page, {}, {...envelope, sessionLogs:[
+        { id:1,timestampUtc:new Date(started).toISOString(),rawBytes:Buffer.from('\x1b[38;2;255;255;255mpale words\x1b[0m').toString('base64') }]});
+    const words = frame.locator('#terminal .xterm-rows span', {hasText:'pale words'});
+    await expect(words).toBeVisible();
+    // White on the theme's near-white background is 1.02:1. The live terminal asks for 4.5 on a light theme.
+    const luminance = await words.evaluate(element => { const [r,g,b] = getComputedStyle(element).color.match(/\d+/g)
+        .map(value => value/255).map(value => value <= .04045 ? value/12.92 : ((value+.055)/1.055)**2.4); return .2126*r+.7152*g+.0722*b; });
+    expect((0.97+.05)/(luminance+.05)).toBeGreaterThan(4);
+});
+
 test('recording library and replay use the chat title ahead of a linked Board card', async ({page}) => {
     await shell(page);
     await page.evaluate(async envelope => {

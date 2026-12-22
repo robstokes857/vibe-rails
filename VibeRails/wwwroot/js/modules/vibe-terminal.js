@@ -8,7 +8,8 @@ import {
 } from './terminal-find.js';
 import { createTerminalLinkHandler, openTerminalLink } from './terminal-links.js';
 
-const DEFAULT_THEME = {
+/** The colors of a terminal nobody themed. Terminal settings lists them as "Default". */
+export const DEFAULT_TERMINAL_THEME = Object.freeze({
     background: '#1e1e1e',
     foreground: '#d4d4d4',
     cursor: '#d4d4d4',
@@ -30,15 +31,18 @@ const DEFAULT_THEME = {
     brightMagenta: '#c586c0',
     brightCyan: '#4ec9b0',
     brightWhite: '#ffffff'
-};
+});
 
 const DEFAULT_TERMINAL_FONT_FAMILY = 'Menlo, Monaco, Consolas, "Cascadia Mono", "Liberation Mono", "Courier New", monospace';
 const DEFAULT_TERMINAL_SCROLLBACK = 20000;
 const HIDDEN_CURSOR_COLOR = 'rgba(0, 0, 0, 0)';
+const DEFAULT_MINIMUM_CONTRAST = 3;
+// xterm.js draws a one-pixel bar by default, which is hard to find in a large window.
+const CURSOR_WIDTH_FOR_SHAPE = Object.freeze({ block: 1, underline: 1, bar: 2 });
 
 function buildTerminalTheme(theme = null) {
     return {
-        ...DEFAULT_THEME,
+        ...DEFAULT_TERMINAL_THEME,
         ...(theme && typeof theme === 'object' ? theme : {})
     };
 }
@@ -148,11 +152,11 @@ export class VibeTerminal {
             disableStdin,
             convertEol: false,
             scrollback,
-            minimumContrastRatio: 3,
+            minimumContrastRatio: DEFAULT_MINIMUM_CONTRAST,
             rightClickSelectsWord: true,
-            // cursorBlink stays explicitly false. Style/inactive-style are deliberately NOT set: xterm
-            // defaults + the CLI's own escape sequences own the cursor — the
-            // user-facing cursor settings were removed 2026-06-12.
+            // cursorBlink stays explicitly false. The CLI's own escape sequences own the cursor:
+            // whether it shows, where it is and, when it asks, its shape. A saved shape is only the
+            // fallback for a program that asks for none (setCursorShape; rules in terminal-appearance.js).
             cursorBlink: false,
             theme: this._getAppliedTheme(),
             // OSC 8 hyperlinks: without a handler xterm.js asks with a native confirm().
@@ -788,9 +792,25 @@ export class VibeTerminal {
         return this._terminal?.options.fontSize ?? this._desktopFontSize;
     }
 
-    setTheme(theme) {
+    /**
+     * Repaints in `theme`'s colors. `minimumContrastRatio` is the least contrast xterm.js lets text
+     * have against its own background; light themes ask for more (terminal-appearance.js).
+     */
+    setTheme(theme, { minimumContrastRatio = DEFAULT_MINIMUM_CONTRAST } = {}) {
         this._theme = buildTerminalTheme(theme);
         this._applyTheme();
+        if (this._terminal) this._terminal.options.minimumContrastRatio = minimumContrastRatio;
+    }
+
+    /**
+     * The cursor's shape for a program that asks for none. xterm.js keeps a program's own request
+     * (DECSCUSR) apart from this option and lets it win, until the program resets it.
+     */
+    setCursorShape(shape) {
+        if (!this._terminal) return;
+        const cursorStyle = Object.hasOwn(CURSOR_WIDTH_FOR_SHAPE, shape) ? shape : 'block';
+        this._terminal.options.cursorStyle = cursorStyle;
+        this._terminal.options.cursorWidth = CURSOR_WIDTH_FOR_SHAPE[cursorStyle];
     }
 
     getActiveRenderer() {

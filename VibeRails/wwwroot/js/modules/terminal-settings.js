@@ -1,3 +1,15 @@
+import {
+    applyAppearance,
+    isDefaultAppearance,
+    loadAppearance,
+    saveAppearanceChoice,
+    themeFor
+} from './terminal-appearance.js';
+import {
+    TerminalAppearancePicker,
+    renderCursorPickerHtml,
+    renderThemePickerHtml
+} from './terminal-appearance-picker.js';
 import { AUTO_RECONNECT_STORAGE_KEY } from './terminal-reconnect.js';
 
 const RENDERER_LABELS = {
@@ -8,7 +20,7 @@ const RENDERER_LABELS = {
 
 export function renderTerminalSettingsPanelHtml() {
     return `
-        <div class="vb-terminal-settings-panel" id="vb-terminal-settings-panel">
+        <div class="vb-terminal-settings-panel" id="vb-terminal-settings-panel" inert>
             <div class="vb-terminal-settings-header">
                 <span>Features and Settings</span>
                 <button type="button" id="terminal-settings-close">&#x2715;</button>
@@ -26,11 +38,29 @@ export function renderTerminalSettingsPanelHtml() {
                             <i class="fa-solid fa-palette" aria-hidden="true"></i>
                             <span>Theme</span>
                         </span>
-                        <i class="fa-solid fa-chevron-down vb-terminal-settings-section-chevron" aria-hidden="true"></i>
+                        <span class="vb-terminal-settings-section-meta">
+                            <span class="vb-terminal-settings-section-status" id="terminal-settings-theme-active"></span>
+                            <i class="fa-solid fa-chevron-down vb-terminal-settings-section-chevron" aria-hidden="true"></i>
+                        </span>
                     </button>
                     <div class="vb-terminal-settings-section-content" id="terminal-settings-section-theme-content" role="region" aria-labelledby="terminal-settings-section-theme">
-                        <div class="vb-terminal-settings-section-inner">
-                            <div class="vb-terminal-settings-theme-list" id="vb-terminal-settings-theme-list"></div>
+                        <div class="vb-terminal-settings-section-inner">${renderThemePickerHtml()}
+                        </div>
+                    </div>
+                </div>
+                <div class="vb-terminal-settings-section" data-settings-section="cursor">
+                    <button type="button" class="vb-terminal-settings-section-title" id="terminal-settings-section-cursor" aria-expanded="false" aria-controls="terminal-settings-section-cursor-content" data-settings-toggle="cursor">
+                        <span class="vb-terminal-settings-section-label">
+                            <i class="fa-solid fa-i-cursor" aria-hidden="true"></i>
+                            <span>Cursor</span>
+                        </span>
+                        <span class="vb-terminal-settings-section-meta">
+                            <span class="vb-terminal-settings-section-status" id="terminal-settings-cursor-active"></span>
+                            <i class="fa-solid fa-chevron-down vb-terminal-settings-section-chevron" aria-hidden="true"></i>
+                        </span>
+                    </button>
+                    <div class="vb-terminal-settings-section-content" id="terminal-settings-section-cursor-content" role="region" aria-labelledby="terminal-settings-section-cursor">
+                        <div class="vb-terminal-settings-section-inner">${renderCursorPickerHtml()}
                         </div>
                     </div>
                 </div>
@@ -109,15 +139,16 @@ export function renderTerminalSettingsPanelHtml() {
         </div>
     `;
 }
-// NOTE: the Cursor section (active/inactive style selects) was deliberately
-// removed 2026-06-12 — the cursor is owned by the TUI/xterm defaults now.
-// Do not reintroduce user-facing cursor styling.
+// NOTE: the Cursor section came back on 2026-12-22 (Rob) as appearance only: its color, and its shape
+// for programs that ask for none. The program still owns whether it shows and where it is. Do not add
+// blinking, an inactive style or anything that hides it; the reasons are in terminal-appearance.js.
 
 export class TerminalSettings {
     constructor(container, manager) {
         this._container = container;
         this._manager = manager;
-        this._themeItems = [];
+        this._appearance = null;
+        this._appearancePicker = null;
         this._activeTabId = null;
         this._rendererUnsubs = new Map();
 
@@ -130,7 +161,6 @@ export class TerminalSettings {
         this._resizeDebounceSelect = null;
         this._autoReconnectSelect = null;
         this._computerNameInput = null;
-        this._themeListEl = null;
         this._sectionToggles = [];
     }
 
@@ -148,11 +178,6 @@ export class TerminalSettings {
     loadRenderer() {
         try { return localStorage.getItem('viberails_terminal_webgl') === 'false' ? 'canvas' : 'webgl'; }
         catch { return 'webgl'; }
-    }
-
-    loadTheme() {
-        try { return localStorage.getItem('viberails_terminal_theme') || null; }
-        catch { return null; }
     }
 
     // 'default' = 140 ms (matches community xterm fit-addon norm)
@@ -188,7 +213,6 @@ export class TerminalSettings {
         this._resizeDebounceSelect = this._container.querySelector('#terminal-settings-resize-debounce');
         this._autoReconnectSelect = this._container.querySelector('#terminal-settings-auto-reconnect');
         this._computerNameInput = this._container.querySelector('#terminal-settings-computer-name');
-        this._themeListEl       = this._container.querySelector('#vb-terminal-settings-theme-list');
         this._sectionToggles    = Array.from(this._container.querySelectorAll('[data-settings-toggle]'));
 
         this._panelBtn?.addEventListener('click', () => this.togglePanel());
@@ -228,38 +252,11 @@ export class TerminalSettings {
         const size = this.loadFontSize();
         if (this._fontSizeInput) this._fontSizeInput.value = size;
 
-        this._themeItems = [];
-        if (this._themeListEl && window.CXL_THEMES) {
-            this._themeListEl.innerHTML = '';
-            for (const [key, theme] of Object.entries(window.CXL_THEMES)) {
-                const item = document.createElement('div');
-                item.className = 'vb-terminal-settings-theme-item';
-                item.dataset.theme = key;
-                item.title = theme.name;
-
-                const preview = document.createElement('div');
-                preview.className = 'vb-terminal-settings-theme-preview';
-                preview.style.background = theme.background;
-
-                const accents = [theme.red, theme.green, theme.blue, theme.magenta, theme.cyan, theme.yellow];
-                accents.filter(c => c).slice(0, 4).forEach(color => {
-                    const pill = document.createElement('div');
-                    pill.className = 'accent-pill';
-                    pill.style.background = color;
-                    preview.appendChild(pill);
-                });
-
-                const name = document.createElement('div');
-                name.className = 'vb-terminal-settings-theme-name';
-                name.textContent = theme.name;
-
-                item.appendChild(preview);
-                item.appendChild(name);
-                item.addEventListener('click', () => this.applyTheme(key));
-                this._themeListEl.appendChild(item);
-                this._themeItems.push(item);
-            }
-        }
+        this._appearance = loadAppearance();
+        this._appearancePicker = new TerminalAppearancePicker(this._container,
+            (field, value) => this.applyAppearanceChoice(field, value));
+        this._appearancePicker.mount(this._appearance);
+        this._syncTerminalSurround();
 
         if (this._rendererSelect) this._rendererSelect.value = this.loadRenderer();
         if (this._resizeDebounceSelect) this._resizeDebounceSelect.value = this.loadResizeDebounce();
@@ -271,19 +268,14 @@ export class TerminalSettings {
             if (machineName) this._computerNameInput.placeholder = machineName;
         }
 
-        const savedTheme = this.loadTheme();
-        if (savedTheme) {
-            this._themeItems.forEach((item) => {
-                item.classList.toggle('active', item.dataset.theme === savedTheme);
-            });
-        }
-
         this._refreshRendererStatus();
     }
 
     togglePanel(forceOpen) {
         const open = forceOpen ?? !this._panelEl?.classList.contains('open');
         this._panelEl?.classList.toggle('open', open);
+        // Closed is only out of sight. Without this a theme there still takes the focus, and an arrow key changes it.
+        this._panelEl?.toggleAttribute('inert', !open);
         this._panelBtn?.classList.toggle('active', open);
         if (open) {
             // Re-read the active renderer in case GPU recovered or the active tab changed.
@@ -337,22 +329,29 @@ export class TerminalSettings {
 
     applyToTerminal(vibeTerminal) {
         if (!vibeTerminal?._terminal) return;
-        const themeKey = this.loadTheme();
-        if (themeKey && window.CXL_THEMES?.[themeKey]) {
-            vibeTerminal.setTheme(window.CXL_THEMES[themeKey]);
-        }
-        // Cursor style is intentionally NOT applied here — the TUI and xterm
-        // defaults own the cursor (user-facing cursor settings removed 2026-06-12).
+        this._appearance ??= loadAppearance();
+        // Nothing saved: the terminal keeps exactly the options it was created with.
+        if (!isDefaultAppearance(this._appearance)) applyAppearance(vibeTerminal, this._appearance);
     }
 
-    applyTheme(key) {
-        if (!window.CXL_THEMES?.[key]) return;
-        try { localStorage.setItem('viberails_terminal_theme', key); } catch {}
-        const theme = window.CXL_THEMES[key];
+    /** One choice from the picker: 'theme', 'cursorColor' or 'cursorShape'. Colors and shape only, so no tab is refitted. */
+    applyAppearanceChoice(field, value) {
+        saveAppearanceChoice(field, value);
+        this._appearance = { ...(this._appearance ?? loadAppearance()), [field]: value };
         for (const tab of this._manager.tabs.values()) {
-            tab.instance.vibeTerminal?.setTheme(theme);
+            applyAppearance(tab.instance.vibeTerminal, this._appearance);
         }
-        this._themeItems.forEach(s => s.classList.toggle('active', s.dataset.theme === key));
+        this._syncTerminalSurround();
+        this._appearancePicker?.update(this._appearance);
+    }
+
+    // The few pixels between the last row and the window's edge take the theme's background. Without a
+    // theme they keep the window's own color.
+    _syncTerminalSurround() {
+        const surround = this._manager.terminalContainer?.style;
+        const theme = themeFor(this._appearance.theme);
+        if (theme) surround?.setProperty('--terminal-body-bg', theme.background);
+        else surround?.removeProperty('--terminal-body-bg');
     }
 
     applyRendererPreference(renderer) {

@@ -394,6 +394,35 @@ programmatic input stay unchanged. See `UITests/tests/terminal-input-focus.spec.
 - **Tests.** `terminal-find-links.spec.js` (static, `playwright.terminal-input.config.js`) covers
   all of it in the real xterm.js.
 
+**Terminal themes and cursor.** Terminal settings > Theme and Cursor. The look is in
+DESIGN_SYSTEM.md, "Desktop terminal themes and cursor".
+
+- **Where.** `assets/xterm/terminal-themes.js` is the catalogue, a classic script the session
+  replayer reads too. `terminal-appearance.js` holds the saved choices, what they mean and the cursor
+  rules; `terminal-appearance-picker.js` draws the controls; `terminal-settings.js` saves a choice and
+  puts it on every tab; `terminal-colors.js` has the color arithmetic.
+- **A choice only repaints.** It writes four xterm.js options (`theme`, `minimumContrastRatio`,
+  `cursorStyle`, `cursorWidth`), none of which changes the grid. Never fit, resize, reset, write to or
+  focus a terminal from here, and send nothing to the PTY. With nothing saved, nothing is written.
+- **The program owns the cursor.** xterm.js 6 keeps a program's shape request (DECSCUSR) apart from
+  `cursorStyle` and lets it win; Codex resets its request every frame, so it follows the saved shape.
+  The vendored Canvas addon predates that and always draws the saved shape. `cursorBlink` stays false.
+- **Codex suppression is unchanged.** `suppressCursorDuringOutput` hides the cursor by swapping the
+  theme's two cursor colors, so a chosen color goes inside the theme, never into an option of its own.
+- **Light themes** raise the minimum contrast from 3 to 4.5, because a CLI in its dark mode writes
+  pale text. The replayer does the same.
+- **Adding a theme.** Add an entry with every color as `#rrggbb`, next to the theme it looks most
+  like, and run `terminal-themes.test.mjs`. Never rename or remove a key: whoever saved it would
+  fall back to Default.
+- **A closed panel is `inert`.** Closing only slides it out of sight, and an arrow key on a theme
+  radio in there would change the theme unseen.
+- **Limits.** Choices are in `localStorage`, like the font size, so a second project's window (another
+  port) has its own. Below 992px the gear is hidden, and these settings with it. Script and setup
+  windows and the hosted viewer do not use them.
+- **Tests.** `terminal-themes.test.mjs` measures the catalogue, `terminal-appearance.test.mjs` holds
+  the rules, and `terminal-theming.spec.js` (static, `playwright.terminal-input.config.js`) checks the
+  drawn pixels in the real xterm.js under WebGL, Canvas and DOM.
+
 Dashboard inline scripts use `{{VIBERAILS_CSP_NONCE}}`, replaced per response by the backend
 and by the VS Code HTML builder. Keep `window.__viberails_NONCE__` available to script loaders
 and Atlas. The opaque MCP remote frame also receives a per-response nonce: an external script

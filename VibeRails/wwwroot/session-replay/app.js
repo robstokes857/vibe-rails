@@ -250,10 +250,12 @@ function terminalTheme() {
 function createTerminal() {
     term?.dispose(); $('terminal').replaceChildren();
     if (!window.Terminal) throw new Error('The xterm assets are missing. Rebuild the project with VibeRailsRoot pointing at the main checkout.');
-    const first = frames[0] || manifest?.geometry[0];
+    const first = frames[0] || manifest?.geometry[0], theme = terminalTheme();
     term = new window.Terminal({ cols: first?.cols || 120, rows: first?.rows || 30, cursorBlink: false, disableStdin: true, allowProposedApi: true,
         scrollback: 8000, fontSize: 12, fontFamily: 'Menlo, Monaco, Consolas, "Cascadia Mono", "Liberation Mono", "Courier New", monospace',
-        lineHeight: 1.14, theme: terminalTheme() });
+        lineHeight: 1.14, theme,
+        // As in the live terminal: a CLI in its dark mode writes pale text, which a light theme would swallow.
+        ...(theme.tone === 'light' ? { minimumContrastRatio: 4.5 } : {}) });
     term.open($('terminal')); fitTerminal();
     term.onSelectionChange(updateCopyAction);
     term.attachCustomKeyEventHandler(event => {

@@ -201,7 +201,6 @@ export class TerminalManager {
         this.focusLayoutRaf = null;
         this.downloadMenu = null;
         this.historySidebar = null;
-        this._themeSwatches = [];
 
         this.settings = null;
 
@@ -3295,7 +3294,6 @@ export class TerminalManager {
         this.syncHistoryPanelState(open);
     }
 
-    applyTheme(key) { this.settings?.applyTheme(key); }
     applyRendererPreference(renderer) { this.settings?.applyRendererPreference(renderer); }
 }
 

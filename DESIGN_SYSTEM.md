@@ -1120,6 +1120,45 @@ The popover is a simple popover of ordinary buttons (`role="dialog"`, `aria-labe
 
 The managed state is a placeholder: nothing supplies an organization yet. The Account card in Account settings follows it ("Logged in {email}, managed by {organization}", **Switch account** disabled). Implemented by `VibeRails/wwwroot/js/modules/account-nav.js`, the `data-account-menu-host` markup in `index.html` and the `.app-account*` rules in `style.css`; the data contract is in `VibeRails/wwwroot/AGENTS.md`.
 
+#### Desktop terminal themes and cursor
+
+Terminal settings (the gear above the terminal) has a **Theme** and a **Cursor** section. They
+restyle the terminal itself, at once, in every open tab; the app around it keeps its own colors.
+Each section's header names the current choice in a pill, so it reads while closed.
+
+**Theme** is one group of native radios drawn as cards, two to a row: **Default** first, then the
+Vibe Rails themes, then a **Classics** disclosure, closed unless a classic is the current choice.
+Vibe Rails themes run from the neutrals around the color wheel to the light ones, so themes that
+look alike sit side by side. A card is the theme: its background, its name in the text color, a
+prompt with the theme's cursor, and a ribbon of its six accents. The chosen card has the accent
+border and a check. Arrow keys walk the themes and restyle the terminal as they go. A light theme
+shows one line: a CLI has colors of its own, and `/theme` in it changes them. While the panel is
+closed, nothing in it takes the focus.
+
+A Vibe Rails theme is named after the llama's home in the Andes (Altiplano, Cochineal) or the color
+itself (Aurora, Ember). Never give one a railway name. A new one meets every line below;
+`terminal-themes.test.mjs` measures it.
+
+| Against the background, unless noted | Contrast |
+| --- | --- |
+| Text | 10:1 |
+| Dim text (half strength, as Codex writes most of its interface) | 4.4:1 dark, 3.2:1 light |
+| Muted text (ANSI bright black), and each accent in both strengths | 4.5:1 |
+| Claude Code's own fixed colors, on a dark theme | 4.5:1 |
+| Selection; text on the selection | 1.5:1; 7:1 |
+| Cursor; the letter under a block cursor | 4.5:1; 4.5:1 |
+| Red and green | Distinct with protanopia and deuteranopia |
+
+Classics keep the colors their names promise, except where those hide the selection, the cursor or
+muted text.
+
+**Cursor** has a preview line in the theme's colors, then **Shape** (Block, Bar, Underline) and
+**Color**: match the theme, six presets, or a custom color. A color too close to the background is
+moved toward black or white until it reaches 3:1. The program in the terminal still decides whether
+the cursor shows, where it is and, when it asks, its shape; one line says so. Offer no blinking, no
+hidden cursor and no separate style for an unfocused terminal: settings like those fought the
+programs in the terminal before.
+
 #### Desktop Pro upgrade prompt
 
 Remote Boards, remote terminals, session sharing and card sharing are Vibe Rails Pro features; everything local stays free. When a signed-out or Free account activates one of them, or the hosted server refuses the action for the plan, one shared dialog replaces the action. It opens only from a user action, never from polling or a status read. Locked controls stay visible and enabled, so the feature stays discoverable.

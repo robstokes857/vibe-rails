@@ -9,6 +9,10 @@
 // external editor) and plain Ctrl+F (readline: forward one character) always reach the program.
 // Cmd+F on a Mac and Ctrl+Shift+F elsewhere open the bar; Cmd+G / Cmd+Shift+G step on a Mac.
 
+import { mixColors as mix, parseTerminalColor, toHexColor as toHex } from './terminal-colors.js';
+
+export { parseTerminalColor };
+
 export const SEARCH_HIGHLIGHT_LIMIT = 1000;
 
 const FALLBACK_BACKGROUND = [30, 30, 30];
@@ -57,39 +61,9 @@ export function findBarKeyAction(event, mac) {
     return shortcut === 'open' ? 'select' : shortcut;
 }
 
-function parseHex(text) {
-    const match = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(text);
-    if (!match) return null;
-    const digits = match[1].length === 3
-        ? [...match[1]].map(digit => digit + digit).join('')
-        : match[1].slice(0, 6);
-    return [0, 2, 4].map(start => parseInt(digits.slice(start, start + 2), 16));
-}
-
-function parseRgb(text) {
-    const match = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/i.exec(text);
-    return match ? match.slice(1, 4).map(value => Math.min(255, Number(value))) : null;
-}
-
-/** [r, g, b] from a #rgb, #rrggbb, #rrggbbaa, rgb() or rgba() colour (alpha ignored); else null. */
-export function parseTerminalColor(value) {
-    if (typeof value !== 'string') return null;
-    const text = value.trim();
-    return parseHex(text) || parseRgb(text);
-}
-
-function mix(color, base, weight) {
-    return color.map((channel, index) => Math.round(channel * weight + base[index] * (1 - weight)));
-}
-
-function toHex(rgb) {
-    return `#${rgb.map(channel => channel.toString(16).padStart(2, '0')).join('')}`;
-}
-
 /**
- * Search decorations for a terminal theme. The addon takes #RRGGBB only, and every theme's
- * selection colour is rgba(), so the matches are the theme's yellow blended into its background:
- * faint for every match, stronger with a yellow border for the current one.
+ * Search decorations for a terminal theme, as the #RRGGBB the addon takes: the theme's yellow blended
+ * into its background, faint for every match, stronger with a yellow border for the current one.
  */
 export function searchDecorationsFor(theme = {}) {
     const background = parseTerminalColor(theme?.background) || FALLBACK_BACKGROUND;

@@ -81,7 +81,7 @@ function bundledThemes() {
 }
 
 test('every bundled theme gives the search addon #RRGGBB match colours', () => {
-    // The addon accepts only #RRGGBB backgrounds, and every theme's selection colour is rgba().
+    // The addon accepts only #RRGGBB backgrounds.
     const themes = bundledThemes();
     assert.ok(themes.length >= 10, 'terminal-themes.js defines the themes');
     for (const [name, theme] of [...themes, ['empty', {}], ['unreadable', { background: 'tomato', yellow: 42 }]]) {
