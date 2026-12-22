@@ -67,11 +67,5 @@ namespace Pty.Net
         /// for anything that is not a Windows pseudoconsole.
         /// </summary>
         PtyConsoleHost ConsoleHost => PtyConsoleHost.None;
-
-        /// <summary>
-        /// Gets why <see cref="PtyOptions.WindowsConPtyLibraryPath"/> was not honored, or
-        /// <c>null</c> when the bundled host is in use or was never asked for.
-        /// </summary>
-        string? ConsoleHostFallbackReason => null;
     }
 }

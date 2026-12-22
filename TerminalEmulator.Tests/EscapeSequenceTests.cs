@@ -265,10 +265,12 @@ public class EscapeSequenceTests
     public void ESC_c_RIS_FullReset()
     {
         var t = Make();
-        Write(t, "HELLO\u001B[3;5H");
+        Write(t, "HELLO\u001B[3;5H\u001B[4 q\u001B[?25l");
         Write(t, "\u001Bc");
         Assert.Equal(0, t.CursorRow);
         Assert.Equal(0, t.CursorCol);
+        Assert.Equal(0, t.CursorShape);
+        Assert.True(t.CursorVisible);
         Assert.Equal(E, Char(t, 0, 0));
     }
 
@@ -798,9 +800,11 @@ public class EscapeSequenceTests
     {
         var t = Make(cols: 5, rows: 5);
         Write(t, "\u001B[1m");
+        Write(t, "\u001B[4 q");
         Write(t, "\u001B[?25l");
         Write(t, "\u001B[2;4r");
         Write(t, "\u001B[!p");
+        Assert.Equal(0, t.CursorShape);
         Assert.False(t.CursorVisible); // DECSTR must not override explicit ?25l — cursor stays hidden
         // Scroll region reset to full screen — LF at bottom scrolls whole screen
         Write(t, "AAAAA\r\nBBBBB\r\nCCCCC\r\nDDDDD\r\nEEEEE");

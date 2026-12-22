@@ -29,6 +29,10 @@ historical incident remains open.
 
 ## Review cautions from the history
 
+- Never restore the built-in Windows ConPTY, including as a fallback. Test missing files and
+  failed host creation. Check that Codex redraws stay synchronized in a Shell tab, a dedicated
+  Codex tab and focused replay. Exercise Escape after Shift+Enter and check for stray input
+  on startup and resize in both native and browser viewers (VIBE-438).
 - A small diff is not automatically low risk. The October 1 Automation corruption
   came from a missing UTF-8 initialization in a wrapper outside the terminal directory.
 - Read corrections before following an older recommendation. The June cursor-suppression

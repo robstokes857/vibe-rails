@@ -183,6 +183,22 @@ test('a theme chosen while Codex streams stays hidden, then shows in the chosen 
     assert.equal(options.cursorStyle, 'bar');
 });
 
+test('a suppressed WebGL cursor can fall back to Canvas and still show the latest color on restore', () => {
+    const { vibe, options, writes } = recordingTerminal();
+    vibe._rendererListeners = new Set();
+    vibe._setActiveRenderer('webgl');
+    vibe._setCursorSuppressed(true);
+    assert.equal(options.theme.cursor, HIDDEN);
+    vibe._setActiveRenderer('canvas');
+    assert.equal(options.theme.cursor, DEFAULT_TERMINAL_THEME.cursor);
+    applyAppearance(vibe, { theme: 'altiplano', cursorColor: '#ff789d', cursorShape: 'bar' });
+    assert.equal(options.theme.cursor, '#ff789d');
+    writes.length = 0;
+    vibe.restoreSuppressedCursor();
+    vibe._setCursorSuppressed(true);
+    assert.deepEqual(writes, [], 'Canvas hides the cursor layer without clearing the text');
+});
+
 function settingsWith(tabs, storage = {}) {
     useStorage(storage);
     const properties = new Map();

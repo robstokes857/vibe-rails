@@ -62,6 +62,12 @@ public sealed class PythonScriptTerminalTests : IAsyncLifetime
     {
         await SignAsync("print(\"Hey!\")\ns = input(\"Enter something\")\nprint(s)\n");
         using var socket = await ConnectAsync();
+        // The browser must learn who answers terminal queries before any binary output.
+        var bytes = new byte[128];
+        var first = await socket.ReceiveAsync(bytes, Token);
+        Assert.Equal(WebSocketMessageType.Text, first.MessageType);
+        Assert.True(first.EndOfMessage);
+        Assert.Equal("ready:bundled", Encoding.UTF8.GetString(bytes, 0, first.Count));
         var before = await ReadUntilAsync(socket, text => text.Contains("Enter something"));
         Assert.Contains("Hey!", before);
         Assert.DoesNotContain("exit:", before);
@@ -161,9 +167,6 @@ public sealed class PythonScriptTerminalTests : IAsyncLifetime
             catch (OperationCanceledException) { Assert.Fail($"Timed out waiting for terminal. Received: {text}"); throw; }
             Assert.True(received.MessageType != WebSocketMessageType.Close, $"Terminal closed before expected output. Received: {text}");
             text.Append(Encoding.UTF8.GetString(bytes, 0, received.Count));
-            // xterm answers the console's cursor-position query before getpass reads keys.
-            if (Encoding.UTF8.GetString(bytes, 0, received.Count).Contains("\u001b[6n"))
-                await InputAsync(socket, "\u001b[1;1R");
         }
         return PlainText(text.ToString());
     }

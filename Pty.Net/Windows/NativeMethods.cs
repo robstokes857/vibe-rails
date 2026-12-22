@@ -26,16 +26,6 @@ namespace Pty.Net.Windows
 
         internal static readonly IntPtr INVALID_HANDLE_VALUE = new IntPtr(-1);
 
-        private static readonly Lazy<bool> IsPseudoConsoleSupportedLazy = new Lazy<bool>(
-            () =>
-            {
-                IntPtr hLibrary = LoadLibraryW("kernel32.dll");
-                return hLibrary != IntPtr.Zero && GetProcAddress(hLibrary, "CreatePseudoConsole") != IntPtr.Zero;
-            },
-            isThreadSafe: true);
-
-        internal static bool IsPseudoConsoleSupported => IsPseudoConsoleSupportedLazy.Value;
-
         [DllImport("kernel32.dll")]
         public static extern int GetProcessId(SafeProcessHandle hProcess);
 
@@ -79,15 +69,6 @@ namespace Pty.Net.Windows
             ref STARTUPINFOEX lpStartupInfo,                // LPSTARTUPINFO
             out PROCESS_INFORMATION lpProcessInformation);  // LPPROCESS_INFORMATION
 
-        [DllImport("kernel32.dll")]
-        internal static extern int CreatePseudoConsole(Coord coord, IntPtr input, IntPtr output, uint flags, out IntPtr consoleHandle);
-
-        [DllImport("kernel32.dll")]
-        internal static extern int ResizePseudoConsole(SafePseudoConsoleHandle consoleHandle, Coord coord);
-
-        [DllImport("kernel32.dll")]
-        internal static extern void ClosePseudoConsole(IntPtr consoleHandle);
-
         [DllImport("kernel32.dll", SetLastError = true)]
         [SecurityCritical]
         [return: MarshalAs(UnmanagedType.Bool)]
@@ -96,13 +77,6 @@ namespace Pty.Net.Windows
             out SafePipeHandle hWritePipe,          // PHANDLE hWritePipe,                      // write handle
             SECURITY_ATTRIBUTES? pipeAttributes,    // LPSECURITY_ATTRIBUTES lpPipeAttributes,  // security attributes
             int size);                              // DWORD nSize                              // pipe size
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        internal static extern IntPtr LoadLibraryW([MarshalAs(UnmanagedType.LPWStr)] string libName);
-
-        [DllImport("kernel32.dll")]
-        internal static extern IntPtr GetProcAddress(IntPtr hModule, [MarshalAs(UnmanagedType.LPStr)] string procName);
-
 
         [StructLayout(LayoutKind.Sequential, Pack = 8, CharSet = CharSet.Unicode)]
         internal struct STARTUPINFO
@@ -309,22 +283,13 @@ namespace Pty.Net.Windows
         [SecurityCritical]
         internal class SafePseudoConsoleHandle : SafeKernelHandle
         {
-            public SafePseudoConsoleHandle()
-                : base(ownsHandle: true)
+            internal SafePseudoConsoleHandle(ConPtyApi api) : base(ownsHandle: true)
             {
+                this.Api = api;
             }
 
-            public SafePseudoConsoleHandle(IntPtr handle, bool ownsHandle)
-                : base(ownsHandle)
-            {
-                this.SetHandle(handle);
-            }
-
-            /// <summary>
-            /// Gets or sets the API that created the handle. Only that API may resize or close it:
-            /// a bundled conpty.dll's handle is not one kernel32 can release. Set before the handle.
-            /// </summary>
-            internal ConPtyApi Api { get; set; } = ConPtyApi.Inbox;
+            /// <summary>Only the creating DLL may resize or close its handle.</summary>
+            internal ConPtyApi Api { get; }
 
             [SecurityCritical]
             protected override bool ReleaseHandle()

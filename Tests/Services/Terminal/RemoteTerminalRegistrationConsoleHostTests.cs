@@ -190,7 +190,7 @@ public sealed class RemoteTerminalRegistrationConsoleHostTests : IAsyncDisposabl
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(true, true)]
-    public async Task TheRunnerNeverRegistersTheBundledHostRegardlessOfLegacyPreferences(bool builtInChosen, bool nativeConsole)
+    public async Task TheRunnerRegistersTheBundledHostOnWindowsRegardlessOfLegacyPreferences(bool builtInChosen, bool nativeConsole)
     {
         // Creating the session is what sends the first registration, so the host has to be
         // resolved by then. The runner stops here: no PTY is started.
@@ -208,7 +208,7 @@ public sealed class RemoteTerminalRegistrationConsoleHostTests : IAsyncDisposabl
         await Assert.ThrowsAsync<SessionWasAskedFor>(() => runner.CreateSessionAsync(
             LLM.Codex, Path.GetTempPath(), null, null, Ct, isNativeCli: nativeConsole));
 
-        Assert.Null(named);
+        Assert.Equal(OperatingSystem.IsWindows() ? "bundled" : null, named);
         // The name the desktop's own start, status and tab-list responses use.
         Assert.Equal("bundled", TerminalSessionService.BundledConsoleHostWireName);
     }

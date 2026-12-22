@@ -297,6 +297,26 @@ public sealed class TerminalRoutesPromptDeferralTests : IDisposable
     }
 
     [Fact]
+    public async Task BrokenWindowsConsoleHostShowsRepairInstructionsWithoutLocalPaths()
+    {
+        var (app, terminal, _) = await StartAppAsync();
+        try
+        {
+            terminal.Setup(item => item.StartSessionAsync(LLM.Codex, It.IsAny<string>(), null,
+                    It.IsAny<string[]>(), It.IsAny<string>(), It.IsAny<bool>(), null, null, false))
+                .ThrowsAsync(new Pty.Net.BundledConsoleHostException("private installation path"));
+            var ct = TestContext.Current.CancellationToken;
+            using var response = await SharedClient.PostAsJsonAsync(new Uri(new Uri(app.Urls.First()), "/api/v1/terminal/start"),
+                new StartTerminalRequest(WorkingDirectory: Path.GetTempPath(), Cli: "Codex"), ct);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            var body = await response.Content.ReadAsStringAsync(ct);
+            Assert.Contains(Pty.Net.BundledConsoleHostException.RepairMessage, body);
+            Assert.DoesNotContain("private installation path", body);
+        }
+        finally { await StopAsync(app); }
+    }
+
+    [Fact]
     public async Task SavedEnvironmentRejectsBaseOverridesBeforeLaunching()
     {
         var (app, terminal, _) = await StartAppAsync();

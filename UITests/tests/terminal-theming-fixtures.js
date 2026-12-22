@@ -74,9 +74,10 @@ async function waitForConnectedTab(page) {
     await page.waitForTimeout(220);
 }
 
-async function openTerminal(page, { cli = 'codex', output = PROMPT, saved = {}, renderer = 'webgl', tabCount = 1 } = {}) {
+async function openTerminal(page, { cli = 'codex', output = PROMPT, saved = {}, renderer = 'webgl', tabCount = 1, consoleHost } = {}) {
     await preparePage(page, saved, renderer);
-    const peer = await routeTerminal(page, fixtureTabs(tabCount, cli), output);
+    const tabs = fixtureTabs(tabCount, cli).map(tab => ({ ...tab, consoleHost }));
+    const peer = await routeTerminal(page, tabs, output);
     await page.goto('/');
     await waitForConnectedTab(page);
     peer.received.length = 0;

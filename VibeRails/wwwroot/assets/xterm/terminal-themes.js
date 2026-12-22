@@ -10,6 +10,8 @@
  *   tone    'dark' or 'light'; a light theme also raises xterm.js's minimum contrast (terminal-appearance.js)
  *   the rest are xterm.js colours, all of them, as #rrggbb. selectionBackground is the highlight as it is
  *   seen; terminal-appearance.js makes it see-through for xterm.js, which would thin out a solid one.
+ *   Canvas paints that highlight over the letters too. A saturated channel needs more opaque paint,
+ *   so keep the highlight close enough to the background for dim and coloured text to show through.
  *
  * Tests/wwwroot/js/terminal-themes.test.mjs measures every theme: body, dim and muted text, each accent,
  * the selection, the cursor and, for 'vibe' themes, red against green for colour-blind readers.
@@ -22,7 +24,7 @@ window.CXL_THEMES = {
     focusDark: {
         name: 'Focus Dark', family: 'vibe', tone: 'dark',
         background: '#0a0a0f', foreground: '#eaedf2', cursor: '#2dd4bf', cursorAccent: '#0a0a0f',
-        selectionBackground: '#352d62',
+        selectionBackground: '#352d47',
         black: '#25252f', red: '#f6646c', green: '#61df84', yellow: '#f6bd48',
         blue: '#6facf9', magenta: '#b195f7', cyan: '#4fd5d1', white: '#c3c7d1',
         brightBlack: '#778193', brightRed: '#ff8c8d', brightGreen: '#91f3a7',
@@ -33,7 +35,7 @@ window.CXL_THEMES = {
     obsidian: {
         name: 'Obsidian', family: 'vibe', tone: 'dark',
         background: '#000000', foreground: '#ffffff', cursor: '#ffd60a', cursorAccent: '#000000',
-        selectionBackground: '#234993',
+        selectionBackground: '#1f344c',
         black: '#2e2e2e', red: '#ff7777', green: '#5af169', yellow: '#fede23',
         blue: '#7cbdff', magenta: '#ef96f4', cyan: '#33eff8', white: '#dedede',
         brightBlack: '#a9a9a9', brightRed: '#ff9795', brightGreen: '#89ff90',
@@ -44,7 +46,7 @@ window.CXL_THEMES = {
     carbon: {
         name: 'Carbon', family: 'vibe', tone: 'dark',
         background: '#000000', foreground: '#f8fafc', cursor: '#d4ff4f', cursorAccent: '#000000',
-        selectionBackground: '#2f3e5c',
+        selectionBackground: '#2f384d',
         black: '#101010', red: '#ff6874', green: '#acef54', yellow: '#ffda38',
         blue: '#65adff', magenta: '#ea8eff', cyan: '#36e5e0', white: '#dadde3',
         brightBlack: '#999da5', brightRed: '#ff9f9f', brightGreen: '#d4ff88',
@@ -55,7 +57,7 @@ window.CXL_THEMES = {
     greenLlama: {
         name: 'Green Llama', family: 'vibe', tone: 'dark',
         background: '#09110c', foreground: '#e4efe4', cursor: '#81ef55', cursorAccent: '#09110c',
-        selectionBackground: '#1c492b',
+        selectionBackground: '#1c402b',
         black: '#1e2b22', red: '#f66d62', green: '#77de60', yellow: '#eacc56',
         blue: '#62b6ee', magenta: '#d195e3', cyan: '#62d7c2', white: '#bfcebf',
         brightBlack: '#738a77', brightRed: '#ff9085', brightGreen: '#98f283',
@@ -66,7 +68,7 @@ window.CXL_THEMES = {
     aurora: {
         name: 'Aurora', family: 'vibe', tone: 'dark',
         background: '#071d20', foreground: '#d6f5e9', cursor: '#60ffbc', cursorAccent: '#071d20',
-        selectionBackground: '#195147',
+        selectionBackground: '#194244',
         black: '#031214', red: '#fb8287', green: '#6de8a8', yellow: '#ebd882',
         blue: '#7bbaff', magenta: '#cda1ff', cyan: '#48dbd4', white: '#b2dbd4',
         brightBlack: '#799e9b', brightRed: '#ffaaa1', brightGreen: '#9dffc9',
@@ -77,7 +79,7 @@ window.CXL_THEMES = {
     glacier: {
         name: 'Glacier', family: 'vibe', tone: 'dark',
         background: '#0b1c24', foreground: '#e2edf2', cursor: '#79e7fc', cursorAccent: '#0b1c24',
-        selectionBackground: '#214f65',
+        selectionBackground: '#214047',
         black: '#20353f', red: '#ec777d', green: '#7ce0a2', yellow: '#e6cc84',
         blue: '#7bb0f1', magenta: '#cda1e9', cyan: '#78dbe9', white: '#bfcfd6',
         brightBlack: '#7491a0', brightRed: '#fc9095', brightGreen: '#9cf3bb',
@@ -88,7 +90,7 @@ window.CXL_THEMES = {
     tide: {
         name: 'Tide', family: 'vibe', tone: 'dark',
         background: '#0b1c39', foreground: '#dbebff', cursor: '#64ddff', cursorAccent: '#0b1c39',
-        selectionBackground: '#284b7c',
+        selectionBackground: '#2e3c55',
         black: '#061023', red: '#ff8484', green: '#77dec3', yellow: '#f9cf75',
         blue: '#6faaff', magenta: '#bb9eff', cyan: '#4dd6ff', white: '#bcd4f3',
         brightBlack: '#839fc5', brightRed: '#ffacb4', brightGreen: '#a2f6db',
@@ -99,7 +101,7 @@ window.CXL_THEMES = {
     altiplano: {
         name: 'Altiplano', family: 'vibe', tone: 'dark',
         background: '#11132a', foreground: '#e4e7f7', cursor: '#ffba5c', cursorAccent: '#11132a',
-        selectionBackground: '#3b3d72',
+        selectionBackground: '#383a4e',
         black: '#282b47', red: '#f3697c', green: '#71df9c', yellow: '#fcbe62',
         blue: '#89a7fa', magenta: '#dc92e0', cyan: '#72d1e7', white: '#c3c6dc',
         brightBlack: '#8084ac', brightRed: '#ff8a97', brightGreen: '#9bf2b9',
@@ -110,7 +112,7 @@ window.CXL_THEMES = {
     orchid: {
         name: 'Orchid', family: 'vibe', tone: 'dark',
         background: '#21152e', foreground: '#f6e6ff', cursor: '#ff94e3', cursorAccent: '#21152e',
-        selectionBackground: '#573c71',
+        selectionBackground: '#453950',
         black: '#140d1f', red: '#ff759c', green: '#89e9b4', yellow: '#ffca88',
         blue: '#a6afff', magenta: '#f58fe6', cyan: '#80deef', white: '#e0ccea',
         brightBlack: '#a58cb8', brightRed: '#ffa4bc', brightGreen: '#b2fbd3',
@@ -121,7 +123,7 @@ window.CXL_THEMES = {
     cochineal: {
         name: 'Cochineal', family: 'vibe', tone: 'dark',
         background: '#1d0c13', foreground: '#f5e5e9', cursor: '#ff789d', cursorAccent: '#1d0c13',
-        selectionBackground: '#692942',
+        selectionBackground: '#482c3f',
         black: '#3a242c', red: '#f95d67', green: '#8bd98d', yellow: '#f4bf69',
         blue: '#88acef', magenta: '#f084c4', cyan: '#7acfde', white: '#d9c2c8',
         brightBlack: '#9d7b87', brightRed: '#ff8688', brightGreen: '#adecae',
@@ -132,7 +134,7 @@ window.CXL_THEMES = {
     terracotta: {
         name: 'Terracotta', family: 'vibe', tone: 'dark',
         background: '#19110b', foreground: '#f2e6d7', cursor: '#ff9256', cursorAccent: '#19110b',
-        selectionBackground: '#5b3722',
+        selectionBackground: '#433722',
         black: '#342921', red: '#ed674f', green: '#abce69', yellow: '#f3c05d',
         blue: '#77ade1', magenta: '#e48bae', cyan: '#81d1c7', white: '#d6c6b1',
         brightBlack: '#97806c', brightRed: '#fc856e', brightGreen: '#c4e38e',
@@ -143,7 +145,7 @@ window.CXL_THEMES = {
     ember: {
         name: 'Ember', family: 'vibe', tone: 'dark',
         background: '#241913', foreground: '#fae4cb', cursor: '#ffb65b', cursorAccent: '#241913',
-        selectionBackground: '#5f3f24',
+        selectionBackground: '#413936',
         black: '#130e0b', red: '#fd7e64', green: '#b6d778', yellow: '#ffbd63',
         blue: '#8abde4', magenta: '#eb9bb4', cyan: '#79d2bc', white: '#e4cab0',
         brightBlack: '#ac927e', brightRed: '#ffa383', brightGreen: '#def39b',
@@ -154,7 +156,7 @@ window.CXL_THEMES = {
     salar: {
         name: 'Salar', family: 'vibe', tone: 'light',
         background: '#fafcfd', foreground: '#0f1b25', cursor: '#007f7f', cursorAccent: '#fafcfd',
-        selectionBackground: '#92d7df',
+        selectionBackground: '#bccbd6',
         black: '#17232d', red: '#a1000e', green: '#058452', yellow: '#916100',
         blue: '#1063c2', magenta: '#9334a8', cyan: '#007781', white: '#43505b',
         brightBlack: '#5f6e7a', brightRed: '#820008', brightGreen: '#006e43',
@@ -176,7 +178,7 @@ window.CXL_THEMES = {
     quinoa: {
         name: 'Quinoa', family: 'vibe', tone: 'light',
         background: '#faf5e9', foreground: '#27180e', cursor: '#ba4f1f', cursorAccent: '#faf5e9',
-        selectionBackground: '#e4c18c',
+        selectionBackground: '#e1bbaa',
         black: '#322318', red: '#970e0a', green: '#3e7d38', yellow: '#925b0c',
         blue: '#0f68a2', magenta: '#a33371', cyan: '#057374', white: '#5d4a3a',
         brightBlack: '#7b6652', brightRed: '#7d0000', brightGreen: '#2c6b27',
@@ -187,7 +189,7 @@ window.CXL_THEMES = {
     parchment: {
         name: 'Parchment', family: 'vibe', tone: 'light',
         background: '#fff5de', foreground: '#271b11', cursor: '#a43919', cursorAccent: '#fff5de',
-        selectionBackground: '#e2c69e',
+        selectionBackground: '#e2c3a7',
         black: '#291e19', red: '#931f1a', green: '#4f7c15', yellow: '#895400',
         blue: '#285c9a', magenta: '#863965', cyan: '#006963', white: '#594b40',
         brightBlack: '#746351', brightRed: '#c03919', brightGreen: '#247334',
@@ -332,7 +334,8 @@ window.CXL_THEMES = {
         selectionBackground: '#bcd5f2',
         black: '#000000', red: '#f07178', green: '#86b300', yellow: '#f29718',
         blue: '#399ee6', magenta: '#a37acc', cyan: '#4dbdcb', white: '#abb0b6',
-        brightBlack: '#787b80', brightRed: '#f07178', brightGreen: '#86b300',
+        // Keep Ayu Light's dark ANSI 90. A grey lighter than the body disappears under SGR 2.
+        brightBlack: '#323232', brightRed: '#f07178', brightGreen: '#86b300',
         brightYellow: '#f29718', brightBlue: '#399ee6', brightMagenta: '#a37acc',
         brightCyan: '#4dbdcb', brightWhite: '#ffffff',
     },
@@ -352,7 +355,8 @@ window.CXL_THEMES = {
         selectionBackground: '#d5cdb6',
         black: '#073642', red: '#dc322f', green: '#859900', yellow: '#b58900',
         blue: '#268bd2', magenta: '#d33682', cyan: '#2aa198', white: '#eee8d5',
-        brightBlack: '#839496', brightRed: '#cb4b16', brightGreen: '#859900',
+        // Solarized's base03 keeps ANSI 90 readable at half strength (SGR 2).
+        brightBlack: '#002b36', brightRed: '#cb4b16', brightGreen: '#859900',
         brightYellow: '#b58900', brightBlue: '#268bd2', brightMagenta: '#6c71c4',
         brightCyan: '#2aa198', brightWhite: '#fdf6e3',
     },

@@ -27,7 +27,7 @@ async function openTerminal(page, cli, restoredNotice) {
         { id: 'codex', name: 'Codex', group: 'agent', state: 'ready', methods: [] },
         { id: 'claude', name: 'Claude Code', group: 'agent', state: 'ready', methods: [] }
     ] };
-    const received = { terminalInputs: [], installs: [] };
+    const received = { terminalInputs: [], installs: [], installerInputs: [] };
     await page.addInitScript(() => sessionStorage.setItem('viberails_tab', 'terminal-fixture'));
     await page.routeWebSocket('**/api/v1/events/ws*', socket => { received.events = socket; });
     await page.routeWebSocket('**/api/v1/terminal/tabs/*/ws*', socket => {
@@ -37,9 +37,14 @@ async function openTerminal(page, cli, restoredNotice) {
     await page.routeWebSocket('**/api/v1/setup/install/ws', socket => {
         received.installer = socket;
         socket.onMessage(message => {
-            if (typeof message !== 'string' || !message.startsWith('{')) return;
+            if (typeof message !== 'string') {
+                received.installerInputs.push(message.toString());
+                return;
+            }
+            if (!message.startsWith('{')) return;
             received.installs.push(JSON.parse(message));
-            socket.send('ready');
+            socket.send(received.bundled ? 'ready:bundled' : 'ready');
+            if (received.bundled) socket.send(Buffer.from('\x1b[c\x1b[6nInstaller prompt'));
         });
     });
     await page.route('**/api/v1/**', route => {
@@ -75,10 +80,18 @@ test('a live Codex update offers one popup and opens Setup only after approval',
     await expect(page.getByText(notice.command, { exact: false })).toBeVisible();
     expect(received.installer).toBeUndefined();
 
+    received.bundled = true;
     await update.click();
     const installer = page.getByRole('dialog', { name: 'Updating Codex' });
     await expect(installer.getByRole('status')).toHaveText('Updating…');
     expect(received.installs).toEqual([{ tool: 'codex', method: 'npm', cols: expect.any(Number), rows: expect.any(Number) }]);
+    await expect.poll(() => page.evaluate(() => window.app.settingsController._setupInstallWindow.terminal.getPlainText()))
+        .toContain('Installer prompt');
+    expect(await page.evaluate(() => window.app.settingsController._setupInstallWindow.terminal.terminal.options.windowsPty))
+        .toEqual({ backend: 'winpty', buildNumber: 1 });
+    await installer.locator('.xterm-screen').click();
+    await page.keyboard.type('y');
+    await expect.poll(() => received.installerInputs).toEqual(['y']);
     // The popup never types into the CLI's terminal.
     expect(received.terminalInputs.filter(input => typeof input !== 'string' || !input.startsWith('__resize__:'))).toEqual([]);
 

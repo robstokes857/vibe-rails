@@ -216,10 +216,8 @@ public sealed class Terminal : IAsyncDisposable
     /// program instead — the Job path does this so the PTY terminates when the program does, rather
     /// than sitting at a shell prompt forever.
     ///
-    /// <paramref name="bundledConsoleHostPath"/> names a bundled conpty.dll to host the PTY with
-    /// on Windows (see <see cref="BundledConsoleHost"/>). Null, the default, is the ConPTY built
-    /// into Windows. The built-in host is also what a terminal gets when the bundled one cannot be
-    /// used; the log says which host each such terminal got and why.
+    /// Windows requires bundled ConPTY. A null <paramref name="bundledConsoleHostPath"/>
+    /// uses the installed pair. A broken installation fails the launch (VIBE-438).
     /// </summary>
     public static async Task<Terminal> CreateAsync(
         string workingDirectory,
@@ -246,46 +244,13 @@ public sealed class Terminal : IAsyncDisposable
         };
 
         var pty = await PtyProvider.SpawnAsync(options, ct);
-        LogConsoleHost(pty, bundledConsoleHostPath);
+        if (pty.ConsoleHost == PtyConsoleHost.Bundled)
+            Log.Information("[Terminal] PTY {Pid} is hosted by the bundled console host {Path}",
+                pty.Pid, bundledConsoleHostPath ?? PtyOptions.BundledConsoleHostPath);
         var terminal = new Terminal(pty, cols, rows);
         terminal.AttachEmulator();
 
         return terminal;
-    }
-
-    /// <summary>
-    /// One line for every Windows PTY, naming the console host it got (VIBE-354).
-    /// A fallback from an explicitly requested bundled host is silent everywhere else.
-    /// Other platforms have no console host and log nothing.
-    /// </summary>
-    private static void LogConsoleHost(IPtyConnection pty, string? requestedPath)
-    {
-        int pid;
-        try { pid = pty.Pid; } catch { pid = -1; }
-        if (DescribeConsoleHost(pty.ConsoleHost, pid, requestedPath, pty.ConsoleHostFallbackReason) is { } entry)
-            Log.Write(entry.Level, entry.Template, entry.Values);
-    }
-
-    /// <summary>The log entry for a new PTY's console host; null where there is no host to name.</summary>
-    internal static (Serilog.Events.LogEventLevel Level, string Template, object?[] Values)? DescribeConsoleHost(
-        PtyConsoleHost host, int pid, string? requestedPath, string? fallbackReason)
-    {
-        if (host == PtyConsoleHost.Bundled)
-        {
-            return (Serilog.Events.LogEventLevel.Information,
-                "[Terminal] PTY {Pid} is hosted by the bundled console host {Path}", [pid, requestedPath]);
-        }
-
-        if (requestedPath is not null)
-        {
-            return (Serilog.Events.LogEventLevel.Warning,
-                "[Terminal] PTY {Pid} is hosted by the built-in console host although the bundled host was asked for: {Reason}",
-                [pid, fallbackReason ?? "this platform has no bundled console host"]);
-        }
-
-        return host == PtyConsoleHost.Inbox
-            ? (Serilog.Events.LogEventLevel.Information, "[Terminal] PTY {Pid} is hosted by the built-in console host", [pid])
-            : null;
     }
 
     /// <summary>

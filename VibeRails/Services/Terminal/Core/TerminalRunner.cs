@@ -157,8 +157,8 @@ public class TerminalRunner
         var initialSize = isNativeCli && NativeConsoleGeometry.TryGetSize(out var nativeSize)
             ? nativeSize
             : new NativeConsoleSize(Terminal.DefaultCols, Terminal.DefaultRows);
-        // New Windows terminals always use the built-in ConPTY. Leave the bundled host
-        // out of both the relay registration and the PTY launch below.
+        // The relay needs the host before the first byte. Windows launches must use the
+        // bundled pair or fail, including native and direct launches (VIBE-438).
         var sessionId = await _stateService.CreateSessionAsync(
             LlmParser.ToWireName(llm),
             workDir,
@@ -169,6 +169,7 @@ public class TerminalRunner
             jobRunId: jobRunId,
             initialCols: initialSize.Cols,
             initialRows: initialSize.Rows,
+            consoleHost: OperatingSystem.IsWindows() ? TerminalSessionService.BundledConsoleHostWireName : null,
             start: start);
         Terminal? terminal = null;
         AgentSessionPresence? presence = null;
@@ -1230,7 +1231,7 @@ public class TerminalRunner
             // Set input mode before the CLI can enable mouse/focus/paste reporting on the console.
             using var rawInput = UnixConsoleInput.OpenConsole();
             // Wire up console output
-            terminal.Subscribe(new ConsoleOutputConsumer());
+            terminal.Subscribe(new ConsoleOutputConsumer(terminal.ConsoleHost == Pty.Net.PtyConsoleHost.Bundled));
 
             // Start the read loop
             terminal.StartReadLoop();
@@ -1313,7 +1314,7 @@ public class TerminalRunner
             using var rawInput = UnixConsoleInput.OpenConsole();
             // This path is always a real Environment/Automation window, so the PTY renders into
             // its own host console.
-            terminal.Subscribe(new ConsoleOutputConsumer());
+            terminal.Subscribe(new ConsoleOutputConsumer(terminal.ConsoleHost == Pty.Net.PtyConsoleHost.Bundled));
 
             // Automation inactivity is deliberately based only on bytes read from the PTY. This
             // subscription happens after CreateSessionAsync's synthetic title publication and

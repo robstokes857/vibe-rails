@@ -35,7 +35,11 @@ function fixture(t, pin = undefined) {
     view._mount = () => {
         view.layer = { remove() {}, querySelector() { return null; } };
         view._input = () => { view.inputDetached = true; };
-        view.terminal = { cols: 80, rows: 24, reset() {}, fit() {}, focus() {}, dispose() {}, write(data) { writes.push(data); } };
+        view.terminal = {
+            cols: 80, rows: 24, reset() {}, fit() {}, focus() {}, dispose() {},
+            setConsoleHost({ bundled }) { this.usesBundledConsoleHost = bundled; },
+            write(data) { writes.push(data); }
+        };
     };
     view._paintState = (text, tone) => statuses.push({ text, tone });
     return { view, scripts, sockets, writes, statuses };
@@ -101,7 +105,8 @@ test('Close disposes the socket and renderer; late output cannot paint a new run
 test('Stop waits for acknowledgment; Run again opens a fresh socket', async t => {
     const { view, sockets, statuses } = fixture(t);
     view.open('script-id'); await tick();
-    sockets[0].connect(); sockets[0].message('ready');
+    sockets[0].connect(); sockets[0].message('ready:bundled');
+    assert.equal(view.terminal.usesBundledConsoleHost, true);
     await view.execute();
     assert.equal(sockets.length, 1, 'no duplicate run');
     view.stop();
@@ -111,6 +116,8 @@ test('Stop waits for acknowledgment; Run again opens a fresh socket', async t =>
     assert.equal(statuses.at(-1).text, 'Stopped');
     await view.execute();
     assert.equal(sockets.length, 2);
+    sockets[1].connect(); sockets[1].message('ready');
+    assert.equal(view.terminal.usesBundledConsoleHost, false);
     view.close();
 });
 

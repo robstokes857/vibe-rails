@@ -8,14 +8,15 @@ namespace VibeRails.Services.Terminal.Consumers;
 /// <para>
 /// This is the <b>only</b> consumer that writes to the real OS console, so it is the only place a
 /// nested-terminal concern belongs. It runs the stream through
-/// <see cref="NativeConsoleOutputFilter"/> first, which drops the XTWINOPS window-geometry requests
-/// that would otherwise resize the outer console window out from under the inner PTY. Every other
+/// <see cref="NativeConsoleOutputFilter"/> first to keep the inner PTY's window-geometry requests
+/// and server-answered queries out of the outer console. Every other
 /// consumer — DB recording, web viewer, remote viewer — still receives the unmodified stream.
 /// </para>
 /// </summary>
-public sealed class ConsoleOutputConsumer : ITerminalConsumer
+/// <param name="bundledConsoleHost">Whether the PTY's server already answers terminal queries.</param>
+public sealed class ConsoleOutputConsumer(bool bundledConsoleHost = false) : ITerminalConsumer
 {
-    private readonly NativeConsoleOutputFilter _filter = new();
+    private readonly NativeConsoleOutputFilter _filter = new(bundledConsoleHost);
     private int _loggedDrops;
 
     public void OnOutput(ReadOnlyMemory<byte> data)

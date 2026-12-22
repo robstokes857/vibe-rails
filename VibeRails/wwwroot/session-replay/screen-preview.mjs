@@ -49,9 +49,11 @@ function readable(text, background, least) {
     const [ink, paper] = [channels(text), channels(background)];
     if (contrast(ink, paper) >= least) return text;
     const near = luminance(ink) < luminance(paper) ? 0 : 255;
-    const [first, second] = [near, 255 - near].map(end => moveToward(end, ink, paper, least));
-    const best = contrast(first, paper) >= least || contrast(first, paper) > contrast(second, paper) ? first : second;
-    return `rgb(${best.join(',')})`;
+    const first = moveToward(near, ink, paper, least);
+    const ratio = contrast(first, paper);
+    if (ratio >= least) return `rgb(${first.join(',')})`;
+    const second = moveToward(255 - near, ink, paper, least);
+    return `rgb(${(ratio > contrast(second, paper) ? first : second).join(',')})`;
 }
 
 // Box, block and Powerline glyphs, whose color xterm.js leaves alone: they continue a neighbour's background.
@@ -60,8 +62,11 @@ const drawing = /^[\u2500-\u259f\ue0a4-\ue0d6]/;
 function attributes(cell, text, theme) {
     let fg = color(cell, true, theme.palette), bg = color(cell, false, theme.palette);
     if (cell.isInverse()) [fg, bg] = [bg || theme.background, fg || theme.foreground];
-    const recorded = fg || theme.foreground, shown = theme.ink(recorded, bg || theme.background);
-    if (shown !== recorded && !drawing.test(text)) fg = shown;
+    // A truecolor picture can have a different color per block. Leave those cells out of the cache.
+    if (theme.ink && !drawing.test(text)) {
+        const recorded = fg || theme.foreground, shown = theme.ink(recorded, bg || theme.background);
+        if (shown !== recorded) fg = shown;
+    }
     return { fg, bg, bold: !!cell.isBold(), italic: !!cell.isItalic(), dim: !!cell.isDim(),
         underline: !!cell.isUnderline(), strike: !!cell.isStrikethrough() };
 }
@@ -81,14 +86,19 @@ function sliceRuns(runs, start, end) {
     });
 }
 
-export function readScreen(terminal) {
-    const buffer = terminal.buffer.active, lines = [], theme = colors(terminal.options?.theme);
-    const least = terminal.options?.minimumContrastRatio || 1, inks = new Map();
-    theme.ink = (text, background) => { // A screen has few pairs of colors and thousands of cells.
+function screenInk(least) {
+    const inks = new Map();
+    return (text, background) => { // A screen has few pairs of text colors and thousands of cells.
         const pair = `${text} ${background}`;
         if (!inks.has(pair)) inks.set(pair, readable(text, background, least));
         return inks.get(pair);
     };
+}
+
+export function readScreen(terminal) {
+    const buffer = terminal.buffer.active, lines = [], theme = colors(terminal.options?.theme);
+    const least = terminal.options?.minimumContrastRatio || 1;
+    if (least > 1) theme.ink = screenInk(least);
     // baseY is the live screen, regardless of where the xterm viewport is scrolled.
     for (let row = 0; row < terminal.rows; row++) {
         const line = buffer.getLine(buffer.baseY + row), runs = [];

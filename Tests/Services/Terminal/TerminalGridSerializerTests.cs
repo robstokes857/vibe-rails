@@ -87,6 +87,26 @@ public sealed class TerminalGridSerializerTests
         Assert.Contains("\x1b>", replay);
     }
 
+    [Theory]
+    [InlineData("", 4, false)]
+    [InlineData("\u001bc", 0, true)]
+    [InlineData("\u001b[!p", 0, false)]
+    [InlineData("\u001b[!p\u001b[6 q\u001b[?25h", 6, true)]
+    public void SnapshotReplay_RestoresCurrentCursorShapeAndVisibility(string afterUnderline, int shape, bool visible)
+    {
+        // RIS and DECSTR release the program's underline in xterm.js. Sending shape 0
+        // on reconnect lets the viewer use its saved shape even after a previous override.
+        var server = new TerminalEmulator.Terminal(cols: 20, rows: 5);
+        server.Write("\u001b[4 q\u001b[?25l" + afterUnderline);
+
+        var client = new TerminalEmulator.Terminal(cols: 20, rows: 5);
+        client.Write("\u001b[2 q");
+        client.Write(Serialize(server).AsSpan());
+
+        Assert.Equal(shape, client.CursorShape);
+        Assert.Equal(visible, client.CursorVisible);
+    }
+
     [Fact]
     public void SnapshotReplay_RestoresBracketedPasteMode_WhenServerHasItActive()
     {

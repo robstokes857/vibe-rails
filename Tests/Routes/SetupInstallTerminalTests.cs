@@ -8,6 +8,7 @@ using Moq;
 using VibeRails.DTOs;
 using VibeRails.Routes;
 using VibeRails.Services.Setup;
+using VibeRails.Services.Terminal;
 using Xunit;
 
 namespace Tests.Routes;
@@ -61,6 +62,27 @@ public sealed class SetupInstallTerminalTests : IAsyncLifetime
     public async Task MalformedRequestIsRejected(string request)
     {
         Assert.Equal("error:Invalid install request.", await SendAsync(request));
+    }
+
+    [Fact]
+    public async Task MissingConsoleHostReportsRepairInstructionsWithoutLocalDetails()
+    {
+        var socket = new Mock<WebSocket>();
+        socket.SetupGet(s => s.State).Returns(WebSocketState.Open);
+        socket.Setup(s => s.ReceiveAsync(It.IsAny<Memory<byte>>(), It.IsAny<CancellationToken>()))
+            .Returns(ValueTask.FromResult(new ValueWebSocketReceiveResult(0, WebSocketMessageType.Text, true)));
+        string? response = null;
+        socket.Setup(s => s.SendAsync(It.IsAny<ArraySegment<byte>>(), WebSocketMessageType.Text,
+                true, It.IsAny<CancellationToken>()))
+            .Callback<ArraySegment<byte>, WebSocketMessageType, bool, CancellationToken>(
+                (bytes, _, _, _) => response = Encoding.UTF8.GetString(bytes.AsSpan()))
+            .Returns(Task.CompletedTask);
+
+        await PrivatePtySession.RunAsync(socket.Object,
+            (_, _) => throw new Pty.Net.BundledConsoleHostException("private installation details"),
+            new PrivatePtyText("invalid", "failed", "finished"), Token);
+
+        Assert.Equal("error:" + Pty.Net.BundledConsoleHostException.RepairMessage, response);
     }
 
     [Fact]

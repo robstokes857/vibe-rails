@@ -13,7 +13,7 @@ namespace Pty.Net
         /// <summary>Not a Windows pseudoconsole (a Unix pty).</summary>
         None = 0,
 
-        /// <summary>The ConPTY built into Windows: kernel32, hosted by conhost.exe.</summary>
+        /// <summary>Legacy session identity only. Never launch the built-in host.</summary>
         Inbox = 1,
 
         /// <summary>A bundled conpty.dll, hosted by the OpenConsole.exe beside it.</summary>

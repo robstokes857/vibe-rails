@@ -172,6 +172,8 @@ test('independent instances, patch/events, playback, rewind and complete disposa
 });
 // A CLI in its dark mode, on a light theme: each word in a color that would vanish there, then two that would not.
 const paleWords = { truecolor: '\x1b[38;2;255;255;255m', indexed: '\x1b[38;5;231m', paper: '\x1b[38;2;250;252;253m', muted: '\x1b[38;2;153;153;153m',
+    // The default background becomes the ink under SGR 7. A drawing glyph must not exempt the rest of its row from contrast.
+    reverse: '\x1b[7;38;5;231m', heading: '\x1b[38;5;231m── ', label: '\x1b[38;2;255;255;255m│ ',
     turned: '\x1b[7;38;2;55;55;55;48;2;255;255;255m', plain: '\x1b[48;2;34;92;43m', boxed: '\x1b[48;2;55;55;55;38;2;255;255;255m', usual: '' };
 for (const width of [1280, 390]) test(`a light terminal theme keeps a dark-mode CLI's pale text readable in the replay at ${width}px`, async ({page}) => {
     await page.setViewportSize({width,height:844});
@@ -200,6 +202,7 @@ for (const width of [1280, 390]) test(`a light terminal theme keeps a dark-mode 
         expect(pair, `${word} is what xterm.js draws`).toEqual(await colors('#terminal .xterm-rows', word));
     }
     expect(await colors(screen, 'boxed')).toEqual(['rgb(255, 255, 255)', 'rgb(55, 55, 55)']);
+    expect(await colors(screen, '──')).toEqual(['rgb(255, 255, 255)', 'rgb(250, 252, 253)']);
 });
 
 test('recording library and replay use the chat title ahead of a linked Board card', async ({page}) => {

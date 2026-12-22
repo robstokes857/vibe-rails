@@ -320,7 +320,7 @@ export class VibeTerminal {
     }
 
     _getAppliedTheme() {
-        if (!this._cursorSuppressed) {
+        if (!this._cursorSuppressed || this._activeRenderer === 'canvas') {
             return {
                 ...this._theme
             };
@@ -852,6 +852,8 @@ export class VibeTerminal {
             ctx.fillRect(0, 0, out.width, out.height);
             ctx.scale(scale, scale);
             for (const c of layers) {
+                // drawImage ignores the CSS that hides Canvas's cursor while Codex streams.
+                if (this._cursorSuppressed && c.classList.contains('xterm-cursor-layer')) continue;
                 try { ctx.drawImage(c, 0, 0); } catch { /* skip unreadable layer */ }
             }
             return out.toDataURL('image/png');
@@ -869,9 +871,20 @@ export class VibeTerminal {
     _setActiveRenderer(renderer) {
         if (this._activeRenderer === renderer) return;
         this._activeRenderer = renderer;
+        // A lost WebGL context may leave the transparent cursor colors on its Canvas replacement.
+        if (renderer === 'canvas' && this._cursorSuppressed) this._applyTheme();
         for (const listener of this._rendererListeners) {
             try { listener(renderer); } catch (e) { console.warn('renderer listener error:', e); }
         }
+    }
+
+    _setCursorSuppressed(suppressed) {
+        const changed = this._cursorSuppressed !== suppressed;
+        this._cursorSuppressed = suppressed;
+        // A theme write clears every Canvas layer. During a split synchronized update (?2026h)
+        // xterm cannot repaint the text until ?2026l. Hide only the separate cursor layer.
+        if (changed && this._activeRenderer !== 'canvas') this._applyTheme();
+        else this._syncCursorVisibilityClass();
     }
 
     suppressCursorDuringOutput(idleMs = 90) {
@@ -879,12 +892,7 @@ export class VibeTerminal {
             ? Math.max(16, Math.min(1000, Math.round(idleMs)))
             : 90;
 
-        if (!this._cursorSuppressed) {
-            this._cursorSuppressed = true;
-            this._applyTheme();
-        } else {
-            this._syncCursorVisibilityClass();
-        }
+        this._setCursorSuppressed(true);
 
         if (this._cursorRestoreTimeoutId) {
             clearTimeout(this._cursorRestoreTimeoutId);
@@ -906,8 +914,7 @@ export class VibeTerminal {
             return;
         }
 
-        this._cursorSuppressed = false;
-        this._applyTheme();
+        this._setCursorSuppressed(false);
     }
 
     focus() {

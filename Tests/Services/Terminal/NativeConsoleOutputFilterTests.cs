@@ -12,9 +12,9 @@ namespace Tests.Services.Terminal;
 /// the console later snapped back to 120x30 it reflowed the alt-screen cells it had already
 /// painted — which a diff-rendering TUI never repaints.
 ///
-/// The filter is the one deliberate exception to the no-stripping rule and must stay narrow:
-/// window *geometry* ops only, on the console relay only. Everything else — including every other
-/// XTWINOPS op and every rendering sequence — passes through byte-for-byte.
+/// The native relay filters window geometry operations and, for the bundled Windows host,
+/// queries already answered by VibeRails. Other XTWINOPS operations and all rendering
+/// sequences must pass through byte-for-byte.
 ///
 /// ESC is spelled as the <see cref="Esc"/> constant throughout; never paste a raw 0x1B into this
 /// file (byte-exact sources in this repo have been mangled by git's text filters before).
@@ -86,10 +86,55 @@ public sealed class NativeConsoleOutputFilterTests
         Assert.Equal(0, filter.DroppedFrameCount);
     }
 
-    // ---- the no-stripping guardrail ---------------------------------------
+    [Theory]
+    [InlineData("[c")]          // bundled host startup
+    [InlineData("[0c")]
+    [InlineData("[>c")]
+    [InlineData("[>0c")]
+    [InlineData("[5n")]
+    [InlineData("[6n")]         // bundled host after a resize
+    [InlineData("[?6n")]
+    [InlineData("[?2026$p")]
+    [InlineData("[4$p")]
+    public void Filter_OnlyBundledRelaySuppressesServerAnsweredQueries(string query)
+    {
+        var stream = $"A{Esc}{query}B";
+        Assert.Equal(stream, FilterOnce(stream));
+
+        var bytes = Bytes(stream);
+        for (var split = 0; split <= bytes.Length; split++)
+        {
+            var filter = new NativeConsoleOutputFilter(bundledConsoleHost: true);
+            var first = filter.Filter(bytes.AsSpan(0, split));
+            var second = filter.Filter(bytes.AsSpan(split));
+            Assert.Equal("AB", Encoding.UTF8.GetString(first) + Encoding.UTF8.GetString(second));
+            Assert.Empty(filter.Drain());
+            Assert.Equal(0, filter.DroppedFrameCount); // Geometry log excludes queries.
+        }
+        Assert.Equal(stream, Encoding.UTF8.GetString(bytes)); // Other consumers share the input.
+    }
 
     [Fact]
-    public void Filter_LeavesRenderingSequencesByteForByte()
+    public void Filter_BundledRelayKeepsRenderingControlsAndUnansweredSequencesAcrossReads()
+    {
+        var filter = new NativeConsoleOutputFilter(bundledConsoleHost: true);
+        var keep = $"{Esc}[?1;2c{Esc}[?15n{Esc}[!p{Esc}[4 q{Esc}[18t{Esc}]0;[6n\u0007";
+        var stream = $"🚀{Esc}[c{Esc}[8;24;80t{keep}{Esc}[\r6\nn{Esc}[?25$p{Esc}[6\u0018nend";
+        var output = new StringBuilder();
+        foreach (var b in Bytes(stream))
+            output.Append(Encoding.UTF8.GetString(filter.Filter([b])));
+
+        Assert.Equal($"🚀{keep}\r\n{Esc}[6\u0018nend", output.ToString());
+        Assert.Empty(filter.Drain());
+        Assert.Equal(1, filter.DroppedFrameCount);
+    }
+
+    // ---- the no-stripping guardrail ---------------------------------------
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Filter_LeavesRenderingSequencesByteForByte(bool bundledConsoleHost)
     {
         // Cursor ops, SGR, DEC private modes, alt screen, bracketed paste, sync output, OSC title,
         // mouse tracking — none of this may ever be touched.
@@ -99,7 +144,7 @@ public sealed class NativeConsoleOutputFilterTests
             $"{Esc}]0;vibe-rails{Esc}[?1000h{Esc}[?1002h{Esc}[?1006h" +
             $"{Esc}[2J{Esc}[H{Esc}[K{Esc}[120C{Esc}[?2026l{Esc}[?25h";
 
-        var filter = new NativeConsoleOutputFilter();
+        var filter = new NativeConsoleOutputFilter(bundledConsoleHost);
         Assert.Equal(stream, Filter(filter, stream));
         Assert.Equal(0, filter.DroppedFrameCount);
     }

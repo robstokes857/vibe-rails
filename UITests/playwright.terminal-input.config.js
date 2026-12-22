@@ -5,7 +5,7 @@ process.env.VIBERAILS_TERMINAL_INPUT_STATIC = '1';
 module.exports = defineConfig({
     testDir: './tests',
     testMatch: ['terminal-input-focus.spec.js', 'terminal-cli-update.spec.js', 'terminal-find-links.spec.js',
-        'terminal-theming.spec.js'],
+        'terminal-theming.spec.js', 'terminal-dom.spec.js', 'terminal-canvas-sync.spec.js'],
     workers: 1,
     reporter: 'list',
     use: {

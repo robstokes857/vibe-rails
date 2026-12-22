@@ -25,15 +25,16 @@ namespace VibeRails.Services.Terminal.Consumers;
 /// </para>
 ///
 /// <para>
-/// <b>This is the one deliberate exception to the no-stripping-the-byte-stream rule</b>, and it is
-/// narrow on purpose: only the window <i>geometry</i> operations, only on the console relay. It is
-/// not a rendering fix — it is refusing to misdeliver a control request addressed to us. Do not
-/// generalise it to rendering sequences (SGR, DEC modes, cursor ops). The recording
+/// The bundled Windows host also forwards queries that VibeRails answers. Passing those to
+/// the outer console produces a second reply, which the program reads as keystrokes. Only the
+/// native relay filters these requests. Rendering sequences (SGR, DEC modes, cursor ops) pass
+/// through unchanged. The recording
 /// (<c>DbLoggingConsumer</c>), the web viewer (<c>WebSocketConsumer</c>) and the remote viewer
 /// (<c>RemoteOutputConsumer</c>) all keep receiving the unmodified stream.
 /// </para>
 /// </summary>
-public sealed class NativeConsoleOutputFilter
+/// <param name="bundledConsoleHost">Whether the PTY's server already answers terminal queries.</param>
+public sealed class NativeConsoleOutputFilter(bool bundledConsoleHost = false)
 {
     /// <summary>
     /// XTWINOPS operations that change the window's size or position — the ones that can desync the
@@ -88,16 +89,19 @@ public sealed class NativeConsoleOutputFilter
                 // reassemble them because we forward their bytes unchanged.
                 if (buffer[i + 1] != (byte)'[')
                 {
-                    i += 2;
+                    // A second ESC restarts the scanner and may introduce a query.
+                    i += bundledConsoleHost && buffer[i + 1] == 0x1B ? 1 : 2;
                     continue;
                 }
 
                 var paramsEnd = i + 2;
-                while (paramsEnd < buffer.Length && buffer[paramsEnd] is >= 0x30 and <= 0x3F)
+                while (paramsEnd < buffer.Length && (buffer[paramsEnd] is >= 0x30 and <= 0x3F
+                    || (bundledConsoleHost && IsEmbeddedControl(buffer[paramsEnd]))))
                     paramsEnd++;
 
                 var finalIndex = paramsEnd;
-                while (finalIndex < buffer.Length && buffer[finalIndex] is >= 0x20 and <= 0x2F)
+                while (finalIndex < buffer.Length && (buffer[finalIndex] is >= 0x20 and <= 0x2F
+                    || (bundledConsoleHost && IsEmbeddedControl(buffer[finalIndex]))))
                     finalIndex++;
 
                 // Sequence is still arriving — carry it and wait for the rest.
@@ -114,6 +118,14 @@ public sealed class NativeConsoleOutputFilter
                     output.Write(buffer, emitFrom, i - emitFrom);
                     emitFrom = finalIndex + 1;
                     DroppedFrameCount++;
+                }
+                else if (bundledConsoleHost && ServerAnswers(buffer.AsSpan(i, finalIndex - i + 1)))
+                {
+                    output.Write(buffer, emitFrom, i - emitFrom);
+                    // C0 controls still act inside a query. Keep e.g. CR and LF in order.
+                    for (var j = i + 2; j < finalIndex; j++)
+                        if (IsEmbeddedControl(buffer[j])) output.WriteByte(buffer[j]);
+                    emitFrom = finalIndex + 1;
                 }
 
                 // A byte outside the CSI final-byte range means the sequence was aborted, and the
@@ -146,6 +158,18 @@ public sealed class NativeConsoleOutputFilter
 
             return output.ToArray();
         }
+    }
+
+    // ESC, CAN and SUB abort a CSI. Other C0 controls and DEL leave it in progress.
+    private static bool IsEmbeddedControl(byte b) => b is < 0x20 and not (0x18 or 0x1A or 0x1B) or 0x7F;
+
+    private static bool ServerAnswers(ReadOnlySpan<byte> sequence)
+    {
+        // The existing carry joins the entire CSI, so the same scanner used by the
+        // responder can classify it without keeping a second copy of the query list.
+        var scanner = new TerminalQueryScanner();
+        scanner.Scan(sequence, out var query, out _);
+        return query != TerminalQuery.None;
     }
 
     /// <summary>Flushes anything held back, for use when the session ends.</summary>

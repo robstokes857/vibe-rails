@@ -1568,8 +1568,7 @@ namespace VibeRails.DTOs
         bool ClaudeInheritedBaseBypassesRelay = false,
         // Retained for older clients. Requests are ignored and responses always report true.
         bool? VsCodeSpellCheck = null,
-        // New Windows terminals always use the built-in host. Ignore older clients' requests
-        // and report true without advertising a bundled host to their settings pages.
+        // Retained for older clients. Requests are ignored and the built-in host is always off.
         bool? BuiltInConsoleHost = null,
         // Write-only Antigravity (agy) Gemini API key. Responses return presence only, never key bytes.
         string? AntigravityApiKey = null,

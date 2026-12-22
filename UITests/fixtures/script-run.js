@@ -13,7 +13,8 @@ class FixtureSocket {
     send(data) {
         this.sent.push(data);
         if (typeof data === 'string' && data.startsWith('{')) {
-            this.onmessage?.({ data: 'ready' });
+            this.onmessage?.({ data: window.scriptFixture.bundled ? 'ready:bundled' : 'ready' });
+            if (window.scriptFixture.bundled) this.output('\x1b[c\x1b[6n');
             this.output('Hey!\r\nEnter something');
         } else if (data === 'stop') {
             this.onmessage?.({ data: 'stopped' });

@@ -354,6 +354,12 @@ The root uses the live tool contact to select the session and returns the text i
 - **Pty.Net** - Cross-platform pseudo-terminal support (inlined fork, ConPTY only)
 - **PyBridge** - AOT-friendly Python process and session runner (in-tree library)
 
+Every new Windows PTY uses the packaged `conpty/conpty.dll` and adjacent `OpenConsole.exe`
+(VIBE-438). A missing or failed host stops the launch with repair instructions. Never retry
+with built-in ConPTY. The server owns query replies, viewers disable reflow, and only the
+native console mirror filters server-answered queries. See the
+[Windows host contract](../VibeRails/Services/Terminal/AGENTS.md#windows-console-host-vibe-354).
+
 Windows terminal process ownership uses nested, non-inheritable, kill-on-close Job Objects
 (VIBE-302). The root owns each tab job; the tab crosses an enrollment barrier before services
 start. Each inner ConPTY owns a separate job and enrolls its process while suspended, before

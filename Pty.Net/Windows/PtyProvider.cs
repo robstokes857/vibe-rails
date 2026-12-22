@@ -196,10 +196,18 @@ namespace Pty.Net.Windows
             // Resolve the program first: a missing one throws before any pipe or console exists.
             string app = GetAppOnPath(options.App, options.Cwd, options.Environment);
 
+            // VIBE-438: FAIL FAST AND LOUD. NEVER fall back to Windows' built-in ConPTY,
+            // even on a damaged install or a failed create. Its repainting breaks Codex
+            // synchronized redraws, cursor placement and replay. Require the packaged pair
+            // for every Windows PTY, including callers that supply no library path.
+            string path = options.WindowsConPtyLibraryPath ?? PtyOptions.BundledConsoleHostPath;
+            var api = ConPtyApi.TryLoadBundled(path, out var failure)
+                ?? throw new BundledConsoleHostException(failure);
+
             var job = new WindowsProcessJob();
             SafePipeHandle? inPipePseudoConsoleSide = null, inPipeOurSide = null;
             SafePipeHandle? outPipeOurSide = null, outPipePseudoConsoleSide = null;
-            var pseudoConsoleHandle = new SafePseudoConsoleHandle();
+            var pseudoConsoleHandle = new SafePseudoConsoleHandle(api);
             var processHandle = new SafeProcessHandle();
             var mainThreadHandle = new SafeThreadHandle();
             var startupInfo = default(STARTUPINFOEX);
@@ -221,41 +229,16 @@ namespace Pty.Net.Windows
 
                 var coord = new Coord(options.Cols, options.Rows);
 
-                // Create the Pseudo Console, using the pipes. A bundled console host is used only
-                // when the caller named one and it loads; anything else is the host built into
-                // Windows, exactly as before, with the reason kept for the caller to log.
-                ConPtyApi api = ConPtyApi.Inbox;
-                string? fallbackReason = null;
-                if (!string.IsNullOrEmpty(options.WindowsConPtyLibraryPath))
-                {
-                    api = ConPtyApi.TryLoadBundled(options.WindowsConPtyLibraryPath, out fallbackReason) ?? ConPtyApi.Inbox;
-                }
-
                 int hr = api.Create(coord, inPipePseudoConsoleSide.Handle, outPipePseudoConsoleSide.Handle, out IntPtr hPC);
-                if (hr != S_OK && !ReferenceEquals(api, ConPtyApi.Inbox))
-                {
-                    // The bundled host exists but would not start. Nothing has been spawned on the
-                    // pipes yet, so the built-in host can still take them.
-                    if (hPC != IntPtr.Zero && hPC != INVALID_HANDLE_VALUE)
-                    {
-                        api.Close(hPC);
-                    }
-
-                    fallbackReason = $"the bundled console host failed to start (HRESULT 0x{hr:X8})";
-                    api = ConPtyApi.Inbox;
-                    hr = api.Create(coord, inPipePseudoConsoleSide.Handle, outPipePseudoConsoleSide.Handle, out hPC);
-                }
-
-                // Remember the handle to prevent leakage, with the API that must close it.
-                pseudoConsoleHandle.Api = api;
+                // Own even a partial handle so the launch finally closes it on failure.
                 if (hPC != IntPtr.Zero && hPC != INVALID_HANDLE_VALUE)
                 {
                     pseudoConsoleHandle.InitialSetHandle(hPC);
                 }
 
-                if (hr != S_OK)
+                if (hr != S_OK || pseudoConsoleHandle.IsInvalid)
                 {
-                    Marshal.ThrowExceptionForHR(hr);
+                    throw new BundledConsoleHostException($"ConptyCreatePseudoConsole failed (HRESULT 0x{hr:X8}).");
                 }
 
                 // Prepare the StartupInfoEx structure attached to the ConPTY.
@@ -333,7 +316,7 @@ namespace Pty.Net.Windows
                     mainThreadHandle,
                     job);
 
-                var result = new PseudoConsoleConnection(connectionOptions, fallbackReason);
+                var result = new PseudoConsoleConnection(connectionOptions);
                 // From here the connection owns cleanup, including a failed resume. Its Dispose
                 // closes processHandle, so the launch finally must never try to use it again.
                 transferred = true;

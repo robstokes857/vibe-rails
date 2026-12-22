@@ -103,7 +103,22 @@ test('the Canvas renderer paints the selection over the text: same highlight, an
         const over = under => mixColors(parseTerminalColor(overlay), under, cover);
         over(rgb.background).forEach((channel, index) =>
             assert.ok(Math.abs(channel - rgb.selectionBackground[index]) <= 1, `${key} shows its own highlight`));
-        atLeast(contrastRatio(over(rgb.foreground), rgb.selectionBackground), 3.5, `${key} selected text under the highlight`);
+        const selected = ink => contrastRatio(over(ink), rgb.selectionBackground);
+        atLeast(selected(rgb.foreground), 3.5, `${key} selected text under the highlight`);
+        if (theme.family !== 'vibe') continue;
+
+        // The highlight covers the ink as well as the paper. On Obsidian, testing white alone
+        // missed 2.17:1 dim text, 2.37:1 ANSI red and 2.21:1 Claude orange.
+        const dim = mixColors(rgb.foreground, rgb.background, 0.5);
+        atLeast(selected(dim), theme.tone === 'dark' ? 3.5 : 2.5, `${key} selected dim text`);
+        for (const color of ['brightBlack', ...HUES, ...HUES.map(bright)]) {
+            atLeast(selected(rgb[color]), 3.5, `${key} selected ${color}`);
+        }
+        if (theme.tone === 'dark') {
+            for (const [name, color] of Object.entries(CLAUDE_CODE_COLORS)) {
+                atLeast(selected(parseTerminalColor(color)), 3.5, `${key} selected Claude Code ${name}`);
+            }
+        }
     }
 });
 
@@ -146,10 +161,17 @@ test('classics keep their palettes, but nothing in them hides the selection, the
     // Weaker accents are upstream's own: xterm.js raises them to its minimum contrast when it draws them.
     assert.equal(family('classic').length, 16);
     for (const [key, theme] of family('classic')) {
-        const { on, selection, textOnSelection, letterInCursor } = measure(theme);
+        const { rgb, on, selection, textOnSelection, letterInCursor } = measure(theme);
         atLeast(on('foreground'), 4.5, `${key} text`);
         atLeast(on('brightBlack'), 2.5, `${key} muted text`);
-        assert.ok(on('brightBlack') < on('foreground'), `${key} muted text is quieter than text`);
+        // These two classics use dark ANSI 90 so that SGR 2;90 survives the second dimming.
+        if (key === 'solarizedLight' || key === 'ayuLight') {
+            const dimMuted = mixColors(rgb.brightBlack, rgb.background, 0.5);
+            atLeast(contrastRatio(dimMuted, rgb.background), key === 'solarizedLight' ? 3 : 2.8, `${key} dim ANSI 90`);
+            assert.ok(contrastRatio(dimMuted, rgb.background) < on('foreground'), `${key} dim ANSI 90 is quieter than text`);
+        } else {
+            assert.ok(on('brightBlack') < on('foreground'), `${key} muted text is quieter than text`);
+        }
         atLeast(selection, 1.4, `${key} selection against the background`);
         atLeast(textOnSelection, 3, `${key} selected text`);
         atLeast(on('cursor'), 3, `${key} cursor`);

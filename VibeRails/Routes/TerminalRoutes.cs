@@ -44,6 +44,10 @@ public static class TerminalRoutes
             return success ? Results.Ok(BuildStatus(terminal, hasActiveSession: true))
                 : Results.Conflict(new ErrorResponse("The terminal already has a session."));
         }
+        catch (Pty.Net.BundledConsoleHostException)
+        {
+            return Results.BadRequest(new ErrorResponse(Pty.Net.BundledConsoleHostException.RepairMessage));
+        }
         catch (Exception ex) when (ex is LaunchValidationException or LaunchConflictException or PromptTooLongException)
         {
             return Results.BadRequest(new ErrorResponse(ex.Message));
@@ -218,6 +222,10 @@ public static class TerminalRoutes
                 }
 
                 return Results.Ok(BuildStatus(terminalService, hasActiveSession: true));
+            }
+            catch (Pty.Net.BundledConsoleHostException)
+            {
+                return Results.BadRequest(new ErrorResponse(Pty.Net.BundledConsoleHostException.RepairMessage));
             }
             catch (PromptTooLongException ex)
             {

@@ -9,22 +9,16 @@ namespace Pty.Net.Windows
     using static Pty.Net.Windows.NativeMethods;
 
     /// <summary>
-    /// The three pseudoconsole calls, taken from whichever console host a terminal uses: the
-    /// ConPTY built into Windows (kernel32, hosted by conhost.exe) or a bundled conpty.dll, which
-    /// starts the OpenConsole.exe beside it. A handle is resized and closed only by the API that
-    /// created it; the two hosts' handles are not interchangeable.
+    /// Pseudoconsole calls bound exclusively to the packaged conpty.dll.
     /// </summary>
-    internal abstract class ConPtyApi
+    internal sealed class ConPtyApi
     {
         /// <summary>The executable a bundled conpty.dll starts. It looks beside itself first.</summary>
         internal const string HostExecutableName = "OpenConsole.exe";
 
-        /// <summary>The ConPTY built into Windows.</summary>
-        internal static readonly ConPtyApi Inbox = new InboxApi();
-
         // A loaded library is kept for the life of the process: pseudoconsoles created through it
         // may be closed at any later time, including during shutdown.
-        private static readonly Dictionary<string, BundledApi> Loaded = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, ConPtyApi> Loaded = new(StringComparer.OrdinalIgnoreCase);
 
         [UnmanagedFunctionPointer(CallingConvention.Winapi)]
         private delegate int CreatePseudoConsoleDelegate(Coord size, IntPtr input, IntPtr output, uint flags, out IntPtr handle);
@@ -35,23 +29,7 @@ namespace Pty.Net.Windows
         [UnmanagedFunctionPointer(CallingConvention.Winapi)]
         private delegate void ClosePseudoConsoleDelegate(IntPtr handle);
 
-        /// <summary>Gets the console host this API creates pseudoconsoles under.</summary>
-        internal abstract PtyConsoleHost Host { get; }
-
-        /// <summary>Creates a pseudoconsole on the given pipe ends. Returns an HRESULT.</summary>
-        internal abstract int Create(Coord size, IntPtr input, IntPtr output, out IntPtr handle);
-
-        /// <summary>Resizes a pseudoconsole this API created. Returns an HRESULT.</summary>
-        internal abstract int Resize(SafePseudoConsoleHandle handle, Coord size);
-
-        /// <summary>Closes a pseudoconsole this API created.</summary>
-        internal abstract void Close(IntPtr handle);
-
-        /// <summary>
-        /// Loads a bundled conpty.dll by its absolute path. Returns <c>null</c> with the reason
-        /// when the pair of files is not usable; it never throws, so an optional host cannot fail
-        /// a terminal that the built-in host would have started.
-        /// </summary>
+        /// <summary>Require both files on every launch, even when the DLL is cached.</summary>
         /// <remarks>
         /// OpenConsole.exe is checked here, before the library is asked for anything: a conpty.dll
         /// that cannot find it starts conhost.exe and still reports success, which would leave
@@ -85,7 +63,7 @@ namespace Pty.Net.Windows
 
                 lock (Loaded)
                 {
-                    if (Loaded.TryGetValue(fullPath, out BundledApi? known))
+                    if (Loaded.TryGetValue(fullPath, out ConPtyApi? known))
                     {
                         failure = null;
                         return known;
@@ -106,7 +84,8 @@ namespace Pty.Net.Windows
                         return null;
                     }
 
-                    var api = new BundledApi(
+                    var api = new ConPtyApi(
+                        hostPath,
                         Marshal.GetDelegateForFunctionPointer<CreatePseudoConsoleDelegate>(create),
                         Marshal.GetDelegateForFunctionPointer<ResizePseudoConsoleDelegate>(resize),
                         Marshal.GetDelegateForFunctionPointer<ClosePseudoConsoleDelegate>(close));
@@ -122,60 +101,56 @@ namespace Pty.Net.Windows
             }
         }
 
-        private sealed class InboxApi : ConPtyApi
+        private readonly string hostPath;
+        private readonly CreatePseudoConsoleDelegate create;
+        private readonly ResizePseudoConsoleDelegate resize;
+        private readonly ClosePseudoConsoleDelegate close;
+
+        private ConPtyApi(
+            string hostPath,
+            CreatePseudoConsoleDelegate create,
+            ResizePseudoConsoleDelegate resize,
+            ClosePseudoConsoleDelegate close)
         {
-            internal override PtyConsoleHost Host => PtyConsoleHost.Inbox;
-
-            internal override int Create(Coord size, IntPtr input, IntPtr output, out IntPtr handle) =>
-                CreatePseudoConsole(size, input, output, 0, out handle);
-
-            internal override int Resize(SafePseudoConsoleHandle handle, Coord size) =>
-                ResizePseudoConsole(handle, size);
-
-            internal override void Close(IntPtr handle) => ClosePseudoConsole(handle);
+            this.hostPath = hostPath;
+            this.create = create;
+            this.resize = resize;
+            this.close = close;
         }
 
-        private sealed class BundledApi : ConPtyApi
+        internal int Create(Coord size, IntPtr input, IntPtr output, out IntPtr handle)
         {
-            private readonly CreatePseudoConsoleDelegate create;
-            private readonly ResizePseudoConsoleDelegate resize;
-            private readonly ClosePseudoConsoleDelegate close;
-
-            internal BundledApi(
-                CreatePseudoConsoleDelegate create,
-                ResizePseudoConsoleDelegate resize,
-                ClosePseudoConsoleDelegate close)
+            // Keep OpenConsole.exe in place until the DLL has launched it. A check alone
+            // leaves a window where an installer can remove it and the DLL can pick conhost.
+            try
             {
-                this.create = create;
-                this.resize = resize;
-                this.close = close;
+                using var host = File.OpenHandle(this.hostPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                return this.create(size, input, output, 0, out handle);
             }
-
-            internal override PtyConsoleHost Host => PtyConsoleHost.Bundled;
-
-            internal override int Create(Coord size, IntPtr input, IntPtr output, out IntPtr handle) =>
-                this.create(size, input, output, 0, out handle);
-
-            internal override int Resize(SafePseudoConsoleHandle handle, Coord size)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // The delegate takes the raw handle, so hold a reference across the call the way
-                // SafeHandle marshalling does for the kernel32 import.
-                bool referenced = false;
-                try
-                {
-                    handle.DangerousAddRef(ref referenced);
-                    return this.resize(handle.DangerousGetHandle(), size);
-                }
-                finally
-                {
-                    if (referenced)
-                    {
-                        handle.DangerousRelease();
-                    }
-                }
+                throw new BundledConsoleHostException($"Cannot open {HostExecutableName}: {ex.Message}");
             }
-
-            internal override void Close(IntPtr handle) => this.close(handle);
         }
+
+        internal int Resize(SafePseudoConsoleHandle handle, Coord size)
+        {
+            // The delegate takes the raw handle, so hold a reference across the call to keep it alive.
+            bool referenced = false;
+            try
+            {
+                handle.DangerousAddRef(ref referenced);
+                return this.resize(handle.DangerousGetHandle(), size);
+            }
+            finally
+            {
+                if (referenced)
+                {
+                    handle.DangerousRelease();
+                }
+            }
+        }
+
+        internal void Close(IntPtr handle) => this.close(handle);
     }
 }

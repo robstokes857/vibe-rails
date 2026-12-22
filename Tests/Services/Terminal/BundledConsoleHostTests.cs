@@ -11,7 +11,7 @@ using TerminalPty = VibeRails.Services.Terminal.Terminal;
 namespace Tests.Services.Terminal;
 
 /// <summary>
-/// VIBE-354: compatibility coverage for the bundled Windows host alongside the built-in default.
+/// VIBE-438: every Windows PTY requires the bundled host. Never retry using the built-in one.
 /// The host-backed cases start the real pair from this build's output and a throwaway child; no
 /// VibeRails host, database, CLI or network request is involved.
 /// </summary>
@@ -23,11 +23,15 @@ public sealed class BundledConsoleHostTests
     private const string NeedsWindows = "Requires Windows x64 and the bundled console host";
 
     [Fact]
-    public void ShellTabsAndDirectLaunchesUseThePlatformDefaultHost()
+    public void TheWindowsProviderCannotCallTheBuiltInPseudoConsoleApi()
     {
-        var source = File.ReadAllText(Path.Combine(RepositoryRoot(), "VibeRails", "Services", "Terminal", "Core", "TerminalRunner.cs"));
-        Assert.DoesNotContain("bundledConsoleHostPath", source);
-        Assert.DoesNotContain("BundledConsoleHost", source);
+        // A successful retry would silently bring back Codex cursor jumps in Shell and replay.
+        foreach (var path in Directory.GetFiles(Path.Combine(RepositoryRoot(), "Pty.Net", "Windows"), "*.cs"))
+        {
+            var source = File.ReadAllText(path);
+            Assert.DoesNotMatch(@"\b(Create|Resize|Close)PseudoConsole\b", source);
+            Assert.DoesNotContain("PtyConsoleHost.Inbox", source);
+        }
     }
 
     private static string RepositoryRoot()
@@ -40,73 +44,16 @@ public sealed class BundledConsoleHostTests
         throw new InvalidOperationException("VibeRails.slnx was not found above the test output directory.");
     }
 
-    [Fact]
-    public void EveryWindowsPtyLogsTheHostItGotAndAFallbackIsAWarningThatSaysWhy()
-    {
-        const string path = @"C:\app\conpty\conpty.dll";
-        const string reason = "OpenConsole.exe is missing beside conpty.dll";
-
-        var bundled = TerminalPty.DescribeConsoleHost(PtyConsoleHost.Bundled, 7, path, null)!.Value;
-        Assert.Equal(Serilog.Events.LogEventLevel.Information, bundled.Level);
-        Assert.Equal("[Terminal] PTY {Pid} is hosted by the bundled console host {Path}", bundled.Template);
-        Assert.Equal([7, path], bundled.Values);
-
-        // The terminal works after a fallback, so this warning is the only sign of one.
-        var fallback = TerminalPty.DescribeConsoleHost(PtyConsoleHost.Inbox, 7, path, reason)!.Value;
-        Assert.Equal(Serilog.Events.LogEventLevel.Warning, fallback.Level);
-        Assert.Contains("built-in console host although the bundled host was asked for: {Reason}", fallback.Template);
-        Assert.Equal([7, reason], fallback.Values);
-
-        var builtIn = TerminalPty.DescribeConsoleHost(PtyConsoleHost.Inbox, 7, null, null)!.Value;
-        Assert.Equal(Serilog.Events.LogEventLevel.Information, builtIn.Level);
-        Assert.Equal("[Terminal] PTY {Pid} is hosted by the built-in console host", builtIn.Template);
-        Assert.Equal([7], builtIn.Values);
-
-        // macOS and Linux have no console host to name.
-        Assert.Null(TerminalPty.DescribeConsoleHost(PtyConsoleHost.None, 7, null, null));
-        var unsupported = TerminalPty.DescribeConsoleHost(PtyConsoleHost.None, 7, path, null)!.Value;
-        Assert.Equal(Serilog.Events.LogEventLevel.Warning, unsupported.Level);
-        Assert.Equal([7, "this platform has no bundled console host"], unsupported.Values);
-    }
-
-    [Fact]
-    public void TheHostIsAlwaysLookedForBesideTheExecutableNeverSearchedFor()
-    {
-        Assert.True(Path.IsPathFullyQualified(BundledConsoleHost.LibraryPath));
-        Assert.Equal(
-            Path.Combine(AppContext.BaseDirectory, "conpty", "conpty.dll"),
-            BundledConsoleHost.LibraryPath);
-    }
-
-    [Fact]
-    public void AvailabilityNeedsBothFilesAndASupportedPlatform()
-    {
-        using var directory = new TempDirectory();
-        var library = Path.Combine(directory.Path, "conpty.dll");
-
-        Assert.False(BundledConsoleHost.IsAvailable(library, supportedPlatform: true, out var reason));
-        Assert.Contains("does not include", reason);
-
-        File.WriteAllText(library, "x");
-        Assert.False(BundledConsoleHost.IsAvailable(library, supportedPlatform: true, out _));
-
-        File.WriteAllText(Path.Combine(directory.Path, "OpenConsole.exe"), "x");
-        Assert.True(BundledConsoleHost.IsAvailable(library, supportedPlatform: true, out reason));
-        Assert.Null(reason);
-
-        Assert.False(BundledConsoleHost.IsAvailable(library, supportedPlatform: false, out reason));
-        Assert.Contains("Windows x64", reason);
-    }
-
     // ---- The loader ----------------------------------------------------------------------
 
     [Fact(SkipUnless = nameof(IsWindowsX64), Skip = NeedsWindows)]
     public void ThisBuildCarriesBothFilesSideBySide()
     {
         // The package's own targets would put OpenConsole.exe in an x64\ subfolder, and only for
-        // a build whose PlatformTarget names an architecture. VibeRails.csproj copies the pair
+        // a build whose PlatformTarget names an architecture. Pty.Net.csproj copies the pair
         // explicitly; this fails if that copy is lost.
-        Assert.True(BundledConsoleHost.IsAvailable(out var reason), reason);
+        Assert.True(File.Exists(PtyOptions.BundledConsoleHostPath));
+        Assert.True(File.Exists(Path.Combine(AppContext.BaseDirectory, "conpty", "OpenConsole.exe")));
     }
 
     [Theory(SkipUnless = nameof(IsWindowsX64), Skip = NeedsWindows)]
@@ -137,7 +84,7 @@ public sealed class BundledConsoleHostTests
         // would report the pass-through host while running the built-in one.
         using var directory = new TempDirectory();
         var library = Path.Combine(directory.Path, "conpty.dll");
-        File.Copy(BundledConsoleHost.LibraryPath, library);
+        File.Copy(PtyOptions.BundledConsoleHostPath, library);
 
         Assert.Null(ConPtyApi.TryLoadBundled(library, out var failure));
         Assert.Contains("OpenConsole.exe is missing", failure);
@@ -158,35 +105,21 @@ public sealed class BundledConsoleHostTests
     [Fact(SkipUnless = nameof(IsWindowsX64), Skip = NeedsWindows)]
     public void TheShippedPairLoads()
     {
-        var api = ConPtyApi.TryLoadBundled(BundledConsoleHost.LibraryPath, out var failure);
+        var api = ConPtyApi.TryLoadBundled(PtyOptions.BundledConsoleHostPath, out var failure);
         Assert.True(api is not null, failure);
-        Assert.Equal(PtyConsoleHost.Bundled, api!.Host);
-        Assert.Same(api, ConPtyApi.TryLoadBundled(BundledConsoleHost.LibraryPath, out _));
+        Assert.Same(api, ConPtyApi.TryLoadBundled(PtyOptions.BundledConsoleHostPath, out _));
     }
 
-    // ---- A real terminal on each host ------------------------------------------------------
+    // ---- Real Windows terminals ------------------------------------------------------------
 
-    [Fact(SkipUnless = nameof(IsWindowsX64), Skip = NeedsWindows)]
-    public async Task TheDefaultTerminalUsesTheBuiltInHostAndAnswersNothing()
+    [Theory(SkipUnless = nameof(IsWindowsX64), Skip = NeedsWindows)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EveryTerminalPassesOutputThroughAndAnswersTheStartupQuery(bool explicitPath)
     {
         var ct = Deadline(out var timeout);
         using var _ = timeout;
-        await using var terminal = await TerminalPty.CreateAsync(
-            Path.GetTempPath(), new Dictionary<string, string>(), cols: 100, rows: 30, ct: ct,
-            app: CmdPath, argv: ["/d", "/c", "echo PROBE_HELLO"]);
-        var output = await RunToExitAsync(terminal, ct);
-
-        Assert.Equal(PtyConsoleHost.Inbox, terminal.ConsoleHost);
-        Assert.Contains("PROBE_HELLO", output);
-        Assert.Equal(0, terminal.AnsweredTerminalQueries);
-    }
-
-    [Fact(SkipUnless = nameof(IsWindowsX64), Skip = NeedsWindows)]
-    public async Task TheBundledHostPassesOutputThroughAndItsStartupQueryIsAnswered()
-    {
-        var ct = Deadline(out var timeout);
-        using var _ = timeout;
-        await using var terminal = await EchoTerminalAsync(BundledConsoleHost.LibraryPath, ct);
+        await using var terminal = await EchoTerminalAsync(explicitPath ? PtyOptions.BundledConsoleHostPath : null, ct);
         var output = await RunToExitAsync(terminal, ct);
 
         Assert.Equal(PtyConsoleHost.Bundled, terminal.ConsoleHost);
@@ -201,37 +134,74 @@ public sealed class BundledConsoleHostTests
     }
 
     [Fact(SkipUnless = nameof(IsWindowsX64), Skip = NeedsWindows)]
-    public async Task AnUnusableBundledHostFallsBackToTheBuiltInOneAndTheTerminalStillWorks()
+    public async Task DefaultHostKeepsCodexSpinnerAndComposerInsideSynchronizedRedraws()
+    {
+        var ct = Deadline(out var timeout);
+        using var _ = timeout;
+        var output = new CapturingConsumer();
+        await using var probe = await ChildProbe.StartAsync("redraw", null, ct, output);
+        await probe.ReadLineAsync("DONE", ct);
+        await WaitForScreenAsync(probe.Terminal, screen => screen[4].StartsWith("spin9", StringComparison.Ordinal), ct);
+
+        // A renderer or replay must see every cursor move in the original DEC 2026 brackets.
+        // The old host re-rendered intermediate spinner positions outside the brackets.
+        var frames = string.Concat(Enumerable.Range(0, 10).Select(i =>
+            $"\u001b[?2026h\u001b[5;1Hspin{i}\u001b[25;4H\u001b[?2026l"));
+        Assert.Contains(frames, output.Text);
+        Assert.False(probe.Terminal.IsSyncOutputActive);
+    }
+
+    [Fact(SkipUnless = nameof(IsWindowsX64), Skip = NeedsWindows)]
+    public async Task MissingOpenConsoleFailsTheLaunchWithRepairInstructions()
     {
         var ct = Deadline(out var timeout);
         using var _ = timeout;
         using var directory = new TempDirectory();
         var alone = Path.Combine(directory.Path, "conpty.dll");
-        File.Copy(BundledConsoleHost.LibraryPath, alone);
+        File.Copy(PtyOptions.BundledConsoleHostPath, alone);
 
-        await using var terminal = await EchoTerminalAsync(alone, ct);
-        var output = await RunToExitAsync(terminal, ct);
-
-        Assert.Equal(PtyConsoleHost.Inbox, terminal.ConsoleHost);
-        Assert.Contains("PROBE_HELLO", output);
-        Assert.Equal(0, terminal.AnsweredTerminalQueries);
+        var error = await Assert.ThrowsAsync<BundledConsoleHostException>(() => EchoTerminalAsync(alone, ct));
+        Assert.Contains("OpenConsole.exe is missing", error.Message);
+        Assert.Contains("Repair or reinstall", error.Message);
     }
 
-    [Fact(SkipUnless = nameof(IsWindowsX64), Skip = NeedsWindows)]
-    public async Task TheFallbackReasonReachesTheCaller()
+    [Theory(SkipUnless = nameof(IsWindowsX64), Skip = NeedsWindows)]
+    [InlineData(false, "was not found")]
+    [InlineData(true, "could not be loaded")]
+    public async Task BadLibraryFailsBeforeTheChildCanRun(bool corrupt, string cause)
     {
         var ct = Deadline(out var timeout);
         using var _ = timeout;
         using var directory = new TempDirectory();
-        using var pty = await PtyProvider.SpawnAsync(new PtyOptions
+        var library = Path.Combine(directory.Path, "conpty.dll");
+        if (corrupt)
         {
-            App = CmdPath, CommandLine = ["/d", "/c", "exit"], Cwd = Path.GetTempPath(), Cols = 80, Rows = 24,
-            WindowsConPtyLibraryPath = Path.Combine(directory.Path, "conpty.dll")
-        }, ct);
+            File.WriteAllText(library, "bad DLL");
+            File.WriteAllText(Path.Combine(directory.Path, "OpenConsole.exe"), "bad image");
+        }
 
-        Assert.Equal(PtyConsoleHost.Inbox, pty.ConsoleHost);
-        Assert.Contains("was not found", pty.ConsoleHostFallbackReason);
-        pty.Kill();
+        var error = await Assert.ThrowsAsync<BundledConsoleHostException>(() => PtyProvider.SpawnAsync(new PtyOptions
+        {
+            App = CmdPath, CommandLine = ["/d", "/c", "echo ran>started.txt"], Cwd = directory.Path, Cols = 80, Rows = 24,
+            WindowsConPtyLibraryPath = library
+        }, ct));
+        Assert.Contains(cause, error.Message);
+        Assert.Contains("Repair or reinstall", error.Message);
+        Assert.False(File.Exists(Path.Combine(directory.Path, "started.txt")));
+    }
+
+    [Fact(SkipUnless = nameof(IsWindowsX64), Skip = NeedsWindows)]
+    public async Task FailedCreateSurfacesTheHResultWithoutRetry()
+    {
+        var ct = Deadline(out var timeout);
+        using var _ = timeout;
+        // The real DLL rejects an empty initial grid.
+        var error = await Assert.ThrowsAsync<BundledConsoleHostException>(() => PtyProvider.SpawnAsync(new PtyOptions
+        {
+            App = CmdPath, CommandLine = ["/d", "/c", "exit"], Cwd = Path.GetTempPath(), Cols = 0, Rows = 0
+        }, ct));
+        Assert.Contains("ConptyCreatePseudoConsole failed (HRESULT 0x", error.Message);
+        Assert.Contains("Repair or reinstall", error.Message);
     }
 
     [Fact(SkipUnless = nameof(IsWindowsX64), Skip = NeedsWindows)]
@@ -247,7 +217,7 @@ public sealed class BundledConsoleHostTests
         using var pty = await PtyProvider.SpawnAsync(new PtyOptions
         {
             App = CmdPath, CommandLine = ["/d", "/c", "echo PROBE_HELLO"], Cwd = Path.GetTempPath(), Cols = 80, Rows = 24,
-            WindowsConPtyLibraryPath = BundledConsoleHost.LibraryPath
+            WindowsConPtyLibraryPath = PtyOptions.BundledConsoleHostPath
         }, ct);
         Assert.Equal(PtyConsoleHost.Bundled, pty.ConsoleHost);
 
@@ -270,7 +240,7 @@ public sealed class BundledConsoleHostTests
     {
         var ct = Deadline(out var timeout);
         using var _ = timeout;
-        await using var probe = await ChildProbe.StartAsync("vt", BundledConsoleHost.LibraryPath, ct);
+        await using var probe = await ChildProbe.StartAsync("vt", PtyOptions.BundledConsoleHostPath, ct);
 
         // The program moves to row 5, column 9 and asks where it is. Under the built-in host
         // conhost answers from its own buffer; here the question reaches us.
@@ -295,7 +265,7 @@ public sealed class BundledConsoleHostTests
     {
         var ct = Deadline(out var timeout);
         using var _ = timeout;
-        await using var probe = await ChildProbe.StartAsync("keys", BundledConsoleHost.LibraryPath, ct);
+        await using var probe = await ChildProbe.StartAsync("keys", PtyOptions.BundledConsoleHostPath, ct);
         var before = probe.Terminal.AnsweredTerminalQueries;
 
         probe.Terminal.Resize(80, 24);
@@ -323,7 +293,7 @@ public sealed class BundledConsoleHostTests
         await using var terminal = await TerminalPty.CreateAsync(
             Path.GetTempPath(), new Dictionary<string, string>(), cols: 100, rows: 30, ct: ct,
             app: CmdPath, argv: ["/d", "/c", "(for /L %i in (1,1,40) do @echo row %i) & pause >nul"],
-            bundledConsoleHostPath: BundledConsoleHost.LibraryPath);
+            bundledConsoleHostPath: PtyOptions.BundledConsoleHostPath);
         Assert.Equal(PtyConsoleHost.Bundled, terminal.ConsoleHost);
         terminal.StartReadLoop();
         await WaitForScreenAsync(terminal, screen => screen[28] == "row 40" && screen[0] == "row 12", ct);
@@ -358,7 +328,7 @@ public sealed class BundledConsoleHostTests
     {
         var ct = Deadline(out var timeout);
         using var _ = timeout;
-        await using var probe = await ChildProbe.StartAsync("keys", BundledConsoleHost.LibraryPath, ct);
+        await using var probe = await ChildProbe.StartAsync("keys", PtyOptions.BundledConsoleHostPath, ct);
 
         await probe.Terminal.WriteInputBytesAsync("x"u8.ToArray(), ct);
         Assert.Equal("D,88,120,0", await probe.ReadLineAsync("D,", ct));
@@ -438,7 +408,8 @@ public sealed class BundledConsoleHostTests
             _pipe = pipe;
         }
 
-        public static async Task<ChildProbe> StartAsync(string mode, string bundledPath, CancellationToken ct)
+        public static async Task<ChildProbe> StartAsync(string mode, string? bundledPath, CancellationToken ct,
+            ITerminalConsumer? capture = null)
         {
             var pipeName = "vibe_conhost_test_" + Guid.NewGuid().ToString("N");
             var pipe = new NamedPipeServerStream(pipeName, PipeDirection.In, 1,
@@ -456,6 +427,7 @@ public sealed class BundledConsoleHostTests
             try
             {
                 Assert.Equal(PtyConsoleHost.Bundled, terminal.ConsoleHost);
+                if (capture is not null) terminal.Subscribe(capture);
                 terminal.StartReadLoop(); // Also drains output so the child cannot block on its pipe.
                 await pipe.WaitForConnectionAsync(ct);
                 _ = probe.PumpAsync(ct);
@@ -568,8 +540,26 @@ public sealed class BundledConsoleHostTests
                         if (!GetConsoleMode(input, out inputMode) || !GetConsoleMode(output, out outputMode))
                             throw new InvalidOperationException("Not attached to a console");
                         SetConsoleMode(output, outputMode | 4u | 1u);
-                        if (mode == "vt") RunVt(); else RunKeys(inputMode);
+                        if (mode == "redraw") RunRedraws();
+                        else if (mode == "vt") RunVt();
+                        else RunKeys(inputMode);
                     }
+                }
+
+                private static void RunRedraws()
+                {
+                    writer.WriteLine("READY");
+                    for (int i = 0; i < 10; i++)
+                    {
+                        uint written;
+                        var start = "\u001b[?2026h\u001b[5;1Hspin" + i;
+                        var end = "\u001b[25;4H\u001b[?2026l";
+                        WriteConsoleW(output, start, (uint)start.Length, out written, IntPtr.Zero);
+                        Thread.Sleep(16);
+                        WriteConsoleW(output, end, (uint)end.Length, out written, IntPtr.Zero);
+                        Thread.Sleep(16);
+                    }
+                    writer.WriteLine("DONE");
                 }
 
                 // A program that speaks VT on both sides: it writes queries and reads the answers as bytes.

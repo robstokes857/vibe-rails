@@ -1,4 +1,4 @@
-using VibeRails.Services.Terminal;
+using Pty.Net;
 using Xunit;
 using ConPtyApi = Pty.Net.Windows.ConPtyApi;
 
@@ -17,17 +17,14 @@ public sealed class ConsoleHostPackagingTests
     [Fact]
     public void TheNamesTheLoaderLooksForAreTheNamesThatShip()
     {
-        Assert.Equal("conpty", BundledConsoleHost.DirectoryName);
-        Assert.Equal("conpty.dll", BundledConsoleHost.LibraryName);
-        Assert.Equal("OpenConsole.exe", BundledConsoleHost.HostName);
-        // conpty.dll starts the host by this name, from its own folder.
-        Assert.Equal(BundledConsoleHost.HostName, ConPtyApi.HostExecutableName);
+        Assert.Equal(Path.Combine(AppContext.BaseDirectory, "conpty", "conpty.dll"), PtyOptions.BundledConsoleHostPath);
+        Assert.Equal("OpenConsole.exe", ConPtyApi.HostExecutableName);
     }
 
     [Fact]
     public void TheProjectCopiesBothFilesIntoOneFolderForBuildAndPublish()
     {
-        var project = ReadWithLf("VibeRails/VibeRails.csproj");
+        var project = ReadWithLf("Pty.Net/Pty.Net.csproj");
 
         // Only the files are taken from the package. Its own targets place OpenConsole.exe in an
         // x64\ subfolder, and only when PlatformTarget names an architecture.

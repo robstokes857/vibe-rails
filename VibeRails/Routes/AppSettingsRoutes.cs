@@ -366,7 +366,7 @@ public static class AppSettingsRoutes
             CodexInheritedBaseBypassesRelay: InheritedBaseBypassesRelay("OPENAI_BASE_URL", null),
             ClaudeInheritedBaseBypassesRelay: InheritedBaseBypassesRelay(LlmProxyClaudeConfig.BaseUrlVariable, LlmProxyUpstream.ClaudeVariable),
             VsCodeSpellCheck: true,
-            BuiltInConsoleHost: true,
+            BuiltInConsoleHost: false,
             HasAntigravityApiKey: !string.IsNullOrEmpty(settings.AntigravityApiKey),
             DecoyCredentials: settings.DecoyCredentials
         );

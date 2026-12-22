@@ -125,7 +125,7 @@ public class TerminalSessionService : ITerminalSessionService
     }
 
     // Read from the live terminal rather than remembered at start: an externally owned (native)
-    // session reports its own host, and a session that fell back to the built-in host reports none.
+    // session must also tell viewers when the server owns query replies.
     public string? ActiveConsoleHost
     {
         get

@@ -416,14 +416,23 @@ DESIGN_SYSTEM.md, "Desktop terminal themes and cursor".
 - **The program owns the cursor.** xterm.js 6 keeps a program's shape request (DECSCUSR) apart from
   `cursorStyle` and lets it win in every renderer (Canvas through the patch above); Codex resets its
   request every frame, so it follows the saved shape. `cursorBlink` stays false.
-- **Codex suppression is unchanged.** `suppressCursorDuringOutput` hides the cursor by swapping the
-  theme's two cursor colors, so a chosen color goes inside the theme, never into an option of its own.
+- **Codex suppression** keeps the 90 ms timer. On Canvas, hide only the cursor layer, including
+  in captures. Writing the theme during a split synchronized update clears the text layer
+  before xterm can repaint it. WebGL and DOM still swap the theme's two cursor colors.
+  Keep the chosen color inside the theme. Check `terminal-canvas-sync.spec.js`.
 - **Selection.** The catalogue has the highlight as it is seen. xterm.js thins a solid selection to
   30%, and its Canvas renderer paints that over the text, which is as good as invisible. So
   `resolveTerminalTheme` passes the most see-through color that gives the same highlight, and every
   renderer shows it. Default keeps the color an untouched terminal has.
 - **Light themes** raise the minimum contrast from 3 to 4.5, because a CLI in its dark mode writes
   pale text. The replayer does the same.
+- **When replacing `assets/xterm/xterm.min.js`** reapply the VIBE-438 fixes. In
+  `DomRenderer._setCellUnderline` and the DECRQSS ` q` branch of
+  `InputHandler.requestStatusString`, prefer DEC private cursor style and blink, falling back
+  to the saved options only when unset. In `DomRendererRowFactory.createRow` use the theme
+  background for an inverted default foreground. Only join cells with the same contrast
+  treatment so a box glyph cannot exempt adjacent words. Check `terminal-dom.spec.js`,
+  `xterm-cursor-report.test.mjs` and `session-viewer.spec.js`.
 - **Adding a theme.** Add an entry with every color as `#rrggbb`, next to the theme it looks most
   like, and run `terminal-themes.test.mjs`. Never rename or remove a key: whoever saved it would
   fall back to Default.
@@ -1725,12 +1734,13 @@ the Terminals view settles to"), `Tests/wwwroot/js/chat-history-sidebar.test.mjs
 
 ## Console host and terminal queries (VIBE-354)
 
-New Windows terminals always use the built-in host. App settings neither displays a console
-host switch nor reads or submits either legacy preference. A session started on the bundled
-host by an older version still relies on the server for query replies and gets no repaint
-after a resize. The contract is in
-the [Terminal guide](../Services/Terminal/AGENTS.md#windows-console-host-vibe-354). In the browser:
+Windows requires bundled ConPTY for all new sessions (VIBE-438). Never offer a switch or
+retry with the built-in host. Follow the host reported for each running session. On the
+bundled host the server answers queries and nothing repaints after resize. See the
+[Terminal guide](../Services/Terminal/AGENTS.md#windows-console-host-vibe-354).
 
+- The script and Setup windows handle `ready:bundled` before any output. Apply
+  `setConsoleHost` on every run, including plain `ready` for Unix and older servers.
 - `terminal-device-queries.js` holds the xterm.js parser handlers that keep the viewer from
   answering (`installServerAnsweredQueries`) and the `windowsPty` value that turns re-wrapping off
   (`BUNDLED_HOST_WINDOWS_PTY`). `VibeTerminal.setConsoleHost({ bundled })` applies both and undoes

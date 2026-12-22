@@ -207,11 +207,13 @@ file; it is reference material, not instructions.
   Shells and Linux terminal emulators too: start `ShellDefaults.LinuxShellPath` /
   `WindowsCommandShellPath`, never the bare-name constants, and emulators through
   `LinuxTerminalCommandBuilder`. VIBE-319.
-- **New Windows terminals always use the built-in console host.** Sessions started by older
-  versions may still use the bundled host (VIBE-354). For those sessions the server alone
-  answers terminal queries, output passes through and nothing repaints after a resize. Read
-  [the Terminal guide](VibeRails/Services/Terminal/AGENTS.md#windows-console-host-vibe-354)
-  before touching query replies, resize handling or the viewer's xterm.js options.
+- **Never use the old built-in Windows ConPTY, even as a fallback (VIBE-438).** Every new
+  Windows PTY requires the bundled `conpty.dll` and adjacent `OpenConsole.exe`. Fail fast and
+  loud with repair instructions if either file or the launch fails. The old host breaks
+  synchronized Codex redraws and can expose the spinner cursor in Shell tabs and replay.
+  Keep existing sessions on their original host. Read the
+  [Terminal guide](VibeRails/Services/Terminal/AGENTS.md#windows-console-host-vibe-354)
+  before changing launch, query replies, resize handling or the viewer's xterm.js options.
 - **Work pinned to an API key compares accounts, not keys.** Every "Link account" mints a new key
   and keys expire, so a ledger keyed by a key fingerprint (share uploads, review requests, signing
   keys, backup spools) must ask `HostedAccountKeys.SameAccount` / `SameAccountFingerprints` where it

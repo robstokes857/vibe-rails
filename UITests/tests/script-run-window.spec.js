@@ -27,6 +27,30 @@ for (const width of [1100, 390]) {
     });
 }
 
+test('a bundled script leaves queries to the server and Run again can restore the default host', async ({ page }) => {
+    await page.goto('/UITests/fixtures/script-run.html');
+    await page.evaluate(() => { window.scriptFixture.bundled = true; });
+    await page.getByRole('button', { name: 'Run test_script.py' }).click();
+    const dialog = page.getByRole('dialog');
+    const snapshot = () => page.evaluate(() => {
+        const { scripts, connections } = window.scriptFixture;
+        const view = scripts.runWindow.terminal;
+        return { text: view.getPlainText(), options: view.terminal.options.windowsPty, input: connections.at(-1).input };
+    });
+    await expect.poll(snapshot).toMatchObject({
+        text: expect.stringContaining('Enter something'), options: { backend: 'winpty', buildNumber: 1 }, input: ''
+    });
+    await page.keyboard.type('yes');
+    await expect.poll(snapshot).toMatchObject({ input: 'yes' });
+    await dialog.getByRole('button', { name: 'Stop', exact: true }).click();
+    await page.evaluate(() => { window.scriptFixture.bundled = false; });
+    await dialog.getByRole('button', { name: 'Run again' }).click();
+    await expect(dialog.getByRole('status')).toHaveText('Running');
+    await page.evaluate(() => window.scriptFixture.connections.at(-1).output('\x1b[6n'));
+    await expect.poll(snapshot).toMatchObject({ input: expect.stringMatching(/^\x1b\[\d+;\d+R$/) });
+    expect((await snapshot()).options).toEqual({});
+});
+
 test('closing a pending PIN clears its field and launches no socket', async ({ page }) => {
     await page.goto('/UITests/fixtures/script-run.html');
     await page.evaluate(() => { window.scriptFixture.scripts.state.requirePinEachRun = true; });

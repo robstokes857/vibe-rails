@@ -550,25 +550,23 @@ Changes still require Windows Native AOT validation and live provider/VS Code ch
 
 ### Windows console host (VIBE-354)
 
-New Windows terminals always use the built-in host (`kernel32`). `TerminalRunner` leaves
-the bundled host out of the relay registration and passes no library path to either the shell
-or direct launch. Native console sessions and private script terminals also use the built-in
-host. App settings has no switch. The settings API ignores requests to change the host,
-reports `builtInConsoleHost: true` and omits the availability flag so cached pages hide the
-switch. Preserve existing `BuiltInConsoleHost` and `ModernConsoleHost` values in `settings.json`
-for older versions sharing the file.
+**Never use the built-in Windows ConPTY again, including as a fallback (VIBE-438).**
+It re-renders output and can expose a transient Codex cursor on the spinner row outside
+synchronized updates. This affects Shell tabs and recordings even when a dedicated Codex
+tab hides the cursor. Require the bundled host for every new Windows PTY, including native
+CLI, direct launches, Automations, scripts and Setup. Keep the existing host of a running session.
 
-Existing sessions keep their host. Older versions can still start sessions on the bundled
-host (`conpty\conpty.dll` and `conpty\OpenConsole.exe` from `Microsoft.Windows.Console.ConPTY`).
-The following compatibility rules apply to those sessions and the bundled-host tests.
-
-- **Load by absolute path, fall back, and say so.** `Pty/BundledConsoleHost.cs` builds the path
-  from `AppContext.BaseDirectory`. `Pty.Net/Windows/ConPtyApi.cs` loads it with `NativeLibrary` and
-  delegates (no unsafe code, no `LibraryImport`) and refuses a relative path, a missing
-  `OpenConsole.exe` (the DLL would start `conhost.exe` and still report success), a DLL that does
-  not load and a missing export. Any refusal, and a create call that fails, uses the built-in
-  host. Every Windows PTY logs `PTY {Pid} is hosted by ...`; a fallback is a warning with its
-  reason, and it is the only sign of one.
+- **Fail fast and loud.** `Pty.Net/Pty.Net.csproj` ships the Windows x64 pair from
+  `Microsoft.Windows.Console.ConPTY` together in `conpty/`. The default library path is
+  relative to `AppContext.BaseDirectory`, never the working directory. Load by absolute path
+  with `NativeLibrary`. Require both files on every launch, even when the DLL is cached.
+  Without its adjacent `OpenConsole.exe`, the DLL can launch `conhost.exe` and report success.
+  Hold the executable open through creation. A missing or unloadable pair, missing export,
+  failed HRESULT or invalid handle stops the launch before the child runs. Surface the repair
+  message, log the cause locally and never retry through kernel32.
+- **No preference can select the old host.** Ignore legacy client writes and keep stored
+  `BuiltInConsoleHost` and `ModernConsoleHost` values for older versions. The settings API
+  reports `builtInConsoleHost: false` and omits the availability switch.
 - **The server is the only responder to terminal queries.** This host passes output through and
   forwards every query to the terminal. It also asks on its own account: device attributes at
   startup, and the cursor position after a resize once the program next touches the console. It
@@ -584,15 +582,16 @@ The following compatibility rules apply to those sessions and the bundled-host t
   host travels as `consoleHost: "bundled"` in start, status and tab-list responses, and
   `TerminalTab` applies it before it attaches, and does not attach while the host of a session
   that may be running is unknown (it retries like a dropped socket). Never add a second
-  responder.
+  responder. Private script and Setup sockets send `ready:bundled` before the first byte.
+  The native console mirror filters queries the server answers so the outer console cannot
+  answer them twice. The recording and web consumers keep the full byte stream.
 - **The hosted viewer is told through the relay registration** (VIBE-171). The remote viewer
   needs to know the host before it reads any output.
   `TerminalStateService` sends `ConsoleHost: "bundled"` with that registration and with every
   re-registration (`RemoteStateService.RegisterTerminalRequest`); the relay replaces the whole
   row each time, so a registration without it would bring the answers back. For every other
-  terminal the member is left out and the request is byte for byte what it was. A terminal that
-  asked for this host and fell back still registers `bundled`: the silent viewer loses nothing,
-  because the built-in host answers for itself. VibeRails-Front stores the value and both of
+  terminal the member is left out and the request is byte for byte what it was.
+  VibeRails-Front stores the value and both of
   its viewers (the HTML screen and the xterm.js one) answer nothing for such a terminal.
 - **Nothing repaints after a resize**, so the viewer and the emulator have to lay the screen out
   alike without help. The emulator never re-wraps a line: cells stay where they are and the cursor
@@ -624,7 +623,7 @@ VB-G9STX-427 records these known limits of the bundled host.
   `WaitingForUserInputObserver` and the Codex cursor handling were tuned to re-rendered output
   and have not been checked against it; replies start with the read loop, so a slow relay
   connect delays the first one; Windows 10 is untested (part C).
-- Native console sessions are excluded by decision, not by measurement (part D).
+- Check real native consoles for duplicate replies, input and resize whenever updating the package.
 - The script installer waits for `vb.exe` to be free before an update, not for
   `OpenConsole.exe` (part E).
 

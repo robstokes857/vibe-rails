@@ -24,8 +24,9 @@ public sealed record PrivatePtyText(string InvalidRequest, string StartFailed, s
 /// One socket, one temporary PTY running a program the server chose from the first bounded
 /// message. Deliberately has no tab, session recorder, input observer, replay, or remote-sharing
 /// registration. Disconnecting owns process cleanup. Text frames from the server are
-/// <c>ready</c>, <c>exit:{code}</c>, <c>stopped</c> and <c>error:{message}</c>; the viewer sends
-/// raw input as binary frames and <c>stop</c> / resize commands as text.
+/// <c>ready</c> or <c>ready:bundled</c>, then <c>exit:{code}</c>, <c>stopped</c> or
+/// <c>error:{message}</c>. The viewer sends raw input as binary frames and <c>stop</c> /
+/// resize commands as text.
 /// </summary>
 public static class PrivatePtySession
 {
@@ -58,7 +59,10 @@ public static class PrivatePtySession
             if (terminal.HasExited) exited.TrySetResult(terminal.ExitCode);
             output = new WebSocketConsumer(socket, lifetime.Token);
             using var subscription = terminal.Subscribe(output);
-            await SendTextAsync(socket, "ready", lifetime.Token);
+            // The bundled host asks for device attributes in its first output. The viewer
+            // must leave the reply to the server before it sees even that first byte.
+            var host = TerminalSessionService.ConsoleHostWireName(terminal);
+            await SendTextAsync(socket, host is null ? "ready" : $"ready:{host}", lifetime.Token);
             terminal.StartReadLoop();
             input = ReadInputAsync(socket, terminal, lifetime.Token);
             var first = await Task.WhenAny(exited.Task, input, output.Completion);
@@ -81,6 +85,10 @@ public static class PrivatePtySession
         catch (PrivatePtyRejectedException error)
         {
             await SendErrorAsync(socket, error.Message);
+        }
+        catch (Pty.Net.BundledConsoleHostException) when (output is null)
+        {
+            await SendErrorAsync(socket, Pty.Net.BundledConsoleHostException.RepairMessage);
         }
         catch (Exception error) when (error is JsonException or ArgumentException)
         {

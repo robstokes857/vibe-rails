@@ -44,6 +44,25 @@ test('every theme, shape and color leaves the PTY, the grid, the text and the sc
 });
 
 for (const renderer of ['webgl', 'canvas', 'dom']) {
+    test(`${renderer}: a bundled Shell tab keeps Codex's spinner cursor off screen without answering queries`, async ({ page }) => {
+        const peer = await openTerminal(page, {
+            cli: 'shell', consoleHost: 'bundled', renderer,
+            saved: { viberails_terminal_cursorColor: CURSOR, viberails_terminal_cursorShape: 'bar' }
+        });
+        await inTab(page, 'tab => tab.focusInput()');
+        await expectCursor(page).toBe('bar');
+        // Shell has no Codex suppression timer. Only synchronized output protects this redraw.
+        peer.send('\x1b[c\x1b[?2026$p\x1b[?2026h\x1b[5;1Hthinking\x1b[6n');
+        const cursorRow = () => inTab(page, '(tab, vibe, term) => term.buffer.active.cursorY');
+        await expect.poll(cursorRow).toBe(4);
+        // drawnShape samples the buffer's current row. The in-progress spinner row must be unpainted.
+        expect(await drawnShape(page)).toBe('none');
+        peer.send('\x1b[2;8H\x1b[0 q\x1b[?2026l');
+        await expect.poll(cursorRow).toBe(1);
+        await expectCursor(page).toBe('bar');
+        expect(peer.received).toEqual([]);
+    });
+
     test(`${renderer}: the chosen cursor is drawn, and the program can hide it or ask for its own shape`, async ({ page }) => {
         const { send } = await openTerminal(page, { cli: 'claude', renderer, saved: { viberails_terminal_theme: 'altiplano', viberails_terminal_cursorColor: CURSOR } });
         expect(await inTab(page, '(tab, vibe) => vibe.getActiveRenderer()')).toBe(renderer);
@@ -89,6 +108,34 @@ for (const renderer of ['webgl', 'canvas', 'dom']) {
             expect(await strongestContrast(page, [highlight], paper), `${theme}: highlight on the page`).toBeGreaterThan(1.4);
             // 3 is the least xterm.js itself lets text have against its background.
             expect(await strongestContrast(page, await cellColors(page, 1, 2, 14), highlight), `${theme}: words on the highlight`).toBeGreaterThan(3);
+        }
+    });
+
+    test(`${renderer}: selected dim and colored words and dim ANSI 90 on light classics remain legible`, async ({ page }) => {
+        const lines = ['2', '31', '38;2;215;119;87', '2;90'].map(sgr => `  \x1b[${sgr}mBUILD OUTPUT\x1b[0m      `);
+        await openTerminal(page, { cli: 'claude', renderer, output: `\x1b[2J\x1b[H\r\n${lines.join('\r\n')}\r\n` });
+        expect(await inTab(page, '(tab, vibe) => vibe.getActiveRenderer()')).toBe(renderer);
+        await page.locator('.xterm-screen').click();
+        const contrast = async row => strongestContrast(page, await cellColors(page, row, 2, 12), await cellColor(page, row, 15, 3));
+
+        await choose(page, 'theme', 'obsidian');
+        await inTab(page, '(tab, vibe, term) => term.select(2, 1, 2 * term.cols + 18)');
+        // Wait for the highlight itself. Unselected words already meet the contrast target.
+        const highlight = rgb(await page.evaluate(() => window.CXL_THEMES.obsidian.selectionBackground));
+        await expect.poll(async () => {
+            const painted = await cellColor(page, 1, 15, 3);
+            return Math.max(...painted.map((value, i) => Math.abs(value - highlight[i])));
+        }).toBeLessThanOrEqual(2);
+        expect(await contrast(1), 'selected dim text').toBeGreaterThanOrEqual(3.5);
+        expect(await contrast(2), 'selected ANSI red').toBeGreaterThanOrEqual(3.5);
+        expect(await contrast(3), 'selected Claude orange').toBeGreaterThanOrEqual(3.5);
+
+        await inTab(page, '(tab, vibe, term) => term.clearSelection()');
+        for (const [theme, least] of [['solarizedLight', 3], ['ayuLight', 2.8]]) {
+            await choose(page, 'theme', theme);
+            const paper = rgb(await page.evaluate(key => window.CXL_THEMES[key].background, theme));
+            await expect.poll(() => cellColor(page, 4, 15, 3)).toEqual(paper);
+            expect(await contrast(4), `${theme} dim ANSI 90`).toBeGreaterThanOrEqual(least);
         }
     });
 

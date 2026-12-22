@@ -54,15 +54,15 @@ namespace Pty.Net
         public IDictionary<string, string> Environment { get; set; } = new Dictionary<string, string>();
 
         /// <summary>
-        /// Gets or sets the absolute path of a bundled conpty.dll to host the pseudoconsole with,
-        /// in place of the ConPTY built into Windows. OpenConsole.exe must sit beside it.
-        /// <c>null</c>, the default, uses the built-in host. Ignored outside Windows.
+        /// Absolute path of the required Windows console host library in this installation.
         /// </summary>
-        /// <remarks>
-        /// A missing or unloadable file pair never fails the spawn: the built-in host is used and
-        /// <see cref="IPtyConnection.ConsoleHostFallbackReason"/> says why. The path is never
-        /// searched for: a relative path or a bare name is refused.
-        /// </remarks>
+        public static string BundledConsoleHostPath => Path.Combine(AppContext.BaseDirectory, "conpty", "conpty.dll");
+
+        /// <summary>
+        /// Override the packaged path with another absolute path for testing. A null path uses
+        /// <see cref="BundledConsoleHostPath"/>. Windows requires OpenConsole.exe beside the DLL
+        /// and fails the launch if the pair cannot be used. Ignored outside Windows.
+        /// </summary>
         public string? WindowsConPtyLibraryPath { get; set; }
     }
 }

@@ -151,7 +151,9 @@ export class PythonRunWindow {
                 if (this._runToken !== token) return;
                 if (typeof event.data !== 'string') {
                     this.terminal?.write(new Uint8Array(event.data));
-                } else if (event.data === 'ready') {
+                } else if (event.data === 'ready' || event.data === 'ready:bundled') {
+                    // Run again reuses xterm. A plain ready restores the normal query and reflow behavior.
+                    this.terminal?.setConsoleHost({ bundled: event.data === 'ready:bundled' });
                     token.ready = true;
                     this._paintState('Running', 'waiting');
                     this.terminal?.focus();

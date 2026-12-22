@@ -7,7 +7,7 @@ using Xunit;
 namespace Tests.Routes;
 
 /// <summary>
-/// Windows terminals always use the built-in host. Preserve both retired preferences for
+/// Windows terminals require the bundled host. Preserve both retired preferences for
 /// older versions that share settings.json and ignore writes from stale clients.
 /// </summary>
 [Collection("ProcessEnvIsolation")]
@@ -19,7 +19,7 @@ public sealed class AppSettingsConsoleHostTests
     [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(false, false)]
-    public void SettingsAlwaysReportTheBuiltInHostAndPreserveLegacyValues(bool stored, bool? requested)
+    public void SettingsAlwaysReportTheBundledHostAndPreserveLegacyValues(bool stored, bool? requested)
     {
         var directory = Path.Combine(Path.GetTempPath(), $"viberails-console-host-settings-{Guid.NewGuid():N}");
         var remote = ParserConfigs.GetRemoteAccess();
@@ -32,19 +32,19 @@ public sealed class AppSettingsConsoleHostTests
             using var store = new SettingsFile(Path.Combine(directory, "settings.json"));
             store.Save(new Settings { BuiltInConsoleHost = stored, ModernConsoleHost = !stored });
             var read = AppSettingsRoutes.UpdateComputerName(new UpdateComputerNameDto("Fixture"), store);
-            Assert.True(read.BuiltInConsoleHost);
+            Assert.False(read.BuiltInConsoleHost);
 
             var update = read with { BuiltInConsoleHost = requested };
             Assert.False(AppSettingsRoutes.RequiresPresence(update, store.LoadFresh()));
             var saved = AppSettingsRoutes.UpdateSettings(update, store);
-            Assert.True(saved.BuiltInConsoleHost);
+            Assert.False(saved.BuiltInConsoleHost);
             using var reopened = new SettingsFile(Path.Combine(directory, "settings.json"));
             var legacy = reopened.LoadFresh();
             Assert.Equal(stored, legacy.BuiltInConsoleHost);
             Assert.Equal(!stored, legacy.ModernConsoleHost);
 
             using var json = JsonDocument.Parse(JsonSerializer.Serialize(saved, AppJsonSerializerContext.Default.AppSettingsDto));
-            Assert.True(json.RootElement.GetProperty("builtInConsoleHost").GetBoolean());
+            Assert.False(json.RootElement.GetProperty("builtInConsoleHost").GetBoolean());
             Assert.False(json.RootElement.TryGetProperty("modernConsoleHost", out _));
             // A cached settings page only offers a choice when the availability flag is present.
             Assert.False(json.RootElement.TryGetProperty("bundledConsoleHostAvailable", out _));
@@ -62,9 +62,10 @@ public sealed class AppSettingsConsoleHostTests
     }
 
     [Fact]
-    public void NewSettingsAlsoDefaultToBuiltInForOlderReaders()
+    public void NewSettingsAlsoDefaultToBundledForOlderReaders()
     {
-        Assert.True(new Settings().BuiltInConsoleHost);
-        Assert.True(JsonSerializer.Deserialize("{}", ConfigJsonContext.Default.Settings)!.BuiltInConsoleHost);
+        Assert.True(new Settings().ModernConsoleHost);
+        Assert.False(new Settings().BuiltInConsoleHost);
+        Assert.False(JsonSerializer.Deserialize("{}", ConfigJsonContext.Default.Settings)!.BuiltInConsoleHost);
     }
 }

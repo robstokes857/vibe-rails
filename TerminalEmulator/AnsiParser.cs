@@ -572,6 +572,9 @@ public sealed class AnsiParser
     private void SoftReset()
     {
         ResetSgr();
+        // Like RIS, DECSTR releases the program's cursor shape in xterm.js. A
+        // reconnect must leave the viewer free to use its default shape too.
+        _buffer.SetCursorShape(0);
         // Do NOT force cursor visible — DECSTR resets many things but must not
         // override a TUI's explicit ?25l. Forcing visible here causes the serializer
         // to replay a phantom cursor on reconnect when TUIs like Copilot use DECSTR.
@@ -585,6 +588,7 @@ public sealed class AnsiParser
         _buffer.EraseInDisplay(2);
         _buffer.ExitAlternateScreen();
         _buffer.SetCursorVisible(true);
+        _buffer.SetCursorShape(0);
         _buffer.SetScrollRegion(0, _buffer.Rows - 1);
 
         // RIS returns every DEC private mode to its power-on state. These are the

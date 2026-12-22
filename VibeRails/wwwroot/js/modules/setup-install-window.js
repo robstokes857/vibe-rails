@@ -129,7 +129,8 @@ export class SetupInstallWindow {
             if (this._token !== token) return;
             if (typeof event.data !== 'string') {
                 this.terminal?.write(new Uint8Array(event.data));
-            } else if (event.data === 'ready') {
+            } else if (event.data === 'ready' || event.data === 'ready:bundled') {
+                this.terminal?.setConsoleHost({ bundled: event.data === 'ready:bundled' });
                 token.ready = true;
                 this._paintState(this.updating ? 'Updating…' : 'Installing…', 'waiting');
                 this.terminal?.focus();

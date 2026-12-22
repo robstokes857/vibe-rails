@@ -10,8 +10,8 @@
 //    lets it win, so a saved shape is what a program that asks for none gets.
 //  - No blinking. `cursorBlink` stays false in vibe-terminal.js.
 //  - Hiding the cursor belongs to vibe-terminal.js alone, for Codex only (suppressCursorDuringOutput).
-//    It swaps the theme's two cursor colors while output streams, so a chosen color travels inside the
-//    theme and never as a separate option.
+//    Canvas hides its separate cursor layer. Other renderers swap the theme's two cursor colors
+//    while output streams, so a chosen color travels inside the theme and never as a separate option.
 //  - Nothing saved means nothing written: a tab nobody themed keeps the options it was created with.
 //  - A new shape writes the shape and nothing else. Writing the theme also puts back every ANSI color the
 //    program in the terminal has changed for itself (OSC 4), so only a new theme or cursor color does that.

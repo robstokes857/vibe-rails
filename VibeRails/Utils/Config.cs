@@ -45,12 +45,12 @@ public class Settings : IJsonOnDeserialized, IJsonOnSerializing
     /// <summary>
     /// Retired bundled-host preference, preserved for older versions sharing this file.
     /// </summary>
-    public bool ModernConsoleHost { get; set; } = false;
+    public bool ModernConsoleHost { get; set; } = true;
     /// <summary>
     /// Retired built-in-host preference, preserved for older versions sharing this file.
-    /// New Windows terminals always use the built-in host regardless of either saved value.
+    /// New Windows terminals require the bundled host regardless of either saved value.
     /// </summary>
-    public bool BuiltInConsoleHost { get; set; } = true;
+    public bool BuiltInConsoleHost { get; set; } = false;
     /// <summary>
     /// Plant a decoy notice for terminals covered by the proxy or local OpenCode hook and warn
     /// when its marker appears in observed content (VIBE-399). Off for new and older

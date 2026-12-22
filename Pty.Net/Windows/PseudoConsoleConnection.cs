@@ -22,10 +22,8 @@ namespace Pty.Net.Windows
         /// Initializes a new instance of the <see cref="PseudoConsoleConnection"/> class.
         /// </summary>
         /// <param name="handles">The set of handles associated with the pseudoconsole.</param>
-        /// <param name="consoleHostFallbackReason">Why a requested bundled console host was not used, if it was not.</param>
-        public PseudoConsoleConnection(PseudoConsoleConnectionHandles handles, string? consoleHostFallbackReason = null)
+        public PseudoConsoleConnection(PseudoConsoleConnectionHandles handles)
         {
-            this.ConsoleHostFallbackReason = consoleHostFallbackReason;
             this.ReaderStream = new AnonymousPipeClientStream(PipeDirection.In, new Microsoft.Win32.SafeHandles.SafePipeHandle(handles.OutPipeOurSide.Handle, ownsHandle: false));
             this.WriterStream = new AnonymousPipeClientStream(PipeDirection.Out, new Microsoft.Win32.SafeHandles.SafePipeHandle(handles.InPipeOurSide.Handle, ownsHandle: false));
 
@@ -51,10 +49,7 @@ namespace Pty.Net.Windows
         public int ExitCode => this.process.ExitCode;
 
         /// <inheritdoc/>
-        public PtyConsoleHost ConsoleHost => this.handles.PseudoConsoleHandle.Api.Host;
-
-        /// <inheritdoc/>
-        public string? ConsoleHostFallbackReason { get; }
+        public PtyConsoleHost ConsoleHost => PtyConsoleHost.Bundled;
 
         /// <inheritdoc/>
         public void Dispose()
