@@ -1,4 +1,4 @@
-import { findMisspellings, normalizeSpellingWord } from './board-spelling-words.js';
+import { findMisspellings, normalizeSpellingWord, topSuggestions } from './board-spelling-words.js';
 
 const STORAGE_KEY = 'viberails.board.spelling.words.v1';
 const ignored = new Set();
@@ -34,8 +34,9 @@ const MIRROR_STYLES = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fon
 /**
  * Native field + decoration only: the overlay never receives focus or edits text. There is no
  * Check spelling button (VIBE-409): a marked word opens its suggestions on a click or a right-click,
- * and Alt+Down checks the field and opens the issue at the caret, or the first one. The status line
- * under the field takes no room while it has nothing to say.
+ * and Alt+Down checks the field and opens the issue at the caret, or the first one. A click leaves
+ * focus in the field, so the word can still be edited by hand. The status line under the field
+ * takes no room while it has nothing to say.
  */
 export function bindBoardSpelling(input) {
     if (!input || input.disabled || input.readOnly) return () => {};
@@ -190,13 +191,20 @@ export function bindBoardSpelling(input) {
         const width = Math.min(280, doc.documentElement.clientWidth - 16);
         popup.style.width = `${width}px`;
         popup.style.left = `${Math.max(8, Math.min(Math.max(field.left, box.left), doc.documentElement.clientWidth - width - 8))}px`;
+        // Below the word, or above it when that side has more room. Never over it: the word stays editable,
+        // and a double-click there must select it, not press a suggestion.
         const height = popup.getBoundingClientRect().height;
-        const below = Math.max(field.top, Math.min(box.bottom, field.bottom)) + 4;
-        popup.style.top = `${Math.max(8, Math.min(below, doc.documentElement.clientHeight - height - 8))}px`;
-        popup.style.maxHeight = `${doc.documentElement.clientHeight - 16}px`;
+        const viewport = doc.documentElement.clientHeight;
+        const edge = y => Math.max(4, Math.min(y, field.bottom, viewport - 4));
+        const below = edge(Math.max(field.top, box.bottom)) + 4;
+        const above = edge(Math.max(field.top, box.top)) - 4;
+        const roomBelow = viewport - below - 8, roomAbove = above - 8;
+        const flip = height > roomBelow && roomAbove > roomBelow;
+        popup.style.maxHeight = `${Math.max(0, flip ? roomAbove : roomBelow)}px`;
+        popup.style.top = `${flip ? above - Math.min(height, roomAbove) : below}px`;
     }
 
-    function open(issue) {
+    function open(issue, { focus = true } = {}) {
         if (!issue || !speller || input.disabled || input.readOnly || input.value !== checkedText) return;
         close();
         selected = issue;
@@ -209,7 +217,7 @@ export function bindBoardSpelling(input) {
         heading.className = 'board-spelling-heading';
         heading.textContent = `Spelling: ${issue.word}`;
         popup.append(heading);
-        const suggestions = speller.suggest(normalizeSpellingWord(issue.word)).slice(0, 5);
+        const suggestions = topSuggestions(normalizeSpellingWord(issue.word), speller);
         for (let suggestion of suggestions) {
             if (/^[A-Z]/.test(issue.word)) suggestion = suggestion[0].toUpperCase() + suggestion.slice(1);
             addAction(suggestion, () => replace(suggestion));
@@ -225,7 +233,7 @@ export function bindBoardSpelling(input) {
         // Keep the popover inside the card modal's focus boundary and stacking context.
         (input.closest('.modal') || shell).append(popup);
         positionPopup(issue);
-        popup.querySelector('button')?.focus({ preventScroll: true });
+        if (focus) popup.querySelector('button')?.focus({ preventScroll: true });
     }
 
     function addAction(label, action) {
@@ -258,7 +266,11 @@ export function bindBoardSpelling(input) {
         const mark = issue && mirror.querySelector(`[data-spelling-start="${issue.start}"]`);
         // Hit-test the painted word, not a caret clamped to the end of a different line.
         if (mark && [...mark.getClientRects()].some(box => event.clientX >= box.left && event.clientX <= box.right
-            && event.clientY >= box.top && event.clientY <= box.bottom)) open(issue);
+            && event.clientY >= box.top && event.clientY <= box.bottom)) open(issue, { focus: false });
+    }, { signal });
+    // Suggestions opened by a click belong to the word at the caret; close them when it leaves.
+    doc.addEventListener('selectionchange', () => {
+        if (popup && doc.activeElement === input && atCaret() !== selected) close();
     }, { signal });
     input.addEventListener('contextmenu', event => {
         // Chromium puts the caret at the clicked word before dispatching contextmenu.

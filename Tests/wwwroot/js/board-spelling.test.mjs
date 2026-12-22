@@ -1,13 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createEnglishSpeller } from '../../../VibeRails/wwwroot/assets/spellcheck/english.js';
-import { spellingWords, findMisspellings, normalizeSpellingWord } from '../../../VibeRails/wwwroot/js/modules/board-spelling-words.js';
+import { spellingWords, findMisspellings, normalizeSpellingWord, topSuggestions } from '../../../VibeRails/wwwroot/js/modules/board-spelling-words.js';
 
 const speller = createEnglishSpeller();
 test('offline English dictionary checks inflections, contractions and useful suggestions', () => {
     assert.deepEqual(findMisspellings("The descriptions aren't saved. Monday Robert English. This is mispelled.", speller).map(x => x.word), ['mispelled']);
     assert.ok(speller.suggest('mispelled').includes('misspelled'));
     assert.equal(normalizeSpellingWord('Isn’t'), "isn't");
+});
+
+test('swapped letters and missing apostrophes are suggested before other near words', () => {
+    for (const [typo, fix] of [['od', 'do'], ['ot', 'to'], ['fo', 'of'], ['si', 'is'], ['adn', 'and'], ['teh', 'the'],
+        ['taht', 'that'], ['waht', 'what'], ['yuo', 'you'], ['wrod', 'word'], ['dont', "don't"], ['isnt', "isn't"]]) {
+        const suggestions = topSuggestions(typo, speller);
+        assert.equal(suggestions[0], fix, `${typo}: ${suggestions}`);
+        assert.ok(suggestions.length <= 5);
+        assert.equal(new Set(suggestions).size, suggestions.length);
+    }
+    // Every other word keeps the dictionary's own order, and nothing it withholds is added.
+    assert.deepEqual(topSuggestions('speling', speller), speller.suggest('speling').slice(0, 5));
+    assert.deepEqual(topSuggestions('quuxword', speller), []);
+    assert.ok(speller.correct('shit') && !topSuggestions('hsit', speller, 50).includes('shit'));
 });
 
 test('Markdown exclusions preserve UTF-16 offsets and leave link labels as prose', () => {

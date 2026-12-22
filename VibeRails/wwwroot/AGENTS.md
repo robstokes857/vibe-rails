@@ -76,7 +76,10 @@ The rules are in DESIGN_SYSTEM.md ("Card identity and cloning", "Card descriptio
 - **Description toolbar.** One row: Code, Attach, **Variables** (`composerMarkup({ variables:
   true })`), then the reference hint, which gives way first and is hidden under 560px.
 - **Spelling.** No Check spelling button. Alt+Down checks the field and opens the issue at the
-  caret, or the first one; the status line under a field is hidden while it is empty.
+  caret, or the first one; the status line under a field is hidden while it is empty. A plain
+  click opens suggestions without taking focus, so the word stays editable; only right-click and
+  Alt+Down focus them. `topSuggestions` puts swapped-letter and apostrophe fixes first, because
+  the dictionary lists `do` 27th for `od` and only five are shown.
 - **Comment text.** `board-markdown.js` drops the line breaks and blank lines that touch a
   heading, list, quote, rule or fenced code block: the body is `white-space: pre-wrap`, so they
   drew as blank lines on top of the block's own margin. Text keeps every break. `board-text.js`

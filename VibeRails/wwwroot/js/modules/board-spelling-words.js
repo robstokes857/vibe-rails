@@ -86,6 +86,19 @@ export function spellingWords(value) {
 
 export const normalizeSpellingWord = word => String(word).replaceAll('’', "'").toLowerCase();
 
+/**
+ * The dictionary returns dozens of near words for a short typo, in no useful order ("do" is 27th
+ * for "od"). Put a missing apostrophe, then two swapped letters, ahead of the rest. This only
+ * reorders its list, so words the dictionary withholds from suggestions stay withheld.
+ */
+export function topSuggestions(word, speller, limit = 5) {
+    const swaps = new Set();
+    for (let i = 1; i < word.length; i++) swaps.add(word.slice(0, i - 1) + word[i] + word[i - 1] + word.slice(i + 1));
+    const rank = suggestion => suggestion.includes("'") && suggestion.replaceAll("'", '').toLowerCase() === word ? 0
+        : swaps.has(suggestion) ? 1 : 2;
+    return [...speller.suggest(word)].sort((a, b) => rank(a) - rank(b)).slice(0, limit);
+}
+
 /** Bound repeated work by unique word; offsets still refer to every original occurrence. */
 export function findMisspellings(text, speller, accepted = new Set()) {
     const checked = new Map();

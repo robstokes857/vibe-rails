@@ -583,6 +583,96 @@ for (const width of [1440, 390]) {
     });
 }
 
+for (const height of [950, 520, 340]) test(`spelling suggestions never cover the word at ${height}px tall`, async ({ page }) => {
+    await page.setViewportSize({ width: 1100, height });
+    await openBoard(page);
+    await page.locator('.board-card').click();
+    const editor = page.locator('[data-board-card-editor]');
+    const popup = page.locator('.board-spelling-popup');
+    for (const kind of ['description', 'comment']) {
+        const field = editor.locator(`[data-board-composer="${kind}"] textarea`);
+        const mark = field.locator('..').locator('.board-spelling-error');
+        await field.fill('Please od it');
+        await expect(mark).toHaveText('od');
+        // The word near the bottom, then near the top, of what the dialog shows.
+        for (const block of ['end', 'start']) {
+            await field.evaluate((input, at) => input.scrollIntoView({ block: at }), block);
+            await field.evaluate(input => { input.focus({ preventScroll: true }); input.setSelectionRange(8, 8); });
+            await page.keyboard.press('Alt+ArrowDown');
+            await expect(popup).toBeVisible();
+            const word = await mark.boundingBox();
+            const box = await popup.boundingBox();
+            expect(box.y >= word.y + word.height || box.y + box.height <= word.y).toBe(true);
+            expect(box.y).toBeGreaterThanOrEqual(0);
+            expect(box.y + box.height).toBeLessThanOrEqual(height);
+            expect(box.height).toBeGreaterThan(80);
+            await page.keyboard.press('Escape');
+            await expect(popup).toHaveCount(0);
+        }
+    }
+});
+
+test('clicking a misspelled word leaves it editable while suggestions are open', async ({ page }) => {
+    await openBoard(page);
+    await page.locator('.board-card').click();
+    const editor = page.locator('[data-board-card-editor]');
+    const popup = page.getByRole('dialog', { name: 'Spelling suggestions for od', exact: true });
+    for (const field of [editor.locator('#board-card-title'),
+        editor.locator('[data-board-composer="description"] textarea'),
+        editor.locator('[data-board-composer="comment"] textarea')]) {
+        const mark = field.locator('..').locator('.board-spelling-error');
+        const clickWord = async options => {
+            const box = await mark.boundingBox();
+            await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, options);
+        };
+        await field.fill('Please od it');
+        await expect(mark).toHaveText('od');
+        await clickWord();
+        await expect(popup).toBeVisible();
+        await expect(field).toBeFocused();
+        // Moving inside the word keeps the suggestions; leaving it closes them.
+        await field.evaluate(input => input.setSelectionRange(8, 8));
+        await page.keyboard.press('ArrowLeft');
+        await expect(popup).toBeVisible();
+        await page.keyboard.press('ArrowLeft');
+        await expect(popup).toHaveCount(0);
+        await expect(field).toBeFocused();
+
+        // Editing by hand works straight after the click and closes the suggestions.
+        await clickWord();
+        await expect(popup).toBeVisible();
+        await field.evaluate(input => input.setSelectionRange(9, 9));
+        await page.keyboard.press('Backspace');
+        await page.keyboard.press('Backspace');
+        await page.keyboard.type('do');
+        await expect(field).toHaveValue('Please do it');
+        await expect(popup).toHaveCount(0);
+
+        // Double-click selects the word, so typing replaces it.
+        await field.fill('Please od it');
+        await expect(mark).toHaveText('od');
+        await clickWord({ clickCount: 2 });
+        await page.keyboard.type('do');
+        await expect(field).toHaveValue(/^Please do ?it$/);
+
+        // The swapped-letter fix comes first; Alt+Down moves into suggestions a click opened.
+        await field.fill('Please od it');
+        await expect(mark).toHaveText('od');
+        await clickWord();
+        await expect(popup.getByRole('button').first()).toHaveText('do');
+        await page.keyboard.press('Alt+ArrowDown');
+        await expect(popup.getByRole('button', { name: 'do', exact: true })).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(popup).toHaveCount(0);
+        await expect(field).toBeFocused();
+        await expect(editor).toBeVisible();
+        await clickWord();
+        await popup.getByRole('button', { name: 'do', exact: true }).click();
+        await expect(field).toHaveValue('Please do it');
+        await expect(field).toBeFocused();
+    }
+});
+
 for (const [name, prefix, marker] of [
     ['embedded long backtick runs', 'a', '`'],
     ['unfinished backtick fence lines', '', '`'],
@@ -686,7 +776,9 @@ test('offline spelling aligns clickable marks after wrapping and native field sc
     let box = await titleMark.boundingBox();
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     await expect(popup).toBeVisible();
-    await page.keyboard.press('Escape');
+    // Choosing a suggestion blurs the scrolled title, which must not dismiss the popup first.
+    await popup.getByRole('button', { name: 'misspelled', exact: true }).click();
+    await expect(title).toHaveValue('A long title with many ordinary words and a misspelled');
     const comment = editor.locator('[data-board-composer="comment"] textarea');
     await comment.fill(('A line with many ordinary words to wrap.\n').repeat(35) + 'This is mispelled');
     await comment.press('Control+End');
@@ -798,7 +890,7 @@ for (const width of [1440, 390]) {
             card.codeLinks = [link];
             return route.fulfill({ json: link });
         });
-        await page.getByText('Description images', { exact: true }).click();
+        await page.locator('.board-card-title', { hasText: 'Description images' }).click();
         const editor = page.locator('[data-board-card-editor]');
         const rail = editor.locator('[data-board-code-links]');
         const title = editor.locator('#board-card-title');
@@ -1712,7 +1804,7 @@ test('a tile tracker badge opens its issue without opening the card editor', asy
     await popup;
     await expect.poll(() => opened).toEqual([url]);
     // A badge click that also opened the editor would read the card twice, or cover the title.
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     await expect(page.locator('[data-board-card-editor]')).toBeVisible();
     expect(detailReads()).toBe(1);
 });
@@ -1733,7 +1825,7 @@ test('an Azure DevOps card posts comments to its work item unless unchecked', as
         current.comments.push(comment);
         return route.fulfill({ json: comment });
     });
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     const editor = page.locator('[data-board-card-editor]');
     await expect(editor.locator('[data-board-remote-delivery-status]')).toContainText('Azure DevOps session link: Sign in to your VibeRails account before sharing.');
     const sync = editor.getByLabel('Post this comment to Azure DevOps');
@@ -1759,7 +1851,7 @@ for (const width of [1440, 390]) {
                 body: '**Security issue:** Please confirm which users may access this endpoint. <script>alert(1)</script>',
                 createdAt: '2026-10-03T12:00:00Z', isAttention: true }];
         } });
-        await page.getByText('Description images', { exact: true }).click();
+        await page.locator('.board-card-title', { hasText: 'Description images' }).click();
         const comment = page.locator('.board-comment.is-attention');
         await comment.scrollIntoViewIfNeeded();
         await expect(comment).toBeVisible();
@@ -1781,7 +1873,7 @@ for (const width of [1440, 390]) {
         await openBoard(page, { onCard: card => {
             card.comments = [{ id: 'markdown_comment', body: text, author: { kind: 'user', label: 'You' }, createdAt: card.createdAt }];
         } });
-        await page.getByText('Description images', { exact: true }).click();
+        await page.locator('.board-card-title', { hasText: 'Description images' }).click();
         const description = page.locator('[data-board-composer="description"]');
         await expect(description.locator('textarea')).toBeVisible();
         await expect(page.getByRole('button', { name: 'Markdown', exact: true })).toHaveCount(0);
@@ -1798,7 +1890,7 @@ for (const width of [1440, 390]) {
         await composer.scrollIntoViewIfNeeded();
         await page.screenshot({ path: testInfo.outputPath(`composer-${width}.png`) });
         await page.locator('[data-board-save-card]').click();
-        await page.getByText('Description images', { exact: true }).click();
+        await page.locator('.board-card-title', { hasText: 'Description images' }).click();
         await expect(description.locator('textarea')).toHaveValue(text);
     });
 }
@@ -1814,7 +1906,7 @@ for (const width of [1440, 390]) {
                 { id: 'flag', body: 'Important decision', isAttention: true, author: { kind: 'agent' }, createdAt: '2026-10-03' }
             ];
         } });
-        await page.getByText('Description images', { exact: true }).click();
+        await page.locator('.board-card-title', { hasText: 'Description images' }).click();
         const editor = page.locator('[data-board-card-editor]');
         const previous = editor.locator('.board-editor-side [data-board-previous-work] details');
         await expect(previous).not.toHaveAttribute('open');
@@ -1841,7 +1933,7 @@ test('the timer refreshes moved cards and comments while keeping editor drafts a
     let current;
     const columns = [{ id: 'col_ready', name: 'Ready', position: 0 }, { id: 'review', name: 'Review', position: 1 }];
     const requests = await openBoard(page, { columns, onCard: card => { current = card; } });
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     await page.locator('#board-card-title').fill('Unsaved title');
     const description = page.locator('[data-board-composer="description"] textarea');
     const comment = page.locator('[data-board-composer="comment"] textarea');
@@ -1866,7 +1958,7 @@ test('the timer refreshes moved cards and comments while keeping editor drafts a
 test('remote image comments refresh their metadata and preserve composer drafts', async ({ page }) => {
     let current;
     await openBoard(page, { onCard: card => { current = card; } });
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     const description = page.locator('[data-board-composer="description"] textarea');
     const comment = page.locator('[data-board-composer="comment"] textarea');
     await description.fill('Unsaved description');
@@ -1907,7 +1999,7 @@ test('purpose filters keep relevant agent comments, attention and unsaved drafts
             { id: 'review', body: 'Review result', purpose: 'code_review', author: { kind: 'agent' }, createdAt: '2026-10-03' }
         ];
     } });
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     await page.locator('#board-card-title').fill('Unsaved title');
     const draft = page.locator('[data-board-composer="comment"] textarea');
     await draft.fill('Unsaved comment');
@@ -1945,7 +2037,7 @@ test('reference search routes GUIDs directly, finds card sessions and attaches c
     await page.route('**/api/v1/board/cards/card_test/commits', route => {
         commitLinks++; current.commits.push(commit); return route.fulfill({ json: commit });
     });
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     const composer = page.locator('[data-board-composer="description"]');
     await page.locator('#board-card-title').fill('Keep this draft');
     const input = composer.locator('textarea');
@@ -2093,7 +2185,7 @@ for (const width of [320, 375, 768, 1024, 1280]) test(`Board descriptions share 
     await expect(mirror.locator('img,script')).toHaveCount(0);
     await expect(composer.locator('[data-board-composer-live]')).toHaveCount(0);
     await expect(composer.locator('.prompt-reference-overlay')).toHaveAttribute('aria-hidden', 'true');
-    await expect(input).toHaveAttribute('aria-describedby', 'board-description-variable-help');
+    await expect(input).toHaveAttribute('aria-describedby', /^board-description-variable-help board-spelling-status-\d+$/);
     await expect(editor.locator('#board-description-variable-help')).toContainText('inserts a launch placeholder');
     await expect(editor.locator('.prompt-variable-help, .prompt-variable-buttons, [data-board-composer="description"] ~ details')).toHaveCount(0);
     const rows = await toolbar.locator('button').evaluateAll(nodes => nodes.filter(node => node.getClientRects().length).map(node => {
@@ -2254,7 +2346,7 @@ test('posted Comments load authenticated raster previews and release them on clo
         URL.createObjectURL = blob => { const url = create(blob); window.__blobUrls.push(url); return url; };
         URL.revokeObjectURL = url => { window.__revokedUrls.push(url); revoke(url); };
     });
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     const image = page.locator('[data-board-comments] img[data-board-image]');
     await image.scrollIntoViewIfNeeded();
     await expect.poll(() => image.evaluate(img => img.complete && img.naturalWidth > 0)).toBe(true);
@@ -2276,7 +2368,7 @@ test('a failed authenticated preview can retry without reopening the card', asyn
         return route.fulfill({ contentType: 'application/octet-stream', body: Buffer.from(IMAGE.split(',')[1], 'base64') });
     });
     const failed = page.waitForResponse(response => response.url().endsWith('/attachments/att_image/content') && response.status() === 503);
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     await failed;
     // A later render of Comments retries the failed image. Changing the filter re-renders them;
     // keep toggling until the failed request has settled and a retry lands.
@@ -2300,7 +2392,7 @@ test('posting a comment clears the input and shows it in Comments', async ({ pag
         current.comments.push(comment);
         return route.fulfill({ json: comment });
     });
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     const composer = page.locator('[data-board-composer="comment"]');
     await composer.locator('textarea').fill('**posted**');
     await expect(composer.locator('[data-board-composer-live], strong')).toHaveCount(0);
@@ -2333,7 +2425,7 @@ for (const width of [1440, 390]) {
             if (route.request().method() === 'POST') { runs++; return route.fulfill({ json: { success: true } }); }
             return route.fulfill({ json: { jobs: [], runs: [] } });
         });
-        await page.getByText('Description images', { exact: true }).click();
+        await page.locator('.board-card-title', { hasText: 'Description images' }).click();
         const panel = page.locator('[data-board-checks]');
         await expect(page.locator('[data-board-advanced] [data-board-checks]')).toHaveCount(1);
         await expect(panel).not.toBeVisible();
@@ -2492,7 +2584,7 @@ for (const width of [1440, 390]) test(`cross-project move previews sharing and r
     await page.route('**/api/v1/board/local-cards/card_test', route =>
         route.fulfill({ json: { card: { ...current, ...moved, displayId: 'WEB-4' }, projectPath: 'C:/website',
             boardName: 'Front-end', isCurrentProject: false, columns: [{ id: 'web_ready', name: 'Ready' }] } }));
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     const editor = page.locator('[data-board-card-editor]');
     await editor.getByText('Move or merge', { exact: true }).click();
     await editor.locator('#board-move-project + .ts-wrapper .ts-control').click();
@@ -2535,7 +2627,7 @@ test('move and merge use explicit destinations and preserve drafts until saved',
         merged = route.request().postDataJSON();
         return route.fulfill({ json: { ...current, id: 'card_related', title: 'Related work' } });
     });
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     const editor = page.locator('[data-board-card-editor]');
     await editor.getByText('Move or merge', { exact: true }).click();
     await editor.locator('#board-move-board + .ts-wrapper .ts-control').click();
@@ -2580,7 +2672,7 @@ test('move rechecks edits made while loading the destination before confirmation
         moved = true;
         return route.fulfill({ json: {} });
     });
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     const editor = page.locator('[data-board-card-editor]');
     await editor.getByText('Move or merge', { exact: true }).click();
     await editor.locator('#board-move-board + .ts-wrapper .ts-control').click();
@@ -2605,7 +2697,7 @@ test('human can delete an agent comment without discarding a draft', async ({ pa
         deleted = route.request().method() === 'DELETE'; current.comments = [];
         return route.fulfill({ json: { ok: true } });
     });
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     const editor = page.locator('[data-board-card-editor]');
     await editor.locator('#board-card-title').fill('Keep my draft');
     await editor.getByRole('button', { name: 'Delete comment', exact: true }).click();
@@ -2647,7 +2739,7 @@ test('display IDs are read-only while permanent IDs remain available', async ({ 
         card.key = 'VB-ABCDE-42'; card.displayId = 'VIBE-7';
     } });
     await expect(page.locator('.board-key')).toContainText('VIBE-7');
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     const editor = page.locator('[data-board-card-editor]');
     await expect(page.locator('.modal-title')).toContainText('VIBE-7');
     await expect(editor.locator('.board-editor-actions')).not.toContainText('Chat with agent');
@@ -3132,7 +3224,7 @@ test('legacy notes join Comments and History loads only from card settings', asy
         historyRequests++;
         return route.fulfill({ json: { entries: [{ id: 'change_one', body: 'Title edited', author: 'You', createdUtc: '2026-09-27T12:00:00Z' }], hasMore: false, nextOffset: 1 } });
     });
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     const editor = page.locator('[data-board-card-editor]');
     await expect(editor).toBeVisible();
     await expect(editor.locator('[data-board-comments]')).toContainText('Agent scratchpad');
@@ -3148,7 +3240,7 @@ test('legacy notes join Comments and History loads only from card settings', asy
 
 test('description source and attachments survive editing and save', async ({ page }) => {
     await openBoard(page);
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     const input = page.locator('[data-board-composer="description"] textarea');
     await expect(input).toBeVisible();
     await expect(input).toHaveValue(DESCRIPTION);
@@ -3157,7 +3249,7 @@ test('description source and attachments survive editing and save', async ({ pag
     await input.fill(`${DESCRIPTION}\nEdited context`);
     await page.locator('[data-board-save-card]').click();
     await expect(page.locator('[data-board-card-editor]')).toHaveCount(0);
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     await expect(input).toHaveValue(`${DESCRIPTION}\nEdited context`);
     await expect(page.locator('[data-board-attachments] .board-attachment-thumb')).toBeVisible();
 });
@@ -3211,7 +3303,7 @@ for (const width of [1440, 390]) {
     test(`uploaded images and files have visible deletion that preserves drafts at ${width}px`, async ({ page }, testInfo) => {
         await page.setViewportSize({ width, height: 900 });
         const requests = await openBoard(page);
-        await page.getByText('Description images', { exact: true }).click();
+        await page.locator('.board-card-title', { hasText: 'Description images' }).click();
         const editor = page.locator('[data-board-card-editor]');
         const description = editor.locator('[data-board-composer="description"]');
         const comment = editor.locator('[data-board-composer="comment"] textarea');
@@ -3248,7 +3340,7 @@ for (const width of [1440, 390]) {
 
 test('attachment deletion blocks overlapping saves and keeps the file on failure for retry', async ({ page }) => {
     const requests = await openBoard(page);
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     let finish;
     await page.route('**/api/v1/board/cards/card_test/attachments/att_image', async route => {
         await new Promise(resolve => { finish = resolve; });
@@ -3494,7 +3586,7 @@ for (const width of [375, 1280]) test(`agent skip, step rows and check receipt r
         dismissed++; saved.agentSkip = null; return route.fulfill({ status: 204 });
     });
     await expect(page.locator('.board-agent-skip-badge')).toHaveText(/Skipped by agent/);
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     const editor = page.locator('[data-board-card-editor]');
     const rail = editor.locator('[data-board-automation-runs]');
     await expect(rail.locator('.board-agent-skip-notice')).toContainText(skip.reason);
@@ -3550,7 +3642,7 @@ for (const width of [390, 1280]) test(`a check comment opens its full report ove
     await page.route('**/api/v1/board/cards/card_test/reviews**', route => route.fulfill({ json: { hasMore: false, latest: null, reviews: [{
         id: `review_check_${checkId}`, reviewer: 'Code quality check', provider: 'VibeRails', processStatus: 'Succeeded', result: 'Findings',
         createdUtc: '2026-11-19T23:21:58Z', reportedUtc: '2026-11-19T23:22:00Z', scope: 'card' }] } }));
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     const editor = page.locator('[data-board-card-editor]');
     await editor.locator('#board-card-title').fill('Unsaved title while reading the report');
     const comment = editor.locator('.board-comment', { hasText: 'Code quality check' });
@@ -3678,7 +3770,7 @@ test('the assignee chip assigns from the card face, hidden targets included, and
     await expect(page.locator('[data-board-filter-assignee]')).toHaveValue('');
 
     // The editor's Assignee picker offers the hidden target too.
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     await expect.poll(() => page.evaluate(() => Object.keys(document.querySelector('#board-card-assignee')?.tomselect?.options || {})))
         .toContain('base:grok');
 });
@@ -3735,7 +3827,7 @@ test('Chat defaults to the assignee, saves first and focuses the returned tab', 
         window.__chatTabs = [];
         window.app.terminalController.adoptLaunchedTab = async id => { window.__chatTabs.push(id); return true; };
     });
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     await expect(page.locator('[data-board-chat-agent]')).toHaveValue('base:codex');
     await page.locator('#board-card-title').fill('Discuss this card');
     await page.getByRole('button', { name: 'Start discussion', exact: true }).click();
@@ -3763,7 +3855,7 @@ for (const width of [1440, 1024, 768, 390, 375, 320]) {
             window.__discussionTabs = [];
             window.app.terminalController.adoptLaunchedTab = async id => { window.__discussionTabs.push(id); return true; };
         });
-        await page.getByText('Description images', { exact: true }).click();
+        await page.locator('.board-card-title', { hasText: 'Description images' }).click();
         if (width === 375) await page.addStyleTag({ content: '.board-discussion { zoom: 1.25; }' });
         await page.locator('[data-board-previous-work] summary').click();
         await expect(page.locator('[data-board-previous-work]')).toContainText('Open the card editor here');
@@ -3819,7 +3911,7 @@ for (const [assignee, selection] of [
             window.__chatTabs = [];
             window.app.terminalController.adoptLaunchedTab = async id => { window.__chatTabs.push(id); return true; };
         });
-        await page.getByText('Description images', { exact: true }).click();
+        await page.locator('.board-card-title', { hasText: 'Description images' }).click();
         await expect(page.locator('[data-board-chat-agent]')).toHaveValue(assignee || 'base:codex');
         await page.locator('.board-chat-controls .ts-control').click();
         await page.locator(`.ts-dropdown:visible [data-value="${selection}"]`).click();
@@ -3840,7 +3932,7 @@ for (const [assignee, selection] of [
 test('closing and reopening the card disposes the chat picker and resets its default', async ({ page }) => {
     await openBoard(page, { assignee: 'base:codex' });
     for (let attempt = 0; attempt < 2; attempt++) {
-        await page.getByText('Description images', { exact: true }).click();
+        await page.locator('.board-card-title', { hasText: 'Description images' }).click();
         await expect(page.locator('[data-board-chat-agent]')).toHaveValue('base:codex');
         await page.locator('.board-chat-controls .ts-control').click();
         await page.locator('.ts-dropdown:visible [data-value="base:claude"]').click();
@@ -3855,7 +3947,7 @@ test('closing and reopening the card disposes the chat picker and resets its def
 
 test('description attaches newly uploaded images and new cards start in edit mode', async ({ page }) => {
     await openBoard(page);
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     const description = page.locator('[data-board-composer="description"]');
     await description.locator('input[type="file"]').setInputFiles({
         name: 'pasted.png', mimeType: 'image/png', buffer: Buffer.from(IMAGE.split(',')[1], 'base64')
@@ -3877,7 +3969,7 @@ test('card type renders, filters, edits and is sent on save', async ({ page }) =
     await page.locator('[data-board-filter-type]').selectOption('bug');
     await expect(page.getByText('Description images', { exact: true })).toHaveCount(0);
     await page.locator('[data-board-filter-type]').selectOption('feature');
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     await expect(page.locator('#board-card-type')).toHaveValue('feature');
     await page.locator('#board-card-type').selectOption('bug');
     await page.locator('[data-board-save-card]').click();
@@ -4074,7 +4166,7 @@ test(`a running ${origin} agent exposes Go to agent while keeping Save and the s
         window.__agentTabs = [];
         window.app.terminalController.adoptLaunchedTab = async id => { window.__agentTabs.push(id); return true; };
     });
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     await expect(page.getByRole('button', { name: 'Go to agent', exact: true })).toBeEnabled();
     await expect(page.getByRole('button', { name: 'Start discussion', exact: true })).toBeEnabled();
     await expect(page.locator('[data-board-save-card]')).toBeEnabled();
@@ -4090,7 +4182,7 @@ for (const width of [1440, 390]) {
     test(`Agent workflow keeps manager and worker choices separate at ${width}px`, async ({ page }, testInfo) => {
         await page.setViewportSize({ width, height: 950 });
         const requests = await openBoard(page, { assignee: 'base:claude' });
-        await page.getByText('Description images', { exact: true }).click();
+        await page.locator('.board-card-title', { hasText: 'Description images' }).click();
         const editor = page.locator('[data-board-card-editor]');
         await expect(editor.locator('[data-board-manager-fields]')).toBeHidden();
         await editor.locator('#board-card-workflow').selectOption('agent');
@@ -4129,7 +4221,7 @@ for (const width of [1440, 390]) {
         expect(requests.find(request => request.path.endsWith('/launch')).body).toEqual({ selection: 'base:codex', intent: 'manager' });
         await expect(page.locator('.board-workflow-chip')).toHaveText('Agent');
         await expect(page.locator('.board-manager-chip')).toContainText('Manager · Codex');
-        await page.getByText('Description images', { exact: true }).click();
+        await page.locator('.board-card-title', { hasText: 'Description images' }).click();
         await expect(page.locator('#board-card-workflow')).toHaveValue('agent');
         await expect(page.locator('#board-card-manager')).toHaveValue('base:codex');
         await expect(page.locator('#board-card-assignee')).toHaveValue('base:claude');
@@ -4152,7 +4244,7 @@ for (const width of [1440, 390]) {
             }
             return route.fulfill({ json: defaults[cli] || {} });
         });
-        await page.getByText('Description images', { exact: true }).click();
+        await page.locator('.board-card-title', { hasText: 'Description images' }).click();
         const editor = page.locator('[data-board-card-editor]');
         const worker = editor.locator('[data-board-worker-launch-options]');
         await worker.getByRole('combobox', { name: 'Model', exact: true }).selectOption('gpt-6-astra');
@@ -4187,7 +4279,7 @@ for (const width of [1440, 390]) {
         await worker.getByRole('combobox', { name: 'Effort', exact: true }).selectOption('low');
         await editor.locator('[data-board-save-card]').click();
         await expect(editor).toHaveCount(0);
-        await page.getByText('Description images', { exact: true }).click();
+        await page.locator('.board-card-title', { hasText: 'Description images' }).click();
         await expect(worker.getByRole('combobox', { name: 'Effort', exact: true })).toHaveValue('low');
         expect(defaults.codex.effort).toBe('xhigh');
 
@@ -4203,7 +4295,7 @@ for (const width of [1440, 390]) {
             const patch = requests.filter(request => request.method === 'PUT' && request.path.endsWith('/card_test')).at(-1).body;
             expect(patch).toEqual({ assignee: `base:${cli}`, baseLlmOptions: defaults[cli] });
         }
-        await page.getByText('Description images', { exact: true }).click();
+        await page.locator('.board-card-title', { hasText: 'Description images' }).click();
         await expect(worker.getByRole('combobox', { name: 'Model', exact: true })).toHaveValue('gpt-6-astra');
         await expect(worker.getByRole('combobox', { name: 'Speed', exact: true })).toHaveValue('ultrafast');
         await expect(worker.getByRole('combobox', { name: 'Effort', exact: true })).toHaveValue('xhigh');
@@ -4224,7 +4316,7 @@ test('returning a saved Codex speed to Default sends only the changed assignment
             { cli: 'codex', value: 'gpt-67', label: 'New model', speeds: ['fast'] }
         ] } });
     });
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     await expect.poll(() => Boolean(release)).toBe(true);
     release();
     const speed = page.locator('[data-board-worker-launch-options] [data-board-launch-speed]');
@@ -4246,7 +4338,7 @@ test('a late LLM default cannot overwrite a draft or a different selection', asy
         await route.fulfill({ json: { model: 'gpt-6-astra', effort: 'xhigh', speed: 'ultrafast', yolo: true } });
         replies++;
     });
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     const editor = page.locator('[data-board-card-editor]');
     const worker = editor.locator('[data-board-worker-launch-options]');
     await editor.locator('#board-card-assignee').evaluate(select => select.tomselect.setValue('base:claude'));
@@ -4275,7 +4367,7 @@ test('Start work waits for saved LLM defaults before saving or launching', async
         await new Promise(resolve => { release = resolve; });
         await route.fulfill({ json: { model: 'gpt-6-astra', effort: 'high', speed: 'ultrafast', yolo: true } });
     });
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     await page.locator('#board-card-assignee').evaluate(select => select.tomselect.setValue('base:claude'));
     await page.locator('#board-card-assignee').evaluate(select => select.tomselect.setValue('base:codex'));
     await expect.poll(() => Boolean(release)).toBe(true);
@@ -4312,7 +4404,7 @@ test('saved empty worker and manager options stay YOLO-off after normalization t
         }
         return route.fulfill({ json: card });
     });
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     const workerYolo = page.locator('[data-board-worker-launch-options] [data-board-launch-yolo]');
     const managerYolo = page.locator('[data-board-manager-launch-options] [data-board-launch-yolo]');
     await workerYolo.uncheck();
@@ -4321,7 +4413,7 @@ test('saved empty worker and manager options stay YOLO-off after normalization t
     await expect(page.locator('[data-board-card-editor]')).toHaveCount(0);
     expect(card.baseLlmOptions).toBeNull();
     expect(card.managerBaseLlmOptions).toBeNull();
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     await expect(workerYolo).not.toBeChecked();
     await expect(managerYolo).not.toBeChecked();
     await page.locator('[data-board-start-work]').click();
@@ -4337,7 +4429,7 @@ test('selecting an LLM restores its escaped custom default model', async ({ page
     await page.route('**/api/v1/llm-picker/defaults/claude', route => route.fulfill({
         json: { model: 'team/custom-deployment', mode: 'plan', yolo: false }
     }));
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     await page.locator('#board-card-assignee').evaluate(select => select.tomselect.setValue('base:claude'));
     const model = page.locator('[data-board-worker-launch-options] [data-board-launch-model]');
     await expect(model).toHaveValue('team/custom-deployment');
@@ -4347,7 +4439,7 @@ test('selecting an LLM restores its escaped custom default model', async ({ page
 
 test('Start work preserves the board and stores base launch options including YOLO', async ({ page }) => {
     const requests = await openBoard(page, { assignee: 'base:codex' });
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     await expect(page.locator('.board-card-modal-dialog .modal-title')).toHaveText('VB-1 · Description images');
     await page.locator('[data-board-launch-model]').selectOption('gpt-6.2-astra');
     await page.locator('[data-board-launch-speed]').selectOption('ultrafast');
@@ -4362,7 +4454,7 @@ test('Start work preserves the board and stores base launch options including YO
     expect(requests.find(request => request.method === 'PUT' && request.path.endsWith('/card_test')).body.baseLlmOptions)
         .toEqual({ model: 'gpt-6.2-astra', effort: 'high', mode: '', yolo: true, speed: 'ultrafast' });
     expect(requests.filter(request => request.path.endsWith('/launch'))).toHaveLength(1);
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     await expect(page.locator('[data-board-launch-effort]')).toHaveValue('high');
     await expect(page.locator('[data-board-launch-speed]')).toHaveValue('ultrafast');
     await expect(page.locator('[data-board-launch-yolo]')).toBeChecked();
@@ -4372,7 +4464,7 @@ for (const width of [1440, 390]) {
     test(`Codex Board speed saves, reopens and follows the selected model at ${width}px`, async ({ page }, testInfo) => {
         await page.setViewportSize({ width, height: 950 });
         const requests = await openBoard(page, { assignee: 'base:codex' });
-        await page.getByText('Description images', { exact: true }).click();
+        await page.locator('.board-card-title', { hasText: 'Description images' }).click();
         const model = page.locator('[data-board-launch-model]');
         const speed = page.getByRole('combobox', { name: 'Speed', exact: true });
         await expect(speed.locator('option[value="fast"]')).toBeDisabled();
@@ -4384,7 +4476,7 @@ for (const width of [1440, 390]) {
             await page.locator('[data-board-save-card]').click();
             await expect(page.locator('[data-board-card-editor]')).toHaveCount(0);
             expect(requests.filter(request => request.method === 'PUT' && request.path.endsWith('/card_test')).at(-1).body.baseLlmOptions.speed).toBe(tier);
-            await page.getByText('Description images', { exact: true }).click();
+            await page.locator('.board-card-title', { hasText: 'Description images' }).click();
             await expect(speed).toHaveValue(tier);
         }
         await speed.selectOption('ultrafast');
@@ -4404,7 +4496,7 @@ for (const width of [1440, 390]) {
         await expect(page.locator('[data-board-card-editor]')).toHaveCount(0);
         expect(requests.filter(request => request.method === 'PUT' && request.path.endsWith('/card_test')).at(-1).body.baseLlmOptions)
             .toMatchObject({ model: 'gpt-6.1-terra', effort: 'ultra', speed: 'fast' });
-        await page.getByText('Description images', { exact: true }).click();
+        await page.locator('.board-card-title', { hasText: 'Description images' }).click();
         await expect(model).toHaveValue('gpt-6.1-terra');
         await expect(speed).toHaveValue('fast');
         await expect(page.locator('[data-board-launch-effort]')).toHaveValue('ultra');
@@ -4421,7 +4513,7 @@ for (const width of [1440, 390]) {
         await expect(page.locator('[data-board-card-editor]')).toHaveCount(0);
         expect(requests.filter(request => request.method === 'PUT' && request.path.endsWith('/card_test')).at(-1).body.baseLlmOptions)
             .toMatchObject({ model: 'gpt-6-luna', effort: 'max', speed: 'fast' });
-        await page.getByText('Description images', { exact: true }).click();
+        await page.locator('.board-card-title', { hasText: 'Description images' }).click();
         await expect(model).toHaveValue('gpt-6-luna');
         await expect(speed).toHaveValue('fast');
         await expect(page.locator('[data-board-launch-effort]')).toHaveValue('max');
@@ -4434,7 +4526,7 @@ for (const width of [1440, 390]) {
 test('work and discussion actions remain reachable on a narrow screen', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openBoard(page, { assignee: 'base:codex' });
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     for (const name of ['Start work', 'Save']) {
         const button = page.locator('.board-editor-actions-main').getByRole('button', { name, exact: true });
         await expect(button).toBeVisible();
@@ -4479,7 +4571,7 @@ test('attention flags persist, paint a red card with a flag, and can be cleared'
 
 test('a description edit saves without touching the running agent or keeping history', async ({ page }) => {
     const requests = await openBoard(page, { active: true });
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     await page.locator('[data-board-composer="description"] textarea').fill('New scope');
     await page.locator('[data-board-save-card]').click();
     // Saving closes the editor and asks nothing: with a live session on the card there is still
@@ -4488,12 +4580,12 @@ test('a description edit saves without touching the running agent or keeping his
     await expect(page.getByRole('alertdialog')).toHaveCount(0);
     expect(requests.filter(request => request.path.endsWith('/notify'))).toHaveLength(0);
 
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
 });
 
 test('typing @ in a composer opens the file typeahead, the keyboard inserts a reference and Browse is always offered', async ({ page }) => {
     const requests = await openBoard(page);
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     const input = page.locator('[data-board-composer="comment"] textarea');
     const popup = page.locator('[data-board-composer="comment"] [data-board-file-popup]');
     const fileRows = popup.locator('[data-board-file-row]:not([data-board-file-browse])');
@@ -4592,7 +4684,7 @@ for (const width of [1440, 520]) {
     test(`cards link across boards, persist and unlink at ${width}px`, async ({ page }, testInfo) => {
         await page.setViewportSize({ width, height: 900 });
         const requests = await openBoard(page, { relatedCards: true });
-        await page.getByText('Description images', { exact: true }).click();
+        await page.locator('.board-card-title', { hasText: 'Description images' }).click();
         await page.locator('[data-board-link-picker] > summary').click();
         const search = page.locator('[data-board-link-search]');
         const candidateReads = () => requests.filter(request => request.path.endsWith('/links/candidates')).length;
@@ -4637,7 +4729,7 @@ for (const width of [1440, 520]) {
         await page.screenshot({ path: testInfo.outputPath('linked-cards.png') });
 
         await page.locator('[data-board-save-card]').click();
-        await page.getByText('Description images', { exact: true }).click();
+        await page.locator('.board-card-title', { hasText: 'Description images' }).click();
         await expect(page.locator('[data-board-open-linked-card="card_related"]')).toBeVisible();
         await page.locator('[data-board-open-linked-card="card_related"]').click();
         await expect(page.locator('.board-card-modal-dialog .modal-title')).toHaveText('VB-2 · Related work');
@@ -4645,14 +4737,14 @@ for (const width of [1440, 520]) {
         await page.locator('[data-board-unlink-card="card_test"]').click();
         await expect(page.locator('[data-board-count="linked-cards"]')).toHaveText('0');
         await page.locator('[data-board-save-card]').click();
-        await page.getByText('Description images', { exact: true }).click();
+        await page.locator('.board-card-title', { hasText: 'Description images' }).click();
         await expect(page.locator('[data-board-linked-cards]')).toContainText('No cards linked.');
     });
 }
 
 test('link navigation protects draft edits and an unsuccessful link leaves them intact', async ({ page }) => {
     await openBoard(page, { relatedCards: true });
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     await page.locator('#board-card-title').fill('Unsaved title');
     await page.locator('[data-board-link-picker] > summary').click();
     await page.locator('[data-board-link-search]').fill('Related');
@@ -4680,7 +4772,7 @@ test('uploaded Markdown previews safely and preserves Source and card drafts', a
     await page.route('https://attacker.invalid/**', route => { external.push(route.request().url()); return route.abort(); });
     const source = '# CLI Options\n\n**Model settings**\n\n<img src=x onerror="window.__boardXss=1">\n\n'
         + '![remote](https://attacker.invalid/track)\n\n[bad](javascript:alert(1))';
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     await page.locator('#board-card-title').fill('Unsaved Markdown title');
     await page.locator('[data-board-files]').setInputFiles({ name: 'CLI_OPTIONS.MD', mimeType: 'text/markdown', buffer: Buffer.from(source) });
     await page.locator('[data-board-view-attachment="att_uploaded"]').click();
@@ -4725,7 +4817,7 @@ test('PDF previews render onto a canvas and do not execute document actions', as
     await openBoard(page);
     let dialogs = 0;
     page.on('dialog', dialog => { dialogs++; void dialog.dismiss(); });
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     await page.locator('[data-board-files]').setInputFiles({ name: 'scope.PDF', mimeType: 'application/pdf', buffer: pdfFixture() });
     await page.locator('[data-board-view-attachment="att_uploaded"]').click();
     const viewer = page.getByRole('dialog', { name: 'Attachment preview' });
@@ -4740,7 +4832,7 @@ for (const width of [1440, 520]) {
         await page.setViewportSize({ width, height: 900 });
         await openBoard(page);
         await page.screenshot({ path: testInfo.outputPath('board.png') });
-        await page.getByText('Description images', { exact: true }).click();
+        await page.locator('.board-card-title', { hasText: 'Description images' }).click();
         const editor = page.locator('[data-board-card-editor]');
         await expect(editor.locator('[data-board-attachments] .board-attachment-thumb')).toBeVisible();
         const layout = await editor.evaluate(element => ({
@@ -5134,7 +5226,7 @@ for (const width of [1440, 390]) {
         } });
         let reviewReads = 0;
         await page.route('**/api/v1/board/cards/card_test/reviews**', route => { reviewReads++; return route.fulfill({ json: {} }); });
-        await page.getByText('Description images', { exact: true }).click();
+        await page.locator('.board-card-title', { hasText: 'Description images' }).click();
         const editor = page.locator('[data-board-card-editor]');
         await expect(editor.locator('[data-board-reviews]')).toHaveCount(1);
         await expect(editor.locator('[data-review-run], [data-review-settings], [data-review-override]')).toHaveCount(0);
@@ -5439,7 +5531,7 @@ for (const width of [1440, 390]) {
             if (method === 'DELETE') links[0].status = 'revoked';
             return route.fulfill({ json: { success: true, message: method === 'DELETE' ? 'Link revoked.' : 'Link renamed.' } });
         });
-        await page.getByText('Description images', { exact: true }).click();
+        await page.locator('.board-card-title', { hasText: 'Description images' }).click();
         const editor = page.locator('[data-board-card-editor]');
         const panel = editor.locator('[data-card-sharing]');
         await panel.locator('summary').click();
@@ -5537,7 +5629,7 @@ test('Request review shows the staged preview, creates and sends after the discl
         return route.fulfill({ status: 404, json: { error: 'Review request not found.', code: 'not_found' } });
     });
 
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     const editor = page.locator('[data-board-card-editor]');
     await expect(editor).toBeVisible();
     // Header and commit rail read the ledger as soon as the card opens, without expanding the section.
@@ -5629,7 +5721,7 @@ test('Public card links reconcile uncertain creation once and ignore a result af
         await new Promise(resolve => { release = resolve; });
         await route.fulfill({ json: { success: true, message: 'Late creation' } });
     });
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     const panel = page.locator('[data-card-sharing]'); await panel.locator('summary').click();
     await expect(panel).toContainText('No sharing links');
     await panel.getByRole('button', { name: 'Create link', exact: true }).click();
@@ -5967,7 +6059,7 @@ test('unified manual card launch preserves title and comment drafts and prevents
 for (const width of [320,375,768,1024]) test(`shared Board status switches remain draft fields at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
     const requests = await openBoard(page, { assignee: 'base:codex' });
-    await page.getByText('Description images', { exact: true }).click();
+    await page.locator('.board-card-title', { hasText: 'Description images' }).click();
     const editor = page.locator('[data-board-card-editor]');
     const status = editor.getByRole('region', { name: 'Card status' });
     const attention = status.getByRole('switch', { name: 'Needs your attention' });

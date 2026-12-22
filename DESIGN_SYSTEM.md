@@ -535,6 +535,10 @@ Keep native text fields, selection, undo and
 reference autocomplete. A non-interactive overlay marks misspellings with a wavy
 `--color-danger` underline without changing text color or field geometry. Click a
 marked word, right-click it, or press Alt+Down at the word to open suggestions.
+A click leaves the cursor in the word, so it can still be edited by hand: typing, or moving
+the cursor out of the word, closes the suggestions. Right-click and Alt+Down move focus into
+them. Place suggestions below the word, or above it when there is more room there, and never
+over it. List a swapped-letter or missing-apostrophe fix first (`od` offers `do`).
 Use the ordinary opaque action-popover surface and keyboard-focusable buttons for
 replacements, **Ignore word** (this session), and **Add to dictionary** (this browser
 profile). Escape returns focus to the field. There is no **Check spelling** button and

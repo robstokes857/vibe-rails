@@ -696,7 +696,7 @@ test('prompt help inserts every supported variable and saves literal placeholder
     await page.keyboard.press('Escape');
     await expect(variables).toBeHidden();
     await expect(editor).toBeVisible();
-    await expect(prompt).toHaveAttribute('aria-describedby', 'launch-prompt-variable-help');
+    await expect(prompt).toHaveAttribute('aria-describedby', /^launch-prompt-variable-help board-spelling-status-\d+$/);
     await editor.getByLabel('Name', { exact: true }).fill('Variable examples');
     for (const token of tokens) {
         await openVariables.click();
