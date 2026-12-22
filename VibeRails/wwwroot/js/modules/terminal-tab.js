@@ -5,8 +5,9 @@ import { CLOSE_KIND, classifySocketClose, TerminalAutoReconnect, isAutoReconnect
 
 const RESIZE_PREFIX = '__resize__:';
 const ESCAPE_KEY_COMMAND = '__cmd__:escape';
-const INTERRUPT_WINDOW_MS = 2000;
-const INTERRUPT_HINT = 'Press Ctrl+C again within 2 seconds to interrupt.';
+const INTERRUPT_PRESSES = 3;
+const INTERRUPT_WINDOW_MS = 1000;
+const INTERRUPT_HINT = `Press Ctrl+C ${INTERRUPT_PRESSES} times within 1 second to interrupt.`;
 
 // Trailing-edge debounce for the outgoing `__resize__` message to the PTY.
 // Each new `onFitChange` callback restarts this timer (scheduleResizeToPty()
@@ -267,17 +268,24 @@ export class TerminalTab {
 
         const pending = this._pendingInterrupt;
         const now = performance.now();
-        this._cancelInterrupt();
         if (pending && pending.sessionId === sessionId && now < pending.expiresAt) {
-            return true;
+            // Keep the first press's deadline and hint for the whole sequence.
+            pending.presses++;
+            if (pending.presses === INTERRUPT_PRESSES) {
+                this._cancelInterrupt();
+                return true;
+            }
+            event.preventDefault();
+            return false;
         }
 
         event.preventDefault();
+        this._cancelInterrupt();
         // The script agent pane also uses TerminalTab, without a per-tab toast layer.
         const hint = this.manager.toast?.showSmallToast(INTERRUPT_HINT, { autoClose: false })
             ?? this.manager.app.showToast(INTERRUPT_HINT, '', 'info', { compact: true, duration: INTERRUPT_WINDOW_MS });
         this._pendingInterrupt = {
-            sessionId, hint, expiresAt: now + INTERRUPT_WINDOW_MS,
+            sessionId, hint, presses: 1, expiresAt: now + INTERRUPT_WINDOW_MS,
             timer: setTimeout(() => this._cancelInterrupt(), INTERRUPT_WINDOW_MS)
         };
         return false;

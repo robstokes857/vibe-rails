@@ -367,8 +367,9 @@ connected. `terminal-board-card.spec.js` covers both.
 
 **Terminal Ctrl+C (VIBE-431).** `VibeTerminal` handles copy first. With no selection,
 `TerminalTab` lets xterm send Ctrl+C immediately in a shell. In an LLM tab the first press
-shows a two-second hint outside xterm. Only a second non-repeating keydown in the same
-focused tab and session reaches xterm's normal input path. Copy, blur, deactivation and
+shows a hint outside xterm and starts a fixed one-second window. Only the third distinct
+press in that window, in the same focused tab and session, reaches xterm's normal input
+path. Holding the key never counts as another press. Copy, blur, deactivation and
 disconnect cancel the pending interrupt. Keep this check on keyboard events so pasted and
 programmatic input stay unchanged. See `UITests/tests/terminal-input-focus.spec.js`.
 

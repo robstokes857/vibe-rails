@@ -2,7 +2,7 @@ const { test, expect } = process.env.VIBERAILS_TERMINAL_INPUT_STATIC === '1'
     ? require('@playwright/test')
     : require('./fixtures');
 const CODEX_ESCAPE = '__cmd__:escape';
-const INTERRUPT_HINT = 'Press Ctrl+C again within 2 seconds to interrupt.';
+const INTERRUPT_HINT = 'Press Ctrl+C 3 times within 1 second to interrupt.';
 const input = received => received.filter(message => !message.startsWith('__resize__:'));
 
 // Real DOM, xterm, Monaco and physical key events, with an intercepted WS peer.
@@ -67,7 +67,7 @@ test('physical Escape reaches the WebSocket peer from xterm', async ({ page }) =
     await expectEscapeDelivered(page, received);
 });
 
-test('LLM Ctrl+C needs a fresh press within two seconds and sends only one interrupt', async ({ page }) => {
+test('LLM Ctrl+C sends one interrupt on the third distinct press within one second', async ({ page }) => {
     const received = await openTerminal(page);
     const hint = page.locator('.vb-terminal-toast-layer [role="status"]').getByText(INTERRUPT_HINT);
     await page.clock.install();
@@ -75,12 +75,15 @@ test('LLM Ctrl+C needs a fresh press within two seconds and sends only one inter
     await page.keyboard.down('Control');
     await page.keyboard.down('c');
     await page.keyboard.down('c'); // auto-repeat
-    await page.clock.runFor(1999);
+    await page.clock.runFor(500);
+    await expect(hint).toBeVisible();
+    await page.keyboard.up('c');
+    await page.keyboard.press('c');
+    await page.clock.runFor(499);
     await expect(hint).toBeVisible();
     expect(input(received)).toEqual([]);
-    await page.keyboard.up('c');
     await page.keyboard.down('c');
-    await page.keyboard.down('c');
+    await page.keyboard.down('c'); // auto-repeat after confirmation
     await page.keyboard.up('c');
     await page.keyboard.up('Control');
     await page.clock.runFor(250);
@@ -89,13 +92,16 @@ test('LLM Ctrl+C needs a fresh press within two seconds and sends only one inter
 
     await page.keyboard.down('Control');
     await page.keyboard.down('c');
-    await page.clock.runFor(1750);
-    await page.keyboard.down('c'); // must not extend the window
+    await page.clock.runFor(750);
+    await page.keyboard.up('c');
+    await page.keyboard.down('c'); // a second press must not extend the window
+    await page.keyboard.down('c'); // auto-repeat must not confirm
     await page.clock.runFor(500);
     await page.keyboard.down('c'); // must not re-arm after expiry
     await page.keyboard.up('c');
     await page.keyboard.up('Control');
     await expect(hint).toHaveCount(0);
+    await page.keyboard.press('Control+c');
     await page.keyboard.press('Control+c');
     await page.clock.runFor(250);
     await expect(hint).toBeVisible();
@@ -116,6 +122,7 @@ test('Ctrl+C copies and clears a selection without arming an interrupt on repeat
     const selection = () => page.evaluate(() =>
         window.app.terminalController.manager.getActiveTab().instance.terminal.getSelection());
     const hint = page.getByText(INTERRUPT_HINT);
+    await page.keyboard.press('Control+c');
     await page.keyboard.press('Control+c');
     await expect(hint).toBeVisible();
     await select();
@@ -153,13 +160,16 @@ test('Ctrl+C confirmation is lost on tab changes and session replacement', async
         await expect(page.locator('.xterm-helper-textarea:visible')).toBeFocused();
     };
     await page.keyboard.press('Control+c');
+    await page.keyboard.press('Control+c');
     await switchTo('other');
     await page.keyboard.press('Control+c');
     await switchTo('escape-fixture');
     await page.keyboard.press('Control+c');
+    await page.keyboard.press('Control+c');
     await page.evaluate(() => {
         window.app.terminalController.manager.getActiveTab().state.sessionId = 'replacement';
     });
+    await page.keyboard.press('Control+c');
     await page.keyboard.press('Control+c');
     await page.keyboard.type('x');
     await expect.poll(() => input(received)).toEqual(['x']);
