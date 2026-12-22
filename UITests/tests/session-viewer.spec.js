@@ -170,17 +170,36 @@ test('independent instances, patch/events, playback, rewind and complete disposa
     await expect(page.frameLocator('#host iframe').locator('#play')).toBeEnabled();
     expect(errors).toEqual([]);
 });
-test('a light terminal theme keeps a dark-mode CLI\'s pale text readable in the replay', async ({page}) => {
+// A CLI in its dark mode, on a light theme: each word in a color that would vanish there, then two that would not.
+const paleWords = { truecolor: '\x1b[38;2;255;255;255m', indexed: '\x1b[38;5;231m', paper: '\x1b[38;2;250;252;253m', muted: '\x1b[38;2;153;153;153m',
+    turned: '\x1b[7;38;2;55;55;55;48;2;255;255;255m', plain: '\x1b[48;2;34;92;43m', boxed: '\x1b[48;2;55;55;55;38;2;255;255;255m', usual: '' };
+for (const width of [1280, 390]) test(`a light terminal theme keeps a dark-mode CLI's pale text readable in the replay at ${width}px`, async ({page}) => {
+    await page.setViewportSize({width,height:844});
     await page.addInitScript(() => localStorage.setItem('viberails_terminal_theme', 'salar'));
     await shell(page);
-    const frame = await mount(page, {}, {...envelope, sessionLogs:[
-        { id:1,timestampUtc:new Date(started).toISOString(),rawBytes:Buffer.from('\x1b[38;2;255;255;255mpale words\x1b[0m').toString('base64') }]});
-    const words = frame.locator('#terminal .xterm-rows span', {hasText:'pale words'});
-    await expect(words).toBeVisible();
-    // White on the theme's near-white background is 1.02:1. The live terminal asks for 4.5 on a light theme.
-    const luminance = await words.evaluate(element => { const [r,g,b] = getComputedStyle(element).color.match(/\d+/g)
-        .map(value => value/255).map(value => value <= .04045 ? value/12.92 : ((value+.055)/1.055)**2.4); return .2126*r+.7152*g+.0722*b; });
-    expect((0.97+.05)/(luminance+.05)).toBeGreaterThan(4);
+    const frame = await mount(page, {}, {...envelope, sessionLogs:[{ id:1,timestampUtc:new Date(started).toISOString(),
+        rawBytes:Buffer.from(Object.entries(paleWords).map(([word, color]) => `${color}${word}\x1b[0m`).join('\r\n')).toString('base64') }]});
+    // The color of a word and what is behind it, as computed by the browser.
+    const colors = (screen, word) => frame.locator(`${screen} span`, {hasText:word}).first().evaluate(element => {
+        let paper = element;
+        while (getComputedStyle(paper).backgroundColor === 'rgba(0, 0, 0, 0)') paper = paper.parentElement;
+        return [getComputedStyle(element).color, getComputedStyle(paper).backgroundColor];
+    });
+    const contrast = pair => {
+        const [dark, light] = pair.map(color => color.match(/\d+/g).map(value => value/255).map(value => value <= .04045 ? value/12.92 : ((value+.055)/1.055)**2.4))
+            .map(([r,g,b]) => .2126*r+.7152*g+.0722*b).sort((a,b) => a-b);
+        return (light+.05)/(dark+.05);
+    };
+    // On a phone the HTML screen is the one people see, and xterm.js is still there to compare it with.
+    const screen = width > 720 ? '#terminal .xterm-rows' : '#html-screen';
+    await expect(frame.locator(screen)).toBeVisible();
+    await expect(frame.locator(screen)).toContainText('usual');
+    for (const word of Object.keys(paleWords)) {
+        const pair = await colors(screen, word);
+        expect(contrast(pair), `${word}: ${pair.join(' on ')}`).toBeGreaterThanOrEqual(4.5);
+        expect(pair, `${word} is what xterm.js draws`).toEqual(await colors('#terminal .xterm-rows', word));
+    }
+    expect(await colors(screen, 'boxed')).toEqual(['rgb(255, 255, 255)', 'rgb(55, 55, 55)']);
 });
 
 test('recording library and replay use the chat title ahead of a linked Board card', async ({page}) => {

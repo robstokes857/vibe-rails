@@ -146,8 +146,8 @@ the app's outline register. `session-viewer-timeline.test.mjs` fails if a token 
 app. The xterm palette is the live terminal's: VibeTerminal's default, or the Terminal settings
 theme saved in `localStorage.viberails_terminal_theme` and listed by
 `../assets/xterm/terminal-themes.js` (optional; without it the default applies). A light theme raises
-the minimum contrast to 4.5, as the live terminal does. The saved cursor color and shape are not
-used here. The editor uses
+the minimum contrast to 4.5, as the live terminal does, and the readable screen on a phone applies
+the same rule. The saved cursor color and shape are not used here. The editor uses
 the app's `viberails-dark` colors. The iframe does not follow the VS Code theme bridge.
 
 ## Mobile

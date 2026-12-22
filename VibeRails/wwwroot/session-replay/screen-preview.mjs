@@ -22,9 +22,46 @@ function color(cell, foreground, palette) {
     return `rgb(${[Math.floor(index / 36), Math.floor(index / 6) % 6, index % 6].map(i => levels[i]).join(',')})`;
 }
 
-function attributes(cell, theme) {
+const channels = value => value[0] === '#' ? [1, 3, 5].map(at => parseInt(value.slice(at, at + 2), 16)) : value.match(/\d+/g).map(Number);
+
+function luminance(rgb) {
+    const [r, g, b] = rgb.map(value => value / 255).map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4);
+    return .2126 * r + .7152 * g + .0722 * b;
+}
+
+function contrast(first, second) {
+    const [dark, light] = [luminance(first), luminance(second)].sort((a, b) => a - b);
+    return (light + .05) / (dark + .05);
+}
+
+function moveToward(end, ink, paper, least) {
+    let rgb = ink;
+    while (contrast(rgb, paper) < least && rgb.some(channel => channel !== end)) {
+        rgb = rgb.map(channel => channel + Math.sign(end - channel) * Math.ceil(.1 * Math.abs(end - channel)));
+    }
+    return rgb;
+}
+
+// xterm.js's minimumContrastRatio, step for step, so this screen and xterm agree here too. The replay asks for
+// it on a light theme, where a CLI in its dark mode writes white on white. First toward the side the text is
+// already on, black or white; toward the other when that one ends too soon.
+function readable(text, background, least) {
+    const [ink, paper] = [channels(text), channels(background)];
+    if (contrast(ink, paper) >= least) return text;
+    const near = luminance(ink) < luminance(paper) ? 0 : 255;
+    const [first, second] = [near, 255 - near].map(end => moveToward(end, ink, paper, least));
+    const best = contrast(first, paper) >= least || contrast(first, paper) > contrast(second, paper) ? first : second;
+    return `rgb(${best.join(',')})`;
+}
+
+// Box, block and Powerline glyphs, whose color xterm.js leaves alone: they continue a neighbour's background.
+const drawing = /^[\u2500-\u259f\ue0a4-\ue0d6]/;
+
+function attributes(cell, text, theme) {
     let fg = color(cell, true, theme.palette), bg = color(cell, false, theme.palette);
     if (cell.isInverse()) [fg, bg] = [bg || theme.background, fg || theme.foreground];
+    const recorded = fg || theme.foreground, shown = theme.ink(recorded, bg || theme.background);
+    if (shown !== recorded && !drawing.test(text)) fg = shown;
     return { fg, bg, bold: !!cell.isBold(), italic: !!cell.isItalic(), dim: !!cell.isDim(),
         underline: !!cell.isUnderline(), strike: !!cell.isStrikethrough() };
 }
@@ -46,6 +83,12 @@ function sliceRuns(runs, start, end) {
 
 export function readScreen(terminal) {
     const buffer = terminal.buffer.active, lines = [], theme = colors(terminal.options?.theme);
+    const least = terminal.options?.minimumContrastRatio || 1, inks = new Map();
+    theme.ink = (text, background) => { // A screen has few pairs of colors and thousands of cells.
+        const pair = `${text} ${background}`;
+        if (!inks.has(pair)) inks.set(pair, readable(text, background, least));
+        return inks.get(pair);
+    };
     // baseY is the live screen, regardless of where the xterm viewport is scrolled.
     for (let row = 0; row < terminal.rows; row++) {
         const line = buffer.getLine(buffer.baseY + row), runs = [];
@@ -53,7 +96,7 @@ export function readScreen(terminal) {
             const cell = line.getCell(col);
             if (!cell || cell.getWidth() === 0) continue; // second cell of a wide glyph
             const text = cell.isInvisible() ? ' '.repeat(cell.getWidth()) : cell.getChars() || ' ';
-            appendRun(runs, text, attributes(cell, theme));
+            appendRun(runs, text, attributes(cell, text, theme));
         }
         lines.push({ runs, wrapped: !!line?.isWrapped });
     }
