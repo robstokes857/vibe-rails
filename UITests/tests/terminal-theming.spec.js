@@ -6,11 +6,11 @@ const { test, expect } = process.env.VIBERAILS_TERMINAL_INPUT_STATIC === '1'
 // intercepted WebSocket peer standing in for the PTY. The rules are in terminal-appearance.js. What
 // must stay true whatever is chosen:
 // - nothing is sent to the PTY, and the grid, the text and the scroll position do not move;
-// - the program owns the cursor: hidden stays hidden, and its own shape wins where the renderer can;
+// - the program owns the cursor: hidden stays hidden, and its own shape wins until it resets it;
 // - Codex's cursor stays hidden while it streams (its status-line hop), and no other CLI's ever is.
 // Colors are read from screenshots, because what is drawn is the point.
 
-const { CURSOR, choose, drawnShape, expectCursor, inTab, openPanel, openTerminal, waitForConnectedTab } =
+const { CURSOR, cellColor, cellColors, choose, drawnShape, expectCursor, inTab, openPanel, openTerminal, rgb, strongestContrast, waitForConnectedTab } =
     require('./terminal-theming-fixtures');
 
 test('every theme, shape and color leaves the PTY, the grid, the text and the scroll position alone', async ({ page }) => {
@@ -54,9 +54,14 @@ for (const renderer of ['webgl', 'canvas', 'dom']) {
             await expectCursor(page).toBe(shape);
         }
 
-        // The vendored Canvas addon predates per-program shapes and keeps drawing the saved one.
+        // What the program asks for wins over the saved bar, also over one chosen later, until it resets.
         send('\x1b[4 q');
-        await expectCursor(page).toBe(renderer === 'canvas' ? 'bar' : 'underline');
+        await expectCursor(page).toBe('underline');
+        send('\x1b[2 q');
+        await expectCursor(page).toBe('block');
+        for (const shape of ['underline', 'bar']) await choose(page, 'cursor-shape', shape);
+        await page.waitForTimeout(200);
+        expect(await drawnShape(page)).toBe('block');
         send('\x1b[0 q');
         await expectCursor(page).toBe('bar');
 
@@ -68,6 +73,32 @@ for (const renderer of ['webgl', 'canvas', 'dom']) {
         expect(await drawnShape(page)).toBe('none');
         send('\x1b[?25h');
         await expectCursor(page).toBe('block');
+    });
+
+    test(`${renderer}: selected text stands out in the theme's own highlight and can still be read`, async ({ page }) => {
+        await openTerminal(page, { cli: 'claude', renderer, output: '\x1b[2J\x1b[H\r\n  SELECTED WORDS      \r\n  not these' });
+        await page.locator('.xterm-screen').click();
+        for (const theme of ['focusDark', 'obsidian', 'dracula', 'shadesOfPurple', 'parchment']) {
+            await choose(page, 'theme', theme);
+            await inTab(page, '(tab, vibe, term) => term.select(2, 1, 20)');
+            await page.waitForTimeout(150);
+            // Row 1 is two words and then blanks, all selected. The same blanks in row 2 are not.
+            const [highlight, paper] = [await cellColor(page, 1, 18, 3), await cellColor(page, 2, 18, 3)];
+            const wanted = rgb(await page.evaluate(key => window.CXL_THEMES[key].selectionBackground, theme));
+            highlight.forEach((channel, index) => expect(Math.abs(channel - wanted[index]), `${theme}: ${highlight} for ${wanted}`).toBeLessThanOrEqual(2));
+            expect(await strongestContrast(page, [highlight], paper), `${theme}: highlight on the page`).toBeGreaterThan(1.4);
+            // 3 is the least xterm.js itself lets text have against its background.
+            expect(await strongestContrast(page, await cellColors(page, 1, 2, 14), highlight), `${theme}: words on the highlight`).toBeGreaterThan(3);
+        }
+    });
+
+    test(`${renderer}: a new cursor shape keeps the colors a program has set for itself`, async ({ page }) => {
+        const { send } = await openTerminal(page, { cli: 'claude', renderer, saved: { viberails_terminal_theme: 'glacier' } });
+        send('\x1b]4;1;rgb:12/34/56\x07\x1b[6;3H\x1b[41m        \x1b[0m');
+        await expect.poll(() => cellColor(page, 5, 3, 6)).toEqual([0x12, 0x34, 0x56]);
+        for (const shape of ['bar', 'underline', 'block']) await choose(page, 'cursor-shape', shape);
+        await page.waitForTimeout(200);
+        expect(await cellColor(page, 5, 3, 6)).toEqual([0x12, 0x34, 0x56]);
     });
 
     test(`${renderer}: Codex's cursor stays hidden while it streams, in any shape`, async ({ page }) => {

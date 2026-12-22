@@ -8,8 +8,8 @@
  *   name    shown in the picker
  *   family  'vibe', designed for Vibe Rails and listed first, or 'classic', a well-known palette
  *   tone    'dark' or 'light'; a light theme also raises xterm.js's minimum contrast (terminal-appearance.js)
- *   the rest are xterm.js colours, all of them, as #rrggbb. Not rgba(): the Canvas renderer paints a
- *   translucent selection over the text and hides it.
+ *   the rest are xterm.js colours, all of them, as #rrggbb. selectionBackground is the highlight as it is
+ *   seen; terminal-appearance.js makes it see-through for xterm.js, which would thin out a solid one.
  *
  * Tests/wwwroot/js/terminal-themes.test.mjs measures every theme: body, dim and muted text, each accent,
  * the selection, the cursor and, for 'vibe' themes, red against green for colour-blind readers.

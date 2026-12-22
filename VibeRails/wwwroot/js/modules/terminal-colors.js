@@ -31,6 +31,21 @@ export function toHexColor(rgb) {
     return `#${rgb.map(channel => channel.toString(16).padStart(2, '0')).join('')}`;
 }
 
+/**
+ * The most see-through color that, painted over `base`, gives `color`, as #rrggbbaa. Whatever else lies
+ * under it shows through as much as it can. Never quite solid (254 of 255).
+ */
+export function overlayColor(color, base) {
+    const cover = color.map((channel, index) => {
+        const room = channel > base[index] ? 255 - base[index] : base[index];
+        return room ? Math.abs(channel - base[index]) / room : 0;
+    });
+    const alpha = Math.min(254, Math.max(1, Math.ceil(Math.max(...cover) * 255)));
+    const paint = color.map((channel, index) =>
+        Math.min(255, Math.max(0, Math.round(base[index] + (channel - base[index]) * 255 / alpha))));
+    return toHexColor([...paint, alpha]);
+}
+
 function luminance(rgb) {
     const [red, green, blue] = rgb.map((channel) => {
         const value = channel / 255;

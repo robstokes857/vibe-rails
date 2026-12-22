@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { contrastRatio, mixColors, parseTerminalColor } from '../../../VibeRails/wwwroot/js/modules/terminal-colors.js';
+import { contrastRatio, mixColors, overlayColor, parseTerminalColor } from '../../../VibeRails/wwwroot/js/modules/terminal-colors.js';
 import { DEFAULT_TERMINAL_THEME } from '../../../VibeRails/wwwroot/js/modules/vibe-terminal.js';
 
 // The catalogue in assets/xterm/terminal-themes.js, measured. Before December 2026 the 16 themes had
@@ -91,6 +91,19 @@ test('Vibe Rails themes: the selection and the cursor stand out and stay readabl
         atLeast(textOnSelection, 7, `${key} selected text`);
         atLeast(on('cursor'), 4.5, `${key} cursor`);
         atLeast(letterInCursor, 4.5, `${key} letter under the cursor`);
+    }
+});
+
+test('the Canvas renderer paints the selection over the text: same highlight, and the text still reads', () => {
+    for (const [key, theme] of THEMES) {
+        const { rgb } = measure(theme);
+        const overlay = overlayColor(rgb.selectionBackground, rgb.background);
+        const cover = parseInt(overlay.slice(7), 16) / 255;
+        assert.ok(cover < 1, `${key}: xterm.js would thin a solid selection to 30%`);
+        const over = under => mixColors(parseTerminalColor(overlay), under, cover);
+        over(rgb.background).forEach((channel, index) =>
+            assert.ok(Math.abs(channel - rgb.selectionBackground[index]) <= 1, `${key} shows its own highlight`));
+        atLeast(contrastRatio(over(rgb.foreground), rgb.selectionBackground), 3.5, `${key} selected text under the highlight`);
     }
 });
 

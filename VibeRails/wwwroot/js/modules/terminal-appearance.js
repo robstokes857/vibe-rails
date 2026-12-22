@@ -13,8 +13,10 @@
 //    It swaps the theme's two cursor colors while output streams, so a chosen color travels inside the
 //    theme and never as a separate option.
 //  - Nothing saved means nothing written: a tab nobody themed keeps the options it was created with.
+//  - A new shape writes the shape and nothing else. Writing the theme also puts back every ANSI color the
+//    program in the terminal has changed for itself (OSC 4), so only a new theme or cursor color does that.
 
-import { contrastRatio, mixColors, parseTerminalColor, toHexColor } from './terminal-colors.js';
+import { contrastRatio, mixColors, overlayColor, parseTerminalColor, toHexColor } from './terminal-colors.js';
 import { DEFAULT_TERMINAL_THEME } from './vibe-terminal.js';
 
 export const THEME_STORAGE_KEY = 'viberails_terminal_theme';
@@ -106,19 +108,29 @@ export function letterColorFor(cursor, theme) {
         .find(color => contrastRatio(parseTerminalColor(color), filled) >= MIN_LETTER_CONTRAST);
 }
 
+// xterm.js thins a solid selection to 30%, and its Canvas renderer paints that over the text: as good as
+// invisible. Given a see-through color it paints it as it is, so every renderer shows the theme's highlight.
+function withSeeThroughSelection(colors) {
+    const [selection, background] = [colors.selectionBackground, colors.background].map(parseTerminalColor);
+    return { ...colors, selectionBackground: overlayColor(selection, background) };
+}
+
 /** The full set of xterm.js colors for the saved choices, with the chosen cursor color in place. */
 export function resolveTerminalTheme({ theme, cursorColor }) {
-    const { name, family, tone, ...colors } = { ...DEFAULT_TERMINAL_THEME, ...themeFor(theme) };
+    const chosen = themeFor(theme);
+    const { name, family, tone, ...own } = { ...DEFAULT_TERMINAL_THEME, ...chosen };
+    const colors = chosen ? withSeeThroughSelection(own) : own;
     if (!cursorColor) return colors;
     const cursor = visibleCursorColor(cursorColor, colors.background);
     return { ...colors, cursor, cursorAccent: letterColorFor(cursor, colors) };
 }
 
-/** Puts the saved choices on one terminal (a VibeTerminal). */
-export function applyAppearance(vibeTerminal, appearance) {
+/** Puts the saved choices on one terminal (a VibeTerminal): all of them, or what `changed`, one choice, needs. */
+export function applyAppearance(vibeTerminal, appearance, changed = '') {
     if (!vibeTerminal) return;
+    vibeTerminal.setCursorShape(appearance.cursorShape);
+    if (changed === 'cursorShape') return;
     const light = themeFor(appearance.theme)?.tone === 'light';
     vibeTerminal.setTheme(resolveTerminalTheme(appearance),
         light ? { minimumContrastRatio: LIGHT_THEME_MIN_CONTRAST } : {});
-    vibeTerminal.setCursorShape(appearance.cursorShape);
 }

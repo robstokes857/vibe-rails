@@ -365,6 +365,12 @@ showed a false "taken over" warning. Keep the guard when re-vendoring;
 in its own `try`, logging `[TerminalTeardown]`, so one xterm failure never keeps another tab
 connected. `terminal-board-card.spec.js` covers both.
 
+**Vendored Canvas addon cursor shape (2026-12-22, VIBE-436).** `addon-canvas.js` reads the shape a
+program asked for (`_coreService.decPrivateModes.cursorStyle`) before the `cursorStyle` option, in the
+four places it reads that option, as the WebGL addon and the DOM renderer do. The Canvas addon
+predates that field, so a shape saved in Terminal settings replaced the one a program had asked for.
+Reapply the edit when re-vendoring; `xterm-canvas-cursor.test.mjs` fails without it.
+
 **Terminal Ctrl+C (VIBE-431).** `VibeTerminal` handles copy first. With no selection,
 `TerminalTab` lets xterm send Ctrl+C immediately in a shell. In an LLM tab the first press
 shows a hint outside xterm and starts a fixed one-second window. Only the third distinct
@@ -405,11 +411,17 @@ DESIGN_SYSTEM.md, "Desktop terminal themes and cursor".
 - **A choice only repaints.** It writes four xterm.js options (`theme`, `minimumContrastRatio`,
   `cursorStyle`, `cursorWidth`), none of which changes the grid. Never fit, resize, reset, write to or
   focus a terminal from here, and send nothing to the PTY. With nothing saved, nothing is written.
+  A new shape writes only the shape: writing the theme also puts back every ANSI color the program
+  has changed for itself (OSC 4), so only a new theme or cursor color may do that.
 - **The program owns the cursor.** xterm.js 6 keeps a program's shape request (DECSCUSR) apart from
-  `cursorStyle` and lets it win; Codex resets its request every frame, so it follows the saved shape.
-  The vendored Canvas addon predates that and always draws the saved shape. `cursorBlink` stays false.
+  `cursorStyle` and lets it win in every renderer (Canvas through the patch above); Codex resets its
+  request every frame, so it follows the saved shape. `cursorBlink` stays false.
 - **Codex suppression is unchanged.** `suppressCursorDuringOutput` hides the cursor by swapping the
   theme's two cursor colors, so a chosen color goes inside the theme, never into an option of its own.
+- **Selection.** The catalogue has the highlight as it is seen. xterm.js thins a solid selection to
+  30%, and its Canvas renderer paints that over the text, which is as good as invisible. So
+  `resolveTerminalTheme` passes the most see-through color that gives the same highlight, and every
+  renderer shows it. Default keeps the color an untouched terminal has.
 - **Light themes** raise the minimum contrast from 3 to 4.5, because a CLI in its dark mode writes
   pale text. The replayer does the same.
 - **Adding a theme.** Add an entry with every color as `#rrggbb`, next to the theme it looks most

@@ -339,7 +339,7 @@ export class TerminalSettings {
         saveAppearanceChoice(field, value);
         this._appearance = { ...(this._appearance ?? loadAppearance()), [field]: value };
         for (const tab of this._manager.tabs.values()) {
-            applyAppearance(tab.instance.vibeTerminal, this._appearance);
+            applyAppearance(tab.instance.vibeTerminal, this._appearance, field);
         }
         this._syncTerminalSurround();
         this._appearancePicker?.update(this._appearance);

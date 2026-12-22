@@ -114,6 +114,15 @@ test('the resolved theme is xterm.js colors only, with the chosen cursor inside 
     assert.equal(custom.background, themed.background);
 });
 
+test('a theme\'s selection reaches xterm.js see-through, and the default one as it always was', () => {
+    for (const theme of Object.keys(window.CXL_THEMES)) {
+        assert.match(resolveTerminalTheme({ theme, cursorColor: '' }).selectionBackground, /^#[0-9a-f]{6}(?!ff)[0-9a-f]{2}$/, theme);
+    }
+    for (const cursorColor of ['', '#ff789d']) {
+        assert.equal(resolveTerminalTheme({ theme: '', cursorColor }).selectionBackground, DEFAULT_TERMINAL_THEME.selectionBackground);
+    }
+});
+
 test('whatever cursor color is chosen, it can be seen on every theme and the letter in it read', () => {
     const colors = [...CURSOR_COLORS.map(color => color.value), '#000000', '#1e1e1e', '#808080', '#0000ff', '#ffff00'];
     for (const theme of ['', ...Object.keys(window.CXL_THEMES)]) {
@@ -145,6 +154,17 @@ test('applying a choice writes four repaint-only options and touches nothing els
     assert.doesNotThrow(() => applyAppearance(null, DEFAULTS));
     const disposed = Object.assign(recordingTerminal().vibe, { _terminal: null });
     assert.doesNotThrow(() => applyAppearance(disposed, { theme: 'glacier', cursorColor: '', cursorShape: 'bar' }));
+});
+
+test('a new shape never writes the theme, which would undo ANSI colors the program set for itself', () => {
+    const { vibe, options, writes } = recordingTerminal();
+    const { settings } = settingsWith([vibe], { [THEME_STORAGE_KEY]: 'cochineal' });
+    settings.applyAppearanceChoice('cursorShape', 'bar');
+    assert.deepEqual(writes, ['cursorStyle', 'cursorWidth']);
+    assert.equal(options.cursorStyle, 'bar');
+
+    settings.applyAppearanceChoice('cursorColor', '#ffba5c');
+    assert.ok(writes.includes('theme'), 'a cursor color is part of the theme');
 });
 
 test('a theme chosen while Codex streams stays hidden, then shows in the chosen color', () => {

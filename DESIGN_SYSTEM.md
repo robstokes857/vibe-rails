@@ -1146,6 +1146,7 @@ itself (Aurora, Ember). Never give one a railway name. A new one meets every lin
 | Muted text (ANSI bright black), and each accent in both strengths | 4.5:1 |
 | Claude Code's own fixed colors, on a dark theme | 4.5:1 |
 | Selection; text on the selection | 1.5:1; 7:1 |
+| Selected text on the Canvas renderer, which paints the highlight over it | 3.5:1 |
 | Cursor; the letter under a block cursor | 4.5:1; 4.5:1 |
 | Red and green | Distinct with protanopia and deuteranopia |
 
