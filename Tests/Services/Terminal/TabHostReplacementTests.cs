@@ -185,12 +185,30 @@ public sealed class TabHostReplacementTests : IAsyncDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(() => host.CreateTabAsync(TestContext.Current.CancellationToken));
     }
 
-    private TerminalTabHostService Host()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARejectedHostStartShowsOnlyTheSafeRepairMessage(bool fromBoard)
+    {
+        var host = Host(HttpStatusCode.BadRequest);
+        _child = (_, _) => Task.FromResult(System.Text.Json.JsonSerializer.Serialize(
+            new { error = Pty.Net.BundledConsoleHostException.RepairMessage }));
+        AddChild("broken");
+        var failure = await Record.ExceptionAsync(() => host.StartSessionAsync("broken",
+            new(Cli: "codex") { Start = fromBoard ? SessionStart.Board(null) : SessionStart.TerminalCli },
+            TestContext.Current.CancellationToken));
+        Assert.NotNull(failure);
+        if (fromBoard) Assert.IsType<VibeRails.Services.Board.BoardValidationException>(failure);
+        else Assert.IsType<InvalidOperationException>(failure);
+        Assert.Equal(Pty.Net.BundledConsoleHostException.RepairMessage, failure.Message);
+    }
+
+    private TerminalTabHostService Host(HttpStatusCode responseStatus = HttpStatusCode.OK)
     {
         var handler = new ChildHandler(async (request, ct) =>
         {
             lock (_requests) _requests.Add(request.RequestUri!.AbsolutePath);
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(await _child(request, ct)) };
+            return new HttpResponseMessage(responseStatus) { Content = new StringContent(await _child(request, ct)) };
         });
         var factory = new Mock<IHttpClientFactory>();
         factory.Setup(value => value.CreateClient(It.IsAny<string>())).Returns(() => new HttpClient(handler, disposeHandler: false));

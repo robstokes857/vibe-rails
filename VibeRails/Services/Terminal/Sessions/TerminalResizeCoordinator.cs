@@ -169,6 +169,11 @@ internal static class TerminalResizeCoordinator
             "[Terminal] Resized PTY {OldCols}x{OldRows} -> {Cols}x{Rows} (source={Source}, localWebViewer={LocalWebViewer}) session={SessionId}",
             oldCols, oldRows, cols, rows, source, terminal.HasLocalWebViewer, sessionId);
 
+        // A bundled native relay repaints the visible grid directly on Resized, including
+        // alternate-screen programs. Ctrl+L would be an unsolicited key in their input.
+        if (source == TerminalIoSource.LocalCli && terminal.ConsoleHost == Pty.Net.PtyConsoleHost.Bundled)
+            return;
+
         var nativeConsoleRepaint = NeedsNativeConsoleRepaint(terminal, source);
         if (EnableDebouncedRedrawOnResize || nativeConsoleRepaint)
         {
@@ -195,7 +200,8 @@ internal static class TerminalResizeCoordinator
     /// buffer. When that window is resized, the console reflows the cells it has already painted —
     /// and an alternate-screen TUI is a diff renderer, so its model still says those cells are
     /// correct and it never repaints them. The result is permanently shredded/rewrapped output.
-    /// A debounced repaint is the only thing that clears that residue.
+    /// The bundled host's relay paints the visible grid directly. Other hosts still
+    /// rely on a debounced redraw request for alternate-screen applications.
     ///
     /// <para>
     /// Deliberately narrow on two axes. <see cref="TerminalIoSource.LocalCli"/> is exactly the

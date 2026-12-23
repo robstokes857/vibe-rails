@@ -176,6 +176,23 @@ function createTab(state, { apiCall } = {}) {
     return { tab, events, sockets };
 }
 
+test('a refused terminal start shows the server repair instructions without connecting', async () => {
+    const message = 'Repair or reinstall VibeRails for Windows x64.';
+    const notices = [];
+    const { tab, sockets } = createTab({ hasActiveSession: false, sessionId: null }, {
+        async apiCall(path, method, body, options) {
+            assert.equal(path, '/api/v1/terminal/tabs/tab-1/start');
+            assert.equal(method, 'POST');
+            throw new Error(options?.preferErrorResponseMessage ? message : 'API call failed: Bad Request');
+        }
+    });
+    tab.manager.app.showToast = (...args) => notices.push(args);
+    assert.equal(await tab.startSession({ cli: 'shell' }), false);
+    assert.deepEqual(notices, [['Could not start terminal', message, 'error', { requireDismiss: true }]]);
+    assert.equal(tab.state.status, 'not-started');
+    assert.equal(sockets.length, 0);
+});
+
 test('a session whose host is known attaches without a status read, host first', () => {
     const { tab, events, sockets } = createTab(
         { consoleHost: 'bundled', consoleHostSessionId: 'session-1' });

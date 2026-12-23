@@ -8,22 +8,52 @@ namespace VibeRails.Services.Terminal.Consumers;
 /// <para>
 /// This is the <b>only</b> consumer that writes to the real OS console, so it is the only place a
 /// nested-terminal concern belongs. It runs the stream through
-/// <see cref="NativeConsoleOutputFilter"/> first to keep the inner PTY's window-geometry requests
+/// <see cref="NativeConsoleOutputFilter"/> first to keep the inner PTY's window-control requests
 /// and server-answered queries out of the outer console. Every other
 /// consumer — DB recording, web viewer, remote viewer — still receives the unmodified stream.
 /// </para>
 /// </summary>
-/// <param name="bundledConsoleHost">Whether the PTY's server already answers terminal queries.</param>
-public sealed class ConsoleOutputConsumer(bool bundledConsoleHost = false) : ITerminalConsumer
+public sealed class ConsoleOutputConsumer : ITerminalConsumer
 {
-    private readonly NativeConsoleOutputFilter _filter = new(bundledConsoleHost);
+    private readonly NativeConsoleOutputFilter _filter;
+    private readonly TextWriter _output;
+    private readonly Terminal? _nativeTerminal;
+    private bool _clearOnFirstOutput;
+    private bool _repaintPending;
     private int _loggedDrops;
+
+    /// <summary>Mirrors a native session into the console that launched it.</summary>
+    public ConsoleOutputConsumer(Terminal terminal) : this(terminal, Console.Out, Console.IsOutputRedirected) { }
+
+    internal ConsoleOutputConsumer(Terminal terminal, TextWriter output, bool redirected)
+    {
+        var bundled = terminal.ConsoleHost == Pty.Net.PtyConsoleHost.Bundled;
+        _filter = new(bundled);
+        _output = output;
+        if (!bundled || redirected) return;
+
+        _nativeTerminal = terminal;
+        _clearOnFirstOutput = true;
+        terminal.Resized += OnResize;
+    }
 
     public void OnOutput(ReadOnlyMemory<byte> data)
     {
+        // The pass-through host starts at (1,1). The outer window may still show the
+        // launcher's command or Web viewer banner. Erase the viewport, never history.
+        if (_clearOnFirstOutput)
+        {
+            _output.Write("\u001b[2J\u001b[H");
+            _clearOnFirstOutput = false;
+        }
+
         var filtered = _filter.Filter(data.Span);
         if (filtered.Length > 0)
-            Console.Write(NativeConsoleOutputFilter.Decode(filtered));
+            _output.Write(NativeConsoleOutputFilter.Decode(filtered));
+
+        // A resize can split a glyph, an escape sequence or a synchronized redraw.
+        // Only insert a repaint once the live output has finished that unit.
+        if (_repaintPending) _nativeTerminal!.RenderNativeScreen(Paint);
 
         // Log the first drop, then at most one line per 50 more — a misbehaving TUI could otherwise
         // flood the log, and this runs once per PTY read. Compare against the last logged count
@@ -34,9 +64,21 @@ public sealed class ConsoleOutputConsumer(bool bundledConsoleHost = false) : ITe
         {
             _loggedDrops = drops;
             Log.Debug(
-                "[Terminal] Dropped {Count} XTWINOPS window-geometry request(s) on the native console relay",
+                "[Terminal] Dropped {Count} XTWINOPS window-control request(s) on the native console relay",
                 drops);
         }
+    }
+
+    private void OnResize(TerminalIoSource source)
+    {
+        if (source == TerminalIoSource.LocalCli)
+            _nativeTerminal!.RenderNativeScreen(Paint);
+    }
+
+    private void Paint(string? screen)
+    {
+        _repaintPending = screen is null;
+        if (screen is not null) _output.Write(screen);
     }
 
     /// <summary>
@@ -46,8 +88,9 @@ public sealed class ConsoleOutputConsumer(bool bundledConsoleHost = false) : ITe
     /// </summary>
     public void OnClosed()
     {
+        if (_nativeTerminal is not null) _nativeTerminal.Resized -= OnResize;
         var pending = _filter.Drain();
         if (pending.Length > 0)
-            Console.Write(NativeConsoleOutputFilter.Decode(pending));
+            _output.Write(NativeConsoleOutputFilter.Decode(pending));
     }
 }

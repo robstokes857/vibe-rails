@@ -10,8 +10,7 @@
  *   tone    'dark' or 'light'; a light theme also raises xterm.js's minimum contrast (terminal-appearance.js)
  *   the rest are xterm.js colours, all of them, as #rrggbb. selectionBackground is the highlight as it is
  *   seen; terminal-appearance.js makes it see-through for xterm.js, which would thin out a solid one.
- *   Canvas paints that highlight over the letters too. A saturated channel needs more opaque paint,
- *   so keep the highlight close enough to the background for dim and coloured text to show through.
+ *   The Canvas renderer draws the highlight behind the letters and checks selected text contrast.
  *
  * Tests/wwwroot/js/terminal-themes.test.mjs measures every theme: body, dim and muted text, each accent,
  * the selection, the cursor and, for 'vibe' themes, red against green for colour-blind readers.

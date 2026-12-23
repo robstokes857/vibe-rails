@@ -22,5 +22,5 @@ below; the optional Files section lists files covered by this policy.
 - [PtyOptions.cs](PtyOptions.cs): Use the installed bundled host by default and allow an absolute library path for tests. (VIBE-438)
 - [IPtyConnection.cs](IPtyConnection.cs): Report the host in use and remove the obsolete fallback reason. (VIBE-438)
 - [Windows/ConPtyApi.cs](Windows/ConPtyApi.cs): Require the adjacent OpenConsole.exe and hold it open through creation. Bind only bundled exports by absolute path. (VIBE-438)
-- [Pty.Net.csproj](Pty.Net.csproj): Copy the existing pinned Microsoft.Windows.Console.ConPTY pair into Windows build and publish outputs for every PTY consumer. (VIBE-438)
+- [Pty.Net.csproj](Pty.Net.csproj): Honor the publishing application's runtime identifier and copy the pinned Microsoft.Windows.Console.ConPTY pair only into Windows build and publish outputs. (VIBE-438)
 - [BundledConsoleHostException.cs](BundledConsoleHostException.cs): Provide repair guidance without exposing local paths to viewers. (VIBE-438)

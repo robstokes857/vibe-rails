@@ -557,7 +557,9 @@ tab hides the cursor. Require the bundled host for every new Windows PTY, includ
 CLI, direct launches, Automations, scripts and Setup. Keep the existing host of a running session.
 
 - **Fail fast and loud.** `Pty.Net/Pty.Net.csproj` ships the Windows x64 pair from
-  `Microsoft.Windows.Console.ConPTY` together in `conpty/`. The default library path is
+  `Microsoft.Windows.Console.ConPTY` together in `conpty/`. Keep `IsRidAgnostic` false so
+  publishing for Linux on Windows omits both files. Windows installers and local deployment
+  check the pair before copying the payload. The default library path is
   relative to `AppContext.BaseDirectory`, never the working directory. Load by absolute path
   with `NativeLibrary`. Require both files on every launch, even when the DLL is cached.
   Without its adjacent `OpenConsole.exe`, the DLL can launch `conhost.exe` and report success.
@@ -577,6 +579,12 @@ CLI, direct launches, Automations, scripts and Setup. Keep the existing host of 
   `Pty/TerminalQueryResponder.cs` writes the reply from emulator state without blocking the read
   loop. Answered: DA1, DA2, DSR 5, CPR, DECXCPR and DECRQM (private and ANSI). Everything else
   goes unanswered, as colour queries do on the built-in host.
+- **Cursor visibility** (DECTCEM, private mode 25) starts on and is independent of cursor
+  saves and screen switches. Report it from the emulator. Both DECSTR and RIS return the
+  cursor shape to the viewer's preference. DECSTR preserves an explicit hide and RIS shows
+  the cursor. A live snapshot taken inside a synchronized redraw reopens mode 2026 before
+  drawing cells so the viewer waits for the rest of the frame. Completed snapshots and
+  previews have no continuation and must paint immediately.
 - **The viewer answers nothing** for such a session. `terminal-device-queries.js` registers
   xterm.js parser handlers that consume those queries; no byte is removed from the stream. The
   host travels as `consoleHost: "bundled"` in start, status and tab-list responses, and
@@ -593,13 +601,20 @@ CLI, direct launches, Automations, scripts and Setup. Keep the existing host of 
   terminal the member is left out and the request is byte for byte what it was.
   VibeRails-Front stores the value and both of
   its viewers (the HTML screen and the xterm.js one) answer nothing for such a terminal.
-- **Nothing repaints after a resize**, so the viewer and the emulator have to lay the screen out
+- **The host does not repaint after a resize**, so the viewer and emulator lay the screen out
   alike without help. The emulator never re-wraps a line: cells stay where they are and the cursor
   is clamped. The viewer therefore turns xterm.js re-wrapping off (`BUNDLED_HOST_WINDOWS_PTY`) and
   does not clear its screen before a shrink, and `Terminal.KeepCursorLineOnScreen` scrolls the
   emulator before a shorter screen would cut off the line the cursor is on, through the
   emulator's input and therefore only between two sequences. The host is told the
   emulator's cursor. Code that relies on a repaint after a resize must check the host first.
+- **The native Windows console can reflow independently.** The bundled relay drops XTWINOPS
+  restore and minimize (1 and 2) so a launch stays minimized. For an interactive console,
+  `ConsoleOutputConsumer` clears and homes the viewport before the first output. After a
+  local console resize it repaints only the visible grid and restores the cursor position
+  and active pen. It waits for complete characters, escape sequences and synchronized
+  frames. Keep these writes out of redirections, recordings and web viewers. Preserve
+  history, input modes and the active buffer. Never type Ctrl+L for this repaint.
 
 VB-G9STX-427 records these known limits of the bundled host.
 
@@ -628,6 +643,7 @@ VB-G9STX-427 records these known limits of the bundled host.
   `OpenConsole.exe` (part E).
 
 Tests: `BundledConsoleHostTests` (the real host and a throwaway child), `BundledHostResizeTests`,
+`NativeConsoleRelayTests`, `NativeConsoleOutputFilterTests`, `TerminalGridSerializerTests`,
 `EmulatorParseBoundaryTests`, `TerminalQueryScannerTests`, `TerminalQueryResponderTests`, `AppSettingsConsoleHostTests`,
 `RemoteTerminalRegistrationConsoleHostTests` (the registration's bytes with and without the host),
 `ConsoleHostPackagingTests`, `terminal-device-queries.test.mjs`,
@@ -667,7 +683,7 @@ xterm.js; `npm run test:node`). The resize tables in that spec and in
   built from the state the program saw when it asked. See "Windows console host" above.
 
 `NativeConsoleOutputFilter.cs`
-- Not a consumer, but lives in `Consumers/`. Strips XTWINOPS window-geometry operations from PTY output on its way to the **real OS console** of a native session, so an inner app cannot resize the outer console window out from under the geometry poll. Narrow on purpose; `DbLoggingConsumer`, `WebSocketConsumer`, and `RemoteOutputConsumer` still receive the unmodified stream.
+- Filters XTWINOPS window geometry on the way to the **real OS console**. For bundled sessions it also drops restore, minimize and queries the server answers. `DbLoggingConsumer`, `WebSocketConsumer` and `RemoteOutputConsumer` receive the unmodified stream.
 
 `AutomationConsumer.cs`
 - Singleton that tracks raw PTY output for Automation (Job) terminals and requests Job host shutdown when a registered session produces no bytes for two minutes (`IdleTimeout`). Owns one timer shared by every registered session (`ScanInterval` = 1s); ordinary interactive terminals never register, so the timer never starts for them. `RegisterSession(sessionId)` returns a lightweight inner `SessionOutputConsumer` (`ITerminalConsumer`) that must be attached before the PTY read loop starts. Implements `IAutomationConsumer`, `IDisposable`.

@@ -408,7 +408,7 @@ public sealed class Terminal : IAsyncDisposable
         TerminalEmulator.TerminalCell[][] scrollback;
         TerminalEmulator.TerminalCell[,] snap;
         int cursorRow, cursorCol, cursorShape;
-        bool cursorVisible, isAlternateScreen, bracketedPaste;
+        bool cursorVisible, isAlternateScreen, bracketedPaste, syncOutputActive;
         int[] inputReportingModes;
         lock (_emulatorLock)
         {
@@ -423,11 +423,12 @@ public sealed class Terminal : IAsyncDisposable
             isAlternateScreen = _emulator.IsAlternateScreen;
             bracketedPaste = _emulator.BracketedPasteActive;
             inputReportingModes = _emulator.GetInputReportingModes();
+            syncOutputActive = _emulator.SyncOutputActive;
         }
         return TerminalGridSerializer.Serialize(
             scrollback, snap, rows, cols,
             cursorRow, cursorCol, cursorVisible, cursorShape, isAlternateScreen, bracketedPaste,
-            inputReportingModes, maxBytes);
+            inputReportingModes, maxBytes, syncOutputActive);
     }
 
     private static void DeliverSnapshot(ITerminalConsumer consumer, byte[] snapshot)
@@ -764,6 +765,24 @@ public sealed class Terminal : IAsyncDisposable
         }
 
         Resized?.Invoke(source);
+    }
+
+    /// <summary>
+    /// Paints the native window in the same order as PTY output. A null frame tells the relay
+    /// to retry after the next read. No other subscriber sees the repaint.
+    /// </summary>
+    internal void RenderNativeScreen(Action<string?> paint)
+    {
+        lock (_subscriberLock)
+        {
+            if (_consumersClosed) return;
+            string? screen;
+            lock (_emulatorLock)
+                screen = _queryConsumer?.IsAtSequenceBoundary == true && !_emulator.SyncOutputActive
+                    ? TerminalGridSerializer.SerializeNativeScreen(_emulator)
+                    : null;
+            paint(screen);
+        }
     }
 
     /// <summary>

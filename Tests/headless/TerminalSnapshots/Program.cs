@@ -27,4 +27,21 @@ foreach (var (cols, rows, lines) in new[] { (40, 1, 4), (40, 5, 5), (40, 5, 6), 
         base64 = Convert.ToBase64String(terminal.GetGridReplay()),
         cursorRow = emulator.CursorRow, cursorCol = emulator.CursorCol });
 }
-File.WriteAllText(args.Single(), JsonSerializer.Serialize(fixtures));
+
+// Compare the shipped viewer's rendering of live bytes with an attach at that exact point.
+var cursors = new Dictionary<string, object>();
+foreach (var (name, output) in new[]
+{
+    ("prompt", "PS> "),
+    ("underline", "PS> \u001b[4 q"),
+    ("soft", "PS> \u001b[4 q\u001b[?25l\u001b[!p"),
+    ("hard", "PS> \u001b[4 q\u001b[?25l\u001bc"),
+    ("thinking", "\u001b[?25h\u001b[12;1H> \u001b[?2026h\u001b[5;1Hspin")
+})
+{
+    await using var terminal = new TerminalPty(Mock.Of<IPtyConnection>(), 40, 12);
+    terminal.AttachEmulator();
+    terminal.PublishOutput(System.Text.Encoding.UTF8.GetBytes(output));
+    cursors[name] = new { output, snapshot = System.Text.Encoding.UTF8.GetString(terminal.GetGridReplay()) };
+}
+File.WriteAllText(args.Single(), JsonSerializer.Serialize(new { history = fixtures, cursors }));

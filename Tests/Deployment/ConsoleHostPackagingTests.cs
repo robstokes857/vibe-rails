@@ -26,6 +26,11 @@ public sealed class ConsoleHostPackagingTests
     {
         var project = ReadWithLf("Pty.Net/Pty.Net.csproj");
 
+        // MSBuild otherwise removes the consuming app's RID on a library reference.
+        // The Windows host fallback is only for builds without a target RID.
+        Assert.Contains("<IsRidAgnostic>false</IsRidAgnostic>", project);
+        Assert.Contains("'$(RuntimeIdentifier)' == 'win-x64' or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows')))", project);
+
         // Only the files are taken from the package. Its own targets place OpenConsole.exe in an
         // x64\ subfolder, and only when PlatformTarget names an architecture.
         Assert.Contains("<PackageReference Include=\"Microsoft.Windows.Console.ConPTY\"", project);
@@ -62,6 +67,7 @@ public sealed class ConsoleHostPackagingTests
         // The installer refuses any file it does not know ("Unrecognized release file"), so a
         // publish folder with the host in it fails the release unless both names are listed.
         Assert.Contains("$consoleHost = @('conpty.dll', 'OpenConsole.exe')", script);
+        Assert.Contains("'conpty/conpty.dll', 'conpty/OpenConsole.exe'", script);
         Assert.Contains(
             "elseif ($relative -imatch '^conpty\\\\([^\\\\]+)$' -and $consoleHost -icontains $Matches[1]) { }", script);
         // The fixture the installer workflow builds has to carry them, or that branch never runs.

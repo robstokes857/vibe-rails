@@ -136,6 +136,7 @@ export class VibeTerminal {
         this._followOutput = true;
         this._onScrollDispose = null;
         this._theme = buildTerminalTheme();
+        this._cancelDeferredTheme = null;
         this._cursorSuppressed = false;
         this._bundledConsoleHost = false;
         this._restoreDeviceQueryReplies = null;
@@ -797,6 +798,26 @@ export class VibeTerminal {
      * have against its own background; light themes ask for more (terminal-appearance.js).
      */
     setTheme(theme, { minimumContrastRatio = DEFAULT_MINIMUM_CONTRAST } = {}) {
+        this._cancelDeferredTheme?.();
+        // Both options clear the Canvas text layer immediately. Keep the last frame intact
+        // until xterm can repaint it. The render event also covers a missing reset and
+        // xterm's own synchronized-output timeout, when no more bytes arrive.
+        const terminal = this._terminal;
+        if (this._activeRenderer === 'canvas' && terminal?.modes.synchronizedOutputMode) {
+            const resume = () => {
+                if (this._terminal === terminal && !terminal.modes.synchronizedOutputMode) {
+                    this.setTheme(theme, { minimumContrastRatio });
+                }
+            };
+            const parsed = terminal.onWriteParsed(resume);
+            const rendered = terminal.onRender(resume);
+            this._cancelDeferredTheme = () => {
+                parsed.dispose();
+                rendered.dispose();
+                this._cancelDeferredTheme = null;
+            };
+            return;
+        }
         this._theme = buildTerminalTheme(theme);
         this._applyTheme();
         if (this._terminal) this._terminal.options.minimumContrastRatio = minimumContrastRatio;
@@ -1127,6 +1148,7 @@ export class VibeTerminal {
 
     dispose() {
         this.stopResizeHandling();
+        this._cancelDeferredTheme?.();
 
         if (this._cursorRestoreTimeoutId) {
             clearTimeout(this._cursorRestoreTimeoutId);

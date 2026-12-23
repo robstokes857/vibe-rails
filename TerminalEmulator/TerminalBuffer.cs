@@ -74,7 +74,9 @@ public sealed class TerminalBuffer
 
     public int CursorCol => ActiveCursor.Col;
     public int CursorRow => ActiveCursor.Row;
-    public bool CursorVisible => ActiveCursor.Visible;
+    // DECTCEM is a terminal mode, independent of the saved position and screen.
+    // A pass-through host may never send ?25h before the first shell prompt.
+    public bool CursorVisible { get; private set; } = true;
     public int CursorShape => _cursorShape;
     public bool SyncOutputActive => _syncOutputActive;
     public bool BracketedPasteActive => _bracketedPasteActive;
@@ -503,7 +505,7 @@ public sealed class TerminalBuffer
     public void SaveCursor() => _savedCursor = ActiveCursor;
     public void RestoreCursor() => ActiveCursor = _savedCursor;
 
-    public void SetCursorVisible(bool visible) => ActiveCursor.Visible = visible;
+    public void SetCursorVisible(bool visible) => CursorVisible = visible;
     public void SetCursorShape(int shape) => _cursorShape = shape;
     public void SetSyncOutput(bool active) => _syncOutputActive = active;
     public void SetBracketedPaste(bool active) => _bracketedPasteActive = active;
@@ -758,8 +760,5 @@ public sealed class TerminalBuffer
     {
         public int Row;
         public int Col;
-        public bool Visible;
-
-        public CursorState() { Row = 0; Col = 0; Visible = true; }
     }
 }

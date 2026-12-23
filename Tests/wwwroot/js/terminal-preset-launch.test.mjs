@@ -138,6 +138,35 @@ test('a failed tab launch stays on the terminal surface and gives the reason the
     assert.deepEqual(silent.toasts.at(-1), ['AI Agents', 'Reviewer did not start. Check Run history for details.', 'error']);
 });
 
+test('a failed host launch keeps its reserved IDs for history without adopting an empty tab', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const error = 'Repair or reinstall VibeRails for Windows x64.';
+    for (const prompt of ['Review the changes.', '']) {
+        const f = fixture({ prompt, status: 'claimed', later: {
+            status: 'failed', tabId: 'tab', sessionId: 'session', exitCode: -1, error
+        } });
+        const launching = f.manager.startFromSelection('preset:agent:codex');
+        await settle();
+        await elapse(t, 1);
+        await launching;
+        assert.deepEqual(f.adopted, []);
+        assert.deepEqual(f.remembered, []);
+        assert.deepEqual(f.toasts.at(-1), ['AI Agents', `Reviewer did not start. ${error}`, 'error']);
+    }
+});
+
+test('a program that actually ran and exited still opens its terminal', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const f = fixture({ status: 'claimed', later: {
+        status: 'failed', tabId: 'tab', sessionId: 'session', exitCode: 1
+    } });
+    const launching = f.manager.startFromSelection('preset:agent:codex');
+    await settle();
+    await elapse(t, 1);
+    await launching;
+    assert.deepEqual(f.adopted, ['tab']);
+});
+
 test('the same saved launch opens again while its first tab is still starting', async t => {
     // Each picker launch is its own tab. The first run is claimed and its tab host has not
     // reported a session yet, which used to swallow every further Start for that launch.

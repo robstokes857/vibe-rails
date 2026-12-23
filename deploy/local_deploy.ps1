@@ -21,6 +21,8 @@ function Assert-DeployPayload {
         "vb.exe",
         "appsettings.json",
         "wwwroot\index.html",
+        "conpty\conpty.dll",
+        "conpty\OpenConsole.exe",
         "Models\BertV2\model.onnx.gz",
         "Models\BertV2\vocab.txt",
         "Models\Reranker\model.onnx.gz",

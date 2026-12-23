@@ -1430,6 +1430,15 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
             {
                 if (payload is not null) _toolApiContext.CancelTabLaunch(child.TabId);
                 var errorText = await ReadErrorTextAsync(response, cancellationToken);
+                // The child's repair guidance is already safe to show. Do not prefix it with
+                // an internal HTTP route or pass installation details through the Board.
+                if (payload is not null && response.StatusCode == HttpStatusCode.BadRequest
+                    && errorText == Pty.Net.BundledConsoleHostException.RepairMessage)
+                {
+                    if (payload.Start?.Source == SessionStart.BoardSource)
+                        throw new Board.BoardValidationException(errorText);
+                    throw new InvalidOperationException(errorText);
+                }
                 throw new InvalidOperationException(
                     $"Child request {path} failed ({(int)response.StatusCode}): {errorText}");
             }

@@ -156,7 +156,12 @@ public sealed class LaunchDispatcher(ILaunchStore store, LaunchService service, 
                 error: tab is null ? "The terminal could not be created." : "The terminal launch acknowledgement is uncertain. Reconciliation is required.");
             Serilog.Log.Warning(ex, "[Launches] Launch acknowledgement failed for {RunId}", id);
         }
-        return (await store.GetRunAsync(id, CancellationToken.None))!;
+        var dispatched = (await store.GetRunAsync(id, CancellationToken.None))!;
+        // Synchronous Board starts consume the returned IDs as a live session link. A failed
+        // spawn reserved both IDs but never linked a session. The missing link is not a deleted card.
+        if (run.Snapshot.Context.TriggerKind == "board" && dispatched is { Status: "failed" or "cancelled", ExitCode: -1, Error: { } reason })
+            throw new BoardValidationException(reason);
+        return dispatched;
     }
 
     /// <summary>The explicit launch origins <see cref="IBoardStore.ConfirmSessionLaunchOriginAsync"/> may apply to an early attachment.</summary>

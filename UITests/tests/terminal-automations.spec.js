@@ -1,11 +1,53 @@
 const { test, expect } = require('@playwright/test');
 const snapshotFixtures = require('./terminal-snapshot-fixtures.cjs');
+const { CURSOR, drawnShape, expectCursor, inTab, openTerminal } = require('./terminal-theming-fixtures');
 
-let completedSnapshot;
+let completedSnapshot, cursorSnapshots;
 test.beforeAll(() => {
     test.setTimeout(120000);
-    completedSnapshot = snapshotFixtures().find(value => value.completed && value.rows === 24);
+    const snapshots = snapshotFixtures();
+    completedSnapshot = snapshots.history.find(value => value.completed && value.rows === 24);
+    cursorSnapshots = snapshots.cursors;
 });
+
+for (const renderer of ['dom', 'canvas', 'webgl']) {
+    test(renderer + ': Shell cursor agrees with the production snapshot after resets and during a redraw', async ({ page }) => {
+        const peer = await openTerminal(page, {
+            cli: 'shell', consoleHost: 'bundled', renderer,
+            saved: { viberails_terminal_cursorShape: 'bar', viberails_terminal_cursorColor: CURSOR }
+        });
+        await inTab(page, 'tab => tab.focusInput()');
+        expect(await inTab(page, '(tab, vibe) => vibe.getActiveRenderer()')).toBe(renderer);
+        for (const [name, expected] of Object.entries({ prompt: 'bar', underline: 'underline', soft: 'none', hard: 'bar' })) {
+            const { output, snapshot } = cursorSnapshots[name];
+            // Begin live output at a visible prompt with the saved shape.
+            peer.send('\x1b[H\x1b[?25h\x1b[0 q' + output);
+            await expectCursor(page).toBe(expected);
+            // Wait for the opposite visibility before the snapshot. Otherwise the
+            // previous frame can satisfy the assertion before the socket delivers it.
+            peer.send(expected === 'none' ? '\x1b[?25h\x1b[0 q' : '\x1b[?25l');
+            await expectCursor(page).toBe(expected === 'none' ? 'bar' : 'none');
+            peer.send(snapshot);
+            await expectCursor(page).toBe(expected);
+        }
+
+        // A slow redraw outlasts the WebSocket's 100 ms coalescing limit. A reconnect
+        // missed the opening bracket, so only the snapshot can prevent a spinner hop.
+        peer.send(cursorSnapshots.thinking.snapshot);
+        const row = () => inTab(page, '(tab, vibe, term) => term.buffer.active.cursorY + 1');
+        await expect.poll(row).toBe(5);
+        await page.waitForTimeout(150);
+        expect(await drawnShape(page)).toBe('none');
+        // DOM focus and selection changes call renderRows directly, bypassing
+        // the render service's usual synchronized-output check.
+        await inTab(page, '(tab, vibe, term) => { term.blur(); term.focus(); }');
+        expect(await drawnShape(page)).toBe('none');
+        peer.send('\x1b[12;3H\x1b[?2026l');
+        await expect.poll(row).toBe(12);
+        await expectCursor(page).toBe('bar');
+        expect(peer.received).toEqual([]);
+    });
+}
 
 const button = '#vb-terminal-automations-btn';
 const count = '#vb-terminal-automations-count';

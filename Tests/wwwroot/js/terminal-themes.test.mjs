@@ -94,7 +94,14 @@ test('Vibe Rails themes: the selection and the cursor stand out and stay readabl
     }
 });
 
-test('the Canvas renderer paints the selection over the text: same highlight, and the text still reads', () => {
+// Exercise the vendored contrast code without a browser. Expose only its atlas in the
+// test context. terminal-canvas-sync.spec.js checks the full path, including SGR 2.
+test('Canvas preserves the highlight and keeps selected text readable across both theme families', () => {
+    const source = readFileSync(path.resolve('VibeRails/wwwroot/assets/xterm/addon-canvas.js'), 'utf8');
+    const context = { navigator: { userAgent: '', platform: '' }, performance, window: {} };
+    vm.runInNewContext(source.replace(/(\w+\.TextureAtlas=\w+);/, 'globalThis.TextureAtlas = $1;'), context);
+    const atlas = Object.create(context.TextureAtlas.prototype);
+    const trueColor = ([r, g, b]) => 0x03000000 | r << 16 | g << 8 | b;
     for (const [key, theme] of THEMES) {
         const { rgb } = measure(theme);
         const overlay = overlayColor(rgb.selectionBackground, rgb.background);
@@ -103,22 +110,16 @@ test('the Canvas renderer paints the selection over the text: same highlight, an
         const over = under => mixColors(parseTerminalColor(overlay), under, cover);
         over(rgb.background).forEach((channel, index) =>
             assert.ok(Math.abs(channel - rgb.selectionBackground[index]) <= 1, `${key} shows its own highlight`));
-        const selected = ink => contrastRatio(over(ink), rgb.selectionBackground);
-        atLeast(selected(rgb.foreground), 3.5, `${key} selected text under the highlight`);
-        if (theme.family !== 'vibe') continue;
-
-        // The highlight covers the ink as well as the paper. On Obsidian, testing white alone
-        // missed 2.17:1 dim text, 2.37:1 ANSI red and 2.21:1 Claude orange.
-        const dim = mixColors(rgb.foreground, rgb.background, 0.5);
-        atLeast(selected(dim), theme.tone === 'dark' ? 3.5 : 2.5, `${key} selected dim text`);
-        for (const color of ['brightBlack', ...HUES, ...HUES.map(bright)]) {
-            atLeast(selected(rgb[color]), 3.5, `${key} selected ${color}`);
-        }
-        if (theme.tone === 'dark') {
-            for (const [name, color] of Object.entries(CLAUDE_CODE_COLORS)) {
-                atLeast(selected(parseTerminalColor(color)), 3.5, `${key} selected Claude Code ${name}`);
-            }
-        }
+        const highlight = over(rgb.background);
+        const check = (name, ink) => {
+            const cell = { fg: trueColor(ink), bg: trueColor(highlight) };
+            atlas.ensureSelectedContrast(cell, false);
+            const shown = [cell.fg >> 16 & 255, cell.fg >> 8 & 255, cell.fg & 255];
+            atLeast(contrastRatio(shown, highlight), 3.5, `${key} selected ${name}`);
+            if (contrastRatio(ink, highlight) >= 4) assert.deepEqual(shown, ink);
+        };
+        for (const name of ['foreground', 'brightBlack', ...HUES, ...HUES.map(bright)]) check(name, rgb[name]);
+        for (const [name, color] of Object.entries(CLAUDE_CODE_COLORS)) check(name, parseTerminalColor(color));
     }
 });
 

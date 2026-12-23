@@ -52,15 +52,16 @@ public static class NativeLaunchRunner
         }
         catch (Exception ex)
         {
+            var message = ex is Pty.Net.BundledConsoleHostException ? Pty.Net.BundledConsoleHostException.RepairMessage : ex.Message;
             // A duplicate native child must not finalize another child's successful start.
             var current = await store.GetRunAsync(id, CancellationToken.None);
             if (current?.Status == "claimed")
                 await store.CompleteUnstartedAsync(claim, ct.IsCancellationRequested ? "cancelled" : "failed",
-                    ex.Message, CancellationToken.None);
+                    message, CancellationToken.None);
             else if (current?.OwnerPid == Environment.ProcessId)
                 await store.CompleteAsync(claim, ct.IsCancellationRequested ? "cancelled" : "failed",
-                    exitCode: 1, error: ex.Message, ct: CancellationToken.None);
-            Console.Error.WriteLine($"Could not run this definition: {ex.Message}");
+                    exitCode: 1, error: message, ct: CancellationToken.None);
+            Console.Error.WriteLine($"Could not run this definition: {message}");
             Serilog.Log.Warning(ex, "[Launches] Native launch failed for {RunId}", id);
             return 1;
         }

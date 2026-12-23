@@ -357,7 +357,11 @@ The root uses the live tool contact to select the session and returns the text i
 Every new Windows PTY uses the packaged `conpty/conpty.dll` and adjacent `OpenConsole.exe`
 (VIBE-438). A missing or failed host stops the launch with repair instructions. Never retry
 with built-in ConPTY. The server owns query replies, viewers disable reflow, and only the
-native console mirror filters server-answered queries. See the
+native console mirror filters server-answered queries. The mirror also blocks window
+restore and minimize requests, homes the initial prompt and repaints the visible grid on
+native resize. These display writes never enter the recording. Live attach snapshots
+restore cursor visibility and any open synchronized redraw. The target runtime determines
+whether the Windows host files ship, even during cross-publishing. See the
 [Windows host contract](../VibeRails/Services/Terminal/AGENTS.md#windows-console-host-vibe-354).
 
 Windows terminal process ownership uses nested, non-inheritable, kill-on-close Job Objects

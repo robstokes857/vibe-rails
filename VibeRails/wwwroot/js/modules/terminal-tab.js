@@ -1219,7 +1219,9 @@ export class TerminalTab {
 
     async startSession(body) {
         try {
-            const response = await this.manager.app.apiCall(`/api/v1/terminal/tabs/${encodeURIComponent(this.state.id)}/start`, 'POST', body);
+            const response = await this.manager.app.apiCall(
+                `/api/v1/terminal/tabs/${encodeURIComponent(this.state.id)}/start`, 'POST', body,
+                { preferErrorResponseMessage: true });
             this.state.hasActiveSession = response?.hasActiveSession === true;
             this.state.sessionId = response?.sessionId || null;
             // A session started here has no Board card link yet (VIBE-36); the tab list reports one later.
@@ -1261,7 +1263,7 @@ export class TerminalTab {
             this.forgetConsoleHost();
             this.state.status = 'not-started';
             this.manager.updateUi();
-            this.manager.app.showError(`Failed to start terminal: ${error.message}`);
+            this.manager.app.showToast('Could not start terminal', error.message, 'error', { requireDismiss: true });
             return false;
         }
     }

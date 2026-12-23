@@ -38,8 +38,8 @@ public sealed class NativeConsoleOutputFilter(bool bundledConsoleHost = false)
 {
     /// <summary>
     /// XTWINOPS operations that change the window's size or position — the ones that can desync the
-    /// outer console from the inner PTY. Everything else (iconify, raise, lower, refresh, the
-    /// <c>11..21</c> report queries, title-stack push/pop) is passed through untouched.
+    /// outer console from the inner PTY. For a bundled host, window visibility also belongs to
+    /// the launcher: its startup <c>CSI 1 t</c> would undo "Launch minimized" (VIBE-438).
     /// </summary>
     private static readonly int[] WindowGeometryOps = [3, 4, 8, 9, 10];
 
@@ -195,7 +195,7 @@ public sealed class NativeConsoleOutputFilter(bool bundledConsoleHost = false)
         return true;
     }
 
-    private static bool IsWindowGeometryOp(byte[] buffer, int start, int end)
+    private bool IsWindowGeometryOp(byte[] buffer, int start, int end)
     {
         var op = 0;
         var sawDigit = false;
@@ -212,7 +212,7 @@ public sealed class NativeConsoleOutputFilter(bool bundledConsoleHost = false)
         }
 
         // `CSI t` with no parameter defaults to 0, which is not a geometry op.
-        return sawDigit && Array.IndexOf(WindowGeometryOps, op) >= 0;
+        return sawDigit && ((bundledConsoleHost && op is 1 or 2) || Array.IndexOf(WindowGeometryOps, op) >= 0);
     }
 
     /// <summary>

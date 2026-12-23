@@ -368,7 +368,7 @@ public class TerminalRunner
             AttachCliUpdateObserver(terminal, sessionId, llm, isNativeCli);
             return (terminal, sessionId, activeRemoteConn);
         }
-        catch
+        catch (Exception startupFailure)
         {
             // The session never started, so its post-exit steps must not fire when the DB session
             // is closed a few lines below.
@@ -403,8 +403,16 @@ public class TerminalRunner
             _agentCredentials?.Revoke(sessionId);
             ReleaseWorktreeLease(sessionId);
 
-            await _stateService.CompleteSessionAsync(sessionId, -1);
-            await VibeRails.Services.Launches.LaunchExecution.CompleteSessionAsync(sessionId, -1);
+            // The scheduler can finalize a run as soon as its recording closes. Record the
+            // startup failure first so reconciliation cannot replace repair instructions with -1.
+            try
+            {
+                await VibeRails.Services.Launches.LaunchExecution.FailStartupAsync(sessionId, startupFailure);
+            }
+            finally
+            {
+                await _stateService.CompleteSessionAsync(sessionId, -1);
+            }
             throw;
         }
     }
@@ -1231,7 +1239,7 @@ public class TerminalRunner
             // Set input mode before the CLI can enable mouse/focus/paste reporting on the console.
             using var rawInput = UnixConsoleInput.OpenConsole();
             // Wire up console output
-            terminal.Subscribe(new ConsoleOutputConsumer(terminal.ConsoleHost == Pty.Net.PtyConsoleHost.Bundled));
+            terminal.Subscribe(new ConsoleOutputConsumer(terminal));
 
             // Start the read loop
             terminal.StartReadLoop();
@@ -1314,7 +1322,7 @@ public class TerminalRunner
             using var rawInput = UnixConsoleInput.OpenConsole();
             // This path is always a real Environment/Automation window, so the PTY renders into
             // its own host console.
-            terminal.Subscribe(new ConsoleOutputConsumer(terminal.ConsoleHost == Pty.Net.PtyConsoleHost.Bundled));
+            terminal.Subscribe(new ConsoleOutputConsumer(terminal));
 
             // Automation inactivity is deliberately based only on bytes read from the PTY. This
             // subscription happens after CreateSessionAsync's synthetic title publication and

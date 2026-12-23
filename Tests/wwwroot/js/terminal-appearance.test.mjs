@@ -56,7 +56,7 @@ function recordingTerminal() {
         _cursorRestoreTimeoutId: null,
         _theme: { ...DEFAULT_TERMINAL_THEME },
         _outputEl: { classList: { toggle() {} } },
-        _terminal: new Proxy({ options }, {
+        _terminal: new Proxy({ options, modes: { synchronizedOutputMode: false } }, {
             get(target, name) {
                 if (name in target) return target[name];
                 throw new Error(`appearance touched terminal.${String(name)}`);
@@ -197,6 +197,38 @@ test('a suppressed WebGL cursor can fall back to Canvas and still show the lates
     vibe.restoreSuppressedCursor();
     vibe._setCursorSuppressed(true);
     assert.deepEqual(writes, [], 'Canvas hides the cursor layer without clearing the text');
+});
+
+test('Canvas coalesces theme choices until the frame closes or times out, and cancels on disposal', () => {
+    for (const release of ['parsed', 'rendered', 'disposed']) {
+        const { vibe, options, writes } = recordingTerminal();
+        const pending = new Map();
+        const subscribe = event => listener => {
+            assert.ok(!pending.has(event));
+            pending.set(event, listener);
+            return { dispose: () => pending.delete(event) };
+        };
+        vibe._activeRenderer = 'canvas';
+        Object.assign(vibe._terminal, {
+            modes: { synchronizedOutputMode: true },
+            onWriteParsed: subscribe('parsed'), onRender: subscribe('rendered'), dispose() {}
+        });
+        vibe.setTheme(themeFor('glacier'));
+        vibe.setTheme(themeFor('salar'), { minimumContrastRatio: 4.5 });
+        pending.get('parsed')();
+        assert.deepEqual(writes, []);
+        if (release === 'disposed') {
+            vibe.dispose();
+            assert.deepEqual(writes, []);
+        } else {
+            vibe._terminal.modes.synchronizedOutputMode = false;
+            pending.get(release)();
+            assert.deepEqual(writes, ['theme', 'minimumContrastRatio']);
+            assert.equal(options.theme.background, themeFor('salar').background);
+            assert.equal(options.minimumContrastRatio, 4.5);
+        }
+        assert.equal(pending.size, 0);
+    }
 });
 
 function settingsWith(tabs, storage = {}) {

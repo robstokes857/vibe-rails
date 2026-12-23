@@ -24,7 +24,7 @@ const path = require('node:path');
 const snapshotFixtures = require('./terminal-snapshot-fixtures.cjs');
 
 test('production snapshots preserve every row, cursor and reporting mode in xterm', async () => {
-    for (const fixture of snapshotFixtures()) {
+    for (const fixture of snapshotFixtures().history) {
         const term = new Terminal({ cols: fixture.cols, rows: fixture.rows, scrollback: 20000, allowProposedApi: true });
         try {
             await feed(term, '\x1b[?1049hstale alternate screen\x1b[?1000;2004h');

@@ -113,7 +113,11 @@ run history; it does not open the definition editor. `openLaunchTerminal` adopts
 only once `/terminal/tabs/{tabId}/status` reports the run's own session as active (or the run
 has ended): the run records `sessionId` in `BeforeSpawnAsync`, before the child spawns and
 publishes it, and a tab adopted in that window had no session, showed "Select a LLM to
-continue" and never connected. Each picker launch is its own tab: `launch()` holds its
+continue" and never connected. A startup rollback (exit `-1` with an `error`) is an
+exception to adoption on exit. The reserved IDs remain in history, and the picker shows
+the error. The ordinary tab's Start request also asks for the server's error message so
+Windows users see the console host repair instructions (VIBE-438).
+Each picker launch is its own tab: `launch()` holds its
 per-definition guard only until the request returns, so the same Agent or Quick Launch can
 be started again while an earlier tab is open, and the server claims picker
 tabs outside the agent limits ([Launches README](../Services/Launches/README.md)).
@@ -419,17 +423,26 @@ DESIGN_SYSTEM.md, "Desktop terminal themes and cursor".
 - **Codex suppression** keeps the 90 ms timer. On Canvas, hide only the cursor layer, including
   in captures. Writing the theme during a split synchronized update clears the text layer
   before xterm can repaint it. WebGL and DOM still swap the theme's two cursor colors.
-  Keep the chosen color inside the theme. Check `terminal-canvas-sync.spec.js`.
-- **Selection.** The catalogue has the highlight as it is seen. xterm.js thins a solid selection to
-  30%, and its Canvas renderer paints that over the text, which is as good as invisible. So
-  `resolveTerminalTheme` passes the most see-through color that gives the same highlight, and every
-  renderer shows it. Default keeps the color an untouched terminal has.
+  Keep the chosen color inside the theme. On Canvas, `setTheme` defers an explicit theme or
+  cursor color change until xterm finishes the update or its render timeout fires. A later
+  choice replaces the pending one. Disposal cancels both listeners.
+- **Selection (VIBE-438).** The catalogue specifies the visible highlight. `resolveTerminalTheme`
+  supplies the matching translucent color for xterm. When replacing `addon-canvas.js`, keep
+  the selection on the text layer. Omit the separate tint layer and redraw the old and new
+  selection rows. Use `CellColorResolver` for both the selected cell background and the glyph,
+  including inverse video and decorations. `TextureAtlas.ensureSelectedContrast` adjusts only
+  selected ink, targeting 4:1 so painted text clears 3.5:1. Leave drawing glyphs alone.
+  `terminal-canvas-sync.spec.js` checks synchronized changes and pixels across every theme.
 - **Light themes** raise the minimum contrast from 3 to 4.5, because a CLI in its dark mode writes
   pale text. The replayer does the same.
 - **When replacing `assets/xterm/xterm.min.js`** reapply the VIBE-438 fixes. In
   `DomRenderer._setCellUnderline` and the DECRQSS ` q` branch of
   `InputHandler.requestStatusString`, prefer DEC private cursor style and blink, falling back
-  to the saved options only when unset. In `DomRendererRowFactory.createRow` use the theme
+  to the saved options only when unset. Clear `isCursorHidden` in `fullReset` (RIS) and
+  preserve it in `softReset` (DECSTR) to match the server's reconnect snapshot.
+  Keep `DomRenderer.renderRows` from painting during synchronized output. Focus, blur
+  and selection can call it directly even when the render service is holding the frame.
+  In `DomRendererRowFactory.createRow` use the theme
   background for an inverted default foreground. Only join cells with the same contrast
   treatment so a box glyph cannot exempt adjacent words. Check `terminal-dom.spec.js`,
   `xterm-cursor-report.test.mjs` and `session-viewer.spec.js`.

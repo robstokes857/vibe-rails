@@ -18,12 +18,6 @@ internal readonly record struct TerminalQueryState(
 /// not track is reported as not recognized, which is always safe: a program then leaves the
 /// feature alone. The permanent values are the ones xterm.js 6 reports for the same modes.
 /// </summary>
-/// <remarks>
-/// Cursor visibility (mode 25) is deliberately not reported. The emulator starts with the cursor
-/// hidden and only learns otherwise from an explicit <c>?25h</c>, which a pass-through host never
-/// sends on a program's behalf. Reporting "hidden" at startup would invite a program to restore
-/// that state on exit and leave the shell without a cursor.
-/// </remarks>
 internal static class TerminalModeReport
 {
     internal const int NotRecognized = 0;
@@ -35,6 +29,7 @@ internal static class TerminalModeReport
     /// <summary>The status of a DEC private mode (<c>CSI ? Ps $ p</c>).</summary>
     internal static int PrivateMode(TerminalEmulator.Terminal emulator, int mode) => mode switch
     {
+        25 => Of(emulator.CursorVisible),
         47 or 1047 or 1049 => Of(emulator.IsAlternateScreen),
         9 or 1000 or 1002 or 1003 or 1004 or 1006 =>
             Of(Array.IndexOf(emulator.GetInputReportingModes(), mode) >= 0),

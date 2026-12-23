@@ -4,13 +4,17 @@ using Moq;
 using VibeRails.Data.Sqlite;
 using VibeRails.DB;
 using VibeRails.DTOs;
+using VibeRails.Interfaces;
 using VibeRails.Launches;
 using VibeRails.Services;
+using VibeRails.Services.AgentTools;
 using VibeRails.Services.Board;
 using VibeRails.Services.Cli;
+using VibeRails.Services.Environments.Steps;
 using VibeRails.Services.Jobs;
 using VibeRails.Services.Launches;
 using VibeRails.Services.LlmClis.Launchers;
+using VibeRails.Services.LlmProxy;
 using VibeRails.Services.Terminal;
 using Xunit;
 
@@ -176,6 +180,64 @@ public sealed class NativeLaunchTests : IDisposable
 
         Assert.Equal(("running", "tab-1"), (first.Status, first.TabId));
         Assert.Equal(("running", "tab-2"), (second.Status, second.TabId));
+    }
+
+    [Theory]
+    [InlineData("manual", "Work")]
+    [InlineData("manual", null)]
+    [InlineData("board", "Work")]
+    public async Task AHostFailureAfterSessionReservationKeepsRepairGuidanceInsteadOfOpeningAnEmptyTab(string trigger, string? prompt)
+    {
+        await using var services = Services();
+        var service = new LaunchService(store, scripts.Object);
+        var preset = (await service.SavePresetAsync(null, new("Saved launch", "", "codex", InitialPrompt: prompt), Ct)).Preset;
+        var run = await service.EnqueueAsync("preset", preset.Id,
+            new(root, root, trigger, "reservation", TerminalTab: trigger == "manual"), Ct);
+        var sessionId = Guid.NewGuid().ToString();
+        var tabs = new Mock<ITerminalTabHostService>(MockBehavior.Strict);
+        tabs.Setup(t => t.CreateTabAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TerminalTabStatusResponse("tab", DateTime.UtcNow, false));
+        string? beforeRecordingClosed = null;
+        tabs.Setup(t => t.StartSessionAsync("tab", It.IsAny<StartTerminalRequest>(), It.IsAny<CancellationToken>()))
+            .Returns(async (string _, StartTerminalRequest request, CancellationToken token) =>
+            {
+                var claimed = (await store.GetRunAsync(request.LaunchClaim!.RunId, token))!;
+                var state = new Mock<ITerminalStateService>();
+                state.Setup(s => s.CreateSessionAsync(It.IsAny<string>(), root, null, It.IsAny<bool>(), token,
+                    null, null, It.IsAny<int>(), It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<SessionStart?>()))
+                    .ReturnsAsync(sessionId);
+                state.Setup(s => s.CompleteSessionAsync(sessionId, -1)).Returns(async () =>
+                {
+                    beforeRecordingClosed = (await store.GetRunAsync(run.Id, token))!.Error;
+                });
+                var commands = new Mock<ICommandService>();
+                commands.Setup(c => c.PrepareLaunchSessionAsync(LLM.Codex, null, null, null, null, sessionId, false, null, false))
+                    .ReturnsAsync(new PreparedTerminalSession("codex", "codex", [], new(), InitialPrompt: prompt));
+                // Inject the failure after BeforeSpawnAsync without modifying installed files or launching a CLI.
+                var tools = new Mock<ILocalToolApiContext>();
+                tools.Setup(t => t.BuildEnvironment(sessionId)).Throws(new Pty.Net.BundledConsoleHostException("private host path"));
+                var runner = new TerminalRunner(state.Object, commands.Object, tools.Object,
+                    Mock.Of<ILlmProxySessionState>(), Mock.Of<IAutomationConsumer>(), Mock.Of<IRepository>(),
+                    Mock.Of<IEnvironmentStepRunner>(), Mock.Of<IAppEventBus>());
+                await runner.CreateSessionAsync(LLM.Codex, root, null, null, token, launch: new LaunchExecution(store, service, claimed));
+                throw new InvalidOperationException("Unexpected startup success");
+            });
+        var dispatcher = new LaunchDispatcher(store, service, tabs.Object,
+            services.GetRequiredService<IServiceScopeFactory>(), services.GetRequiredService<IBoardStore>());
+        if (trigger == "board")
+        {
+            var failure = await Assert.ThrowsAsync<BoardValidationException>(() => dispatcher.DispatchAsync(run.Id, Ct));
+            Assert.Equal(Pty.Net.BundledConsoleHostException.RepairMessage, failure.Message);
+        }
+        else
+        {
+            var result = await dispatcher.DispatchAsync(run.Id, Ct);
+            Assert.Equal(Pty.Net.BundledConsoleHostException.RepairMessage, result.Error);
+        }
+        var saved = (await store.GetRunAsync(run.Id, Ct))!;
+        Assert.Equal(("failed", -1, "tab", sessionId), (saved.Status, saved.ExitCode, saved.TabId, saved.SessionId));
+        Assert.Equal(Pty.Net.BundledConsoleHostException.RepairMessage, saved.Error);
+        Assert.Equal(saved.Error, beforeRecordingClosed);
     }
 
     private LaunchDispatcher PickerDispatcher(ServiceProvider services, LaunchService service, Mock<ITerminalTabHostService> tabs)

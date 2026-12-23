@@ -76,6 +76,23 @@ public sealed class NativeConsoleOutputFilterTests
     }
 
     [Theory]
+    [InlineData(Esc + "[1t")] // the bundled host sends this at startup
+    [InlineData(Esc + "[2t")]
+    [InlineData(Esc + "[01t")]
+    public void BundledHostCannotUndoTheLaunchersWindowVisibility(string sequence)
+    {
+        var filter = new NativeConsoleOutputFilter(bundledConsoleHost: true);
+        var output = new StringBuilder();
+        var keep = $"{Esc}[11t{Esc}[12t{Esc}[21t{Esc}[22;0t{Esc}[?1t";
+        foreach (var b in Bytes($"A{sequence}{keep}B"))
+            output.Append(Encoding.UTF8.GetString(filter.Filter([b])));
+
+        Assert.Equal($"A{keep}B", output.ToString());
+        Assert.Equal(1, filter.DroppedFrameCount);
+        Assert.Empty(filter.Drain());
+    }
+
+    [Theory]
     [InlineData(Esc + "[?8;41;156t")] // private form is not XTWINOPS
     [InlineData(Esc + "[>8;41;156t")] // private form is not XTWINOPS
     [InlineData(Esc + "[8 t")]        // CSI Ps SP t = DECSWBV, not a window op

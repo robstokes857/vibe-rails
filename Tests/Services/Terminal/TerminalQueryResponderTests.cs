@@ -71,10 +71,7 @@ public sealed class TerminalQueryResponderTests
         Assert.Equal(TerminalModeReport.Set, State(1006));
         Assert.Equal(TerminalModeReport.Set, State(1004));
 
-        // Cursor visibility is withheld: the emulator calls a fresh cursor hidden, and a program
-        // told so could "restore" a hidden cursor when it exits.
-        Assert.False(new Emulator(cols: 40, rows: 10).CursorVisible);
-        Assert.Equal(TerminalModeReport.NotRecognized, State(25));
+        Assert.Equal(TerminalModeReport.Set, State(25));
         // Not tracked here. "Not recognized" makes a program leave the feature alone.
         Assert.Equal(TerminalModeReport.NotRecognized, State(1));
         Assert.Equal(TerminalModeReport.NotRecognized, State(7));
@@ -194,6 +191,16 @@ public sealed class TerminalQueryResponderTests
         Assert.Equal(
             ["\u001b[?1;2c", "\u001b[2;2R", "\u001b[?2;4R", "\u001b[0n", "\u001b[>0;276;0c"],
             await replies(5));
+    }
+
+    [Fact]
+    public async Task CursorVisibilityReportsFollowExplicitHidesAndResets()
+    {
+        var (_, replies, consumer) = Create(cols: 40, rows: 10);
+        const string query = "\u001b[?25$p";
+        consumer.OnOutput(Encoding.ASCII.GetBytes(
+            $"PS> {query}\u001b[?25l{query}\u001b[!p{query}\u001bc{query}"));
+        Assert.Equal(["\u001b[?25;1$y", "\u001b[?25;2$y", "\u001b[?25;2$y", "\u001b[?25;1$y"], await replies(4));
     }
 
     [Fact]

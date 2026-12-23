@@ -24,6 +24,10 @@ internal static class TerminalGridSerializer
     /// (VIBE-177: the relay closes a socket whose message passes its limit). The screen is always
     /// kept, so a screen that alone is larger than this is still returned whole.
     /// </param>
+    /// <param name="syncOutputActive">
+    /// A live attach inside a synchronized update must wait for the program's closing
+    /// sequence to paint. Standalone previews and completed sessions have no continuation.
+    /// </param>
     public static byte[] Serialize(
         TerminalCell[][] scrollback,
         TerminalCell[,] screen,
@@ -34,13 +38,15 @@ internal static class TerminalGridSerializer
         bool isAlternateScreen = false,
         bool bracketedPaste = false,
         IReadOnlyList<int>? inputReportingModes = null,
-        int maxBytes = int.MaxValue)
+        int maxBytes = int.MaxValue,
+        bool syncOutputActive = false)
     {
         if (maxBytes != int.MaxValue && scrollback.Length > 0 && !isAlternateScreen)
         {
             // Everything except the history, plus the newlines written after it below.
             var otherBytes = Serialize([], screen, rows, cols, cursorRow, cursorCol, cursorVisible, cursorShape,
-                isAlternateScreen, bracketedPaste, inputReportingModes).Length + 2 * (rows - 1);
+                isAlternateScreen, bracketedPaste, inputReportingModes, syncOutputActive: syncOutputActive).Length
+                + 2 * (rows - 1);
             scrollback = NewestRowsWithin(scrollback, cols, maxBytes - otherBytes);
         }
 
@@ -49,6 +55,11 @@ internal static class TerminalGridSerializer
         var sb = new StringBuilder((scrollbackCount + rows) * cols * 4 + (scrollbackCount + rows) * 16 + 64);
 
         AppendSnapshotResetPrologue(sb);
+
+        // The opening bracket was in output the reconnecting viewer missed. Restore it
+        // before painting cells, even if the socket flushes before the redraw is done.
+        if (syncOutputActive)
+            sb.Append("\x1b[?2026h");
 
         // The prologue resets bracketed-paste (?2004) off. CLIs emit ?2004h once at
         // startup and never re-send it, so a reconnecting viewer that only gets the
@@ -252,6 +263,28 @@ internal static class TerminalGridSerializer
         }
 
         sb.Append("\x1b[0m");
+    }
+
+    /// <summary>
+    /// Replaces only the visible cells after the outer Windows console has reflowed them.
+    /// A reconnect snapshot would also clear history, switch buffers and reset input modes.
+    /// Keep the program's cursor visibility and shape, then restore its position and active pen.
+    /// </summary>
+    internal static string SerializeNativeScreen(TerminalEmulator.Terminal terminal)
+    {
+        var screen = terminal.GetSnapshot();
+        var sb = new StringBuilder("\u001b[0m");
+        for (var row = 0; row < terminal.Rows; row++)
+        {
+            sb.Append($"\u001b[{row + 1};1H\u001b[2K");
+            var end = terminal.Cols;
+            while (end > 0 && screen[row, end - 1].IsEmpty) end--;
+            if (end > 0) SerializeScreenRow(sb, screen, row, end);
+        }
+        sb.Append($"\u001b[{terminal.CursorRow + 1};{Math.Min(terminal.CursorCol + 1, terminal.Cols)}H");
+        sb.Append(BuildSgr(terminal.CurrentFg, terminal.CurrentBg, terminal.CurrentAttributes,
+            default, default, CellAttributes.None, reset: true));
+        return sb.ToString();
     }
 
     private static void SerializeScreenRow(StringBuilder sb, TerminalCell[,] screen, int row, int cols)

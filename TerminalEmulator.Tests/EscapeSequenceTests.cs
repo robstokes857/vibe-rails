@@ -1442,6 +1442,20 @@ public class EscapeSequenceTests
     }
 
     [Fact]
+    public void CursorVisibilityStartsOnAndSurvivesPositionAndScreenChanges()
+    {
+        var t = Make(cols: 40, rows: 5);
+        Write(t, "PS> ");
+        Assert.True(t.CursorVisible);
+        Write(t, "\u001b7\u001b[?25l\u001b8\u001b[?1049h");
+        Assert.False(t.CursorVisible);
+        Write(t, "\u001b[?25h\u001b[?1049l");
+        Assert.True(t.CursorVisible);
+        Write(t, "\u001b[?1049h\u001b[?25l\u001b[?1049l");
+        Assert.False(t.CursorVisible);
+    }
+
+    [Fact]
     public void DECSET_MultiplePrivateModes_AppliesEveryMode()
     {
         var t = Make(cols: 5, rows: 5);

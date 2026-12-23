@@ -160,6 +160,15 @@ opens the tab before it answers (`LaunchDispatcher.DispatchRequestedTabAsync`, a
 failure and its `error`. If a run is still queued after 30 seconds the UI cancels it, so
 a tab cannot open later unasked; a claimed run is followed for two minutes. A launch
 that does not open reports the run's own `error`.
+
+`LaunchExecution.BeforeSpawnAsync` reserves a session before the PTY starts. A startup
+rollback records exit code `-1` and a safe `error` on the preset run before closing the
+recording, so the scheduler cannot lose the reason when it reconciles the session. The
+reserved IDs stay in history. The picker skips adoption for that combination, and a
+synchronous Board launch reports the failure before looking for a session link.
+If the required Windows console host fails, the user sees the repair instructions.
+Installation paths and other diagnostics stay in the local log.
+
 Other non-Board preset launches, including the catalog, Quick actions, VS Code,
 Quality/Rules fixes, schedules and Git events, use native terminals. UI callers leave the
 current view open and poll for startup or failure. `LaunchService` enforces this default

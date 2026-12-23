@@ -4,6 +4,9 @@
     <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <!-- Accept the publishing application's RID. Otherwise MSBuild strips it from
+         this library and a Windows build machine adds ConPTY to Unix packages. -->
+    <IsRidAgnostic>false</IsRidAgnostic>
   </PropertyGroup>
 
   <ItemGroup>

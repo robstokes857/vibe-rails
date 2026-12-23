@@ -27,6 +27,9 @@ export async function followLaunchTerminal(app, api, initial, { signal, metadata
     let run = initial;
     for (let polls = 0; !signal?.aborted; polls++) {
         const ended = isRunFinished(run) || run.status === 'uncertain';
+        // Startup rollback keeps the reserved tab and session IDs for history. An error
+        // with the startup exit code has no terminal to adopt. Ordinary exits still do.
+        if (ended && run.exitCode === -1 && run.error) break;
         // The run records its session before the tab host spawns and publishes it
         // (LaunchExecution.BeforeSpawnAsync). Adopting on the run row alone added the tab
         // with no session: it showed the empty picker and never connected.

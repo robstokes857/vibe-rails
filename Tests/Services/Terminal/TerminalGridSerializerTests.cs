@@ -377,6 +377,35 @@ public sealed class TerminalGridSerializerTests
     }
 
     [Fact]
+    public void LiveSnapshot_ResumesASplitRedrawWithinTheHistoryByteLimit()
+    {
+        var server = new TerminalEmulator.Terminal(cols: 40, rows: 5, scrollbackSize: 100);
+        server.Write(string.Join("\r\n", Enumerable.Range(1, 60).Select(i => $"line {i}")));
+        server.Write("\u001b[?2026h\u001b[2;1Hworking");
+
+        // With the opening DECSET counted, the third history row just misses the cutoff.
+        var history = server.GetScrollback();
+        var limit = Serialize(server, scrollback: history[^3..]).Length - 1;
+        var snapshot = Serialize(server, maxBytes: limit);
+        Assert.Equal(Serialize(server, scrollback: history[^2..]), snapshot);
+        var replay = Encoding.UTF8.GetString(snapshot);
+        Assert.InRange(replay.IndexOf("\u001b[?2026h", StringComparison.Ordinal),
+            0, replay.IndexOf("line 54", StringComparison.Ordinal) - 1);
+
+        var client = new TerminalEmulator.Terminal(cols: 40, rows: 5, scrollbackSize: 100);
+        client.Write(snapshot.AsSpan());
+        Assert.True(client.SyncOutputActive);
+        Assert.Equal(new[] { "line 54", "line 55" }, client.GetScrollback().Select(Label));
+        Assert.Equal(server.GetScreenText(), client.GetScreenText());
+        const string finish = "\u001b[5;3H\u001b[?2026l";
+        client.Write(finish);
+        server.Write(finish);
+        Assert.False(client.SyncOutputActive);
+        Assert.Equal((4, 2), (client.CursorRow, client.CursorCol));
+        Assert.DoesNotContain("\u001b[?2026h", Encoding.UTF8.GetString(Serialize(server)));
+    }
+
+    [Fact]
     public void SnapshotReplay_UnderTheByteLimit_IsUnchanged()
     {
         var server = new TerminalEmulator.Terminal(cols: 40, rows: 5, scrollbackSize: 100);
@@ -525,5 +554,5 @@ public sealed class TerminalGridSerializerTests
             terminal.IsAlternateScreen,
             terminal.BracketedPasteActive,
             terminal.GetInputReportingModes(),
-            maxBytes);
+            maxBytes, terminal.SyncOutputActive);
 }

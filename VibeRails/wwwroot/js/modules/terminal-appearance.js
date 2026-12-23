@@ -108,8 +108,8 @@ export function letterColorFor(cursor, theme) {
         .find(color => contrastRatio(parseTerminalColor(color), filled) >= MIN_LETTER_CONTRAST);
 }
 
-// xterm.js thins a solid selection to 30%, and its Canvas renderer paints that over the text: as good as
-// invisible. Given a see-through color it paints it as it is, so every renderer shows the theme's highlight.
+// xterm.js thins a solid selection to 30%. Supply a translucent color that blends into
+// the intended highlight. The Canvas addon draws selected text on this blended background.
 function withSeeThroughSelection(colors) {
     const [selection, background] = [colors.selectionBackground, colors.background].map(parseTerminalColor);
     return { ...colors, selectionBackground: overlayColor(selection, background) };

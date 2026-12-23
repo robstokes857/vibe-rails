@@ -73,6 +73,8 @@ for (const [width, legacy] of [[1280, false], [390, true]]) {
         await page.getByRole('textbox', { name: 'Tab name' }).press('Enter');
         await page.reload();
         await expect(tabLabel).toHaveText(label);
+        // The saved label can paint before the terminal history sidebar mounts.
+        await page.waitForFunction(() => !!window.app?.terminalController?.manager?.historySidebar);
         generatedTitle = 'Review queue recovery';
         await page.evaluate(() => window.app.terminalController.manager.historySidebar.refresh());
         await expect.poll(() => page.evaluate(() =>

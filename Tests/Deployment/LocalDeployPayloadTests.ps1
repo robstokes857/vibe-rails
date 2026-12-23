@@ -13,6 +13,14 @@ $validator = $syntax.Find({ param($node)
 }, $false)
 if ($null -eq $validator) { throw 'Deploy payload validator was not found.' }
 . ([scriptblock]::Create($validator.Extent.Text))
+$installer = [System.Management.Automation.Language.Parser]::ParseFile(
+    (Join-Path $repoRoot 'Scripts/install.ps1'), [ref]$tokens, [ref]$parseErrors)
+if ($parseErrors.Count -gt 0) { throw ($parseErrors -join [Environment]::NewLine) }
+$releaseValidator = $installer.Find({ param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Assert-ReleasePayload'
+}, $false)
+if ($null -eq $releaseValidator) { throw 'Release payload validator was not found.' }
+. ([scriptblock]::Create($releaseValidator.Extent.Text))
 
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ('viberails-deploy-payload-' + [Guid]::NewGuid().ToString('N'))
 $fixturePath = [IO.Path]::GetFullPath($fixture)
@@ -20,6 +28,7 @@ $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\', '/') +
 if (-not $fixturePath.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Invalid fixture path.' }
 try {
     foreach ($relative in @('vb.exe', 'appsettings.json', 'wwwroot/index.html', 'Models/BertV2/model.onnx.gz',
+        'conpty/conpty.dll', 'conpty/OpenConsole.exe',
         'Models/BertV2/vocab.txt', 'Models/Reranker/model.onnx.gz', 'Models/Reranker/vocab.txt',
         'Models/Reranker/LICENSE.txt', 'scripts/pre-commit-hook.sh', 'scripts/commit-msg-hook.sh',
         'onnxruntime.dll', 'e_sqlite3.dll', 'vec0.dll')) {
@@ -28,6 +37,21 @@ try {
         [IO.File]::WriteAllText($file, 'Publish fixture')
     }
     Assert-DeployPayload -RootDir $fixturePath
+    Assert-ReleasePayload -RootDir $fixturePath
+
+    foreach ($name in @('conpty.dll', 'OpenConsole.exe')) {
+        $hostFile = Join-Path $fixturePath "conpty/$name"
+        Remove-Item -LiteralPath $hostFile -Force
+        foreach ($check in @('Assert-DeployPayload', 'Assert-ReleasePayload')) {
+            try {
+                & $check -RootDir $fixturePath
+                throw "$check accepted a damaged console host."
+            } catch {
+                if ($_.Exception.Message -notlike "*conpty\$name*") { throw }
+            }
+        }
+        [IO.File]::WriteAllText($hostFile, 'Publish fixture')
+    }
 
     # A local deploy turns on search re-ranking, so its publish output must carry the model.
     $reranker = Join-Path $fixturePath 'Models/Reranker/model.onnx.gz'

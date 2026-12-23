@@ -45,11 +45,22 @@ public sealed class LaunchExecution(ILaunchStore store, LaunchService service, L
         }
     }
 
-    public static async Task CompleteSessionAsync(string sessionId, int exitCode)
+    // BeforeSpawnAsync reserves the session before its PTY exists. Keep the run and session
+    // IDs for history, but distinguish startup rollback from a program that ran and exited.
+    // Exception details can include local paths and belong only in the log.
+    internal static Task FailStartupAsync(string sessionId, Exception failure) =>
+        CompleteSessionAsync(sessionId, -1, failure is Pty.Net.BundledConsoleHostException
+            ? Pty.Net.BundledConsoleHostException.RepairMessage
+            : "The terminal could not start. Check the application log.");
+
+    public static Task CompleteSessionAsync(string sessionId, int exitCode) =>
+        CompleteSessionAsync(sessionId, exitCode, null);
+
+    private static async Task CompleteSessionAsync(string sessionId, int exitCode, string? error)
     {
         if (!Sessions.TryGetValue(sessionId, out var execution)) return;
         var status = execution.timedOut ? "timed-out" : exitCode == 0 ? "succeeded" : "failed";
-        await execution.launchStore.CompleteAsync(execution.Claim, status, exitCode);
+        await execution.launchStore.CompleteAsync(execution.Claim, status, exitCode, error);
         Sessions.TryRemove(sessionId, out _);
         execution.finished.Cancel();
     }

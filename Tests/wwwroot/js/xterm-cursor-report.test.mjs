@@ -9,6 +9,17 @@ const query = '\x1bP$q q\x1b\\';
 const reply = code => `\x1bP1$r${code} q\x1b\\`;
 const write = (term, text) => new Promise(done => term.write(text, done));
 
+test('DECSTR keeps an explicit hide, RIS shows the cursor and both release the requested shape', async t => {
+    const term = new xterm.Terminal({ cursorStyle: 'bar', cursorBlink: false });
+    t.after(() => term.dispose());
+    const replies = [];
+    term.onData(data => replies.push(data));
+    for (const [reset, visibility] of [['\x1b[!p', 2], ['\x1bc', 1]]) {
+        await write(term, '\x1b[4 q\x1b[?25l' + reset + '\x1b[?25$p' + query);
+        assert.deepEqual(replies.splice(0), ['\x1b[?25;' + visibility + '$y', reply(6)]);
+    }
+});
+
 test('DECRQSS reports each cursor style the program asked for until it resets to the saved default', async t => {
     const term = new xterm.Terminal({ cursorStyle: 'bar', cursorBlink: false });
     t.after(() => term.dispose());
