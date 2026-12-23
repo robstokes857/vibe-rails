@@ -66,6 +66,7 @@ try {
     # extraction. These are inert fixture files, not application databases.
     $invalidPayload = Join-Path $output 'invalid-payload'
     $requiredFiles = @('vb.exe', 'appsettings.json', 'wwwroot/index.html', 'onnxruntime.dll',
+        'conpty/conpty.dll', 'conpty/OpenConsole.exe',
         'e_sqlite3.dll', 'vec0.dll', 'scripts/pre-commit-hook.sh', 'scripts/commit-msg-hook.sh',
         'Models/BertV2/model.onnx.gz', 'Models/BertV2/vocab.txt', 'Models/Reranker/model.onnx.gz',
         'Models/Reranker/vocab.txt', 'Models/Reranker/LICENSE.txt', 'msvcp140.dll',
