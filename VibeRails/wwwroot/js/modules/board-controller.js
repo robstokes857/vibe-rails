@@ -569,6 +569,7 @@ export class BoardController {
                     jiraDeliveries: detail.jiraDeliveries, jiraIssueUrl: detail.jiraIssueUrl,
                     remoteDeliveries: detail.remoteDeliveries, remoteIssueUrl: detail.remoteIssueUrl, agentSkip: detail.agentSkip });
                 if (changed) this.renderSessionsPanel(editor, card);
+                editor._boardResearch?.observeCard(detail);
                 if (attachmentsChanged) this.renderAttachmentsPanel(editor, card);
                 if (commitsChanged) this.renderCommitsPanel(editor, card);
                 if (codeLinksChanged) renderCodeLinks(editor, card);
@@ -2539,6 +2540,7 @@ export class BoardController {
                     card.commits = [...(card.commits || []).filter(c => c.sha !== commit.sha), commit];
                     if (editor?.isConnected) this.renderCommitsPanel(editor, card);
                 }
+                void editor?._boardResearch?.refresh();
             }
         }),
         }));
@@ -2555,7 +2557,11 @@ export class BoardController {
                 remove: attachment => BoardApi.deleteCardAttachmentAsync(editor._boardCard.id, attachment.id),
                 preview: attachment => openBoardAttachment(this.app, editor._boardCard.id, attachment),
                 confirmRemove: attachment => confirmDialog({ title: 'Delete attachment', message: `Delete ${attachment.name} from this card? This also removes its inline previews.`, confirmLabel: 'Delete', danger: true }),
-                onChanged: () => { editor._boardContext?.refresh(); this.renderCardDiscussion(editor, editor._boardCard); },
+                onChanged: () => {
+                    editor._boardContext?.refresh();
+                    this.renderCardDiscussion(editor, editor._boardCard);
+                    void editor._boardResearch?.refresh();
+                },
                 showError: message => this.app.showToast('Board', message, 'error')
             });
             this.composerDisposers.push(() => editor._attachmentPanel.dispose());
@@ -2584,7 +2590,12 @@ export class BoardController {
         const header = editor.closest('.modal-content')?.querySelector('.modal-header');
         const badge = root && card?.id ? mountResearchBadge(cardHeaderSlot(header), button => research.sendNow(button)) : null;
         const research = mountCardResearch(this.app, root, card, {
-            onProgress: progress => badge?.update(progress),
+            onProgress: progress => {
+                badge?.update(progress);
+                // A request can wake a previously idle tile between full activity polls.
+                if (this.root?.isConnected && this.state.boardId === card.boardId)
+                    this.researchTiles.update(this.root, [{ id: card.id, researchProgress: progress }], [card.id]);
+            },
             onFindings: () => void this.refreshCardDiscussion(editor)
         });
         editor._boardResearch = research;
@@ -2620,6 +2631,8 @@ export class BoardController {
 
     // The section draws the card's research, then the status line says what it shows.
     renderResearch(editor, card, textOptions) {
+        // Later local redraws (such as changing the comment filter) use the editor's cached card.
+        if (card?.id && editor._boardCard?.id === card.id) editor._boardCard.research = card.research;
         editor._boardResearchSection?.render(card, textOptions);
         editor._boardResearch?.render();
     }
@@ -3112,6 +3125,7 @@ export class BoardController {
             Object.assign(editor._boardCard, {
                 comments: card.comments, notes: card.notes, sessions: card.sessions, commits: card.commits, codeLinks: card.codeLinks, attachments: card.attachments
             });
+            editor._boardResearch?.observeCard(card);
             this.updateGhostState(editor, card);
             if (codeLinksChanged) renderCodeLinks(editor, editor._boardCard);
         }

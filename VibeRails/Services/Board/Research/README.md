@@ -20,9 +20,7 @@ time. `IBoardStore` claims each card transactionally across processes. No daemon
 new listener, operating-system registration or alternate runtime database is involved.
 Non-Git projects support attachments and local file reads.
 
-## When research runs (VIBE-402)
-
-Owner decisions, 2026-12-10: research is automatic. There is no Retry or Cancel button or route.
+## When research runs (VIBE-402, VIBE-439)
 
 - **Start.** A qualifying card is researched once its description has at least 20 characters
   (ignoring surrounding whitespace) and the card has been unchanged for 15 seconds. A shorter one
@@ -32,6 +30,12 @@ Owner decisions, 2026-12-10: research is automatic. There is no Retry or Cancel 
   initial attempt, a new round or the one scheduled retry. Draft edits stay in the editor.
   The worker wakes immediately and serves these requests first, one card at a time. Another
   card already running can keep the requested card queued.
+- **On demand.** In the saved card's Research section, use **Research now** for a first
+  attempt, **Research again** to refresh existing findings, or **Retry research** after a
+  final failure. An idle card starts a fresh round immediately, even without a change. This
+  includes older human-created cards that predate automatic research. The same source,
+  account, description and work checks apply. During a countdown, the section shortens the
+  wait like **Send now**. In particular, **Retry now** uses the scheduled retry.
 - **A large change.** More than half of the description the attempt read differs
   (`BoardResearchChange.IsLarge`: drop the text both share at the start and end, and compare what
   is left of the longer one with the researched length; any text after an empty description
@@ -43,8 +47,9 @@ Owner decisions, 2026-12-10: research is automatic. There is no Retry or Cancel 
   a new round. The same eligibility and work-started checks apply. Earlier versions remain
   available in History.
 - **Failure.** A failed attempt (unavailable, interrupted, out of budget, or a backend that closed
-  or died mid-run) is tried once more a minute after it ended. After that only a large change
-  starts it again. A provider call is never replayed within an attempt.
+  or died mid-run) is tried once more a minute after it ended. This limit applies to each
+  round, including one requested by the user. A provider call is never replayed within an
+  attempt. A failed refresh keeps the previous findings and their history.
 - **Agent work.** Research never holds a launch. Once agent work starts on the card (any linked
   session: Start work, Chat, a lane Automation or an agent attaching; desktop agent activity; or a
   lane run that began), nothing new starts: no first attempt, retry or re-research. An attempt
@@ -55,8 +60,8 @@ Owner decisions, 2026-12-10: research is automatic. There is no Retry or Cancel 
 
 `board-research/3` (additive, no backfill) stores the description an attempt read (`Basis`), its
 try in the round (`Tries`), `EndedUTC`, and `CheckedUTC`, the card edit already judged small so it
-is not judged again every pass. Rows older versions wrote have NULLs there and are never retried
-or researched again. An older version's queued Retry is still honoured.
+is not judged again every pass. Rows older versions wrote have NULLs there and never restart
+automatically. An older version's queued Retry is still honoured.
 
 ## Availability check
 
@@ -161,6 +166,7 @@ reads that table for status and cancels pending agent runs as ineligible. The sc
 `board-research/4` adds the queue index. Its migration timestamp is the cutoff for first
 attempts, so opening an existing database does not send its backlog. Explicitly requesting
 research on a project transfer admits that individual older card to the normal queue.
+A manual request admits just the selected older card for its current saved edit.
 Hosted cards keep their
 original creation time. A card with an existing attempt retains its retry and change rules.
 No legacy `BoardResearchSettings` row is read or updated. Older versions can still use the
@@ -173,16 +179,27 @@ to the current saved edit and previous attempt. An expired or changed countdown 
 Another save resets the wait. The worker checks eligibility again at claim time. Changing
 the run ID consumes the request, so it cannot skip a later retry or create a second claim.
 
+For an eligible idle card, the status response includes `requestToken`. Send it unchanged to
+`POST /api/v1/board/cards/{card}/research/request?requestToken=…`. The store compares the
+card ID, saved update time, preceding run ID and research version in the transaction that
+queues the request. A stale, duplicate or ineligible request returns 409. A newer card save,
+local research edit or removal before the claim invalidates this request. Ordinary automatic
+rules still apply. Requests reuse the indexed progress row and never write the legacy
+`queued` run state. The worker captures the current research version at claim time as it
+does for automatic rounds.
+
 Completion writes the brief, same-project links and one ordinary **Research** comment together.
-The original description is untouched. The comment follows normal hosted Board activity sync;
-its `syncToJira=false` metadata prevents automatic tracker delivery. Research status remains local. Sources actually read are listed separately from model-written findings. That
-comment is the first version of the card's research; see [Research versions](#research-versions-agents-keep-it-current-vibe-410).
+Each successful refresh appends a version dated after the previous one, even after clock drift.
+The original description is untouched. The comment follows normal hosted Board activity sync.
+Its `syncToJira=false` metadata prevents automatic tracker delivery. Research status remains
+local. Sources actually read are listed separately from model-written findings.
+See [Research versions](#research-versions-agents-keep-it-current-vibe-410).
 
 The tile and the open card show the same desktop-only progress. The activity batch carries
 `researchProgress` and the card's research status carries `progress`. Both use the store's
 eligibility rules. The countdown ends at `dueUtc`, the earliest claim time, including the
 one-minute retry delay if applicable. The badge stays queued until the worker claims the card.
-After Send now the queued badge has no deadline. Only a running attempt shows a spinner.
+After an explicit request the queued badge has no deadline. Only a running attempt shows a spinner.
 Both badges count up locally from `startedUtc`. Before each provider call, the worker reports
 the one-based `step` and the number of distinct card and file sources already read
 (`sourceCount`). Only the current run can report progress. No source names, text or provider
@@ -192,7 +209,7 @@ failure remains visible. Progress stays local.
 The card editor's Research section sits directly under the description. It has one status line
 and shows the card's current research once (VIBE-409): the newest version, drawn as a comment
 entry, with a History of every change under it. Research comments never appear in the comment
-thread. It has no Retry or Cancel. It polls every two seconds while an attempt
+thread. It polls every two seconds while an attempt
 is queued or running and every five while the card waits for a description, and disposes its
 requests on close. Besides stored states the status reads `queued` (due; reason `retry` or
 `changed` after an earlier attempt), `waiting` and `skipped` (work started first). Crashed
@@ -210,8 +227,8 @@ working agent's launch prompt and in the card read (next section).
 Owner request, 2026-12-10: the research goes to the agent at startup, agents keep it current over
 MCP, the card shows who changed what and when, and every change is backed up.
 
-**A version is a Card Log row.** The Research comment above is the first one. Every later save or
-removal is a `change` entry whose `Changes` is `{"research":{"to":{"text":…,"summary":…}}}`
+**A version is a Card Log row.** A successful worker attempt appends a Research comment.
+An edit or removal is a `change` entry whose `Changes` is `{"research":{"to":{"text":…,"summary":…}}}`
 (`BoardResearchText`, `BoardStore.ResearchVersions.cs`); a null `text` is a removal. The version
 written last is the research as it stands. Versions are ordered by values the row itself carries
 (its time, then its id), never by where the row sits in the file, so a restored backup reads the

@@ -5444,6 +5444,15 @@
                 /* Research (VIBE-409): one status line, then the findings as the comment they are. */
                 .board-research [data-research-status] { margin: 0; }
                 .board-research [data-research-status]:empty { display: none; }
+                .board-research-actions:not([hidden]) {
+                    display: flex;
+                    flex-wrap: wrap;
+                    align-items: center;
+                    gap: var(--space-2) var(--space-3);
+                    margin-top: var(--space-2);
+                }
+                .board-research-actions summary { cursor: pointer; }
+                .board-research-actions summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
                 .board-research-findings:not(:empty) { margin-top: 0.6rem; }
 
                 /* Research history (VIBE-410): who changed the research, when and how much, with the

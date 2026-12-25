@@ -9,6 +9,56 @@ namespace Tests.Routes;
 public sealed partial class BoardRoutesTests
 {
     [Fact]
+    public async Task ResearchRequestRequiresDashboardCredentialsAndTheCurrentIdleCardInThisProject()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = _app.Services.GetRequiredService<IBoardStore>();
+        await store.EnsureDefaultColumnsAsync(_project, ct);
+        await store.EnsureDefaultColumnsAsync(_project + "-foreign", ct);
+        var card = await store.CreateCardAsync(_project, new(null, "Research", "Enough information to research", null, "medium", null, [], false), ct);
+        var foreign = await store.CreateCardAsync(_project + "-foreign", new(null, "Other", "", null, "medium", null, [], false), ct);
+        var path = $"/api/v1/board/cards/{card.Id}/research";
+        // Exhaust both attempts without sleeping or contacting a provider.
+        for (var i = 0; i < 2; i++)
+        {
+            var pending = (await store.GetResearchStatusAsync(_project, card.Id, ct))!;
+            Assert.Null(pending.RequestToken);
+            await store.SendResearchNowAsync(_project, card.Id, pending.Progress!.DueUtc!.Value, ct);
+            var claim = (await store.ClaimResearchAsync(_project, card.Id, ct))!;
+            Assert.True(await store.FinishResearchAsync(claim, "failed", null, [], 1, 2, "unavailable", ct));
+        }
+
+        using var read = await SendAsync(HttpMethod.Get, path, "test-session", "test-tab");
+        using var json = await ReadJsonAsync(read);
+        Assert.Equal("failed", json.RootElement.GetProperty("state").GetString());
+        var token = json.RootElement.GetProperty("requestToken").GetString();
+        Assert.NotNull(token);
+        var request = $"{path}/request?requestToken={Uri.EscapeDataString(token)}";
+        foreach (var credentials in new[] { (Session: (string?)null, Tab: (string?)null), ("test-session", null), (null, "test-tab") })
+        {
+            using var denied = await SendAsync(HttpMethod.Post, request, credentials.Session, credentials.Tab);
+            Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        }
+        using var tool = await SendAsContact(BoundToolContact("agent-tab"), request, "{}");
+        Assert.Equal(HttpStatusCode.Unauthorized, tool.StatusCode);
+        using var outside = await SendAsync(HttpMethod.Post, request.Replace(card.Id, foreign.Id), "test-session", "test-tab");
+        Assert.Equal(HttpStatusCode.NotFound, outside.StatusCode);
+        using var stale = await SendAsync(HttpMethod.Post, request + "stale", "test-session", "test-tab");
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Empty(await store.GetResearchCandidatesAsync(_project, ct));
+
+        using var accepted = await SendAsync(HttpMethod.Post, request, "test-session", "test-tab");
+        accepted.EnsureSuccessStatusCode();
+        using var queued = await ReadJsonAsync(accepted);
+        Assert.Equal("queued", queued.RootElement.GetProperty("progress").GetProperty("state").GetString());
+        Assert.Equal(2, queued.RootElement.GetProperty("inputTokens").GetInt32());
+        Assert.Equal(new BoardResearchProgress("queued"), (await store.GetResearchStatusAsync(_project, card.Id, ct))!.Progress);
+        using var duplicate = await SendAsync(HttpMethod.Post, request, "test-session", "test-tab");
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        Assert.Equal([card.Id], await store.GetResearchCandidatesAsync(_project, ct));
+    }
+
+    [Fact]
     public async Task ResearchSendNowRequiresDashboardCredentialsProjectAndTheDisplayedCountdown()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -104,7 +154,7 @@ public sealed partial class BoardRoutesTests
                 : await SendAsync(method, settings, "test-session", "test-tab");
             Assert.True(removed.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed, $"{method}: {removed.StatusCode}");
         }
-        // Research has no Retry or Cancel (VIBE-402): those routes are gone.
+        // The old unconditional retry and cancel routes stay retired.
         foreach (var action in new[] { "retry", "cancel" })
         {
             using var removed = await SendAsync(HttpMethod.Post, $"/api/v1/board/cards/{card.Id}/research/{action}", "test-session", "test-tab", null);

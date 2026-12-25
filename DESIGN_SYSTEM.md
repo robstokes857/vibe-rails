@@ -123,15 +123,22 @@ Preserve the description and keep findings out of the tracker.
 
 Saved cards show a **Research** section directly under the description. It has one
 plain-language status line (waiting for a description, queued, researching, completed, outdated or
-failed) and no Retry or Cancel. Research waits until the description has at least 20 characters
-and the card has been unchanged for 15 seconds. Starting agent work on the card is never blocked by
-research and stops any further research on that card; an attempt already running still saves its
-findings. Keep an accessible live status and dispose requests when the editor closes.
+failed). Automatic research waits for 15 seconds without changes. All new attempts need at least
+20 characters in the saved description and stop being available when agent work starts. Research
+never holds up a launch. An attempt already running can finish. Keep an accessible live status
+and dispose requests when the editor closes.
+
+In the desktop Research section, offer one secondary action for an eligible saved card.
+Use **Research now** for a first request (including an older card), **Research again** for
+existing findings, and **Retry research** after a final failure. During the automatic retry
+countdown, **Retry now** shortens that wait. Keep the source disclosure available and make
+clear that requests use saved content. Hide duplicate actions once queued or running.
+Keep the current findings and History visible during a refresh and if it fails.
 
 In the desktop Board, put a compact status badge at the upper right of the tile and the open
 card, clear of existing controls. Show a neutral clock and **Research in 15s** counting down
 from the last saved change, then **Research queued** until the desktop starts the attempt.
-During either countdown, reveal **Send now** in place on hover or keyboard focus. Keep the
+During either countdown, the badge reveals **Send now** on hover or keyboard focus. Keep the
 action visible on touch screens. It skips the remaining wait for this saved card only. Keep
 the badge in place while sending and show **Research queued** if the worker is busy.
 
@@ -160,7 +167,8 @@ text struck through on the danger tint, added text on the success tint, and unch
 more than six lines folded to a count. The first entry reads "created" and a removal "removed".
 History is read-only. Never convey added or removed by colour alone: keep the `+` and `−` signs
 and the strike-through. When an agent removes the research, the section keeps one line saying
-who removed it and when, above History; when the owner deletes it, the section hides. A change
+who removed it and when, above History. An owner deletion hides the findings and History.
+Keep the section only if there is a research action or pending attempt to show. A change
 or removal an agent makes while the dialog is open appears at the editor's next refresh, and the
 owner's unsaved fields are left alone. The hosted Board has no Research section: it keeps the
 Research comment in its thread and stores every later change in its card history.

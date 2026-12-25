@@ -288,7 +288,10 @@ public sealed partial class BoardResearchTests : IDisposable
             BoardAuthor.User(), new("log_shared_created", 1, DateTime.UtcNow, "Created remotely",
                 """{"researchEligible":{"to":true}}""", shared.Id), Ct))!;
         await SettleAsync(target.Id);
-        Assert.Equal("off", (await store.GetResearchStatusAsync(root, target.Id, Ct))!.State);
+        var status = (await store.GetResearchStatusAsync(root, target.Id, Ct))!;
+        Assert.Equal("off", status.State);
+        Assert.Null(status.RequestToken);
+        await Assert.ThrowsAsync<BoardConflictException>(() => store.RequestResearchAsync(root, target.Id, "invalid", Ct));
         Assert.Null(await store.ClaimResearchAsync(root, target.Id, Ct));
         Assert.Equal([card.Id], await store.GetResearchCandidatesAsync(root, Ct));
         var claim = (await store.ClaimResearchAsync(root, card.Id, Ct))!;
@@ -384,7 +387,9 @@ public sealed partial class BoardResearchTests : IDisposable
         Assert.Null(await store.ClaimResearchAsync(root, card.Id, Ct));
 
         await store.UpdateCardAsync(root, card.Id, new(Description: "Now the card says what it needs"), Ct);
-        Assert.Equal("queued", (await store.GetResearchStatusAsync(root, card.Id, Ct))!.State);
+        var countdown = (await store.GetResearchStatusAsync(root, card.Id, Ct))!;
+        Assert.Equal("queued", countdown.State);
+        Assert.Null(countdown.RequestToken);
         Assert.Empty(await store.GetResearchCandidatesAsync(root, Ct)); // edited less than 15 seconds ago
         Assert.Null(await store.ClaimResearchAsync(root, card.Id, Ct));
 
@@ -416,7 +421,7 @@ public sealed partial class BoardResearchTests : IDisposable
     }
 
     [Fact]
-    public async Task CompletedCardIsResearchedAgainOnlyAfterALargeChange_AndASmallEditIsJudgedOnce()
+    public async Task CompletedCardIsAutomaticallyResearchedAgainOnlyAfterALargeChange_AndASmallEditIsJudgedOnce()
     {
         var card = await CardAsync();
         var first = (await store.ClaimResearchAsync(root, card.Id, Ct))!;
@@ -472,7 +477,7 @@ public sealed partial class BoardResearchTests : IDisposable
     }
 
     [Fact]
-    public async Task FailedAttemptIsRetriedOnceAfterAMinute_ThenOnlyALargeChangeStartsAgain()
+    public async Task FailedAttemptIsRetriedOnceAfterAMinute_ThenOnlyALargeChangeStartsAgainAutomatically()
     {
         var card = await CardAsync();
         var client = new ScriptedClient((_, _) => throw new IOException("Private upstream error"));
@@ -524,7 +529,7 @@ public sealed partial class BoardResearchTests : IDisposable
     }
 
     [Fact]
-    public async Task AttemptsAnOlderVersionStoredAreNeverRestarted()
+    public async Task AttemptsAnOlderVersionStoredAreNeverRestartedAutomatically()
     {
         var card = await CardAsync();
         await SqlAsync("""
@@ -533,7 +538,11 @@ public sealed partial class BoardResearchTests : IDisposable
             """, ("$id", card.Id), ("$at", Ago(TimeSpan.FromHours(1))));
         await EditAsync(card.Id, "Rewrite the export so it streams rows");
         Assert.Empty(await store.GetResearchCandidatesAsync(root, Ct));
-        Assert.Equal("failed", (await store.GetResearchStatusAsync(root, card.Id, Ct))!.State);
+        var failed = (await store.GetResearchStatusAsync(root, card.Id, Ct))!;
+        Assert.Equal("failed", failed.State);
+        Assert.NotNull(failed.RequestToken);
+        await store.RequestResearchAsync(root, card.Id, failed.RequestToken, Ct);
+        Assert.NotNull(await store.ClaimResearchAsync(root, card.Id, Ct));
     }
 
     [Fact]
@@ -581,7 +590,10 @@ public sealed partial class BoardResearchTests : IDisposable
         var client = new ScriptedClient((_, _) => throw new InvalidOperationException("Must not send an agent-made card"));
         await new BoardResearchService(store, client, null!).RunOnceAsync(root, Ct);
         Assert.Equal(0, client.Count);
-        Assert.Equal("off", (await store.GetResearchStatusAsync(root, card.Id, Ct))!.State);
+        var status = (await store.GetResearchStatusAsync(root, card.Id, Ct))!;
+        Assert.Equal("off", status.State);
+        Assert.Null(status.RequestToken);
+        await Assert.ThrowsAsync<BoardConflictException>(() => store.RequestResearchAsync(root, card.Id, "invalid", Ct));
         Assert.Empty((await store.GetCardDetailAsync(root, card.Id, Ct))!.Comments);
         Assert.Null(await store.ClaimResearchAsync(root, card.Id, Ct));
 

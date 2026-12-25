@@ -3,12 +3,14 @@
 Research runs automatically for new human-created cards on every writable Board with a linked
 account. It is free and has no Board switch. Agent-made cards are never researched (VIBE-402).
 Items pulled from Jira or Azure DevOps count from the first pull, and findings stay off the tracker.
-It runs in the open root, by itself (no Retry or Cancel): after a 20-character description and a
-quiet period of 15 seconds, once more a minute after a failure, again after attachments change,
-an explicit refresh on project transfer or a change of more than half the description,
-and never after agent work starts. **Send now** shortens only the displayed countdown.
-It never holds a launch, uses bounded local tools and saves a
-separate Research comment, never replacing the description.
+The open root waits for at least 20 characters in the saved description and 15 seconds
+without changes. A failed first attempt gets one retry after a minute. Attachment changes, a requested
+refresh on project transfer or a change of more than half the description start a new round.
+No attempt starts after agent work begins. **Send now** shortens only the displayed countdown.
+The saved card's Research section can start a fresh round for one eligible card, including
+an older card, an unchanged card with findings or a card whose automatic retry failed (VIBE-439).
+Research never holds a launch. It uses bounded local tools and saves a separate Research
+comment without replacing the description.
 Read [the research contract](Research/README.md) before changing eligibility, provider calls,
 file access, cancellation or launch coordination. Enterprise policy injection is not implemented.
 

@@ -46,7 +46,12 @@ test('the section is visible at once when the card has something to draw, and Hi
         assert.match(html, /data-research-findings/);
         assert.match(html, /<details class="board-research-history" data-research-history hidden>\s*<summary><span data-research-history-label>History<\/span><\/summary>/);
         assert.match(html, /data-research-history-list/);
-        assert.doesNotMatch(html, /<button|data-research-brief|<details[^>]* open/);
+        assert.match(html, /data-research-actions hidden>/);
+        assert.match(html, /<button type="button"[^>]+data-research-request/);
+        assert.match(html, /Research uses the saved card/);
+        assert.match(html, /uncommitted files, other projects and personal folders/);
+        assert.match(html, /to OpenAI through viberails\.ai, which retains these exchanges/);
+        assert.doesNotMatch(html, /data-research-brief|<details[^>]* open/);
     }
     const source = readFileSync('VibeRails/wwwroot/js/modules/board-research.js', 'utf8');
     assert.doesNotMatch(source, /View findings|renderCommentHtml/, 'the research is drawn once, by the comment renderer');
@@ -153,10 +158,110 @@ test('automatic research discloses the account, sources, retention and tracker l
 
 function section(view = '') {
     const status = { textContent: '' };
+    const actions = { hidden: true };
+    const request = Object.assign(new EventTarget(), { disabled: false, textContent: '' });
+    const elements = { '[data-research-status]': status, '[data-research-actions]': actions, '[data-research-request]': request };
     const root = { hidden: true, isConnected: true, dataset: { researchView: view },
-        querySelector: selector => selector === '[data-research-status]' ? status : null };
-    return { root, status };
+        querySelector: selector => elements[selector] };
+    return { root, status, actions, request };
 }
+
+test('only the server can offer a fresh round, including older cards and cards with deleted findings', async () => {
+    for (const [state, view, label] of [
+        ['off', '', 'Research now'], ['complete', '', 'Research now'], ['complete', 'findings', 'Research again'],
+        ['failed', '', 'Retry research'], ['failed', 'findings', 'Retry research'], ['stale', 'findings', 'Research again']
+    ]) {
+        const { root, actions, request, status } = section(view);
+        root.dataset.researchOwnerRemoved = String(state === 'complete' && !view);
+        const control = mountCardResearch({ apiCall: async () => ({ state, requestToken: 'one' }) }, root, { id: 'c' });
+        await turn();
+        assert.equal(root.hidden, false);
+        assert.equal(actions.hidden, false);
+        assert.equal(request.textContent, label);
+        assert.doesNotMatch(status.textContent, /ineligible/);
+        control.dispose();
+    }
+    for (const state of ['off', 'skipped', 'waiting', 'queued', 'running', 'complete', 'failed']) {
+        const { root, actions } = section();
+        const control = mountCardResearch({ apiCall: async () => ({ state }) }, root, { id: 'c' });
+        await turn();
+        assert.equal(actions.hidden, true, state);
+        control.dispose();
+    }
+});
+
+test('two controls share one send, preserving the exact retry deadline and dropping stale polls', async () => {
+    const { root, request, actions } = section();
+    const dueUtc = new Date(Date.now() + 60000).toISOString().replace('Z', '1234Z');
+    const initial = { state: 'queued', progress: { state: 'queued', retry: true, dueUtc } };
+    const queued = { state: 'queued', progress: { state: 'queued' } };
+    const posts = [];
+    let release, resolveOld;
+    let reads = 0;
+    const app = { apiCall: async (url, method) => {
+        if (method === 'GET') {
+            if (++reads === 1) return initial;
+            if (reads === 2) return new Promise(resolve => { resolveOld = resolve; });
+            return queued;
+        }
+        posts.push(url);
+        return new Promise(resolve => { release = resolve; });
+    } };
+    const real = globalThis.setTimeout;
+    let poll;
+    globalThis.setTimeout = fn => { poll = fn; };
+    const control = mountCardResearch(app, root, { id: 'c' });
+    try {
+        await turn();
+        assert.equal(request.textContent, 'Retry now');
+        void poll();
+        request.dispatchEvent(new Event('click'));
+        assert.equal(request.disabled, true);
+        await control.sendNow({ disabled: false, textContent: 'Send now' });
+        release(queued);
+        await turn();
+        resolveOld(initial);
+        await turn();
+        assert.equal(actions.hidden, true);
+        assert.deepEqual(posts, [`/api/v1/board/cards/c/research/send-now?dueUtc=${encodeURIComponent(dueUtc)}`]);
+    } finally {
+        control.dispose();
+        globalThis.setTimeout = real;
+    }
+});
+
+test('failed manual request reads current permissions, and closing the card drops a late response', async () => {
+    const { root, request, actions } = section();
+    const posts = [], errors = [];
+    let value = { state: 'failed', requestToken: 'one + /?' };
+    let resolvePost;
+    const app = {
+        apiCall: async (url, method) => {
+            if (method === 'GET') return value;
+            posts.push(url);
+            if (posts.length === 1) {
+                value = { state: 'off', requestToken: 'two' };
+                throw new Error('The card changed.');
+            }
+            return new Promise(resolve => { resolvePost = resolve; });
+        },
+        showToast: (_, message) => errors.push(message)
+    };
+    const control = mountCardResearch(app, root, { id: 'c 1' });
+    await turn();
+    request.dispatchEvent(new Event('click'));
+    await turn();
+    assert.deepEqual(errors, ['The card changed.']);
+    assert.equal(request.textContent, 'Research now');
+    request.dispatchEvent(new Event('click'));
+    request.dispatchEvent(new Event('click'));
+    control.dispose();
+    resolvePost({ state: 'queued', progress: { state: 'queued' } });
+    await turn();
+    assert.equal(actions.hidden, false);
+    assert.deepEqual(posts, ['/api/v1/board/cards/c%201/research/request?requestToken=one%20%2B%20%2F%3F',
+        '/api/v1/board/cards/c%201/research/request?requestToken=two']);
+});
 
 test('the status line follows the read, with usage, and keeps findings visible for an ineligible card', async () => {
     let value = { state: 'complete', brief: 'B', inputTokens: 30654, outputTokens: 1706 };
@@ -202,6 +307,7 @@ test('another round wakes an idle dialog and drops late responses on close', asy
         { onProgress: progress => updates.push(progress) });
     await turn();
     control.observeProgress(completed);
+    control.observeProgress(undefined);
     assert.equal(reads, 1);
     const queued = { state: 'queued', dueUtc: '2026-12-15T10:10:00Z' };
     value = { state: 'queued', progress: queued };
@@ -213,6 +319,38 @@ test('another round wakes an idle dialog and drops late responses on close', asy
     control.dispose();
     control.observeProgress({ state: 'running' });
     assert.equal(reads, 2);
+});
+
+test('idle cards renew permission after a small edit, new research version or linked session even with the same badge', async () => {
+    const card = { id: 'c', updatedAt: '2026-12-15T10:00:00Z', sessions: [] };
+    const progress = { state: 'failed' };
+    let token = 'one', reads = 0;
+    const app = { apiCall: async () => {
+        reads++;
+        return { state: 'failed', requestToken: token, progress };
+    } };
+    const { root, actions } = section();
+    const control = mountCardResearch(app, root, card);
+    await turn();
+    assert.equal(actions.hidden, false);
+    token = 'two';
+    card.updatedAt = '2026-12-15T10:05:00Z';
+    control.observeCard(card);
+    await turn();
+    control.observeCard(card);
+    control.observeProgress(progress);
+    assert.equal(reads, 2);
+    card.research = research(null, { kind: 'user' }, 2).research;
+    control.observeCard(card);
+    await turn();
+    assert.equal(reads, 3);
+    token = null;
+    card.sessions.push({ id: 'work' });
+    control.observeCard(card);
+    await turn();
+    assert.equal(reads, 4);
+    assert.equal(actions.hidden, true);
+    control.dispose();
 });
 
 test('new findings saved while the editor is open ask the owner to read the card again, once', async () => {

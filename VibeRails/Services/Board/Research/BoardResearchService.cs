@@ -15,12 +15,20 @@ public sealed class BoardResearchService(IBoardStore store, IBoardResearchClient
     private readonly BoardResearchLog write = log ?? BoardResearchClient.FileLog;
     private readonly SemaphoreSlim wake = new(0);
 
-    /// <summary>Wakes the existing worker without tying a provider request to the browser connection.</summary>
-    public async Task<BoardResearchStatus?> SendNowAsync(string projectPath, string card, DateTime dueUtc, CancellationToken ct)
+    /// <summary>Skips the rest of the displayed countdown for an existing attempt.</summary>
+    public Task<BoardResearchStatus?> SendNowAsync(string projectPath, string card, DateTime dueUtc, CancellationToken ct) =>
+        QueueAsync(() => store.SendResearchNowAsync(projectPath, card, dueUtc, ct));
+
+    /// <summary>Queues a fresh research round for the saved card, including a retry after a final failure.</summary>
+    public Task<BoardResearchStatus?> RequestAsync(string projectPath, string card, string requestToken, CancellationToken ct) =>
+        QueueAsync(() => store.RequestResearchAsync(projectPath, card, requestToken, ct));
+
+    // Wake the worker after commit. The browser connection never owns a provider request.
+    private async Task<BoardResearchStatus?> QueueAsync(Func<Task<BoardResearchStatus?>> enqueue)
     {
         if (client.AccountFingerprint() is null)
             throw new BoardConflictException("Link your viberails.ai account to research cards.");
-        var status = await store.SendResearchNowAsync(projectPath, card, dueUtc, ct);
+        var status = await enqueue();
         if (status is not null) wake.Release();
         return status;
     }

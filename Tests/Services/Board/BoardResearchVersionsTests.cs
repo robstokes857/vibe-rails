@@ -199,6 +199,25 @@ public sealed class BoardResearchVersionsTests : IDisposable
     }
 
     [Fact]
+    public async Task UserRemovalAndAgentEditsInvalidateARefreshBeforeTheWorkerClaimsIt()
+    {
+        var card = await ResearchedCardAsync();
+        var token = (await store.GetResearchStatusAsync(root, card.Id, Ct))!.RequestToken!;
+        await store.RequestResearchAsync(root, card.Id, token, Ct);
+        await service.SaveResearchAsync(root, card.Id, Claude, Whole("Corrected findings."), Ct);
+        Assert.Null(await store.ClaimResearchAsync(root, card.Id, Ct));
+        await Assert.ThrowsAsync<BoardConflictException>(() => store.RequestResearchAsync(root, card.Id, token, Ct));
+        Assert.Equal("Corrected findings.", (await HistoryAsync(card)).Text);
+
+        var next = (await store.GetResearchStatusAsync(root, card.Id, Ct))!.RequestToken!;
+        await store.RequestResearchAsync(root, card.Id, next, Ct);
+        await service.RemoveResearchAsync(root, card.Id, BoardAuthor.User(), null, Ct);
+        Assert.Empty(await store.GetResearchCandidatesAsync(root, Ct));
+        await Assert.ThrowsAsync<BoardConflictException>(() => store.RequestResearchAsync(root, card.Id, next, Ct));
+        Assert.Null((await HistoryAsync(card)).Text);
+    }
+
+    [Fact]
     public async Task ASaveIsNeverFiledBeforeTheVersionItReplaces()
     {
         var card = await ResearchedCardAsync("Start in src/app.cs.");
@@ -216,6 +235,14 @@ public sealed class BoardResearchVersionsTests : IDisposable
         Assert.Equal("Start in src/main.cs.", history.Text);
         Assert.True(second.CreatedUtc > history.Versions[0].CreatedUtc);
         Assert.True(third.CreatedUtc > second.CreatedUtc);
+
+        var token = (await store.GetResearchStatusAsync(root, card.Id, Ct))!.RequestToken!;
+        await store.RequestResearchAsync(root, card.Id, token, Ct);
+        var refresh = (await store.ClaimResearchAsync(root, card.Id, Ct))!;
+        Assert.True(await store.FinishResearchAsync(refresh, "complete", "Fresh findings.", [], 1, 2, null, Ct));
+        var updated = await HistoryAsync(card);
+        Assert.Equal("Fresh findings.", updated.Text);
+        Assert.True(updated.Latest!.CreatedUtc > third.CreatedUtc);
     }
 
     [Fact]

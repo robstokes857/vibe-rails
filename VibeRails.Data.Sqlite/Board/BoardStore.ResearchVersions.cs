@@ -49,6 +49,7 @@ public sealed partial class BoardStore
             await HideResearchCommentsAsync(connection, transaction, card.Id, save.Author, now, cancellationToken);
         await InsertLogEntryAsync(connection, transaction, card.Id, save.Author, BoardCommentKinds.Change,
             ResearchLogBody(latest, save), BoardResearchText.ToChanges(save.Text, save.Summary), now, cancellationToken);
+        await ExpireResearchRequestAsync(connection, transaction, card.Id, cancellationToken);
         // Read back what History will show, so the caller gets the stored id, author and time.
         var saved = (await ReadResearchHistoryAsync(connection, transaction, card.Id, 1, cancellationToken)).Latest;
         await transaction.CommitAsync(cancellationToken);

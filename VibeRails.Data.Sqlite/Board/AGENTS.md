@@ -22,11 +22,12 @@ rewritten by the merge's own remap, and never brings back research that was remo
 after the one it replaces, so a clock that stepped back cannot reorder or tie them. It reads the
 row ids first and the texts of only the versions asked for, because a card detail needs one. A Research comment with a `BoardDeletedComments`
 tombstone and nothing after it is not a version: that is how research was removed before this
-feature. `SaveResearchVersionAsync` only inserts, through `InsertLogEntryAsync`, so the row is
+feature. `SaveResearchVersionAsync` appends to the log through `InsertLogEntryAsync`, so the row is
 queued for sync like any change; a user's removal also writes the `deletedComment` entries that
 hide the card's Research comments. **Do not add an UPDATE or DELETE here**: every change must
 survive until Board sync and the data backup have it (owner requirement), and a test checks the
-file. The card is not touched or promoted by a research write.
+file. A research edit or removal expires an outstanding request in the local progress table
+without touching or promoting the card.
 
 `board-research/1` (VIBE-398) adds BoardResearchSettings, BoardResearchRuns and BoardResearchUsage.
 `board-research/2` adds nullable `BoardCards.ResearchAgentEligible` and `BoardAgentResearchRuns`.
@@ -38,7 +39,7 @@ settings trigger still cancels them when any version disables research. No backf
 an attempt read), `Tries`, `EndedUTC` and `CheckedUTC` (the card edit already judged a small
 change). The candidate query and claim apply the start, retry, large-change and work-started rules
 in SQL, except the size of a change, which the claim judges in its transaction. Older rows keep
-NULLs and are never restarted; older versions ignore the columns.
+NULLs and never restart automatically. Older versions ignore the columns.
 `board-research/4` adds a partial index for the queue. Its `AppliedUTC` marks the start of
 automatic research for new human-created cards, including Jira and Azure DevOps imports.
 Existing attempts keep their normal retry and change rules. Never enqueue an untouched
@@ -55,11 +56,12 @@ quiet and work-started checks apply before a new round. A transfer retires only 
 discussion rows, so previously removed research remains in local history.
 
 `board-research/5` adds `BoardResearchProgress` and a partial index on request time.
-The local, unstamped row holds a Send now request scoped to the card's saved update
+The local, unstamped row holds a countdown or fresh research request scoped to the card's saved update
 and preceding run ID, or a running attempt's step and source count. Step zero with a null
 run ID records an explicit transfer refresh on an older card without an attempt. Send now
-preserves that request and another transfer without refresh clears it. The deadline check and
-request write share a transaction. Recheck eligibility at claim time and match progress
+preserves that request and another transfer without refresh clears it. A fresh request admits
+an older card only for the matching edit. It never sets the transfer marker. The deadline or
+idle status check and request write share a transaction. Recheck eligibility at claim time and match progress
 to the run ID so an older worker cannot affect a newer attempt. No backfill is required.
 
 `board-session-commits/1` and `board-agent-skips/1` (VIBE-338, additive, no backfill;

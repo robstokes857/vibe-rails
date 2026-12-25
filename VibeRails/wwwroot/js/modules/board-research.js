@@ -1,7 +1,7 @@
 const base = '/api/v1/board';
 const options = signal => ({ signal, showLoading: false, preferErrorResponseMessage: true });
 
-// Keep the disclosure consistent in Board settings and in the new-card editor.
+// Keep the disclosure consistent in Board settings and both card editors.
 const researchSources = 'Research can read uncommitted files, other projects and personal folders for every eligible card, including imports. '
     + 'It skips files ignored by Git and protected paths. '
     + 'Vibe Rails sends selected card details, project and Board context, attachments, related discussion and relevant text files to OpenAI through viberails.ai, which retains these exchanges. '
@@ -15,7 +15,8 @@ export const researchDisclosureMarkup = () => `<section class="mt-3 mb-3">
     <details class="board-editor-muted mt-2">
         <summary>Which cards get researched and when?</summary>
         <p class="mt-2 mb-2">Research covers cards you create here, cards from viberails.ai after sync and items pulled from Jira or Azure DevOps. Cards made by agents are excluded. Your description stays unchanged and findings are not posted to Jira or Azure DevOps.</p>
-        <p class="mb-0">Research starts after 15 seconds without changes once the description has at least 20 characters. Hover over the countdown or focus it to send the saved card now. Research runs again if attachments change or more than half the description changes. Once agent work starts, only research already running can finish.</p>
+        <p class="mb-2">Research starts after 15 seconds without changes once the description has at least 20 characters. Hover over the countdown or focus it to send the saved card now. Research runs again if attachments change or more than half the description changes.</p>
+        <p class="mb-0">If the first attempt fails, research retries once after a minute. Open Research on a saved card to start early, retry a failure or refresh the findings. Once agent work starts, only research already running can finish.</p>
     </details>
 </section>`;
 
@@ -46,6 +47,13 @@ export function researchStamp(card) {
 export const researchSectionMarkup = (view = '') => `<section class="board-block board-research" data-card-research data-research-view="${view === 'findings' || view === 'removed' ? view : ''}"${view ? '' : ' hidden'}>
     <h3 class="board-block-label">Research</h3>
     <p class="board-editor-muted" data-research-status role="status" aria-live="polite"></p>
+    <div class="board-research-actions" data-research-actions hidden>
+        <button type="button" class="btn btn-sm btn-secondary" data-research-request></button>
+        <details class="board-editor-muted">
+            <summary>Research uses the saved card. What gets shared?</summary>
+            <p class="mt-1 mb-0">A linked viberails.ai account is required. ${researchSources}</p>
+        </details>
+    </div>
     <div class="board-research-findings" data-research-findings></div>
     <details class="board-research-history" data-research-history hidden>
         <summary><span data-research-history-label>History</span></summary>
@@ -53,7 +61,7 @@ export const researchSectionMarkup = (view = '') => `<section class="board-block
     </details>
 </section>`;
 
-// What an automatic attempt is doing, or how its last one ended without findings.
+// What an attempt is doing, or how its last one ended without findings.
 const ATTEMPT = { running: 'Researching…',
     waiting: 'Research starts once the description has at least 20 characters.',
     cancelled: 'Research was cancelled. Your card is unchanged.',
@@ -63,7 +71,7 @@ const ATTEMPT = { running: 'Researching…',
 function queuedText({ reason, progress }) {
     if (progress && !(Date.parse(progress.dueUtc) > Date.now()))
         return 'Research is queued. Keep this desktop open.';
-    if (reason === 'retry') return 'Research did not finish. Trying once more a minute after the first attempt. Keep this desktop open.';
+    if (reason === 'retry' || progress?.retry) return 'Research did not finish. Trying once more a minute after the first attempt. Keep this desktop open.';
     if (reason === 'attachments_changed') return 'Attachments changed. Research will run again after 15 seconds without changes.';
     if (reason === 'project_changed') return 'Research will run in the new project after 15 seconds without changes.';
     return reason === 'changed'
@@ -94,26 +102,48 @@ export function researchStatusText(value, view = '') {
     if (view === 'findings') return 'Check these findings against your current working files.';
     if (view === 'removed') return 'An agent removed this research. History shows what it said.';
     if (value.state === 'complete') return "This card's research was deleted.";
+    if (value.requestToken) return 'This card has no research yet.';
     return value.state === 'skipped' ? 'Not researched: agent work started on this card first.' : 'This card is ineligible for automatic research.';
 }
 
 const usageText = value => value.inputTokens || value.outputTokens
     ? ` Used ${Number(value.inputTokens || 0).toLocaleString()} input and ${Number(value.outputTokens || 0).toLocaleString()} output tokens.` : '';
 
-/** Send the server's exact deadline back. Converting to a JS Date would lose sub-millisecond precision. */
-export async function sendResearchNow(app, cardId, progress, button, signal) {
-    if (button.disabled || progress?.state !== 'queued' || !(Date.parse(progress.dueUtc) > Date.now())) return;
+// A countdown always uses Send now. Only the server can offer a fresh round on an idle card.
+function requestLabel(value, view) {
+    if (value.state === 'queued') {
+        if (!(Date.parse(value.progress?.dueUtc) > Date.now())) return '';
+        if (value.progress.retry || value.reason === 'retry') return 'Retry now';
+    } else if (!value.requestToken || value.state === 'running') return '';
+    if (value.state === 'failed') return 'Retry research';
+    return view === 'findings' ? 'Research again' : 'Research now';
+}
+
+// An edit, a new research version or the start of work can invalidate a request without changing a badge.
+const requestBasis = card => JSON.stringify([card.updatedAt, researchStamp(card), card.sessions?.length,
+    card.activeSessionId, card.hasActiveAutomation, card.hasActiveDesktopAgent]);
+
+async function postResearch(app, url, button, signal) {
+    const label = button.textContent;
+    if (button.style) button.style.minWidth = `${button.getBoundingClientRect().width}px`;
     button.disabled = true;
     button.textContent = 'Sending…';
     try {
-        const url = `${base}/cards/${encodeURIComponent(cardId)}/research/send-now?dueUtc=${encodeURIComponent(progress.dueUtc)}`;
         return await app.apiCall(url, 'POST', null, options(signal));
     } catch (error) {
         if (!signal?.aborted) app.showToast('Research', error?.message || 'Could not send the card for research. Check its status.', 'error');
     } finally {
         button.disabled = false;
-        button.textContent = 'Send now';
+        button.textContent = label;
+        button.style?.removeProperty('min-width');
     }
+}
+
+/** Send the server's exact deadline back. Converting to a JS Date would lose sub-millisecond precision. */
+export async function sendResearchNow(app, cardId, progress, button, signal) {
+    if (button.disabled || progress?.state !== 'queued' || !(Date.parse(progress.dueUtc) > Date.now())) return;
+    const url = `${base}/cards/${encodeURIComponent(cardId)}/research/send-now?dueUtc=${encodeURIComponent(progress.dueUtc)}`;
+    return postResearch(app, url, button, signal);
 }
 
 /**
@@ -125,18 +155,24 @@ export function mountCardResearch(app, root, card, { onFindings = null, onProgre
     if (!root || !card?.id) return null;
     const abort = new AbortController();
     const status = root.querySelector('[data-research-status]');
+    const actions = root.querySelector('[data-research-actions]');
+    const request = root.querySelector('[data-research-request]');
     // `arriving`: findings were just saved and the owner is reading the card again to draw them. Until it
     // has, the line must not say they are missing from the card.
     let timer, last = null, lastBrief, arriving = false, refreshing = false;
-    let revision = 0;
+    let revision = 0, sending = false, basis = requestBasis(card);
     const live = () => !abort.signal.aborted && root.isConnected;
     const view = () => root.dataset.researchView || '';
     const url = `${base}/cards/${encodeURIComponent(card.id)}/research`;
     function render() {
         if (!last || !live()) return;
         const pending = ['waiting', 'queued', 'running'].includes(last.state);
-        root.hidden = !view() && (last.state === 'off' || (root.dataset.researchOwnerRemoved === 'true' && !pending));
-        const text = researchStatusText(last, view() || (arriving ? 'findings' : '')) + usageText(last);
+        const shown = view() || (arriving ? 'findings' : '');
+        const label = requestLabel(last, shown);
+        root.hidden = !shown && !label && !pending && (last.state === 'off' || root.dataset.researchOwnerRemoved === 'true');
+        actions.hidden = !label;
+        if (!sending && request.textContent !== label) request.textContent = label;
+        const text = researchStatusText(last, shown) + usageText(last);
         if (status.textContent !== text) status.textContent = text;
     }
     function showStatus(value) {
@@ -149,7 +185,7 @@ export function mountCardResearch(app, root, card, { onFindings = null, onProgre
         if (saved) onFindings?.();
     }
     async function refresh() {
-        if (!live() || refreshing) return;
+        if (!live() || refreshing || sending) return;
         const read = revision;
         refreshing = true;
         clearTimeout(timer);
@@ -163,21 +199,29 @@ export function mountCardResearch(app, root, card, { onFindings = null, onProgre
         } catch {
             if (!live() || read !== revision) return;
             onProgress?.(null);
+            last = null;
+            actions.hidden = true;
             root.hidden = root.dataset.researchOwnerRemoved === 'true';
             status.textContent = 'Could not load research status.';
             timer = setTimeout(refresh, 5000);
         } finally { if (read === revision) refreshing = false; }
     }
     void refresh();
+    request.addEventListener('click', () => void sendNow(request), { signal: abort.signal });
     async function sendNow(button) {
-        if (!live() || button.disabled) return;
-        // A pre-click status read must not restore the countdown after the POST.
+        if (!live() || !last || button.disabled || sending) return;
+        // The header and section share one submission. Ignore any status read started before it.
         revision++;
-        refreshing = true;
-        clearTimeout(timer);
-        const value = await sendResearchNow(app, card.id, last?.progress, button, abort.signal);
-        if (!live()) return;
+        sending = true;
         refreshing = false;
+        clearTimeout(timer);
+        if (button !== request) request.disabled = true;
+        const value = last.requestToken && last.state !== 'queued'
+            ? await postResearch(app, `${url}/request?requestToken=${encodeURIComponent(last.requestToken)}`, button, abort.signal)
+            : await sendResearchNow(app, card.id, last.progress, button, abort.signal);
+        if (!live()) return;
+        sending = false;
+        request.disabled = false;
         if (value) showStatus(value);
         void refresh();
     }
@@ -185,10 +229,21 @@ export function mountCardResearch(app, root, card, { onFindings = null, onProgre
     // The activity batch is only a hint. Read the scoped status for the actual detail.
     function observeProgress(progress) {
         if (!last || ['waiting', 'queued', 'running'].includes(last.state)) return;
+        // The tile drops a completion after five seconds. Its disappearance is not a new attempt.
+        if (!progress && last.progress?.state === 'complete') return;
         if (progress?.state !== last.progress?.state || progress?.endedUtc !== last.progress?.endedUtc)
             void refresh();
     }
+    function observeCard(saved) {
+        const next = requestBasis(saved);
+        if (basis === next) return;
+        basis = next;
+        // A read already in flight may describe the card before this edit.
+        revision++;
+        refreshing = false;
+        void refresh();
+    }
     // The owner renders after it has drawn the discussion, so from then on the section speaks for itself.
     const drawn = () => { arriving = false; render(); };
-    return { render: drawn, observeProgress, sendNow, dispose: () => { clearTimeout(timer); abort.abort(); } };
+    return { render: drawn, observeProgress, observeCard, refresh, sendNow, dispose: () => { clearTimeout(timer); abort.abort(); } };
 }

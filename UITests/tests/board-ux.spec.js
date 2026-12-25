@@ -46,12 +46,13 @@ for (const width of [1440, 390]) {
         await description.fill('Unsaved owner changes');
         const status = editor.locator('[data-research-status]');
         await expect(status).toHaveText('Research starts once the description has at least 20 characters.');
-        // Research runs by itself: no Retry or Cancel (VIBE-402).
-        await expect(editor.locator('[data-card-research] button')).toHaveCount(0);
+        // The saved description is still too short, even while editing a longer draft.
+        await expect(editor.locator('[data-research-request]')).toBeHidden();
         const badge = page.locator('.modal-header [data-research-badge]');
         await expect(badge).toHaveCount(0);
         research = { state: 'queued', progress: { state: 'queued', dueUtc: new Date(Date.now() + 15000).toISOString() } };
         await expect(status).toContainText('15 seconds without changes', { timeout: 8000 }); // a waiting card polls every 5 s
+        await expect(editor.getByRole('button', { name: 'Research now' })).toBeVisible();
         await expect(badge).toHaveText(/^Research in \d+s$/);
         await expect(badge.locator('.vb-spinner')).toHaveCount(0);
         research = { state: 'running', progress: { state: 'running' } };
@@ -113,6 +114,105 @@ for (const width of [1440, 390]) {
         expect(reads).toBe(stopped);
     });
 }
+
+test('card research on demand queues one saved card and resumes progress on reopen', async ({ page }) => {
+    let saved, release;
+    await openBoard(page, { onCard: card => { saved = card; card.sessions = []; } });
+    let status = { state: 'off', requestToken: 'first' };
+    const pending = new Promise(resolve => { release = resolve; });
+    const posts = [];
+    await page.route('**/api/v1/board/cards/card_test/research', route => route.fulfill({ json: status }));
+    await page.route('**/api/v1/board/cards/card_test/research/request**', async route => {
+        posts.push([route.request().method(), new URL(route.request().url()).searchParams.get('requestToken'), route.request().postData()]);
+        await pending;
+        saved.researchProgress = { state: 'queued' };
+        status = { state: 'queued', progress: saved.researchProgress };
+        await route.fulfill({ json: status });
+    });
+    const tile = page.locator('.board-card[data-card-id="card_test"]');
+    await tile.click();
+    const section = page.locator('[data-card-research]');
+    const request = section.locator('[data-research-request]');
+    await expect(request).toHaveText('Research now');
+    await section.getByText('Research uses the saved card.', { exact: false }).press('Enter');
+    await expect(section.getByText(/A linked viberails.ai account/)).toBeVisible();
+    const width = (await request.boundingBox()).width;
+    await request.press('Enter');
+    await expect(request).toBeDisabled();
+    await expect(request).toHaveText('Sending…');
+    expect((await request.boundingBox()).width).toBeCloseTo(width, 0);
+    release();
+    await expect(request).toBeHidden();
+    await expect(tile.locator('[data-research-badge]')).toHaveText('Research queued');
+    await page.evaluate(() => window.app.closeModal());
+    saved.researchProgress = { state: 'running', step: 2, sourceCount: 1, startedUtc: new Date().toISOString() };
+    status = { state: 'running', progress: saved.researchProgress };
+    await tile.click();
+    await expect(section.locator('[data-research-status]')).toContainText('Step 2 · 1 source read');
+    await expect(request).toBeHidden();
+    expect(posts).toEqual([['POST', 'first', null]]);
+});
+
+test('card research refresh keeps findings and history through failure, then retries without saving edits', async ({ page }, info) => {
+    await page.setViewportSize({ width: 390, height: 910 });
+    let saved;
+    const versions = ['First findings', 'Existing findings'].map((text, i) => ({
+        id: 'v' + i, text, author: { kind: 'system', label: 'Card research' }, createdAt: '2026-12-10T15:41:00Z' }));
+    await openBoard(page, { onCard: card => {
+        saved = card;
+        card.sessions = [];
+        card.research = { versions: 2, latest: versions[1] };
+    } });
+    let status = { state: 'complete', brief: versions[1].text, requestToken: 'first' };
+    const tokens = [];
+    await page.route('**/api/v1/board/cards/card_test/research/versions', route => route.fulfill({ json: { versions, total: versions.length } }));
+    await page.route('**/api/v1/board/cards/card_test/research', route => route.fulfill({ json: status }));
+    await page.route('**/api/v1/board/cards/card_test/research/request**', route => {
+        tokens.push(new URL(route.request().url()).searchParams.get('requestToken'));
+        saved.researchProgress = { state: 'queued' };
+        status = { state: 'queued', progress: saved.researchProgress };
+        return route.fulfill({ json: status });
+    });
+    await page.locator('.board-card').click();
+    const section = page.locator('[data-card-research]');
+    const findings = section.locator('[data-research-findings]');
+    const history = section.locator('[data-research-history]');
+    const description = page.locator('[data-board-composer="description"] textarea');
+    await description.fill('Still editing this draft');
+    await history.locator('> summary').click();
+    await expect(history.locator('.board-research-change')).toHaveCount(2);
+    await section.getByRole('button', { name: 'Research again' }).click();
+    await expect(section.locator('[data-research-status]')).toContainText('Research is queued');
+    await expect(findings).toContainText('Existing findings');
+    saved.researchProgress = { state: 'failed' };
+    status = { state: 'failed', progress: saved.researchProgress, requestToken: 'second' };
+    const retry = section.getByRole('button', { name: 'Retry research' });
+    await expect(retry).toBeVisible();
+    await expect(findings).toContainText('Existing findings');
+    await expect(history.locator('.board-research-change').first()).toBeVisible();
+    expect(await section.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await section.screenshot({ path: info.outputPath('retry-research.png') });
+    await retry.click();
+    await expect(section.locator('[data-research-status]')).toContainText('Research is queued');
+    versions.push({ ...versions[1], id: 'v3', text: 'Updated findings' });
+    saved.research = { versions: 3, latest: versions[2] };
+    saved.researchProgress = { state: 'complete', endedUtc: new Date().toISOString() };
+    status = { state: 'complete', brief: versions[2].text, progress: saved.researchProgress, requestToken: 'third' };
+    await expect(findings).toContainText('Updated findings');
+    await expect(history.locator('.board-research-change')).toHaveCount(3);
+    // A local redraw must not restore the research cached before the refresh.
+    await page.locator('#board-comment-filter').selectOption('human');
+    await expect(findings).toContainText('Updated findings');
+    await expect(description).toHaveValue('Still editing this draft');
+    expect(tokens).toEqual(['first', 'second']);
+    // Agent activity can remove the action even when the last attempt and its badge never change.
+    await expect(section.getByRole('button', { name: 'Research again' })).toBeVisible();
+    saved.sessions = [{ id: 'work', displayName: 'Started work', cli: 'codex', active: false }];
+    status.requestToken = null;
+    await page.evaluate(() => window.app.boardController.refreshSessionActivity());
+    await expect(section.locator('[data-research-request]')).toBeHidden();
+    await expect(findings).toContainText('Updated findings');
+});
 
 for (const [width, provider] of [[1440, 'jira'], [390, 'ado']]) {
     test(`card research tile counts down and follows ${provider} activity at ${width}px`, async ({ page }, testInfo) => {

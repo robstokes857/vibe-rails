@@ -19,6 +19,15 @@ screens. Pass the original `dueUtc` string unchanged, including fractional secon
 saved card only. Tick elapsed time from `startedUtc` and keep focus and the spinner intact
 between updates. The section announces changes to the actual step and source count.
 
+The saved card's Research section offers **Research now** for a first request, **Research
+again** for a refresh and **Retry research** after a final failure (VIBE-439). The status
+response includes `requestToken` only when a fresh round is available. Send it unchanged to
+`POST …/research/request`. During a countdown use the existing Send now route with
+`dueUtc`, including for **Retry now**. Both controls share a submission guard. Recheck
+status after a request, a saved edit, a research version change or a change in agent
+activity. Preserve drafts and earlier findings through queued, running and failed attempts.
+Keep the source disclosure available beside the action.
+
 Research is shown once (VIBE-409), in a section directly under the description. The card response
 carries it as `card.research` (`latest`: the newest version with its author, time, text and
 one-line summary; `versions`: how many there are), and never as a comment (VIBE-410).
@@ -26,8 +35,8 @@ one-line summary; `versions`: how many there are), and never as a comment (VIBE-
 (none, or the owner deleted it). `board-research-view.js` (`ResearchSection`) draws it: the
 current version with the controller's ordinary comment renderer, so it has a comment's look,
 clamp and session link. Delete sends `DELETE …/research?expectedLatestId=…` with the displayed
-version and reloads the discussion on a conflict. The section hides after an owner removal,
-even when the previous automatic run still reports complete. The change summary sits under
+version and reloads the discussion on a conflict. An owner removal hides the findings and
+History. An available action or a pending attempt keeps the section visible. The change summary sits under
 the header. The controller hands the section a small `host` object
 (the card id, the comment renderer, author and time formatting, the editor's busy state) and
 calls `renderResearch` whenever it reads the card. `researchStamp(card)` (the newest version's id
@@ -35,7 +44,7 @@ and the version count) is part of `cardActivitySnapshot`, and the editor's refre
 `research` into the cached card, so an agent's change or removal reaches a dialog that is already
 open. The section records what it drew in `data-research-view`, which the status line reads. Do not bring back a second copy behind a
 disclosure, and never insert provider HTML directly.
-`mountCardResearch` returns `{ render, dispose }`; `onFindings` tells the controller to read the
+`mountCardResearch` listens for activity and detail changes until disposal. `onFindings` tells the controller to read the
 card again when an attempt saves findings while the editor is open. A card with research shows
 the section even when the card is ineligible for automatic research.
 

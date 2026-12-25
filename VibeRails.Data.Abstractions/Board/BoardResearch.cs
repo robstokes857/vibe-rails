@@ -8,7 +8,7 @@ public sealed record BoardResearchProgress(string State, DateTime? DueUtc = null
     bool Retry = false, DateTime? StartedUtc = null, int? Step = null, int? SourceCount = null);
 /// <summary>
 /// Current research attempt; the brief is also saved as an ordinary, syncable comment. Besides the
-/// stored states, <c>queued</c> means an automatic attempt is due, <c>waiting</c> that the description
+/// stored states, <c>queued</c> means an attempt is scheduled, <c>waiting</c> that the description
 /// is too short and <c>skipped</c> that agent work started before any research.
 /// </summary>
 public sealed record BoardResearchStatus(string State, string? Brief = null, int InputTokens = 0,
@@ -16,6 +16,9 @@ public sealed record BoardResearchStatus(string State, string? Brief = null, int
 {
     /// <summary>Same progress as the tile. No badge for excluded, waiting or skipped cards.</summary>
     public BoardResearchProgress? Progress { get; init; }
+
+    /// <summary>Concurrency marker for starting a fresh round on this saved card. Absent while pending or ineligible.</summary>
+    public string? RequestToken { get; init; }
 
     /// <summary>Whether an attempt is running or will start by itself. Launches never wait for it.</summary>
     public bool Pending => State is "queued" or "running";
@@ -71,11 +74,13 @@ public partial interface IBoardStore
     Task<BoardResearchStatus?> GetResearchStatusAsync(string projectPath, string cardId, CancellationToken ct = default);
     /// <summary>Shortens just the displayed countdown, conditional on the card still awaiting that attempt.</summary>
     Task<BoardResearchStatus?> SendResearchNowAsync(string projectPath, string cardId, DateTime dueUtc, CancellationToken ct = default);
+    /// <summary>Requests one new round if the eligible card and previous attempt still match the displayed status.</summary>
+    Task<BoardResearchStatus?> RequestResearchAsync(string projectPath, string cardId, string requestToken, CancellationToken ct = default);
     /// <summary>Records only the current step number and how many sources the attempt has read.</summary>
     Task ReportResearchStepAsync(BoardResearchClaim claim, int step, int sourceCount, CancellationToken ct = default);
-    /// <summary>Lists a bounded batch of cards an automatic attempt may be due for.</summary>
+    /// <summary>Lists a bounded batch of due cards, with explicit requests first.</summary>
     Task<IReadOnlyList<string>> GetResearchCandidatesAsync(string projectPath, CancellationToken ct = default);
-    /// <summary>Atomically claims a due automatic attempt across root processes, or records a small change.</summary>
+    /// <summary>Atomically claims a due attempt across root processes, or records a small change.</summary>
     Task<BoardResearchClaim?> ClaimResearchAsync(string projectPath, string cardId, CancellationToken ct = default);
     /// <summary>Checks the claim, card eligibility, description and current research version.</summary>
     Task<bool> IsResearchCurrentAsync(BoardResearchClaim claim, CancellationToken ct = default);
