@@ -187,11 +187,13 @@ public sealed partial class BoardStore
 
     /// <inheritdoc />
     public Task<BoardResearchStatus?> SendResearchNowAsync(string projectPath, string cardId, DateTime dueUtc, CancellationToken ct = default) =>
-        QueueResearchAsync(projectPath, cardId, dueUtc, null, ct);
+        QueueResearchAsync(projectPath, cardId, new(DueUtc: dueUtc), ct);
 
     /// <inheritdoc />
     public Task<BoardResearchStatus?> RequestResearchAsync(string projectPath, string cardId, string requestToken, CancellationToken ct = default) =>
-        QueueResearchAsync(projectPath, cardId, null, requestToken, ct);
+        QueueResearchAsync(projectPath, cardId, new(Token: requestToken), ct);
+
+    private readonly record struct ResearchRequestCondition(DateTime? DueUtc = null, string? Token = null);
 
     // Editing or removing research appends a version without changing the card timestamp. Retire
     // the pending request in that same transaction. Running attempts check ExpectedLatestId.
@@ -201,20 +203,20 @@ public sealed partial class BoardStore
             WHERE CardId = $id AND RequestedUTC IS NOT NULL;
             """, ct, ("$id", cardId));
 
-    private async Task<BoardResearchStatus?> QueueResearchAsync(string projectPath, string cardId, DateTime? dueUtc,
-        string? requestToken, CancellationToken ct)
+    private async Task<BoardResearchStatus?> QueueResearchAsync(string projectPath, string cardId,
+        ResearchRequestCondition condition, CancellationToken ct)
     {
         await using var db = await OpenAsync(ct);
         await using var tx = db.BeginTransaction();
         var card = await ReadCardAsync(db, tx, NormalizeProjectPath(projectPath), cardId, ct);
         if (card is null) return null;
         var status = await ReadResearchDetailAsync(db, tx, card, ct);
-        if (dueUtc is not null)
+        if (condition.DueUtc is { } dueUtc)
         {
             if (status.Progress is not { State: "queued", DueUtc: { } due } || due != dueUtc || due <= DateTime.UtcNow)
                 throw new BoardConflictException("The research countdown changed. Check the current status.");
         }
-        else if (status.RequestToken is null || status.RequestToken != requestToken)
+        else if (status.RequestToken is null || status.RequestToken != condition.Token)
             throw new BoardConflictException("Research is no longer available for this version of the card. Check the current status.");
 
         await ResearchExecuteAsync(db, tx, """
@@ -226,7 +228,7 @@ public sealed partial class BoardStore
                 Step = CASE WHEN excluded.RunId IS NULL AND BoardResearchProgress.Step = 0 THEN 0 END;
             """, ct, ("$id", card.Id), ("$now", ToDb(DateTime.UtcNow)));
         await tx.CommitAsync(ct);
-        return QueuedResearch(dueUtc is null ? null : status.Reason, null) with
+        return QueuedResearch(condition.DueUtc is null ? null : status.Reason, null) with
         {
             InputTokens = status.InputTokens, OutputTokens = status.OutputTokens
         };
@@ -265,8 +267,7 @@ public sealed partial class BoardStore
         if (!await reader.ReadAsync(ct)) return new("off");
         var source = reader.GetBoolean(reader.GetOrdinal("EligibleSource"));
         var status = ReadResearchStatus(reader, source && reader.GetBoolean(reader.GetOrdinal("Admitted")));
-        var canRequest = source && !status.Pending && reader.GetBoolean(reader.GetOrdinal("Described"))
-            && !reader.GetBoolean(reader.GetOrdinal("Working"));
+        var canRequest = source && !status.Pending && CanStartResearch(reader);
         return status with
         {
             // An optimistic concurrency check, never a credential. The run changes even on failure,
@@ -307,16 +308,23 @@ public sealed partial class BoardStore
                 Step: row["Step"] is long step ? (int)step : null,
                 SourceCount: row["SourceCount"] is long count ? (int)count : null)
         };
-        var working = row.GetBoolean(row.GetOrdinal("Working"));
-        var described = row.GetBoolean(row.GetOrdinal("Described"));
-        if (state is null)
-        {
-            if (working) return new("skipped");
-            return described ? QueuedResearch(null, QuietUntil(row)) : new("waiting", Reason: "description");
-        }
+        return state is null ? FirstResearchStatus(row) : FinishedResearchStatus(row, state, reason);
+    }
 
+    private static BoardResearchStatus FirstResearchStatus(SqliteDataReader row)
+    {
+        if (row.GetBoolean(row.GetOrdinal("Working"))) return new("skipped");
+        if (!row.GetBoolean(row.GetOrdinal("Described"))) return new("waiting", Reason: "description");
+        return QueuedResearch(null, QuietUntil(row));
+    }
+
+    private static bool CanStartResearch(SqliteDataReader row) =>
+        row.GetBoolean(row.GetOrdinal("Described")) && !row.GetBoolean(row.GetOrdinal("Working"));
+
+    private static BoardResearchStatus FinishedResearchStatus(SqliteDataReader row, string state, string? reason)
+    {
         DateTime? ended = row["EndedUTC"] is string at ? ParseDb(at) : null;
-        if (!working && described)
+        if (CanStartResearch(row))
         {
             if (NextResearchAttempt(row, state, ended) is { } next) return next;
             if (row["RequestedUTC"] is string) return QueuedResearch(null, null);

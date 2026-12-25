@@ -68,6 +68,9 @@ const ATTEMPT = { running: 'Researching…',
     stale: 'The description changed a lot during research, so its findings were not saved.',
     failed: 'Research did not finish. Your card is unchanged.' };
 
+// A waiting card needs a saved description. Pending attempts can change within seconds.
+const pollDelay = { waiting: 5000, queued: 2000, running: 2000 };
+
 function queuedText({ reason, progress }) {
     if (progress && !(Date.parse(progress.dueUtc) > Date.now()))
         return 'Research is queued. Keep this desktop open.';
@@ -86,19 +89,26 @@ function runningText({ step, sourceCount }) {
     return `Step ${step}${sources} · Reviewing the results…`;
 }
 
+function staleText(reason) {
+    if (reason === 'research_changed')
+        return 'Research changed while the check was running. The newer version was kept.';
+    if (reason === 'attachments_changed')
+        return 'Attachments changed. Review any earlier findings against the current files.';
+    if (reason === 'transferred' || reason === 'project_changed')
+        return 'The card moved to a different project. Earlier findings may no longer apply.';
+    return ATTEMPT.stale;
+}
+
 // `view` is what the section draws under this line (researchView), so the line never contradicts it.
 export function researchStatusText(value, view = '') {
     if (value.reason === 'account_required') return 'Link your viberails.ai account to research cards.';
-    if (value.state === 'stale' && value.reason === 'research_changed')
-        return 'Research changed while the check was running. The newer version was kept.';
-    if (value.state === 'stale' && value.reason === 'attachments_changed')
-        return 'Attachments changed. Review any earlier findings against the current files.';
-    if (value.state === 'stale' && ['transferred', 'project_changed'].includes(value.reason))
-        return 'The card moved to a different project. Earlier findings may no longer apply.';
+    if (value.state === 'stale') return staleText(value.reason);
     if (value.state === 'queued') return queuedText(value);
     if (value.state === 'running' && value.progress?.startedUtc) return runningText(value.progress);
-    if (ATTEMPT[value.state]) return ATTEMPT[value.state];
-    // Complete, skipped or off: nothing is in flight, so the line is about what is drawn below it.
+    return ATTEMPT[value.state] || idleText(value, view);
+}
+
+function idleText(value, view) {
     if (view === 'findings') return 'Check these findings against your current working files.';
     if (view === 'removed') return 'An agent removed this research. History shows what it said.';
     if (value.state === 'complete') return "This card's research was deleted.";
@@ -162,14 +172,18 @@ export function mountCardResearch(app, root, card, { onFindings = null, onProgre
     let timer, last = null, lastBrief, arriving = false, refreshing = false;
     let revision = 0, sending = false, basis = requestBasis(card);
     const live = () => !abort.signal.aborted && root.isConnected;
+    const current = read => read === revision && live();
     const view = () => root.dataset.researchView || '';
     const url = `${base}/cards/${encodeURIComponent(card.id)}/research`;
+    function hideEmptySection(shown, label) {
+        if (shown || label || pollDelay[last.state]) return false;
+        return last.state === 'off' || root.dataset.researchOwnerRemoved === 'true';
+    }
     function render() {
         if (!last || !live()) return;
-        const pending = ['waiting', 'queued', 'running'].includes(last.state);
         const shown = view() || (arriving ? 'findings' : '');
         const label = requestLabel(last, shown);
-        root.hidden = !shown && !label && !pending && (last.state === 'off' || root.dataset.researchOwnerRemoved === 'true');
+        root.hidden = hideEmptySection(shown, label);
         actions.hidden = !label;
         if (!sending && request.textContent !== label) request.textContent = label;
         const text = researchStatusText(last, shown) + usageText(last);
@@ -191,13 +205,12 @@ export function mountCardResearch(app, root, card, { onFindings = null, onProgre
         clearTimeout(timer);
         try {
             const value = await app.apiCall(url, 'GET', null, options(abort.signal));
-            if (!live() || read !== revision) return;
+            if (!current(read)) return;
             showStatus(value);
-            // Pending attempts change within seconds; a waiting card changes when its description is saved.
-            if (value.state === 'queued' || value.state === 'running') timer = setTimeout(refresh, 2000);
-            else if (value.state === 'waiting') timer = setTimeout(refresh, 5000);
+            const delay = pollDelay[value.state];
+            if (delay) timer = setTimeout(refresh, delay);
         } catch {
-            if (!live() || read !== revision) return;
+            if (!current(read)) return;
             onProgress?.(null);
             last = null;
             actions.hidden = true;
@@ -228,7 +241,7 @@ export function mountCardResearch(app, root, card, { onFindings = null, onProgre
     // An edit elsewhere can start another round after the dialog has stopped polling.
     // The activity batch is only a hint. Read the scoped status for the actual detail.
     function observeProgress(progress) {
-        if (!last || ['waiting', 'queued', 'running'].includes(last.state)) return;
+        if (!last || pollDelay[last.state]) return;
         // The tile drops a completion after five seconds. Its disappearance is not a new attempt.
         if (!progress && last.progress?.state === 'complete') return;
         if (progress?.state !== last.progress?.state || progress?.endedUtc !== last.progress?.endedUtc)
