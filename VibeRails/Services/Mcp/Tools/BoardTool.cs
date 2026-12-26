@@ -950,9 +950,7 @@ public sealed partial class BoardTool(
                         : "Existing card attachments and the default card are unchanged. ")
                     + "Call link_board_commit once per commit to link it to every attached card."
                     + (foreignProject is null ? "" : ForeignAttachmentNote(target.CardKey!, foreignProject))
-                    + (attached.Origin == "chat" ? " This remains a discussion. After explicit user authorization to implement, call attach_board_session with work=true."
-                        : attached.Origin == BoardSessionRecord.ChatWorkOrigin ? " This discussion is declared as authorized work; running status still requires its live terminal." : "")
-                    + (work && attached.Origin == BoardSessionRecord.ChatWorkOrigin ? " " + BoardPromptComposer.TrackedWorkHandoffGuidance : "");
+                    + DiscussionAttachmentNote(attached.Origin, work);
         }
         catch (BoardValidationException ex) { return "FAIL: " + ex.Message; }
         catch (BoardConflictException ex) { return "FAIL: " + ex.Message; }
@@ -963,6 +961,14 @@ public sealed partial class BoardTool(
     }
 
     // ------------------------------------------------------------------ helpers
+
+    private static string DiscussionAttachmentNote(string origin, bool work) => origin switch
+    {
+        "chat" => " This remains a discussion. After explicit user authorization to implement, call attach_board_session with work=true.",
+        BoardSessionRecord.ChatWorkOrigin => " This discussion is declared as authorized work; running status still requires its live terminal."
+            + (work ? " " + BoardPromptComposer.TrackedWorkHandoffGuidance : ""),
+        _ => ""
+    };
 
     /// <summary>What an attachment to another local project's card changes for this session (VIBE-352).</summary>
     private static string ForeignAttachmentNote(string cardKey, string project) =>

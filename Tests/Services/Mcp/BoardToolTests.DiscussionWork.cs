@@ -25,6 +25,7 @@ public sealed partial class BoardToolTests
         var attached = Assert.Single((await _store.GetCardDetailAsync(_project, card.Id, Ct))!.Sessions);
         Assert.Equal(BoardSessionRecord.ChatWorkOrigin, attached.Origin);
         Assert.Contains("purpose: chat_work", await _tool.GetBoardCard(card.Id, cancellationToken: Ct));
+        Assert.DoesNotContain("move_board_card", await _tool.AttachBoardSession(card.Id, Ct));
         Assert.Contains("declared as authorized work", await _tool.AttachBoardSession(card.Id, Ct, work: true));
     }
 }
