@@ -951,7 +951,8 @@ public sealed partial class BoardTool(
                     + "Call link_board_commit once per commit to link it to every attached card."
                     + (foreignProject is null ? "" : ForeignAttachmentNote(target.CardKey!, foreignProject))
                     + (attached.Origin == "chat" ? " This remains a discussion. After explicit user authorization to implement, call attach_board_session with work=true."
-                        : attached.Origin == BoardSessionRecord.ChatWorkOrigin ? " This discussion is declared as authorized work; running status still requires its live terminal." : "");
+                        : attached.Origin == BoardSessionRecord.ChatWorkOrigin ? " This discussion is declared as authorized work; running status still requires its live terminal." : "")
+                    + (work && attached.Origin == BoardSessionRecord.ChatWorkOrigin ? " " + BoardPromptComposer.TrackedWorkHandoffGuidance : "");
         }
         catch (BoardValidationException ex) { return "FAIL: " + ex.Message; }
         catch (BoardConflictException ex) { return "FAIL: " + ex.Message; }
@@ -1244,6 +1245,8 @@ public sealed partial class BoardTool(
             builder.Append(DescribeAgentSettings(card.Assignee, card.BaseLlmOptions)).Append('\n');
         if (card.WorkflowMode == BoardWorkflowModes.Agent)
             builder.Append(DescribeManagerSettings(card)).Append('\n');
+        else
+            builder.Append("Workflow: manual.\n");
         if (!string.IsNullOrWhiteSpace(card.JiraIssueKey))
             builder.Append("Jira issue: ").Append(card.JiraIssueKey)
                 .Append(". Comments sync to Jira by default. Keep updates concise; do not spam progress. Use add_board_comment or append_board_note with syncToJira=false for internal notes. Linked sessions automatically get public replay links posted to Jira. Do not duplicate those posts with add_jira_comment.\n");

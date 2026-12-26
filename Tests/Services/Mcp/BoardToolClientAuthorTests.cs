@@ -46,6 +46,16 @@ public sealed partial class BoardToolClientAuthorTests : IAsyncDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    [Fact]
+    public async Task CompletionToolExplainsWhoMovesTheCardAndHowToVerifyIt()
+    {
+        var client = await ConnectAsync("codex-mcp-client");
+        var tool = Assert.Single(await client.ListToolsAsync(cancellationToken: Ct), t => t.Name == "complete_board_agent");
+        Assert.Contains("call move_board_card and verify the result before reporting completion", tool.Description);
+        Assert.Contains("Delegated workers leave moves to the manager", tool.Description);
+        Assert.Contains("Does not move cards", tool.Description);
+    }
+
     // The names the installed CLIs send (read from their binaries, 2026-10-05): Claude Code 2.x,
     // Codex 0.160.0, Grok's xai-grok-mcp client, Copilot CLI, Antigravity (agy) and OpenCode.
     [Theory]

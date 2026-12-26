@@ -67,6 +67,9 @@ public partial class CommandServiceTests
         Assert.Contains("create_board_card", prompt);
         Assert.Contains("add_board_comment", prompt);
         Assert.Contains("attach_board_session", prompt);
+        Assert.Contains("only to Manual cards you work on", prompt);
+        Assert.Contains("Leave Agent workflow moves to the manager", prompt);
+        Assert.Contains(BoardPromptComposer.LaneHandoffGuidance, prompt);
         Assert.Contains("Before committing, call validate_vca", prompt);
         Assert.Contains("request_stop_bypass with a reason and intended commit message", prompt);
         Assert.Contains("Check get_stop_bypass_status; retry only after approval, without changing the staged snapshot", prompt);

@@ -75,6 +75,15 @@ public static class BoardPromptComposer
         "For Azure DevOps-linked cards, Board comments post to the work item by default. Keep shared updates concise and meaningful; do not spam progress. Use add_board_comment or append_board_note with syncToRemote=false for internal notes. Linking a session automatically creates a public replay link and posts it to the work item; do not duplicate that post. ";
     internal const string AttentionGuidance =
         "Set flagged=true with update_board_card only for an unresolved major bug, security/data-loss issue, or missing information blocking work that requires the user's intervention. Include flagReason explaining the issue and needed action; it saves a red comment and alerts this terminal. Routine progress, completion and review do not warrant a flag. Clear flagged once all reasons are resolved. ";
+    internal const string LaneHandoffGuidance =
+        "When the card is ready for review or the next stage, advance it to the appropriate lane in the user's workflow (e.g. Review). "
+        + "Check get_board_card for the current lane and pending steps, and list_board_columns for entry Automations. Do not interrupt required steps or repeat a handoff. "
+        + "Link any commits and post your handoff with add_board_comment, then call move_board_card once. "
+        + "Verify the destination and Automation status in the result before reporting review is pending. A comment alone does not trigger a lane review. "
+        + "If you cannot move the card or an expected Automation was skipped, explain why. ";
+    // A terminal that picks up a card later has no launch role assigning it the move.
+    internal const string TrackedWorkHandoffGuidance =
+        "Apply this handoff only to Manual cards you work on. Leave Agent workflow moves to the manager. " + LaneHandoffGuidance;
     internal const string WorkflowStepGuidance =
         "Lane Automations run in their listed order for each card. Read get_board_agent_status for the current step and following steps. "
         + "When reviewing, first call report_automation_step reviewing (include the original eventKey for a fresh run fixing a failed step). For your lane Automation, call report_automation_step with passed or failed and a summary before completing your session: later steps start when your run ends whatever you report, so that report is the only record of the result. "
@@ -408,9 +417,9 @@ public static class BoardPromptComposer
             .Append("If the list says there are more attachments and you need them, get_board_card lists the rest. ")
             .Append("get_board_card lists comments and notes newest first and, on a large card, previews older entries: read them with before=<the id the reply names> or activity=all before repeating work an earlier session may have recorded. ")
             .Append("Legacy agent notes are included in Comments. ");
-        if (intent == "work" || isManager)
-            builder.Append("Use move_board_card when the card changes state. ");
-        if (!isManagedWorker)
+        if (!isManagedWorker && (intent == "work" || isManager))
+            builder.Append(LaneHandoffGuidance);
+        else if (!isManagedWorker)
             builder.Append("Before moving a card, call list_board_columns to check which Automations (jobs) may run on entry. ")
                 .Append("Link commits and post your handoff summary before moving, then move once and read move_board_card's report. ");
         builder.Append("Use link_board_commit once per commit; it links every card attached to this session. ")
@@ -535,7 +544,7 @@ public static class BoardPromptComposer
             .Append("Delegate with start_board_agent(card=\"<key>\", intent=\"worker\", task=\"<bounded assignment and expected output>\"); if it reports the worker limit, wait for a running worker with await_board_events instead of retrying. ")
             .Append("Check a worker with get_board_agent_status(card, sessionId) when an event for its card arrives or the snapshot shows it still running.\n\n");
         tail.Append("Use add_board_comment(card=…) for checkpoints, decisions and handoffs on the card they concern; all discussion belongs in Comments. ")
-            .Append("Use move_board_card(card=…) when a card changes state; call list_board_columns first to check what runs on entry, link commits and post the handoff before moving, then move once and read the report. ")
+            .Append("When ready for review or the next stage, check list_board_columns, link commits, post the handoff and call move_board_card(card=…) once. Verify the lane and Automation status or explain the blocker. ")
             .Append(AttentionGuidance)
             .Append("Use the Board tools as the only access path for card data and attachments.");
         if (!string.IsNullOrWhiteSpace(environmentPrompt))

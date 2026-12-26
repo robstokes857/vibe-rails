@@ -7,7 +7,8 @@ namespace VibeRails.Services.Mcp.Tools;
 
 public sealed partial class BoardTool
 {
-    [McpServerTool, Description("Report that this agent has finished its work, with a final summary and outcome. Call after posting your handoff and making any intended card moves. A VibeRails terminal retains its first session report. Reporting completion does not itself close the terminal or require it to close. A desktop MCP client must name the card; its summary is saved as an internal Board comment and its connection's desktop activity ends. Stateless HTTP shares an app-name activity mark that expires after 90 seconds of inactivity or when the card closes. Does not move cards or complete remaining Automation actions.")]
+    [McpServerTool, Description("Report that this agent has finished its work, with a final summary and outcome. Post your handoff first. If you own a required lane change (e.g. to Review), call move_board_card and verify the result before reporting completion. Explain any blocker. Delegated workers leave moves to the manager. "
+        + "A VibeRails terminal retains its first session report. Reporting completion does not itself close the terminal or require it to close. A desktop MCP client must name the card; its summary is saved as an internal Board comment and its connection's desktop activity ends. Stateless HTTP shares an app-name activity mark that expires after 90 seconds of inactivity or when the card closes. Does not move cards or complete remaining Automation actions.")]
     public async Task<string> CompleteBoardAgent(
         [Description("Final result and validation, up to 4,000 characters.")] string summary,
         [Description("succeeded | failed | cancelled. Defaults to succeeded.")] string outcome = "succeeded",

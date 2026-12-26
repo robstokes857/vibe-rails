@@ -46,6 +46,8 @@ public sealed class BoardManagerPromptTests
             "codex", "Env prefers tests first.");
 
         Assert.StartsWith(BoardPromptComposer.BoardManagerGuidance, prompt);
+        Assert.Contains("When ready for review or the next stage, check list_board_columns", prompt);
+        Assert.Contains("call move_board_card(card=…) once. Verify the lane and Automation status", prompt);
         Assert.Contains("run one implementation worker at a time across the whole board; VibeRails refuses a second", prompt);
         Assert.Contains("You are managing the VibeRails board Sprint 12 (board id board_1)", prompt);
         Assert.Contains("Manager: codex", prompt);

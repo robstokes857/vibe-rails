@@ -28,6 +28,7 @@ public sealed class BoardPromptComposerTests
         Assert.Contains("start_board_agent(card=\"VB-12\", intent=\"worker\", task=\"<bounded assignment and expected output>\")", prompt);
         Assert.Contains("one worker at a time", prompt);
         Assert.Contains("worker completion does not complete your workflow", prompt);
+        Assert.Contains(BoardPromptComposer.LaneHandoffGuidance, prompt);
         Assert.Contains("required checks/reviews", prompt);
         Assert.Contains("Poll get_board_agent_status about once a minute", prompt);
         Assert.DoesNotContain("every 10 seconds", prompt);
@@ -75,6 +76,7 @@ public sealed class BoardPromptComposerTests
         Assert.DoesNotContain("otherwise begin with the repository instructions and task", prompt);
         Assert.DoesNotContain("You are the manager agent", prompt);
         Assert.Contains("Do not move or close the card", prompt);
+        Assert.DoesNotContain("move_board_card", prompt);
         Assert.EndsWith("Leave card movement and closure to the manager.", prompt);
     }
 
@@ -112,6 +114,7 @@ public sealed class BoardPromptComposerTests
         Assert.Contains("manager owns pipeline decisions and lane movement", prompt);
         Assert.DoesNotContain("Save the review and handoff before moving", prompt);
         Assert.DoesNotContain("Link commits and post your handoff summary before moving", prompt);
+        Assert.DoesNotContain("move_board_card", prompt);
         Assert.Contains("complete_board_agent", prompt);
         Assert.Contains("end_agent_session LAST", prompt);
     }
@@ -130,6 +133,7 @@ public sealed class BoardPromptComposerTests
         Assert.Contains("complete_board_agent and end_agent_session LAST", prompt);
         Assert.DoesNotContain("Save the review and handoff before moving", prompt);
         Assert.DoesNotContain("Before moving, save your handoff", prompt);
+        Assert.DoesNotContain("move_board_card", prompt);
         Assert.DoesNotContain("The original coding agent waits", prompt);
         Assert.Contains("The manager waits for required workflow steps and decides the card's next move", prompt);
         if (purpose == "code_review") Assert.Contains("begin_board_review", prompt);
@@ -330,7 +334,7 @@ public sealed class BoardPromptComposerTests
         Assert.DoesNotContain("get_board_card_history", prompt);
         Assert.Contains("brief status summary and wait", prompt);
         Assert.DoesNotContain("resume from there instead of starting over", prompt);
-        Assert.DoesNotContain("move_board_card when", prompt);
+        Assert.DoesNotContain("move_board_card", prompt);
         Assert.Contains("Start work only if the user subsequently asks you to.", prompt);
         Assert.Contains("attach_board_session(card=\"VB-12\", work=true) before editing", prompt);
         Assert.Contains("do not launch a second implementation agent", prompt);
@@ -379,19 +383,36 @@ public sealed class BoardPromptComposerTests
             LaneAutomationNames: [[], ["Automated code review", "Open PR‮"], []]);
         var prompt = BoardPromptComposer.Compose(Card(), "Backlog", "x", null, context);
         Assert.Contains("Lanes: Backlog → Review (on entry: \"Automated code review\", \"Open PR\") → Done\n", prompt);
-        Assert.Contains("Before moving a card, call list_board_columns to check which Automations (jobs) may run on entry.", prompt);
-        Assert.Contains("move once and read move_board_card's report", prompt);
+        Assert.Contains("ready for review or the next stage, advance it to the appropriate lane in the user's workflow", prompt);
+        Assert.Contains("get_board_card for the current lane and pending steps", prompt);
+        Assert.Contains("list_board_columns for entry Automations", prompt);
+        Assert.Contains("Do not interrupt required steps or repeat a handoff", prompt);
+        Assert.Contains("Link any commits and post your handoff with add_board_comment, then call move_board_card once", prompt);
+        Assert.Contains("Verify the destination and Automation status in the result before reporting review is pending", prompt);
+        Assert.Contains("If you cannot move the card or an expected Automation was skipped, explain why", prompt);
         Assert.DoesNotContain('‮', prompt);
 
         // Discussion recovers lane context through MCP instead of carrying it on the command line.
         var chat = BoardPromptComposer.Compose(Card(), "Backlog", "x", null, context, "chat");
         Assert.Contains("get_board_card", chat);
         Assert.DoesNotContain("Open PR", chat);
-        Assert.DoesNotContain("Use move_board_card when the card changes state", chat);
+        Assert.DoesNotContain("move_board_card", chat);
 
         // Lanes without Automations, or callers without the list, read exactly as before.
         var plain = BoardPromptComposer.Compose(Card(), "Backlog", "x", null, new BoardPromptComposer.LaunchContext(["Backlog", "Review"], [], []));
         Assert.Contains("Lanes: Backlog → Review\n", plain);
+    }
+
+    [Fact]
+    public void WorkHandoffDoesNotOverrideDelegationOrReviewInstructions()
+    {
+        var delegated = BoardPromptComposer.Compose(Card(), "Build", "x", null, intent: "work", delegatedWorker: true);
+        Assert.DoesNotContain("move_board_card", delegated);
+        Assert.Contains("Leave card movement and closure to the manager", delegated);
+
+        var review = BoardPromptComposer.Compose(Card(), "Review", "x", null, intent: "code_review");
+        Assert.DoesNotContain(BoardPromptComposer.LaneHandoffGuidance, review);
+        Assert.Contains("Save the review and handoff before moving", review);
     }
 
     private static BoardCardRecord Card(string title = "Fix refresh-token race", string description = "Two overlapping 401s…") =>

@@ -37,6 +37,7 @@ public class SessionResumeServiceTests
         Assert.Contains("/api/v1/board/local-cards/card-b", prompt);
         Assert.Contains("get_board_card", prompt);
         Assert.Contains("get_board_reviews", prompt);
+        Assert.Contains(BoardPromptComposer.TrackedWorkHandoffGuidance, prompt);
         Assert.Contains("read_board_attachment", prompt);
         Assert.DoesNotContain("{{step:", prompt);
         Assert.DoesNotContain('\u202e', prompt);

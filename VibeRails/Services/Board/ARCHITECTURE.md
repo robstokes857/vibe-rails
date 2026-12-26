@@ -69,7 +69,7 @@ Launch prompts separate Manual execution, Agent orchestration and delegated work
 Manager instructions come before card data and require implementation, fixes and testing to run
 in a separate Board worker session, including small tasks. They identify the saved default worker
 and give a per-card `start_board_agent` example with `intent=worker`; failed launches never permit
-self-implementation. Manual launches retain their original prompts.
+self-implementation. Manual work launches give the handoff to the implementing agent.
 Manager guidance reads current card, lane Automations, handoffs and reviews; delegates a focused
 step; polls its result; requests repairs and fresh required review evidence; and chooses lane
 movement under the user's Board context. Delegated workers finish their own task, report and exit.
@@ -417,10 +417,16 @@ unknown activity or a nonzero activity count; fresh cards start with the reposit
 and inline task. Attachment ids already carried inline can go directly to `read_board_attachment`.
 Chat launches still read the full card, summarize status and wait for the user's direction.
 
-Both prompts tell agents to call `list_board_columns` before moving a card to check the
-Automations (jobs) that may run on entry. This uses the existing MCP descriptions for any
-configured workflow. Commit links and a handoff summary precede the move; its report describes
-what queued or skipped. The prompt also reserves attention flags for unresolved owner decisions
+The agent doing Manual work or the manager of an Agent card owns the lane change (VIBE-441).
+When the current stage is complete, that agent checks the current lane with `get_board_card`
+and the destination Automations with `list_board_columns`, links any commits, posts a handoff
+and calls `move_board_card` once. It verifies the destination and what queued or skipped before
+reporting review status. A comment or `complete_board_agent` alone cannot trigger a lane review.
+The terminal nudge, resumed card work and a discussion converted to work with
+`attach_board_session(work=true)` use the same guidance for Manual cards. The user's workflow
+determines the destination. Delegated workers still report to their manager.
+
+The prompt also reserves attention flags for unresolved owner decisions
 or intervention. Tests cover fresh/prior activity, excluding the launching session from the
 counts, discussion intent, sanitization and prompt budgets. Installed behavior requires a build
 containing these source changes.

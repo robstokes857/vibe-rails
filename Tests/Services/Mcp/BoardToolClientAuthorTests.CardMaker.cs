@@ -44,6 +44,7 @@ public sealed partial class BoardToolClientAuthorTests
 
         var read = await CallAsync(client, "get_board_card", new() { ["card"] = card.Key });
         Assert.Contains($" · Agent-made by Claude Opus 5.5 in session {KnownSession}", read);
+        Assert.Contains("Workflow: manual.", read);
         Assert.Contains($"Created {card.CreatedUtc:u}", read);
         Assert.Contains("agent-made by Claude Opus 5.5", await CallAsync(client, "list_board_cards", new()));
 
