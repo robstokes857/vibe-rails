@@ -46,6 +46,9 @@ public sealed class BoardManagerPromptTests
             "codex", "Env prefers tests first.");
 
         Assert.StartsWith(BoardPromptComposer.BoardManagerGuidance, prompt);
+        Assert.Contains("Verify commit links with get_board_card and ask the card's worker to add missing links", prompt);
+        Assert.Contains("Do not call link_board_commit as manager", prompt);
+        Assert.DoesNotContain("link commits", prompt, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("When ready for review or the next stage, check list_board_columns", prompt);
         Assert.Contains("call move_board_card(card=…) once. Verify the lane and Automation status", prompt);
         Assert.Contains("run one implementation worker at a time across the whole board; VibeRails refuses a second", prompt);

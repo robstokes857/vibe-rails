@@ -29,6 +29,8 @@ public sealed class BoardPromptComposerTests
         Assert.Contains("one worker at a time", prompt);
         Assert.Contains("worker completion does not complete your workflow", prompt);
         Assert.Contains(BoardPromptComposer.LaneHandoffGuidance, prompt);
+        Assert.Contains(BoardPromptComposer.ManagerCommitGuidance, prompt);
+        Assert.DoesNotContain("Use link_board_commit once per commit", prompt);
         Assert.Contains("required checks/reviews", prompt);
         Assert.Contains("Poll get_board_agent_status about once a minute", prompt);
         Assert.DoesNotContain("every 10 seconds", prompt);
@@ -76,6 +78,8 @@ public sealed class BoardPromptComposerTests
         Assert.DoesNotContain("otherwise begin with the repository instructions and task", prompt);
         Assert.DoesNotContain("You are the manager agent", prompt);
         Assert.Contains("Do not move or close the card", prompt);
+        Assert.Contains("Use link_board_commit once per commit", prompt);
+        Assert.DoesNotContain(BoardPromptComposer.ManagerCommitGuidance, prompt);
         Assert.DoesNotContain("move_board_card", prompt);
         Assert.EndsWith("Leave card movement and closure to the manager.", prompt);
     }
@@ -113,7 +117,6 @@ public sealed class BoardPromptComposerTests
         Assert.Contains("save_board_review", prompt);
         Assert.Contains("manager owns pipeline decisions and lane movement", prompt);
         Assert.DoesNotContain("Save the review and handoff before moving", prompt);
-        Assert.DoesNotContain("Link commits and post your handoff summary before moving", prompt);
         Assert.DoesNotContain("move_board_card", prompt);
         Assert.Contains("complete_board_agent", prompt);
         Assert.Contains("end_agent_session LAST", prompt);
@@ -387,7 +390,8 @@ public sealed class BoardPromptComposerTests
         Assert.Contains("get_board_card for the current lane and pending steps", prompt);
         Assert.Contains("list_board_columns for entry Automations", prompt);
         Assert.Contains("Do not interrupt required steps or repeat a handoff", prompt);
-        Assert.Contains("Link any commits and post your handoff with add_board_comment, then call move_board_card once", prompt);
+        Assert.Contains("Ensure relevant commits are linked and post your handoff with add_board_comment, then call move_board_card once", prompt);
+        Assert.Contains("Use link_board_commit once per commit", prompt);
         Assert.Contains("Verify the destination and Automation status in the result before reporting review is pending", prompt);
         Assert.Contains("If you cannot move the card or an expected Automation was skipped, explain why", prompt);
         Assert.DoesNotContain('‮', prompt);
@@ -413,6 +417,7 @@ public sealed class BoardPromptComposerTests
         var review = BoardPromptComposer.Compose(Card(), "Review", "x", null, intent: "code_review");
         Assert.DoesNotContain(BoardPromptComposer.LaneHandoffGuidance, review);
         Assert.Contains("Save the review and handoff before moving", review);
+        Assert.Contains("For a review handoff that requires a move, call move_board_card once and check its report", review);
     }
 
     private static BoardCardRecord Card(string title = "Fix refresh-token race", string description = "Two overlapping 401s…") =>

@@ -38,6 +38,7 @@ public class SessionResumeServiceTests
         Assert.Contains("get_board_card", prompt);
         Assert.Contains("get_board_reviews", prompt);
         Assert.Contains(BoardPromptComposer.TrackedWorkHandoffGuidance, prompt);
+        Assert.Contains("Resuming a review alone does not transfer that role", prompt);
         Assert.Contains("read_board_attachment", prompt);
         Assert.DoesNotContain("{{step:", prompt);
         Assert.DoesNotContain('\u202e', prompt);

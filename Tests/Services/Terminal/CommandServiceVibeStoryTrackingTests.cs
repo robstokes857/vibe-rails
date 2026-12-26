@@ -67,7 +67,7 @@ public partial class CommandServiceTests
         Assert.Contains("create_board_card", prompt);
         Assert.Contains("add_board_comment", prompt);
         Assert.Contains("attach_board_session", prompt);
-        Assert.Contains("only to Manual cards you work on", prompt);
+        Assert.Contains("On Manual cards, the implementing agent owns the handoff", prompt);
         Assert.Contains("Leave Agent workflow moves to the manager", prompt);
         Assert.Contains(BoardPromptComposer.LaneHandoffGuidance, prompt);
         Assert.Contains("Before committing, call validate_vca", prompt);

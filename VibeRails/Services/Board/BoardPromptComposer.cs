@@ -78,12 +78,14 @@ public static class BoardPromptComposer
     internal const string LaneHandoffGuidance =
         "When the card is ready for review or the next stage, advance it to the appropriate lane in the user's workflow (e.g. Review). "
         + "Check get_board_card for the current lane and pending steps, and list_board_columns for entry Automations. Do not interrupt required steps or repeat a handoff. "
-        + "Link any commits and post your handoff with add_board_comment, then call move_board_card once. "
+        + "Ensure relevant commits are linked and post your handoff with add_board_comment, then call move_board_card once. "
         + "Verify the destination and Automation status in the result before reporting review is pending. A comment alone does not trigger a lane review. "
         + "If you cannot move the card or an expected Automation was skipped, explain why. ";
     // A terminal that picks up a card later has no launch role assigning it the move.
     internal const string TrackedWorkHandoffGuidance =
-        "Apply this handoff only to Manual cards you work on. Leave Agent workflow moves to the manager. " + LaneHandoffGuidance;
+        "On Manual cards, the implementing agent owns the handoff below. Resuming a review alone does not transfer that role. Leave Agent workflow moves to the manager. " + LaneHandoffGuidance;
+    internal const string ManagerCommitGuidance =
+        "Verify commit links with get_board_card and ask the card's worker to add missing links. Do not call link_board_commit as manager because it links every attached card in the project. ";
     internal const string WorkflowStepGuidance =
         "Lane Automations run in their listed order for each card. Read get_board_agent_status for the current step and following steps. "
         + "When reviewing, first call report_automation_step reviewing (include the original eventKey for a fresh run fixing a failed step). For your lane Automation, call report_automation_step with passed or failed and a summary before completing your session: later steps start when your run ends whatever you report, so that report is the only record of the result. "
@@ -420,11 +422,13 @@ public static class BoardPromptComposer
         if (!isManagedWorker && (intent == "work" || isManager))
             builder.Append(LaneHandoffGuidance);
         else if (!isManagedWorker)
-            builder.Append("Before moving a card, call list_board_columns to check which Automations (jobs) may run on entry. ")
-                .Append("Link commits and post your handoff summary before moving, then move once and read move_board_card's report. ");
-        builder.Append("Use link_board_commit once per commit; it links every card attached to this session. ")
-            .Append("If you also work on another card, use attach_board_session with its key; the original card stays the default. ")
-            .Append(AttentionGuidance);
+            builder.Append("For a review handoff that requires a move, call move_board_card once and check its report. ");
+        if (isManager)
+            builder.Append(ManagerCommitGuidance);
+        else
+            builder.Append("Use link_board_commit once per commit; it links every card attached to this session. ")
+                .Append("If you also work on another card, use attach_board_session with its key; the original card stays the default. ");
+        builder.Append(AttentionGuidance);
 
         if (!string.IsNullOrWhiteSpace(environmentPrompt))
             builder.Append("\n\n").Append(environmentPrompt.Trim());
@@ -543,8 +547,9 @@ public static class BoardPromptComposer
             .Append("For each card you manage, read get_board_card and get_board_agent_status before delegating, even when its activity looks empty: recover existing handoffs, workers, review reports and pending lane Automations instead of duplicating them. ")
             .Append("Delegate with start_board_agent(card=\"<key>\", intent=\"worker\", task=\"<bounded assignment and expected output>\"); if it reports the worker limit, wait for a running worker with await_board_events instead of retrying. ")
             .Append("Check a worker with get_board_agent_status(card, sessionId) when an event for its card arrives or the snapshot shows it still running.\n\n");
-        tail.Append("Use add_board_comment(card=…) for checkpoints, decisions and handoffs on the card they concern; all discussion belongs in Comments. ")
-            .Append("When ready for review or the next stage, check list_board_columns, link commits, post the handoff and call move_board_card(card=…) once. Verify the lane and Automation status or explain the blocker. ")
+        tail.Append("Use add_board_comment(card=…) for all discussion, checkpoints, decisions and handoffs. ")
+            .Append(ManagerCommitGuidance)
+            .Append("When ready for review or the next stage, check list_board_columns, post the handoff and call move_board_card(card=…) once. Verify the lane and Automation status or explain the blocker. ")
             .Append(AttentionGuidance)
             .Append("Use the Board tools as the only access path for card data and attachments.");
         if (!string.IsNullOrWhiteSpace(environmentPrompt))

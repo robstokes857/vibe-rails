@@ -948,8 +948,7 @@ public sealed partial class BoardTool(
                     + (firstCard
                         ? $"It is this session's first card, so omitted card and board arguments now mean {target.CardKey} and its project. "
                         : "Existing card attachments and the default card are unchanged. ")
-                    + "Call link_board_commit once per commit to link it to every attached card."
-                    + (foreignProject is null ? "" : ForeignAttachmentNote(target.CardKey!, foreignProject))
+                    + CommitAttachmentNote(attached.Origin, target.CardKey!, foreignProject)
                     + DiscussionAttachmentNote(attached.Origin, work);
         }
         catch (BoardValidationException ex) { return "FAIL: " + ex.Message; }
@@ -970,11 +969,17 @@ public sealed partial class BoardTool(
         _ => ""
     };
 
-    /// <summary>What an attachment to another local project's card changes for this session (VIBE-352).</summary>
-    private static string ForeignAttachmentNote(string cardKey, string project) =>
-        $" {cardKey} is on another local project's board ({project}). For a commit in that project's repository, "
-        + $"call link_board_commit with card=\"{cardKey}\": it looks in this terminal's checkout first, then in {project}, "
-        + "and links every card of that project this session is attached to.";
+    private static string CommitAttachmentNote(string origin, string cardKey, string? foreignProject)
+    {
+        var location = foreignProject is null ? "" : $" {cardKey} is on another local project's board ({foreignProject}).";
+        if (origin == BoardSessionRecord.ManagerOrigin)
+            return BoardPromptComposer.ManagerCommitGuidance.TrimEnd() + location;
+
+        const string guidance = "Call link_board_commit once per commit to link it to every attached card.";
+        return foreignProject is null ? guidance : guidance + location
+            + $" For a commit in that project's repository, call link_board_commit with card=\"{cardKey}\": it looks in this terminal's checkout first, then in {foreignProject}, "
+            + "and links every card of that project this session is attached to.";
+    }
 
     private async Task TrackDesktopActivityAsync(McpServer? server, string project, string cardId, string label,
         CancellationToken cancellationToken, string? agentName = null)

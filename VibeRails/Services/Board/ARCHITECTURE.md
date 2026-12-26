@@ -419,12 +419,16 @@ Chat launches still read the full card, summarize status and wait for the user's
 
 The agent doing Manual work or the manager of an Agent card owns the lane change (VIBE-441).
 When the current stage is complete, that agent checks the current lane with `get_board_card`
-and the destination Automations with `list_board_columns`, links any commits, posts a handoff
-and calls `move_board_card` once. It verifies the destination and what queued or skipped before
+and the destination Automations with `list_board_columns`. Implementing agents link their
+commits. Managers verify the links and ask the card's worker to add missing ones because
+`link_board_commit` also links every other card attached to that session in the project.
+The agent responsible for the move posts a handoff and calls `move_board_card` once.
+It verifies the destination and what queued or skipped before
 reporting review status. A comment or `complete_board_agent` alone cannot trigger a lane review.
 The terminal nudge, resumed card work and a discussion converted to work with
 `attach_board_session(work=true)` use the same guidance for Manual cards. The user's workflow
-determines the destination. Delegated workers still report to their manager.
+determines the destination. Resuming a review alone does not transfer responsibility for
+the implementation handoff. Delegated workers still report to their manager.
 
 The prompt also reserves attention flags for unresolved owner decisions
 or intervention. Tests cover fresh/prior activity, excluding the launching session from the

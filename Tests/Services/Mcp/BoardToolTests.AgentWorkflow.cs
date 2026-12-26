@@ -1,10 +1,27 @@
 using VibeRails.DTOs;
+using VibeRails.Services.Board;
 using Xunit;
 
 namespace Tests.Services.Mcp;
 
 public sealed partial class BoardToolTests
 {
+    [Fact]
+    public async Task ManagerAttachingToAnotherCardDelegatesMissingCommitLinksToItsWorker()
+    {
+        var first = await _service.CreateCardAsync(_project, new(Title: "First", WorkflowMode: "agent", ManagerSelection: "base:codex"), Ct);
+        var second = await _service.CreateCardAsync(_project, new(Title: "Second", WorkflowMode: "agent", ManagerSelection: "base:codex"), Ct);
+        var manager = _resolver.CurrentSessionId = Guid.NewGuid().ToString();
+        await _store.LinkSessionAsync(_project, first.Id, manager, "tab", "base:codex", "codex", "Manager", BoardSessionRecord.ManagerOrigin, Ct);
+
+        var reply = await _tool.AttachBoardSession(second.Key, Ct);
+        Assert.Contains(BoardPromptComposer.ManagerCommitGuidance.TrimEnd(), reply);
+        Assert.DoesNotContain("Call link_board_commit once per commit", reply);
+
+        _resolver.CurrentSessionId = Guid.NewGuid().ToString();
+        Assert.Contains("Call link_board_commit once per commit", await _tool.AttachBoardSession(second.Key, Ct));
+    }
+
     [Fact]
     public async Task AgentWorkflowToolsSaveAndReadIndependentManagerAndWorkerSettings()
     {
