@@ -283,9 +283,8 @@ public class CommandService : ICommandService
             .SetLaunchCommand(typedLaunchCommand);
         var setupCommands = new List<string>();
 
-        // MCP tools are exposed two ways (see Services/Mcp/AGENTS.md): in-process HTTP at /mcp
-        // (for the dashboard Explorer) and a spawnable stdio server, `vb mcp` (for CLIs — no port,
-        // no auth). Register it before launching managed CLIs; setup failures remain non-blocking.
+        // Managed CLIs spawn the stdio server (`vb mcp`) independently of the HTTP /mcp endpoint.
+        // Register it before launch. Setup failures remain non-blocking.
         // This keeps custom environments isolated because the setup command runs inside the same
         // PTY environment as the agent launch (CLAUDE_CONFIG_DIR / CODEX_HOME already set below).
         var mcpSetupCommands = BuildMcpSetupCommands(llm);

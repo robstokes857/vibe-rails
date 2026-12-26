@@ -1,12 +1,45 @@
 const { test, expect } = require('./fixtures');
 
+test('retired MCP Explorer assets and proxy routes return 404 while /mcp still accepts initialization', async ({ context }) => {
+    const api = context.request;
+    for (const path of [
+        '/mcp-remote.html',
+        '/js/modules/mcp-controller.js',
+        '/js/modules/mcp-client-setup.js',
+        '/js/modules/terminal-snapshot-renderer.js',
+        '/api/v1/mcp/status',
+        '/api/v1/mcp/tools'
+    ]) {
+        expect((await api.get(path)).status(), path).toBe(404);
+    }
+    for (const path of ['/api/v1/mcp/inspect', '/api/v1/mcp/tools/list_board_columns']) {
+        expect((await api.post(path, { data: {} })).status(), path).toBe(404);
+    }
+
+    const headers = { Accept: 'application/json, text/event-stream' };
+    const init = await api.post('/mcp', {
+        headers,
+        data: {
+            jsonrpc: '2.0', id: 1, method: 'initialize',
+            params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'dashboard-test', version: '1' } }
+        }
+    });
+    const session = init.headers()['mcp-session-id'];
+    try {
+        expect(init.status()).toBe(200);
+        expect(await init.text()).toContain('viberails-mcp');
+    } finally {
+        if (session) await api.delete('/mcp', { headers: { ...headers, 'Mcp-Session-Id': session } });
+    }
+});
+
 test('dashboard entry points serve fresh matching CSP nonces', async ({ page, context }) => {
     test.setTimeout(60000);
     // The page adds its tab header to backend API calls; global fixture headers would
     // also reach Google Fonts and cause its CORS preflight to fail in a fresh browser.
     await context.setExtraHTTPHeaders({});
     const nonces = new Set();
-    for (const path of ['/', '/index.html', '/git-guard', '/mcp-remote.html']) {
+    for (const path of ['/', '/index.html', '/git-guard']) {
         const response = await context.request.get(path);
         expect(response.ok(), `${path}: HTTP ${response.status()}`).toBe(true);
         const policy = response.headers()['content-security-policy'];
@@ -14,8 +47,7 @@ test('dashboard entry points serve fresh matching CSP nonces', async ({ page, co
         expect(policy).toContain("connect-src 'self';");
         const html = await response.text();
         expect(html).not.toContain('{{VIBERAILS_CSP_NONCE}}');
-        expect([...html.matchAll(/<script nonce="([^"]+)"/g)].map(match => match[1])).toEqual(
-            path === '/mcp-remote.html' ? [nonce] : [nonce, nonce]);
+        expect([...html.matchAll(/<script nonce="([^"]+)"/g)].map(match => match[1])).toEqual([nonce, nonce]);
         expect(nonces.has(nonce)).toBe(false);
         nonces.add(nonce);
     }
@@ -34,18 +66,6 @@ test('dashboard entry points serve fresh matching CSP nonces', async ({ page, co
     expect(await page.evaluate(() => document.fonts.check('16px Lato'))).toBe(true);
     expect(await page.evaluate(() => window.cspViolations)).toEqual([]);
     expect(errors).toEqual([]);
-    // The opaque-origin MCP frame must still initialize under the HTTP policy.
-    await page.evaluate(() => {
-        window.remoteFrameReady = false;
-        const frame = document.createElement('iframe');
-        frame.sandbox = 'allow-scripts';
-        window.addEventListener('message', event => {
-            if (event.source === frame.contentWindow && event.data?.type === 'mcp-remote-ready') window.remoteFrameReady = true;
-        });
-        frame.src = '/mcp-remote.html';
-        document.body.append(frame);
-    });
-    await page.waitForFunction(() => window.remoteFrameReady);
     expect(await page.evaluate(async () => {
         const { isParentMessage } = await import('/js/modules/parent-message.js');
         return new Promise(resolve => {

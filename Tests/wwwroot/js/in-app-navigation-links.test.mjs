@@ -35,9 +35,10 @@ test('in-app view navigation never uses an anchor href', () => {
     assert.deepEqual(offenders, []);
 });
 
-test('the top bar has no Context link; App settings opens from a gear button', () => {
+test('the top bar omits Context and MCP and opens App settings from a gear button', () => {
     const html = readFileSync(path.join(wwwroot, 'index.html'), 'utf8');
     const nav = html.slice(html.indexOf('<nav class="app-subnav'), html.indexOf('</nav>'));
     assert.doesNotMatch(nav, /data-view="context"/);
+    assert.doesNotMatch(nav, /data-view="mcp"/);
     assert.match(nav, /<button type="button" class="app-settings-button" data-action="navigate" data-view="settings"/);
 });

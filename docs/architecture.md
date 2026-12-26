@@ -398,7 +398,6 @@ vibe-rails/
 │   │   ├── AgentRoutes.cs          # Rule file management
 │   │   ├── TerminalRoutes.cs       # Web terminal session endpoints
 │   │   ├── LlmSettingsRoutes.cs    # Claude/Codex per-env settings
-│   │   ├── McpRoutes.cs            # MCP tool inspection/calling
 │   │   └── ...                     # (SandboxRoutes, SessionRoutes, etc.)
 │   │
 │   ├── Services/                   # Business logic layer
@@ -408,7 +407,8 @@ vibe-rails/
 │   │   ├── RulesService.cs        # Rule parsing and enforcement
 │   │   ├── SandboxService.cs      # Sandbox creation, deletion, listing
 │   │   ├── Mcp/
-│   │   │   └── McpClientService.cs # Custom MCP client service
+│   │   │   ├── McpStdioHost.cs     # Stdio entry point
+│   │   │   └── McpToolRegistration.cs # Tools shared by both transports
 │   │   └── LlmClis/               # LLM CLI environment management
 │   │       ├── LlmCliEnvironmentService.cs
 │   │       ├── LaunchLLMService.cs
@@ -423,13 +423,11 @@ vibe-rails/
 │   │   ├── Sandbox.cs              # Sandbox entity model
 │   │   ├── LLM.cs                  # LLM enum (NotSet, Codex, Claude, Antigravity, Copilot, Shell, OpenCode, Glm52, Grok46 wire "grok", Glm53, DeepSeekV4Pro, KimiK3, Glm54)
 │   │   ├── LLM_Environment.cs      # Environment configuration
-│   │   ├── McpDtos.cs              # MCP protocol DTOs
 │   │   └── StateFileObject.cs
 │   │
 │   ├── Interfaces/                 # Service contracts
 │   │   ├── IFileService.cs
 │   │   ├── IBaseLlmCliEnvironment.cs
-│   │   ├── IMcpService.cs
 │   │   └── *LlmCliEnvironment.cs
 │   │
 │   ├── Utils/                      # Utility classes
@@ -677,14 +675,9 @@ CLI runs with full session tracking (same as CLI path)
 
 #### MCP Architecture
 ```
-vb.exe (Main App)
-  ├─ AddMcpServer().WithHttpTransport().WithTools<...>()   # in-process MCP server
-  ├─ app.MapMcp("/mcp")                                    # Streamable HTTP endpoint (root backend only)
-  └─ Tools: validate_vca · search_history · pause_token_saver · resume_token_saver · get_token_saver_status
-     (run_shell_command + web research kept in-tree but not currently exposed — security review 2026-07-02)
-
-McpClientService — thin client wrapper used by the dashboard MCP Explorer to inspect the local
-/mcp endpoint by default, or another user-supplied Streamable HTTP MCP endpoint.
+vb.exe
+  ├─ Root backend → app.MapMcp("/mcp") → Streamable HTTP with session and tab credentials
+  └─ vb mcp → McpStdioHost → stdio for CLI and VS Code clients
 ```
 See [VibeRails/Services/Mcp/AGENTS.md](../VibeRails/Services/Mcp/AGENTS.md) for the full design.
 
@@ -1328,31 +1321,6 @@ remain in their existing shared modules.
   Tabs remain until dismissed, root shutdown, or reclamation at the 100-tab cap. Replay remains
   available from history after dismissal. CLI-private full-screen history is not scrollback.
 
-#### McpClientService ([Services/Mcp/McpClientService.cs](../VibeRails/Services/Mcp/McpClientService.cs))
-**Purpose**: Custom MCP client service layer built on ModelContextProtocol NuGet package
-
-**Architecture**:
-- Wraps `ModelContextProtocol.Client.McpClient` with custom logic
-- Provides builder pattern for configuration
-- Connects to the in-process `/mcp` endpoint over HTTP (Streamable HTTP transport)
-
-**Key Methods**:
-- `ConnectAsync()` - Establish connection to MCP server
-- `GetAvailableToolsAsync()` - List available MCP tools
-- `CallToolAsync(name, args)` - Execute MCP tool with arguments
-
-**Usage**:
-```csharp
-var transport = new HttpClientTransport(new HttpClientTransportOptions
-{
-    Endpoint = new Uri("http://127.0.0.1:{port}/mcp"),
-    TransportMode = HttpTransportMode.StreamableHttp,
-    AdditionalHeaders = new Dictionary<string, string> { ["viberails_session"] = sessionToken }
-});
-await using var service = await McpClientService.ConnectAsync(transport);
-var result = await service.CallToolAsync("search_history", args);
-```
-
 ### MCP Server (in-process)
 
 The root backend hosts HTTP at `/mcp`. CLI clients start `vb mcp` over stdio. Both use
@@ -1520,12 +1488,6 @@ The flyout shows visible automations and currently approved scripts; unsigned or
   its origin still exists — an Automation imported into twenty repositories is not listed twenty times
   (VB-33). Once the origin is deleted, exactly one copy (the oldest) is offered per origin
 
-**MCP Integration**:
-- `GET /api/v1/mcp/status` - MCP server status
-- `GET /api/v1/mcp/tools` - List MCP tools
-- `POST /api/v1/mcp/inspect` - Inspect tools on the local or a user-supplied Streamable HTTP MCP endpoint
-- `POST /api/v1/mcp/tools/{name}` - Call MCP tool
-
 **Utility**:
 - `GET /api/v1/context` - Project context (IsInGit, root path, git branch/remote, sandbox flag, and `canBeProject`: false for a system folder, a user profile or one of its personal folders)
 - `GET /api/v1/projects/recent` - Folders this user last worked in, newest first, for the Open a project dialog (root backend only)
@@ -1555,61 +1517,24 @@ their existing behavior. Regressions cover the state machine and the manager's a
 in `terminal-tab-status.test.mjs` and `terminal-multitab-adoption.test.mjs`.
 
 #### app.js ([wwwroot/app.js](../VibeRails/wwwroot/app.js))
-**Purpose**: Single-page application logic
 
-**State Management**:
-```javascript
-const state = {
-    currentView: 'agents',  // Current active view
-    agents: [],             // Rule files list
-    environments: [],       // LLM environments
-    sessions: [],           // CLI sessions
-    mcpTools: [],          // Available MCP tools
-    selectedAgent: null,    // Currently selected agent
-    selectedSession: null   // Currently selected session
-};
-```
-
-**Key Functions**:
-- `loadAgents()` - Fetch and render rule files
-- `loadEnvironments()` - Fetch environment configurations
-- `loadSessions()` - Fetch recent CLI sessions
-- `createAgent()` - Create a new rule file
-- `addRule()` - Add rule to agent
-- `updateEnforcement()` - Change rule enforcement level
-- `launchCli()` - Start LLM CLI session
-- `callMcpTool()` - Execute MCP tool
-
-**View Rendering**:
-- Template-based rendering using hidden `<template>` tags
-- Dynamic content injection with data binding
-- Event delegation for dynamic elements
+`VibeControlApp` owns `currentView` and `navigationStack`. On startup,
+`consumeRequestedInitialView()` resolves the URL through `getDuplicateTabViewName()`.
+Unknown view names open Terminals (`terminal-focus`). During navigation, `navigate()`
+checks guards and updates history, then `loadView()` dispatches to the page controller.
+Controllers use `cloneTemplate()` to mount templates from `index.html`.
 
 #### index.html ([wwwroot/index.html](../VibeRails/wwwroot/index.html))
-**Purpose**: Main UI dashboard (Single Page Application)
 
-Quality, ENVs, Vibe AI, MCP and Settings share the `vb-page-header` template pattern and
-`h1.vb-page-title`. Shared styles in `style.css` own title typography, theme colors, divider,
-spacing and responsive stacking; page controllers retain their existing status and action controls.
-
-**Structure**:
-- Top navigation bar with icons
-- Main content area with view templates
-- Modal dialogs for create/edit operations
-- XTerm.js terminal integration for session logs
-
-**Views**:
-1. **Rule Files View** - Rule file management
-2. **Environments View** - LLM environment configuration
-3. **Sessions View** - CLI session history and logs
-4. **MCP View** - MCP tool management and execution
+The top bar links to Terminals, Board, Quality, Rules and AI Agents. The play button
+opens Quick actions. The gear opens App settings. See the [frontend guide](../VibeRails/wwwroot/AGENTS.md)
+for navigation and the shared `vb-page-header` styles.
 
 ## Design Patterns
 
 ### Dependency Injection
-All services registered in [MapRegisterServices.cs](../VibeRails/MapRegisterServices.cs) with appropriate lifetimes:
-- **Scoped**: Services tied to request lifecycle (Repository)
-- **Singleton**: Long-lived services (GitService, RulesService, MCP settings)
+[MapRegisterServices.cs](../VibeRails/MapRegisterServices.cs) registers scoped services
+such as `GitService` and `RulesService` and singletons such as `TerminalTabHostService`.
 
 ### Repository Pattern
 Storage contracts and their records live in `VibeRails.Data.Abstractions`; SQLite implementations
@@ -1679,9 +1604,6 @@ keeps its separate policy.
 
 ### Strategy Pattern
 Different LLM CLI environments implement `IBaseLlmCliEnvironment` with specific configuration logic.
-
-### Builder Pattern
-`McpClientService` uses builder pattern for flexible client configuration.
 
 ## Configuration & File Locations
 
@@ -1985,17 +1907,6 @@ vb --env claude --workdir /project # With explicit working directory
 var session = await repository.GetSessionWithLogsAsync(sessionId);
 ```
 
-### Task: Call MCP tool
-```csharp
-// Use: McpClientService.CallToolAsync()
-var result = await mService.CallToolAsync(
-    "search_history",
-    new Dictionary<string, object> {
-        ["query"] = "find similar code"
-    }
-);
-```
-
 ### Task: Add custom MCP tool
 See "Adding a New MCP Tool" above: add a `[McpServerToolType]` class under
 `VibeRails/Services/Mcp/Tools/`, chain `.WithTools<…>()` in `MapRegisterServices.cs`, and test it.
@@ -2016,11 +1927,10 @@ See "Adding a New MCP Tool" above: add a `[McpServerToolType]` class under
 - **Cause**: Database connection issue or insufficient permissions
 - **Solution**: Check `~/.vibe_rails/` directory permissions, verify SQLite access
 
-**Issue**: MCP tools not available / Explorer can't connect
-- **Cause**: `/mcp` is auth-gated (needs the `viberails_session` token) and is hosted only by the
-  root backend (not terminal-tab children).
-- **Solution**: Hit `/mcp` from the dashboard (the Explorer forwards the session token); confirm
-  you're talking to the root backend's port. See [VibeRails/Services/Mcp/AGENTS.md](../VibeRails/Services/Mcp/AGENTS.md).
+**MCP tools unavailable**
+
+Check that the client can start `vb mcp` in the project directory for stdio. For HTTP, verify
+the root backend's port and both credentials. See the [MCP guide](../VibeRails/Services/Mcp/AGENTS.md).
 
 ### Debug Logging
 
@@ -2117,7 +2027,7 @@ vb --web  # Explicit web-dashboard launch
 - Session logs stored securely with proper permissions
 
 ### MCP Security
-- `/mcp` is bound to localhost and gated by `CookieAuthMiddleware` (session token required)
+- The root backend serves `/mcp` on loopback. `CookieAuthMiddleware` requires both session and tab credentials.
 - Hosted only by the root backend, not terminal-tab child processes
 - Input validation on all MCP tool calls
 
@@ -2169,7 +2079,6 @@ vb --web  # Explicit web-dashboard launch
 - [ ] Improve error handling and user feedback
 - [ ] Add telemetry and analytics
 - [ ] Optimize database queries for large session logs
-- [ ] Add retry logic for MCP server connection failures
 
 ## Resources
 

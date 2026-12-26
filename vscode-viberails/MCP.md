@@ -1,28 +1,24 @@
-# Use local VibeRails MCP in VS Code
+# VibeRails MCP in VS Code
 
-In the browser dashboard, click **MCP Explorer → Add to VS Code** and install the
-VibeRails extension when VS Code opens. The extension includes the server and
-registers it automatically for your trusted workspace. You do not need the
-VibeRails source code, a separate server install, paths, or a configuration file.
+Install [VibeRails](https://marketplace.visualstudio.com/items?itemName=viberails.vscode-viberails)
+from the VS Code Marketplace and open a trusted workspace. The extension registers
+one local `vb mcp` server per workspace folder. Registration works with the
+dashboard closed and requires no manual configuration.
 
-Inside the extension's dashboard, **Open VS Code Chat** opens Chat. Ask it to use
-VibeRails, for example:
+## Verify the connection
 
-- “Show the lanes on this project's Board.”
-- “Read card `VB-…` and summarize the remaining work.”
-- “Search recorded history for how we fixed this error.”
-- “Validate my staged changes against the VibeRails rules.”
+Run **MCP: List Servers** in the VS Code Command Palette. A folder named `my-app`
+appears as **VibeRails (my-app)**. VS Code controls server startup and tool approvals.
 
-VS Code controls server startup and tool approvals. For troubleshooting, find
-**VibeRails (your project)** under **MCP: List Servers**. **MCP Servers – Installed**
-is VS Code's list of saved server configurations; the extension provides its
-server directly. No manual entry is needed.
+For a read-only check, ask your agent to use VibeRails to list the Board lanes
+for `my-app`. The `list_board_columns` result includes the project directory,
+so you can verify which folder the agent used.
 
 ## Local behavior
 
-The server uses the workspace open on that machine. Each workspace folder has an
-explicit server; changing the active editor does not retarget it. Repeated names
-get numeric suffixes. Empty, untrusted and virtual workspaces do not publish servers.
+Each server keeps its folder as its working directory when you switch editors.
+Repeated names get numeric suffixes. Empty, untrusted and virtual workspaces
+do not publish servers.
 
 The extension uses the stable VibeRails installation when available, otherwise its
 bundled executable. It resolves those paths on the user's machine and updates

@@ -49,7 +49,6 @@ public static class RouteExtensions
         TerminalTabsRoutes.Map(app);
         if (isActiveRootBackend) AgentToolRoutes.Map(app);
         SandboxRoutes.Map(app, launchDirectory);
-        McpRoutes.Map(app);
         AgentRoutes.Map(app);
         RulesRoutes.Map(app);
         HookRoutes.Map(app);

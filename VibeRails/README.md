@@ -155,7 +155,7 @@ The core ASP.NET application providing:
 | `RulesService` | Define and validate 14 built-in coding rules |
 | `Repository` | SQLite data access (state.db) |
 | `GitService` | Git repository interactions |
-| `McpClientService` | MCP client with custom tools |
+| `McpToolRegistration` | Shared MCP tool registration for stdio and HTTP |
 | `LlmCliEnvironmentService` | Multi-LLM environment management |
 
 ### 2. Web Dashboard
@@ -183,7 +183,6 @@ wwwroot/
 │   ├── sandbox-controller.js      (~32KB)   # Sandbox CRUD + launch
 │   ├── git-guard-preflight.js     (~35KB)   # Git Guard SSE dashboard
 │   ├── settings-controller.js     (~38KB)   # App settings
-│   ├── mcp-controller.js          (~22KB)   # MCP Explorer
 │   ├── dashboard-controller.js    (~2KB)    # Dashboard view + preselection
 │   └── utils.js                   (~23KB)
 └── assets/             # Bootstrap, XTerm.js, icons
@@ -206,7 +205,7 @@ TypeScript extension that:
 
 ### 4. MCP Server
 
-Hosted **in-process inside `vb.exe`** over HTTP at `/mcp` (Streamable HTTP, root backend only).
+The same tools run over stdio (`vb mcp`) and Streamable HTTP (`/mcp`, root backend only).
 Tools (snake_case wire names):
 
 | Tool | Purpose |
@@ -219,8 +218,8 @@ Tools (snake_case wire names):
 > present in the codebase but **not currently exposed** as MCP tools (security review 2026-07-02).
 
 **Architecture:**
-- Streamable HTTP transport, served by the dashboard's Kestrel — no separate process
-- Behind `CookieAuthMiddleware` (session token required)
+- Managed CLIs and VS Code launch the registered server over stdio.
+- The root backend hosts HTTP behind `CookieAuthMiddleware` with both session and tab credentials.
 - See [`Services/Mcp/AGENTS.md`](Services/Mcp/AGENTS.md) for the full design
 
 ---
@@ -422,31 +421,16 @@ Legacy Board tables in `state.db` remain untouched and unused; they are not migr
 
 ### MCP Integration
 
-The MCP server runs in-process at `/mcp` (Streamable HTTP). The dashboard Explorer defaults to that
-local endpoint, but its REST routes can also inspect/call another user-supplied Streamable HTTP MCP
-endpoint:
+VibeRails registers the local server for managed CLIs. The [VS Code extension](../vscode-viberails/MCP.md)
+provides a server for each trusted workspace folder.
 
-```bash
-# Via REST API (requires the auth session + tab tokens from /auth/bootstrap)
-curl -X POST http://localhost:5000/api/v1/mcp/tools/search_history \
-  -H "Content-Type: application/json" \
-  -d '{"arguments": {"query": "find authentication code", "maxResults": 5}}'
-```
+To browse tool schemas or test calls, use the standalone
+[MCP Inspector](https://modelcontextprotocol.io/docs/2026-07-28/tools/inspector).
+From the project directory, configure its stdio connection with the installed
+`vb` executable and the argument `mcp`.
 
-```csharp
-// Via C# SDK — connect to the in-process HTTP endpoint
-var transport = new HttpClientTransport(new HttpClientTransportOptions
-{
-    Endpoint = new Uri("http://127.0.0.1:5000/mcp"),
-    TransportMode = HttpTransportMode.StreamableHttp,
-    AdditionalHeaders = new Dictionary<string, string> { ["viberails_session"] = sessionToken }
-});
-await using var service = await McpClientService.ConnectAsync(transport);
-
-var result = await service.CallToolAsync("search_history", new Dictionary<string, object?> {
-    ["query"] = "find authentication code"
-});
-```
+Streamable HTTP clients connect to the root backend's `/mcp` endpoint and supply
+both `viberails_session` and `viberails_tab` on each request.
 
 ---
 
@@ -730,15 +714,6 @@ http://localhost:<auto-detected-port>/api/v1/
 | GET/DELETE | `/chatHistory[/{sessionId}]` | Chat history list / per-session |
 | GET | `/chatHistory/{sessionId}/summary` · `/transcript` · `/replay` | Summary, transcript, replay |
 
-#### MCP Integration
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/mcp/status` | MCP server connection status |
-| GET | `/mcp/tools` | List available MCP tools |
-| POST | `/mcp/inspect` | Inspect tools on a local or remote MCP endpoint |
-| POST | `/mcp/tools/{name}` | Execute MCP tool |
-
 #### Search, Settings & Utility
 
 | Method | Endpoint | Description |
@@ -871,9 +846,10 @@ dotnet run
 - **Cause**: Database connection issue or insufficient permissions
 - **Solution**: Check `~/.vibe_rails/` directory permissions, verify SQLite access
 
-**Issue: MCP tools not available / Explorer can't connect**
-- **Cause**: `/mcp` is auth-gated (needs the `viberails_session` token) and hosted only by the root backend.
-- **Solution**: Use it from the dashboard (the Explorer forwards the session token). See [Services/Mcp/AGENTS.md](Services/Mcp/AGENTS.md).
+**MCP tools unavailable**
+
+For stdio, check that your client starts `vb mcp` in the project directory. For HTTP,
+check the root backend's port and both credentials. See the [MCP guide](Services/Mcp/AGENTS.md).
 
 ### Debug Logging
 
@@ -908,7 +884,7 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 ### Key Dependencies
 
 - **Microsoft.Data.Sqlite** (v11.0.0) - SQLite database access
-- **ModelContextProtocol / ModelContextProtocol.AspNetCore** (v2.0.0) - in-process MCP server + client
+- **ModelContextProtocol / ModelContextProtocol.AspNetCore** (v2.0.0) - stdio and HTTP MCP server
 - **Microsoft.ML.OnnxRuntime + sqlite-vec** - BGE embeddings + vector search (the real `search_history` backend)
 - **Pty.Net** (inlined fork, ConPTY only) - Pseudo-terminal support
 - **PyBridge** (in-tree) - AOT-friendly Python process and session runner

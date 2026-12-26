@@ -328,7 +328,7 @@ the selected board and lane IDs. After a transfer, refresh the open project and 
 in the local cross-project editor. Dispose the pickers on close/replacement/unload. The existing
 navbar **Sign in** opens the device approval flow when signed out. The top navigation is the
 only application navigation. Quality is third and Rules fourth; they are separate destinations.
-AI Agents follows Rules, then MCP. The account menu opens **Review requests**, the
+AI Agents follows Rules. The account menu opens **Review requests**, the
 separate pre-commit inbox. The standalone play button opens
 Quick actions for eligible Agents, Quick Launches and signed library scripts. Settings are two pages
 (DESIGN_SYSTEM.md, Top bar account). The gear beside Exit opens **App settings** (`settings`:
@@ -469,8 +469,7 @@ DESIGN_SYSTEM.md, "Desktop terminal themes and cursor".
 
 Dashboard inline scripts use `{{VIBERAILS_CSP_NONCE}}`, replaced per response by the backend
 and by the VS Code HTML builder. Keep `window.__viberails_NONCE__` available to script loaders
-and Atlas. The opaque MCP remote frame also receives a per-response nonce: an external script
-cannot use its session cookie from the opaque sandbox. Other static HTML uses external scripts.
+and Atlas. Other static HTML uses external scripts.
 The bootstrap HTML also needs the response nonce so it can save the tab token and redirect.
 VS Code command/visibility handlers use `isParentMessage`: normally `window.parent`, with
 the actual frame hierarchy checked when VS Code replaces parent/top with the webview itself.
@@ -504,7 +503,7 @@ icon-sized, and Board changes start in VibeRails-Front. Tests: `Tests/wwwroot/js
 
 ## Page headings (VIBE-70)
 
-Rules, Quality, Vibe AI, MCP and Settings use `vb-page-header`, `vb-page-heading` and
+Rules, Quality, Vibe AI and Settings use `vb-page-header`, `vb-page-heading` and
 one `h1.vb-page-title` in their view templates. `style.css` owns the shared title typography,
 left alignment, surface band, shared top inset, spacing and narrow-screen stacking. Optional supporting text uses
 `vb-page-description`; grouped controls use `vb-page-actions`. Grid workspaces supply their
@@ -514,17 +513,6 @@ header is the Quality bar (`.code-quality-bar`) above the map, retaining the sha
 and hooks. Its scan guide opens beneath the header and its options menu opens downward.
 
 **Terminology:** "Web UI Chat" refers to the xterm.js-based terminal, NOT a separate chat UI.
-
-## MCP client setup
-
-`mcp-client-setup.js` owns the MCP Explorer's single **Add to VS Code** action,
-linking to `vscode:extension/viberails.vscode-viberails`. The packaged extension
-supplies its local MCP server automatically; this action needs no API read, machine
-path or manual JSON. Inside VS Code, feature-detect `__viberails_openMcpChat__` and
-show **Open VS Code Chat**. Dispose its click handler with the controller. Use
-`data-mcp-vscode-connect`; `data-mcp-connect` belongs to the remote Explorer.
-
-Validate with `playwright.mcp-remote.config.js` and the shared page-header suite.
 
 ## UI visibility (VIBE-173)
 
@@ -550,7 +538,6 @@ Use microtasks, not short-delay `setTimeout` batching, for webview activity even
 | [js/modules/terminal-multitab.js](js/modules/terminal-multitab.js) | Reusable xterm.js terminal manager with per-tab lifecycle and environment picker |
 | [js/modules/llm-picker-controller.js](js/modules/llm-picker-controller.js) | Shared launch-picker catalog, Tom Select lifecycle, customization modal, and live preference refresh |
 | [js/modules/terminal-token-compression.js](js/modules/terminal-token-compression.js) | Persistent token-savings meter and per-tab pause-badge display (the per-tab on/off toggle was removed 2026-07-19; the saver is now per-LLM in Settings) |
-| [js/modules/terminal-snapshot-renderer.js](js/modules/terminal-snapshot-renderer.js) | Renders reserved `xterm_ui_bytes` payloads into xterm.js and captures PNG data URLs for MCP Explorer previews |
 | [js/modules/environment-controller.js](js/modules/environment-controller.js) | The saved CLI setup form — an **Agent** (with a starting message) or a **Quick Launch** (without one) — plus launch into a terminal tab or a separate window, and delete |
 | [js/modules/launch-kind.js](js/modules/launch-kind.js) | The one display rule (2026-10-11): a setup with a non-blank `customPrompt` is an Agent, otherwise a Quick Launch; a Job with a Worker action is an Agent's job, otherwise an Automation (`classifyCatalog`) |
 | [js/modules/dashboard-controller.js](js/modules/dashboard-controller.js) | Independent Rules (dashboard/agents) and full-width Quality (code-quality) pages; no embedded terminal |
@@ -2316,8 +2303,8 @@ recovery rechecks content after a library refresh: retained registrations do not
   block the page. Escape from its title-bar controls minimizes it.
 - The older captured HTTP run and main-tab interactive APIs remain compatible for callers;
   the Scripts UI uses neither and does not call `recordRun` for private terminal output.
-- **Python MCP removed (2026-09-18)**: the exposure switch, configurator, and special Explorer
-  group are gone. Signed scripts remain available for human-initiated runs.
+- **Signed scripts** remain available for human-initiated runs. The dashboard has no
+  option to expose them as MCP tools.
 - **Live reload**: while mounted and visible, `GET /api/v1/python-scripts/content` is
   polled every ~4s (and on focus / visibilitychange); a new `version` swaps the text
   preserving cursor + scroll when the editor is clean, or raises an inline banner

@@ -23,7 +23,7 @@ namespace Tests.Services.Mcp;
 /// <summary>
 /// End-to-end protocol tests: hosts the in-process MCP server on a real loopback Kestrel
 /// — the same AddMcpServer().WithHttpTransport() + MapMcp("/mcp") wiring Program.cs uses —
-/// and drives it through VibeRails' own <see cref="McpClientService"/> over the Streamable
+/// and drives it with the SDK's <see cref="McpClient"/> over the Streamable
 /// HTTP transport. This proves the registration is AOT-shaped correctly, the endpoint is
 /// reachable, every tool lists, and the DI-injected <see cref="SessionSearchTool"/> resolves
 /// and runs. The real BGE/sqlite-vec search is substituted with a deterministic fake so the
@@ -118,7 +118,7 @@ public class McpServerHttpTests : IAsyncLifetime
         await _app.DisposeAsync();
     }
 
-    private async Task<McpClientService> ConnectAsync(CancellationToken ct = default, ILogger<McpClientService>? logger = null)
+    private Task<McpClient> ConnectAsync(CancellationToken ct)
     {
         var transport = new HttpClientTransport(
             new HttpClientTransportOptions
@@ -131,54 +131,11 @@ public class McpServerHttpTests : IAsyncLifetime
             NullLoggerFactory.Instance,
             ownsHttpClient: false);
 
-        return await McpClientService.ConnectAsync(transport, logger, cancellationToken: ct);
+        return McpClient.CreateAsync(transport, cancellationToken: ct);
     }
 
-    [Fact]
-    public async Task ClientLogsPreserveUntrustedDetailsWithoutAllowingForgedLines()
-    {
-        var logger = new CapturingClientLogger();
-        await using var client = await ConnectAsync(TestContext.Current.CancellationToken, logger);
-        // Not named "untrusted": CodeQL's C# sensitive-name heuristic matches "trusted" and then
-        // reports every log of the tool name as cleartext storage of a credential (#47–#50).
-        const string forgedToolName = "missing-tool\r\nFORGED secret-token";
-        try { await client.CallToolAsync(forgedToolName, [], TestContext.Current.CancellationToken); }
-        catch (Exception) { /* Both an MCP error reply and an SDK exception are legitimate here. */ }
-        Assert.NotEmpty(logger.Messages);
-        Assert.Contains(logger.Messages, message => message.Contains("missing-tool\\r\\nFORGED secret-token", StringComparison.Ordinal));
-        Assert.All(logger.Messages, message => {
-            Assert.DoesNotContain('\n', message);
-            Assert.DoesNotContain('\r', message);
-        });
-        Assert.All(logger.Exceptions, exception => Assert.Null(exception));
-    }
-
-    [Fact]
-    public void LogEncodingPreservesPayloadsAndEscapesEveryRecordOrDisplayControl()
-    {
-        const string payload = "password=owner-keeps-details\\literal\r\nnext\t\u001b[31m\u0085\u2028\u2029\u202E";
-        Assert.Equal("password=owner-keeps-details\\\\literal\\r\\nnext\\u0009\\u001B[31m\\u0085\\u2028\\u2029\\u202E",
-            McpClientService.EscapeLogText(payload));
-        var longPayload = new string('x', 20000);
-        Assert.Equal(longPayload, McpClientService.EscapeLogText(longPayload));
-        var exception = new InvalidOperationException("meaningful failure", new IOException("underlying cause"));
-        var encoded = McpClientService.EscapeLogText(exception.ToString());
-        Assert.Contains("InvalidOperationException: meaningful failure", encoded);
-        Assert.Contains("IOException: underlying cause", encoded);
-    }
-
-    private sealed class CapturingClientLogger : ILogger<McpClientService>
-    {
-        public List<string> Messages { get; } = [];
-        public List<Exception?> Exceptions { get; } = [];
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-        {
-            Messages.Add(formatter(state, exception));
-            Exceptions.Add(exception);
-        }
-    }
+    private static string Text(CallToolResult result) =>
+        Assert.Single(result.Content.OfType<TextContentBlock>()).Text;
 
     [Fact]
     public async Task ReadBoardAttachment_ReturnsImageContentOverMcpWithoutFileOrDatabasePaths()
@@ -246,7 +203,7 @@ public class McpServerHttpTests : IAsyncLifetime
     public async Task ListTools_ExposesExpectedToolsAsSnakeCase()
     {
         await using var client = await ConnectAsync(TestContext.Current.CancellationToken);
-        var tools = await client.GetAvailableToolsAsync(TestContext.Current.CancellationToken);
+        var tools = await client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken);
         var names = tools.Select(t => t.Name).ToHashSet();
 
         foreach (var expected in ExpectedTools.Concat(BoardMcpAuthorization.ToolNames))
@@ -273,7 +230,7 @@ public class McpServerHttpTests : IAsyncLifetime
     {
         var ct = TestContext.Current.CancellationToken;
         await using var client = await ConnectAsync(ct);
-        var tool = Assert.Single(await client.GetAvailableToolsAsync(ct), t => t.Name == "add_jira_comment");
+        var tool = Assert.Single(await client.ListToolsAsync(cancellationToken: ct), t => t.Name == "add_jira_comment");
         var properties = tool.JsonSchema.GetProperty("properties");
         Assert.Equal(new[] { "body", "card", "sessionLinks" }, properties.EnumerateObject().Select(p => p.Name).OrderBy(n => n).ToArray());
         var result = await client.CallToolAsync("add_jira_comment", new Dictionary<string, object?>
@@ -281,8 +238,8 @@ public class McpServerHttpTests : IAsyncLifetime
             ["body"] = "Completed and tested",
             ["sessionLinks"] = new[] { "https://viberails.ai/shared/session?key=" + new string('a', 64) },
             ["card"] = "missing-card"
-        }, ct);
-        Assert.Contains("FAIL: card not found", result.Text);
+        }, cancellationToken: ct);
+        Assert.Contains("FAIL: card not found", Text(result));
         Assert.DoesNotContain("add_jira_comment", BoardMcpAuthorization.ToolNames);
     }
 
@@ -292,7 +249,7 @@ public class McpServerHttpTests : IAsyncLifetime
     {
         var ct = TestContext.Current.CancellationToken;
         await using var client = await ConnectAsync(ct);
-        var tool = Assert.Single(await client.GetAvailableToolsAsync(ct), t => t.Name == "add_ado_comment");
+        var tool = Assert.Single(await client.ListToolsAsync(cancellationToken: ct), t => t.Name == "add_ado_comment");
         var properties = tool.JsonSchema.GetProperty("properties");
         Assert.Equal(new[] { "body", "card", "sessionLinks" }, properties.EnumerateObject().Select(p => p.Name).OrderBy(n => n).ToArray());
         var result = await client.CallToolAsync("add_ado_comment", new Dictionary<string, object?>
@@ -300,8 +257,8 @@ public class McpServerHttpTests : IAsyncLifetime
             ["body"] = "Completed and tested",
             ["sessionLinks"] = new[] { "https://viberails.ai/shared/session?key=" + new string('a', 64) },
             ["card"] = "missing-card"
-        }, ct);
-        Assert.Contains("FAIL: card not found", result.Text);
+        }, cancellationToken: ct);
+        Assert.Contains("FAIL: card not found", Text(result));
         Assert.DoesNotContain("add_ado_comment", BoardMcpAuthorization.ToolNames);
     }
 
@@ -310,7 +267,7 @@ public class McpServerHttpTests : IAsyncLifetime
     {
         var ct = TestContext.Current.CancellationToken;
         await using var client = await ConnectAsync(ct);
-        var tools = await client.GetAvailableToolsAsync(ct);
+        var tools = await client.ListToolsAsync(cancellationToken: ct);
         foreach (var name in new[] { "add_board_comment", "append_board_note" })
         {
             var properties = Assert.Single(tools, t => t.Name == name).JsonSchema.GetProperty("properties");
@@ -321,45 +278,45 @@ public class McpServerHttpTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task AgentDiscoveryHasNoCallerSelectorOrInheritedDashboardIdentity()
+    public async Task AgentDiscoveryHasNoCallerSelectorOrInheritedHttpIdentity()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var client = await ConnectAsync(ct);
-        var tool = Assert.Single(await client.GetAvailableToolsAsync(ct), t => t.Name == "list_active_agents");
+        var tool = Assert.Single(await client.ListToolsAsync(cancellationToken: ct), t => t.Name == "list_active_agents");
         Assert.Empty(tool.JsonSchema.GetProperty("properties").EnumerateObject());
-        var result = await client.CallToolAsync("list_active_agents", [], ct);
-        Assert.Equal("""{"callerSessionId":null,"agents":[]}""", result.Text);
+        var result = await client.CallToolAsync("list_active_agents", cancellationToken: ct);
+        Assert.Equal("""{"callerSessionId":null,"agents":[]}""", Text(result));
     }
 
     [Fact]
-    public async Task DashboardCannotSelectOrOperateAnAgentInbox()
+    public async Task HttpClientCannotSelectOrOperateAnAgentInbox()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var client = await ConnectAsync(ct);
-        var tools = await client.GetAvailableToolsAsync(ct);
+        var tools = await client.ListToolsAsync(cancellationToken: ct);
         foreach (var name in new[] { "receive_agent_messages", "acknowledge_agent_messages", "send_agent_message" })
         {
             var schema = Assert.Single(tools, t => t.Name == name).JsonSchema.GetProperty("properties");
             Assert.False(schema.TryGetProperty("callerSessionId", out _));
             var result = await client.CallToolAsync(name, name switch
             {
-                "send_agent_message" => new() { ["sessionId"] = Guid.NewGuid().ToString(), ["text"] = "hello" },
-                "acknowledge_agent_messages" => new() { ["through"] = 1 },
-                _ => new()
-            }, ct);
-            Assert.Contains("requires this agent's live", result.Text);
+                "send_agent_message" => new Dictionary<string, object?> { ["sessionId"] = Guid.NewGuid().ToString(), ["text"] = "hello" },
+                "acknowledge_agent_messages" => new Dictionary<string, object?> { ["through"] = 1 },
+                _ => new Dictionary<string, object?>()
+            }, cancellationToken: ct);
+            Assert.Contains("requires this agent's live", Text(result));
         }
     }
 
     [Fact]
-    public async Task HandoffToolHasNoSessionSelectorAndDashboardHasNoTerminalContact()
+    public async Task HandoffToolHasNoSessionSelectorAndHttpClientHasNoTerminalContact()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var client = await ConnectAsync(ct);
-        var tool = Assert.Single(await client.GetAvailableToolsAsync(ct), t => t.Name == "get_session_handoff");
+        var tool = Assert.Single(await client.ListToolsAsync(cancellationToken: ct), t => t.Name == "get_session_handoff");
         Assert.Equal("offset", Assert.Single(tool.JsonSchema.GetProperty("properties").EnumerateObject()).Name);
-        var result = await client.CallToolAsync("get_session_handoff", new Dictionary<string, object?>(), ct);
-        Assert.Contains("FAIL: Run this tool from a VibeRails terminal", result.Text);
+        var result = await client.CallToolAsync("get_session_handoff", cancellationToken: ct);
+        Assert.Contains("FAIL: Run this tool from a VibeRails terminal", Text(result));
     }
 
     [Fact]
@@ -367,20 +324,20 @@ public class McpServerHttpTests : IAsyncLifetime
     {
         var ct = TestContext.Current.CancellationToken;
         await using var client = await ConnectAsync(ct);
-        var tool = Assert.Single(await client.GetAvailableToolsAsync(ct), t => t.Name == "create_session_share_link");
+        var tool = Assert.Single(await client.ListToolsAsync(cancellationToken: ct), t => t.Name == "create_session_share_link");
         var properties = tool.JsonSchema.GetProperty("properties");
         // The link name and who may open it; never a session id, so only the calling terminal can be shared.
         Assert.Equal(new[] { "displayName", "emails" }, properties.EnumerateObject().Select(p => p.Name).OrderBy(n => n).ToArray());
         var result = await client.CallToolAsync("create_session_share_link", new Dictionary<string, object?>
         {
             ["displayName"] = " " // Exercises binding/DI without sharing a real session.
-        }, ct);
-        Assert.Contains("FAIL: Enter a link name", result.Text);
+        }, cancellationToken: ct);
+        Assert.Contains("FAIL: Enter a link name", Text(result));
         result = await client.CallToolAsync("create_session_share_link", new Dictionary<string, object?>
         {
             ["displayName"] = "Fix bug", ["emails"] = "not an address" // Audience validation also runs before any request.
-        }, ct);
-        Assert.Contains("FAIL: Enter valid email addresses", result.Text);
+        }, cancellationToken: ct);
+        Assert.Contains("FAIL: Enter valid email addresses", Text(result));
     }
 
     [Fact]
@@ -388,7 +345,7 @@ public class McpServerHttpTests : IAsyncLifetime
     {
         var ct = TestContext.Current.CancellationToken;
         await using var client = await ConnectAsync(ct);
-        var tool = Assert.Single(await client.GetAvailableToolsAsync(ct), t => t.Name == "request_review");
+        var tool = Assert.Single(await client.ListToolsAsync(cancellationToken: ct), t => t.Name == "request_review");
         var properties = tool.JsonSchema.GetProperty("properties");
         // Reviewers, a note and a card: never a session id (only the calling terminal is attached), never a send or a signature.
         Assert.Equal(new[] { "cardKey", "note", "reviewers" }, properties.EnumerateObject().Select(p => p.Name).OrderBy(n => n).ToArray());
@@ -397,8 +354,8 @@ public class McpServerHttpTests : IAsyncLifetime
         var result = await client.CallToolAsync("request_review", new Dictionary<string, object?>
         {
             ["reviewers"] = "not-an-address" // Validation runs before the root is contacted.
-        }, ct);
-        Assert.Contains("FAIL: 'not-an-address' is not an email address.", result.Text);
+        }, cancellationToken: ct);
+        Assert.Contains("FAIL: 'not-an-address' is not an email address.", Text(result));
     }
 
     [Fact]
@@ -406,7 +363,7 @@ public class McpServerHttpTests : IAsyncLifetime
     {
         var ct = TestContext.Current.CancellationToken;
         await using var client = await ConnectAsync(ct);
-        var tools = await client.GetAvailableToolsAsync(ct);
+        var tools = await client.ListToolsAsync(cancellationToken: ct);
         foreach (var name in new[] { "create_board_card", "update_board_card" })
         {
             var tool = Assert.Single(tools, t => t.Name == name);
@@ -488,15 +445,15 @@ public class McpServerHttpTests : IAsyncLifetime
     {
         var ct = TestContext.Current.CancellationToken;
         await using var client = await ConnectAsync(ct);
-        var tool = Assert.Single(await client.GetAvailableToolsAsync(ct), t => t.Name == "start_board_agent");
+        var tool = Assert.Single(await client.ListToolsAsync(cancellationToken: ct), t => t.Name == "start_board_agent");
         Assert.Equal(new[] { "card", "intent", "selection", "task" },
             tool.JsonSchema.GetProperty("properties").EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
         Assert.Equal("card", Assert.Single(tool.JsonSchema.GetProperty("required").EnumerateArray()).GetString());
         var result = await client.CallToolAsync("start_board_agent", new Dictionary<string, object?>
         {
             ["card"] = " " // Exercises binding/DI without launching a real agent.
-        }, ct);
-        Assert.Contains("FAIL: Enter a card key", result.Text);
+        }, cancellationToken: ct);
+        Assert.Contains("FAIL: Enter a card key", Text(result));
     }
 
     [Fact]
@@ -507,7 +464,7 @@ public class McpServerHttpTests : IAsyncLifetime
         // tools were resolved, taking every tool down with it. WithVibeRailsTools adds AppJsonSerializerContext.
         var ct = TestContext.Current.CancellationToken;
         await using var client = await ConnectAsync(ct);
-        var tool = Assert.Single(await client.GetAvailableToolsAsync(ct), t => t.Name == "save_board_handoff");
+        var tool = Assert.Single(await client.ListToolsAsync(cancellationToken: ct), t => t.Name == "save_board_handoff");
         var handoff = tool.JsonSchema.GetProperty("properties").GetProperty("handoff");
         Assert.True(handoff.GetProperty("properties").TryGetProperty("outcome", out _));
         Assert.True(handoff.GetProperty("properties").TryGetProperty("files", out _));
@@ -518,10 +475,10 @@ public class McpServerHttpTests : IAsyncLifetime
                 """{"outcome":"Fixed","decisions":"","validation":"Checked","outstanding":"","files":[{"path":"entry.cs","reason":"Start here"}]}"""),
             ["card"] = "VB-2",
         };
-        var result = await client.CallToolAsync("save_board_handoff", arguments, ct);
+        var result = await client.CallToolAsync("save_board_handoff", arguments, cancellationToken: ct);
         // The record deserialized and the tool body ran; the mocked store simply has no such card.
-        Assert.False(result.IsError);
-        Assert.Contains("FAIL: card not found: VB-2", result.Text);
+        Assert.NotEqual(true, result.IsError);
+        Assert.Contains("FAIL: card not found: VB-2", Text(result));
     }
 
     [Theory]
@@ -572,12 +529,12 @@ public class McpServerHttpTests : IAsyncLifetime
     public async Task AttachBoardSession_RejectsUnknownDesktopCard()
     {
         await using var client = await ConnectAsync(TestContext.Current.CancellationToken);
-        var schema = Assert.Single(await client.GetAvailableToolsAsync(TestContext.Current.CancellationToken),
+        var schema = Assert.Single(await client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken),
             tool => tool.Name == "attach_board_session").JsonSchema;
         Assert.Equal("boolean", schema.GetProperty("properties").GetProperty("work").GetProperty("type").GetString());
         Assert.DoesNotContain(schema.GetProperty("required").EnumerateArray(), field => field.GetString() == "work");
-        var result = await client.CallToolAsync("attach_board_session", new Dictionary<string, object?> { ["card"] = "VB-2" }, TestContext.Current.CancellationToken);
-        Assert.Contains("FAIL: card not found", result.Text);
+        var result = await client.CallToolAsync("attach_board_session", new Dictionary<string, object?> { ["card"] = "VB-2" }, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Contains("FAIL: card not found", Text(result));
     }
 
     [Theory]
@@ -633,20 +590,18 @@ public class McpServerHttpTests : IAsyncLifetime
     {
         await using var client = await ConnectAsync(TestContext.Current.CancellationToken);
         var result = await client.CallToolAsync("complete_board_agent", new Dictionary<string, object?>
-            { ["summary"] = "Reviewed", ["card"] = "VB-2" }, TestContext.Current.CancellationToken);
-        Assert.Contains("FAIL: card not found", result.Text);
+            { ["summary"] = "Reviewed", ["card"] = "VB-2" }, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Contains("FAIL: card not found", Text(result));
     }
 
     [Fact]
     public async Task CallTool_MissingRequiredArgument_ReportsToolError()
     {
-        // Regression: the Explorer used to send {} and report "Call succeeded" because IsError was
-        // ignored. A missing required parameter must now surface as a tool error (IsError=true).
         // search_history's `query` is required, so an empty argument map trips schema validation.
         await using var client = await ConnectAsync(TestContext.Current.CancellationToken);
-        var result = await client.CallToolAsync("search_history", new Dictionary<string, object?>(), TestContext.Current.CancellationToken);
+        var result = await client.CallToolAsync("search_history", cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(result.IsError);
-        Assert.NotEmpty(result.Text);
+        Assert.NotEmpty(Text(result));
     }
 
     [Fact]
@@ -654,7 +609,7 @@ public class McpServerHttpTests : IAsyncLifetime
     {
         var ct = TestContext.Current.CancellationToken;
         await using (var client = await ConnectAsync(ct))
-            Assert.NotEmpty(await client.GetAvailableToolsAsync(ct));
+            Assert.NotEmpty(await client.ListToolsAsync(cancellationToken: ct));
         await _app.Services.GetRequiredService<McpUsageRecorder>().StopAsync(ct);
         Mock.Get(_app.Services.GetRequiredService<IMcpUsageStore>()).VerifyNoOtherCalls();
     }
@@ -722,12 +677,14 @@ public class McpServerHttpTests : IAsyncLifetime
         await using var client = await ConnectAsync(ct);
         try
         {
-            var first = client.CallToolAsync("search_history", new() { ["query"] = "first" }, ct);
+            var first = client.CallToolAsync("search_history",
+                new Dictionary<string, object?> { ["query"] = "first" }, cancellationToken: ct).AsTask();
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
-            Assert.False((await first.WaitAsync(TimeSpan.FromSeconds(5), ct)).IsError);
-            var second = await client.CallToolAsync("search_history", new() { ["query"] = "second" }, ct)
-                .WaitAsync(TimeSpan.FromSeconds(5), ct);
-            Assert.Contains("sess-abc", second.Text);
+            Assert.NotEqual(true, (await first.WaitAsync(TimeSpan.FromSeconds(5), ct)).IsError);
+            var second = await client.CallToolAsync("search_history",
+                new Dictionary<string, object?> { ["query"] = "second" }, cancellationToken: ct)
+                .AsTask().WaitAsync(TimeSpan.FromSeconds(5), ct);
+            Assert.Contains("sess-abc", Text(second));
         }
         finally { unblock.Set(); }
         Assert.Equal("success", (await stored.Task.WaitAsync(TimeSpan.FromSeconds(5), ct)).Outcome);
@@ -742,7 +699,7 @@ public class McpServerHttpTests : IAsyncLifetime
             .Setup(s => s.Append(It.IsAny<IReadOnlyList<McpInvocation>>()))
             .Callback<IReadOnlyList<McpInvocation>>(calls.AddRange);
         await using var client = await ConnectAsync(ct);
-        var result = await client.CallToolAsync("search_history", new() { ["query"] = "timeout-fixture" }, ct);
+        var result = await client.CallToolAsync("search_history", new Dictionary<string, object?> { ["query"] = "timeout-fixture" }, cancellationToken: ct);
         Assert.True(result.IsError);
         await _app.Services.GetRequiredService<McpUsageRecorder>().StopAsync(ct);
         var call = Assert.Single(calls);
@@ -775,7 +732,7 @@ public class McpServerHttpTests : IAsyncLifetime
 
         await using var client = await ConnectAsync(ct);
         using var request = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var pending = client.CallToolAsync("list_active_agents", new(), request.Token);
+        var pending = client.CallToolAsync("list_active_agents", cancellationToken: request.Token).AsTask();
         await started.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
         await request.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(5), ct));
@@ -792,8 +749,8 @@ public class McpServerHttpTests : IAsyncLifetime
     public async Task CallPythonTool_IsUnavailable(string toolName)
     {
         await using var client = await ConnectAsync(TestContext.Current.CancellationToken);
-        var error = await Assert.ThrowsAsync<ModelContextProtocol.McpProtocolException>(() => client.CallToolAsync(
-            toolName, new Dictionary<string, object?>(), TestContext.Current.CancellationToken));
+        var error = await Assert.ThrowsAsync<ModelContextProtocol.McpProtocolException>(async () =>
+            await client.CallToolAsync(toolName, cancellationToken: TestContext.Current.CancellationToken));
         Assert.Contains("Unknown tool", error.Message);
     }
 
@@ -801,23 +758,24 @@ public class McpServerHttpTests : IAsyncLifetime
     public async Task CallSearchHistory_ReturnsFusedHits()
     {
         await using var client = await ConnectAsync(TestContext.Current.CancellationToken);
-        var result = await client.CallToolAsync("search_history", new Dictionary<string, object?> { ["query"] = "websocket timeout" }, TestContext.Current.CancellationToken);
+        var result = await client.CallToolAsync("search_history", new Dictionary<string, object?> { ["query"] = "websocket timeout" }, cancellationToken: TestContext.Current.CancellationToken);
 
-        Assert.False(result.IsError);
+        Assert.NotEqual(true, result.IsError);
         // The fake returns one fused hit; the tool should surface its session id, agent, and preview.
-        Assert.Contains("sess-abc", result.Text);
-        Assert.Contains("claude", result.Text);
-        Assert.Contains("websocket reconnect", result.Text);
+        var text = Text(result);
+        Assert.Contains("sess-abc", text);
+        Assert.Contains("claude", text);
+        Assert.Contains("websocket reconnect", text);
     }
 
     [Fact]
     public async Task CallSearchHistory_EmptyQueryFails()
     {
         await using var client = await ConnectAsync(TestContext.Current.CancellationToken);
-        var result = await client.CallToolAsync("search_history", new Dictionary<string, object?> { ["query"] = "   " }, TestContext.Current.CancellationToken);
+        var result = await client.CallToolAsync("search_history", new Dictionary<string, object?> { ["query"] = "   " }, cancellationToken: TestContext.Current.CancellationToken);
         // Empty query is a graceful "FAIL" verdict, not a tool error.
-        Assert.False(result.IsError);
-        Assert.StartsWith("FAIL", result.Text);
+        Assert.NotEqual(true, result.IsError);
+        Assert.StartsWith("FAIL", Text(result));
     }
 
     /// <summary>Deterministic stand-in for the BGE/sqlite-vec unified search.</summary>

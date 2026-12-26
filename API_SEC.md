@@ -283,6 +283,8 @@ only explicit mappings exempt from session authentication. Bootstrap still valid
 
 Ordinary GET/HEAD pages and existing static assets are also session-protected; static-file
 middleware serves their paths rather than registering individual API endpoints.
+The [dashboard file provider](VibeRails/Middleware/DashboardFileProvider.cs) hides retired
+MCP Explorer assets, including compressed copies left behind by in-place upgrades.
 
 | Method | Path | Mapping source |
 | --- | --- | --- |
@@ -504,10 +506,6 @@ middleware serves their paths rather than registering individual API endpoints.
 | PUT | `/api/v1/llm-picker/defaults/{cli}` | [LlmPickerRoutes.cs](VibeRails/Routes/LlmPickerRoutes.cs) |
 | GET | `/api/v1/llm-picker/preferences` | [LlmPickerRoutes.cs](VibeRails/Routes/LlmPickerRoutes.cs) |
 | PUT | `/api/v1/llm-picker/preferences` | [LlmPickerRoutes.cs](VibeRails/Routes/LlmPickerRoutes.cs) |
-| POST | `/api/v1/mcp/inspect` | [McpRoutes.cs](VibeRails/Routes/McpRoutes.cs) |
-| GET | `/api/v1/mcp/status` | [McpRoutes.cs](VibeRails/Routes/McpRoutes.cs) |
-| GET | `/api/v1/mcp/tools` | [McpRoutes.cs](VibeRails/Routes/McpRoutes.cs) |
-| POST | `/api/v1/mcp/tools/{name}` | [McpRoutes.cs](VibeRails/Routes/McpRoutes.cs) |
 | GET | `/api/v1/projects/name` | [ProjectRoutes.cs](VibeRails/Routes/ProjectRoutes.cs) |
 | PUT | `/api/v1/projects/name` | [ProjectRoutes.cs](VibeRails/Routes/ProjectRoutes.cs) |
 | GET | `/api/v1/projects/recent` | [OpenProjectRoutes.cs](VibeRails/Routes/OpenProjectRoutes.cs); root only |
@@ -710,13 +708,6 @@ GIF/WebP image transfer is limited to 5 MiB, using metadata before BLOB load and
 length checks afterward. This transfer limit does not restrict human storage/downloads.
 Code/report viewers retain their opaque-origin iframe sandbox, MessageChannel lifecycle and
 explicit teardown; see the [viewer contract](VibeRails/wwwroot/js/modules/code-report/README.md).
-The MCP Explorer's remote frame follows the same rule: only constant handshake messages use
-target `'*'`, and data goes over the transferred port
-([MCP guide](VibeRails/Services/Mcp/AGENTS.md#mcp-explorer-dashboard)).
-The MCP Explorer forwards the dashboard's own credential pair to one destination only: the
-in-process `/mcp` on the exact loopback address and port its request arrived on, taken from the
-connection, never from the `Host` header (`McpExplorerTarget`, VIBE-310). Every other target,
-including other 127.x addresses on the same port, receives only the headers the user typed.
 
 ### MCP and agent launches
 
@@ -773,10 +764,7 @@ their exposure routes were removed. Do not restore these capabilities incidental
 
 The VS Code MCP provider launches that stdio child with an explicit workspace
 folder and blanks inherited VibeRails tool/proxy credentials and terminal identity.
-It supplies no HTTP tokens or automatic tool grants. The dashboard's fixed
-extension-install link exports no machine paths, configuration or credentials.
-The webview's `openMcpChat` bridge accepts no command, URL or prompt arguments and
-opens only VS Code Chat. No listener or authentication exception is added.
+It supplies no HTTP tokens or automatic tool grants.
 
 PR Reviewer and its REST/MCP surfaces are retired. The app no longer queues GitHub PR
 reviews or publishes review feedback through `gh`. Stored review data is left untouched.
@@ -1026,11 +1014,8 @@ can print anything, so it selects and never supplies:
   to holders of both credentials. Only `IFeatureLog` is the redacted channel. Never log API keys,
   tokens or transcript text through Serilog, including exception text; a hidden Logs panel is no
   protection. See [InternalToolsRoutes](VibeRails/Routes/InternalToolsRoutes.cs).
-  **Owner-approved MCP diagnostic exception (2026-10-06, VIBE-108):** retain complete tool
-  names, error replies and exception details in `McpClientService` logs, without redaction or
-  truncation. Escape CR/LF, terminal controls and Unicode display controls so the values cannot
-  forge separate records. These diagnostics can contain sensitive text supplied by a tool;
-  the owner explicitly accepted that retention. Tool-call arguments are not newly logged.
+  Older logs may include complete tool names, error replies and exception details from the
+  retired dashboard MCP client (VIBE-108). Treat these logs as sensitive.
 
 - Rules-page reads and writes accept only absolute `vc.rules.md` paths inside the current
   repository. Reject Git metadata, symlinks/junctions and ambiguous Windows path components

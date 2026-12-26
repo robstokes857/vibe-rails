@@ -4,7 +4,6 @@ const { test, expect } = require('@playwright/test');
 const VIEWS = [
     ['agents', 'Rules'],
     ['code-quality', 'Code quality'],
-    ['mcp', 'MCP Explorer'],
     ['settings', 'App settings'],
     ['account-settings', 'Account settings']
 ];
@@ -16,7 +15,6 @@ test.beforeEach(async ({ page }) => {
         const path = new URL(route.request().url()).pathname;
         const payloads = {
             '/api/v1/context': { isInGit: true, rootPath: 'C:/fixture', launchDirectory: 'C:/fixture' },
-            '/api/v1/settings': { mcpEnabled: true },
             '/api/v1/setup/status': { tools: [{ id: 'codex', name: 'Codex', group: 'agent', state: 'ready', methods: [] }] },
             '/api/v1/environments': { environments: [] },
             '/api/v1/agents': { agents: [] },
@@ -24,7 +22,6 @@ test.beforeEach(async ({ page }) => {
             '/api/v1/sandboxes': { sandboxes: [] },
             '/api/v1/llm-picker/preferences': { items: [] },
             '/api/v1/hooks/status': { inGitRepo: true, isInstalled: true },
-            '/api/v1/mcp/tools': [],
             '/api/v1/settings/pin/status': { isSet: false }
         };
         return route.fulfill({ json: payloads[path] || {} });
@@ -69,13 +66,6 @@ for (const width of [1440, 768, 390]) {
 
             if (view === 'agents') {
                 await expect(header.getByRole('switch')).toBeEnabled();
-            } else if (view === 'mcp') {
-                const remote = header.getByRole('button', { name: 'Remote', exact: true });
-                await remote.focus();
-                await remote.press('Enter');
-                await expect(page.locator('[data-mcp-remote]')).toBeVisible();
-                await header.getByRole('button', { name: 'Local', exact: true }).click();
-                await expect(page.locator('[data-mcp-local]')).toBeVisible();
             } else if (view === 'settings') {
                 await expect(header.getByRole('button', { name: 'Account settings', exact: true })).toBeVisible();
                 await page.getByRole('tab', { name: 'LLMs', exact: true }).click();
@@ -102,6 +92,15 @@ test('shared headers follow the host theme colors', async ({ page }) => {
         await expect(page.locator('#app-content .vb-page-header'))
             .toHaveCSS('border-bottom-color', 'rgb(100, 110, 120)');
     }
+});
+
+test('old MCP Explorer links open Terminals without requesting Explorer data', async ({ page }) => {
+    const requests = [];
+    page.on('request', request => requests.push(new URL(request.url()).pathname));
+    await page.goto('/?view=mcp', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('#app-content [data-view="terminal-focus"]')).toBeVisible();
+    await expect(page.locator('[data-view="mcp"]')).toHaveCount(0);
+    expect(requests.filter(path => path.startsWith('/api/v1/mcp/'))).toEqual([]);
 });
 
 test('Settings no longer exposes or requests PR Reviewer', async ({ page }) => {

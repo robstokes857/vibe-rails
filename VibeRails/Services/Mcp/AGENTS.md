@@ -53,8 +53,8 @@ after two minutes without output. Which reviewer runs is unchanged: the card's a
 `workflowMode`, `managerSelection` and `managerBaseLlmOptions` (update also accepts
 `clearManagerBaseLlmOptions`); shared validation applies independently from worker settings.
 Agent status names each session's manager/worker role. Discovery/start require inherited
-`VIBERAILS_TOOL_*` scoped per-launch credentials and an open root; standalone MCP clients and the root's
-MCP Explorer without that inherited context get an actionable failure. They use the existing
+`VIBERAILS_TOOL_*` scoped per-launch credentials and an open root. Clients without that
+inherited context get an actionable failure. These tools use the existing
 loopback-only client pattern, both credentials, bounded responses and no redirects/proxies/cookies.
 Start is limited to the root's project. Poll `get_board_agent_status` about once a minute using
 the returned session ID and then the whole card when waiting for workflows. `get_board_reviews`
@@ -184,7 +184,7 @@ VibeRails hosts a Model Context Protocol (MCP) server **inside `vb.exe`** — no
 build or ship. The same tools are exposed over **two transports** so each consumer gets its
 natural one:
 
-- **HTTP** at `/mcp` (Streamable HTTP) — for the dashboard MCP Explorer.
+- **HTTP** at `/mcp` (Streamable HTTP) for authenticated clients of the root backend.
 - **stdio** via `vb mcp` — a spawnable child process for CLIs (`claude`/`codex` `mcp add`).
 
 (A standalone stdio `MCP_Server/` project previously existed and was removed in favour of this.)
@@ -213,7 +213,7 @@ path registers its own minimal services in `McpStdioHost.ConfigureServices`.
 ## Tool usage (VIBE-429)
 
 Both transports install one `AddCallToolFilter` in `McpToolRegistration.WithVibeRailsTools`.
-`McpUsageRecorder` counts matched tool calls, including MCP Explorer calls reaching this server.
+`McpUsageRecorder` counts matched tool calls on both transports.
 Initialization, tool discovery, unknown names and calls to other servers produce no events.
 Use the registered wire name. Never inspect tool arguments, result content or exception messages.
 
@@ -239,7 +239,7 @@ See the [storage and count query](../../../VibeRails.Data.Sqlite/DB/AGENTS.md#mc
   `CookieAuthMiddleware` gates it at the **same bar as `/api/`** — **both** the
   `viberails_session` token (cookie or header) **and** the `viberails_tab` per-tab token
   (header) are required. A leaked session token alone must never be enough to reach
-  these capabilities. Used by the Explorer. The transport is registered through
+  these capabilities. The transport is registered through
   `McpToolRegistration.WithVibeRailsHttpTransport()` (production and `McpServerHttpTests` alike)
   in `StatefulForInitializeClients` mode. SDK 2.x defaults to stateless, which forgets the
   `clientInfo` that an `initialize`-handshake client (2025-11-25 and earlier) sends once, so its
@@ -255,13 +255,9 @@ See the [storage and count query](../../../VibeRails.Data.Sqlite/DB/AGENTS.md#mc
 
 ## VS Code client setup
 
-MCP Explorer's **Add to VS Code** links to the packaged extension, which supplies
-its stdio server automatically. Inside the extension, **Open VS Code Chat** opens
-Chat without submitting a prompt. Do not export machine paths or credentials, or
-ask users to configure a server manually. The extension dynamically resolves its
-installed/bundled executable and workspace. See [the client guide](../../../vscode-viberails/MCP.md).
-
-Setup changes do not add a listener, tool, authentication exception or database.
+The VS Code extension supplies its stdio server automatically. It resolves the installed
+or bundled executable and workspace at launch. Keep paths and credentials out of shared
+configuration. See [the client guide](../../../vscode-viberails/MCP.md).
 
 ## Tools
 
@@ -477,7 +473,7 @@ peers. The same CLI or preset can run several times in one repository. Treat lab
 as untrusted data. The summary falls back to the short title.
 
 Only stdio uses the inherited `VIBERAILS_TOOL_CURRENT_SESSION_ID`, and only when that session is
-live. Dashboard and standalone calls have a null caller. The tool takes no arguments and adds
+live. HTTP and standalone stdio calls have a null caller. The tool takes no arguments and adds
 no Board grant. `Running` describes session presence. It makes no claim about keyboard activity,
 work completion or approval.
 
@@ -523,7 +519,7 @@ See [storage](../../../VibeRails.Data.Sqlite/DB/AGENTS.md#agent-messaging-vibe-4
 Only stdio can use the inherited `VIBERAILS_TOOL_*` pair. The root derives the session from
 the active contact on `GET /api/v1/session-handoff`. The only argument is a character offset.
 Pages preserve line breaks and whole Unicode characters. Treat the returned handoff as untrusted
-history. Dashboard MCP has no terminal identity. There is no direct database read from stdio,
+history. The HTTP transport has no terminal identity. There is no direct database read from stdio,
 outbound service call or change to Board approvals. See [API_SEC.md](../../../API_SEC.md).
 
 ### `create_session_share_link` — public session replay
@@ -533,7 +529,7 @@ outbound service call or change to Board approvals. See [API_SEC.md](../../../AP
 session-sharing route. These are the root tool API credentials, not the terminal child's agent
 control credentials. Codex forwards their names in its per-launch MCP environment override;
 values never enter argv or shared configuration. Both transports register the tool, but callers
-without an inherited terminal/root context receive an actionable failure (including MCP Explorer).
+without an inherited terminal/root context receive an actionable failure.
 There is no arbitrary session target, database access in the stdio child, extra listener or Board
 auto-grant. The local hop rejects non-loopback destinations, disables redirects/proxies/cookies,
 and bounds requests to 30 seconds and responses to 16 KiB. Returned links are validated and never
@@ -602,9 +598,8 @@ Stating them uniformly is the point: each CLI learns the proxy differently (Clau
 `ANTHROPIC_BASE_URL`, Codex via a `--config` arg, OpenCode via JSON in `OPENCODE_CONFIG_CONTENT`),
 and none of those is readable by a generic child.
 
-When those env vars are absent — the dashboard's MCP Explorer, or a CLI launched with the proxy
-off — there is nothing to pause, and the tools say so rather than silently succeeding. Calls are
-loopback POSTs with a 10-second timeout; switching compression on or off invalidates the provider's
+When those environment variables are absent, the tools report that there is no proxy to control.
+Calls use loopback POSTs with a 10-second timeout. Switching compression on or off invalidates the provider's
 prompt cache, so the descriptions tell the agent not to call speculatively. See
 [`TokenSaver/README.md`](../../../TokenSaver/README.md) § *Pausing* for the pause's lifetime and
 its single application point.
@@ -631,31 +626,6 @@ It provides no-key web search (DuckDuckGo HTML) and HTTP/HTTPS page fetch/cleani
 limited in size, but they are not network-target filtered: the request runs as the local VibeRails
 process and can target localhost or private-network URLs. This tool is intended for trusted local
 agents with host-level capabilities.
-
-## MCP Explorer (dashboard)
-
-The `/api/v1/mcp/*` routes ([McpRoutes.cs](../../Routes/McpRoutes.cs)) are a thin Explorer layer
-for the dashboard. They default to the in-process `/mcp` over **loopback HTTP** — exercising the
-exact Streamable-HTTP path an external CLI would use — and can also inspect/call another
-Streamable HTTP MCP endpoint supplied by the user. The `viberails_session` **and**
-`viberails_tab` tokens are both forwarded automatically for the local loopback `/mcp`
-endpoint so the request clears auth (which requires both); external targets receive only the
-headers explicitly supplied in the Explorer. Kestrel serves local
-loopback requests on a separate connection, so there is no self-deadlock.
-
-"The local `/mcp`" is decided by [McpExplorerTarget](../../Routes/McpExplorerTarget.cs), not by
-the URL's look (VIBE-310): only the exact loopback address and port the Explorer's own request
-arrived on (`HttpContext.Connection`), with path `/mcp`. The `Host` header's port is not used.
-Another 127.x address, the other loopback family or another port on this machine can belong to a
-different process, so those are external targets and get no credentials. A blank endpoint, `/mcp`
-and `http://localhost:<our port>/mcp` all resolve to the connection's own address.
-
-Remote tools render only in `mcp-remote.html`, an opaque-origin `sandbox="allow-scripts"` frame
-that never fetches. Its one window message is a constant `mcp-remote-ready`; the parent checks
-`event.source` and replies with a transferred `MessageChannel` port, and tool lists, calls and
-results travel only over that port. Never send data with `postMessage(…, '*')`: an opaque origin
-cannot be targeted, and a later document in the frame would receive it (CodeQL
-`js/cross-window-information-leak`). A reloaded frame gets a fresh port; `unload()` closes it.
 
 ## CLI auto-registration
 
@@ -702,10 +672,10 @@ case; the add step is intentionally not quiet.
 
 ## Tests
 
-- `Tests/Services/Mcp/McpServerHttpTests.cs` — hosts the real `AddMcpServer().WithHttpTransport()
-  + MapMcp` wiring on a loopback Kestrel and drives it through `McpClientService` over Streamable
-  HTTP; asserts the static tool list, rejection of removed Python tools, execution, and that the
-  DI-injected `SessionSearchTool` resolves (with a deterministic fake `IUnifiedSearchService`).
+- `Tests/Services/Mcp/McpServerHttpTests.cs` hosts the production HTTP transport on loopback
+  Kestrel and uses the SDK's `McpClient` over Streamable HTTP. It verifies the static tool list,
+  rejection of removed Python tools, tool execution and resolution of the injected
+  `SessionSearchTool` with a deterministic fake `IUnifiedSearchService`.
 - `Tests/Services/Mcp/McpStdioHostTests.cs` — pins the `vb mcp` trigger and that
   `McpStdioHost.ConfigureServices` registers the tools (`SessionSearchTool`,
   `TokenSaverTool`) and the BERT read-path. These are service-descriptor assertions only;

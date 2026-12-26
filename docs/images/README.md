@@ -14,8 +14,9 @@ refresh uses the supplied product captures and `VibeRailsDemo.pptx`:
 
 These are product captures; visible project names, scores, and session text describe the captured
 example, not a product guarantee. The graph uses the deck's still image to avoid loading the
-16 MB `code_map.gif` in both READMEs. Other image files in this directory are retained for existing
-references, but are not part of the refreshed README image set.
+16 MB `code_map.gif` in both READMEs. Older captures stay here for existing links and may show
+retired controls. Check [the dashboard markup](../../VibeRails/wwwroot/index.html) for current
+navigation.
 
 The standalone logo remains `vscode-viberails/media/vs-logo.png`, whose bytes match the mascot
 embedded in the supplied deck and promo assets. The terminal screenshot has been replaced

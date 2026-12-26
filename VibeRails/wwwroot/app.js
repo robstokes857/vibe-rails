@@ -15,7 +15,6 @@ import { SetupAlert } from './js/modules/setup-panel.js';
 import { RemoteAccountLinkPanel } from './js/modules/remote-account-link.js';
 import { AccountNavMenu, accountSummary } from './js/modules/account-nav.js';
 import { readEntitlements, unknownEntitlements, updateProBadges } from './js/modules/pro-upgrade.js';
-import { McpController } from './js/modules/mcp-controller.js';
 import { ReviewInboxController } from './js/modules/review-inbox-controller.js';
 import { AiAgentsController } from './js/modules/ai-agents-controller.js';
 import { PythonScriptWorkbench } from './js/modules/python-script-workbench.js';
@@ -63,7 +62,6 @@ export class VibeControlApp {
         this.terminalController = new TerminalController(this);
         this.settingsController = new SettingsController(this);
         this.setupAlert = new SetupAlert(this);
-        this.mcpController = new McpController(this);
         this.reviewInboxController = new ReviewInboxController(this);
         this.aiAgentsController = new AiAgentsController(this);
         this.jobController = this.aiAgentsController;
@@ -602,7 +600,6 @@ export class VibeControlApp {
             'account-settings',
             'context',
             'terminal-focus',
-            'mcp',
             'ai-agents',
             'automations',
             'review-inbox',
@@ -843,9 +840,6 @@ export class VibeControlApp {
         this.updateActiveSubNav(view);
         this.setupAlert?.setView(view);
         this.terminalController?.resetLayoutStateForNavigation();
-        // Tear down the MCP Explorer's global listener / xterm instances when navigating away
-        // (and before re-entering, which rebuilds them). Idempotent.
-        this.mcpController?.unload?.();
         this.reviewInboxController?.unload?.();
         this.applyViewLayoutState(view);
         this.queueScrollPageToTop();
@@ -867,7 +861,6 @@ export class VibeControlApp {
             // The retired Context page: old links and duplicated tabs open its App settings tab.
             'context': () => this.settingsController.loadSettings({ ...data, tab: 'context' }),
             'terminal-focus': () => this.terminalController.loadTerminalFocusView(data),
-            'mcp': () => this.mcpController.loadView(),
             // Reviews requested of this account (VB-50 slice D); reached from the account menu.
             'review-inbox': () => this.reviewInboxController.loadView(),
             // Legacy launch URLs share the same definition management screen.

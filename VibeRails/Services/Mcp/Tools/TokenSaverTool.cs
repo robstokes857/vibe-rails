@@ -22,8 +22,7 @@ namespace VibeRails.Services.Mcp.Tools;
 /// output it is reading. That also makes the pause per-tab for free: the only proxy this tool can
 /// reach is its own tab's.
 ///
-/// When those variables are absent — the dashboard's MCP Explorer, or a CLI launched with the proxy
-/// off — there is nothing to pause, and the tools say so rather than silently succeeding.
+/// When those variables are absent, the tools report that no proxy is attached.
 /// </summary>
 [McpServerToolType]
 public sealed class TokenSaverTool

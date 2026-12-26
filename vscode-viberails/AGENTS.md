@@ -127,12 +127,8 @@ may not. Do not pass the launching terminal's identity or credentials into VS Co
 MCP. Normal desktop tools remain available; managed-session tools require their
 existing context. See [MCP.md](MCP.md) for supported setup and capabilities.
 
-The dashboard's `__viberails_openMcpChat__` sends only `openMcpChat`. Its host handler
-executes the fixed `workbench.action.chat.open` command without arguments or a
-prompt. The browser dashboard links to this packaged extension's native install
-page; neither flow exports paths or asks for manual server configuration. Extension
-definitions are discoverable through **MCP: List Servers**, independently of saved
-entries in **MCP Servers – Installed**.
+Use **MCP: List Servers** to check the extension's definitions. Registration runs
+in the extension host and requires no dashboard action or webview message.
 
 ### Webview bridge
 
@@ -252,9 +248,9 @@ For an interactive loop, open `vscode-viberails/` in VS Code and press **F5** to
 After compiling TypeScript, `node vscode-viberails/out/test/runMcpTest.js` from the
 repository root runs the provider and webview suites in a fresh VS Code profile
 with a separate `COPILOT_HOME`, an empty customer workspace outside this repository,
-and dashboard auto-start disabled. It makes a real
-read-only Board call through VS Code's MCP client using the installed/bundled
-binary, then stops that server. Set `VIBERAILS_VSCODE_CLI` to an absolute editor
+and dashboard auto-start disabled. Only the opt-in smoke test opens Chat in this
+profile. It invokes `list_board_columns` through VS Code's MCP client, verifies the
+returned project directory and stops the server. Set `VIBERAILS_VSCODE_CLI` to an absolute editor
 executable outside the runner's default Windows install location. This does not
 install a VSIX or validate an LLM conversation. The normal smoke suite skips that
 live MCP call unless `VIBERAILS_MCP_SMOKE=1`.

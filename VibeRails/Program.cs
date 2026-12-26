@@ -375,22 +375,17 @@ if (Directory.Exists(webRootPath))
         DefaultFileNames = new List<string> { "index.html" }
     });
     var dashboardHtml = new NonceHtmlResult(Path.Combine(webRootPath, "index.html"));
-    var mcpRemoteHtml = new NonceHtmlResult(Path.Combine(webRootPath, "mcp-remote.html"));
     app.Use(async (context, next) =>
     {
-        if (HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method))
+        if ((HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method))
+            && context.Request.Path.Equals("/index.html", StringComparison.OrdinalIgnoreCase))
         {
-            var html = context.Request.Path.Equals("/index.html", StringComparison.OrdinalIgnoreCase) ? dashboardHtml
-                : context.Request.Path.Equals("/mcp-remote.html", StringComparison.OrdinalIgnoreCase) ? mcpRemoteHtml : null;
-            if (html is not null)
-            {
-                await html.ExecuteAsync(context);
-                return;
-            }
+            await dashboardHtml.ExecuteAsync(context);
+            return;
         }
         await next(context);
     });
-    app.UseStaticFiles(new StaticFileOptions { FileProvider = fileProvider });
+    app.UseStaticFiles(new StaticFileOptions { FileProvider = new DashboardFileProvider(fileProvider) });
 
     // A dedicated entry path keeps Git Guard launchable without creating a second
     // frontend runtime. The authenticated SPA detects this path and renders its
@@ -402,10 +397,7 @@ app.MapApiEndpoints(launchDirectory);
 
 // In-process MCP server over HTTP. Root backend only (terminal-tab children skip both
 // the DI registration and this endpoint — see MapRegisterServices). Sits behind
-// CookieAuthMiddleware, which gates /mcp on BOTH the session AND the per-tab token —
-// the same bar as /api, because MCP tools can open a host shell, so a leaked session
-// token alone must not reach them. The MCP Explorer forwards both of the caller's tokens
-// to its own loopback /mcp; external CLIs pass them as request headers.
+// CookieAuthMiddleware, which requires both session and tab credentials for /mcp.
 if (!MapRegisterServices.IsTerminalTabChildProcess(args))
 {
     app.MapMcp("/mcp");

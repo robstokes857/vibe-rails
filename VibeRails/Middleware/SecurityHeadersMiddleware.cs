@@ -41,8 +41,7 @@ public sealed class SecurityHeadersMiddleware
         var headers = context.Response.Headers;
         headers["Content-Security-Policy"] = ContentSecurityPolicy.Replace(NoncePlaceholder, nonce, StringComparison.Ordinal);
         headers["X-Content-Type-Options"] = "nosniff";
-        // SAMEORIGIN is intentional: the MCP Explorer embeds the same-origin mcp-remote.html
-        // document in a sandboxed iframe. CSP frame-ancestors enforces the same boundary.
+        // Match the CSP frame-ancestors boundary for embedded viewers.
         headers["X-Frame-Options"] = "SAMEORIGIN";
         headers["Referrer-Policy"] = "no-referrer";
         headers["Cache-Control"] = "no-store";

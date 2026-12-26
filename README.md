@@ -136,9 +136,9 @@ marked trims let the agent request narrower output when needed. Savings depend o
 and appear in the terminal's **tokens saved** meter.
 
 The built-in **MCP server** connects supported agents to Board work, handoffs, pre-commit review requests,
-history search, rule validation, and TokenSaver controls. Use **MCP Explorer** to inspect tool
-descriptions and input schemas or call tools directly. This makes VibeRails workflows available
-to agents as well as to people using the dashboard.
+history search, rule validation, and TokenSaver controls. VibeRails registers the server
+for managed CLI sessions. The [VS Code extension](vscode-viberails/MCP.md) also provides
+it automatically for each trusted workspace folder.
 
 ## Install
 

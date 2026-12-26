@@ -82,17 +82,8 @@ From `UITests`, run `npx playwright test --config playwright.page-headers.config
 Also runs `design-system.spec.js` for button states/contrast, focus, fields, alerts,
 modal chrome, touch sizing and the VS Code theme adapter. Uses the four production views that share the header, with intercepted APIs, to compare title typography and header
 treatment at desktop, tablet and phone widths, exercise retained controls, and verify theme colors.
+It also checks that the retired `?view=mcp` URL opens Terminals without calling the old Explorer API.
 The static fixture never opens application databases or launches a CLI.
-
-### Focused MCP connection and remote frame tests (No Backend Required)
-
-From `UITests`, run `npx playwright test --config playwright.mcp-remote.config.js`.
-Reuses the page-header static server. It connects the real MCP Explorer to an intercepted remote
-endpoint and calls a tool in the real sandboxed `mcp-remote.html` frame. It also checks that the
-only window message the frame receives is the port handshake. No MCP server is contacted.
-Also covers the single VS Code extension-install action, fixed embedded Chat
-bridge, absence of manual configuration/path exports, and desktop/mobile layout.
-No client is installed; navigation to the native installer is intercepted.
 
 ### Focused Board UX Tests (No Backend Required)
 
