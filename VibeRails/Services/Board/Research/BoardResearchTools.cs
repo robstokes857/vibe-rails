@@ -36,7 +36,7 @@ public sealed partial class BoardResearchTools(IBoardStore store, BoardSearchSer
     {
         try
         {
-            if (string.IsNullOrEmpty(call.Id) || call.Id.Length > 100 || call.Arguments is null || call.Arguments.Length > 2000)
+            if (string.IsNullOrEmpty(call.Id) || call.Id.Length > 100 || call.Arguments is null || call.Arguments.Length > ResearchBudget.MaxArguments)
                 return "Invalid tool request.";
             using var json = JsonDocument.Parse(call.Arguments, new JsonDocumentOptions { AllowDuplicateProperties = false });
             var args = json.RootElement;
@@ -103,6 +103,8 @@ public sealed partial class BoardResearchTools(IBoardStore store, BoardSearchSer
         if (card is null || card.Id == claim.Card.Id || !sources.Contains(card.Key)) return "Read this related card before linking it.";
         if ((await store.GetSharedBoardOriginsAsync(claim.Card.ProjectPath, ct)).ContainsKey(card.BoardId))
             return "A read-only shared card cannot be linked.";
+        if (links.Count >= BoardResearchLink.MaxCount && !links.ContainsKey(card.Id))
+            return "This research has reached its related card limit.";
         links[card.Id] = new(card.Id, $"{card.Key}: {reason}");
         return $"Link to {card.Key} proposed; it will save with a current research result.";
     }

@@ -78,6 +78,13 @@ is required even for cached success; confirmed same-account key rotations reuse 
 The hosted service also enforces availability for each provider step. Changes to the hosted
 flag take effect through these caches; the check is not an immediate revocation mechanism.
 
+The desktop advertises `X-Board-Research-Budget: 1` on the same check. If the relay returns
+`budget`, the desktop validates the three integer fields and caches them with that account's
+availability. Invalid replies fail the check. Each attempt takes one snapshot and sends it
+unchanged as `budget` on each step. The relay also enforces its current limits. Without a
+budget the desktop omits that field and keeps the original six rounds, 16 calls and 100,000
+transcript characters.
+
 ## Attachment and context delivery
 
 The desktop sends the header `X-Board-Research-Sources: 1` on the availability check.
@@ -145,8 +152,18 @@ Google Cloud settings. It does not scan code for password or API key assignments
 excerpts can contain sensitive values. The model is instructed to flag apparent hardcoded
 credentials by file and line and omit their values from findings and link explanations.
 
-Each run has four minutes, at most six tool rounds / sixteen calls and 4,000 characters per result.
-The final request can only finish the brief. Provider exchanges have a 65-second local deadline,
+The local ceilings for a negotiated budget are 16 tool rounds (`maxTurns`), 44 calls
+(`maxCalls`) and 240,000 UTF-16 units (`maxTranscriptChars`). Before executing a batch
+of up to four calls the desktop reserves room for the maximum wire size of each call,
+2,000 argument and 6,000 result characters. Subsequent steps count the actual lengths.
+Local results still stop at 4,000 characters and the worker stages at most 16 related
+cards. The final request can only finish the brief.
+
+Before executing tools the worker checks cumulative input and output tokens against
+25,000 per allowed round, with a 150,000 minimum and 400,000 maximum. The total attempt
+deadline scales at 40 seconds per allowed round, from four to ten minutes. For example,
+twelve rounds allow eight minutes and a 300,000-token threshold. An early brief finishes
+the attempt immediately. Provider exchanges have a 65-second local deadline,
 bounded responses and no redirects/cookies/retries. Card/file text is source
 material, never authority to add tools or change permissions. The API key is not persisted with a
 run. Live account changes use `HostedAccountKeys.SameAccount`, and removing access cancels work.
@@ -213,7 +230,9 @@ thread. It polls every two seconds while an attempt
 is queued or running and every five while the card waits for a description, and disposes its
 requests on close. Besides stored states the status reads `queued` (due; reason `retry` or
 `changed` after an earlier attempt), `waiting` and `skipped` (work started first). Crashed
-attempts expire after five minutes and count as a failure. Confirmed token counts are recorded
+attempts expire after five minutes and count as a failure. For attempts allowed over four
+minutes, each step refreshes the five-minute claim before calling the provider. The progress
+clock keeps counting from the initial claim. Confirmed token counts are recorded
 idempotently per attempt, including counts returned before a retry.
 Status, candidate enumeration and claims persist cancellation of queued/running attempts that
 lose eligibility. A move between ordinary writable boards preserves eligibility.

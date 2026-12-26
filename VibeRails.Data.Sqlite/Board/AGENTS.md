@@ -64,6 +64,13 @@ an older card only for the matching edit. It never sets the transfer marker. The
 idle status check and request write share a transaction. Recheck eligibility at claim time and match progress
 to the run ID so an older worker cannot affect a newer attempt. No backfill is required.
 
+`board-research/6` adds nullable `AttemptRunId` and `AttemptStartedUTC` to `BoardResearchRuns`
+without backfill. For attempts longer than four minutes, each progress report renews
+`StartedUTC` in the same transaction so older workers also observe the five-minute lease.
+An expired or replaced lease cannot be renewed. Elapsed progress uses the original
+`AttemptStartedUTC` only when `AttemptRunId` still matches `RunId`. An older writer can
+therefore start another run without clearing either field.
+
 `board-session-commits/1` and `board-agent-skips/1` (VIBE-338, additive, no backfill;
 `BoardStore.SessionCommits.cs`). `BoardSessionCommits` keys on card and sha: the post-commit hook
 records the committing session for every card it is attached to (`ReadCommitTargetCardsAsync`, the

@@ -792,6 +792,8 @@ public sealed partial class BoardResearchTests : IDisposable
         public int Checks { get; private set; }
         public bool Enabled { get; init; } = true;
         public bool Enhanced { get; init; }
+        public ResearchBudget? Budget { get; set; }
+        public ResearchBudget? GetBudget(string accountFingerprint) => Budget;
         public bool SupportsSources(string accountFingerprint) => Enhanced;
         public string? Account { get; init; } = "account";
         public string? AccountFingerprint() => Account;

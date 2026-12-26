@@ -2239,6 +2239,12 @@ public sealed partial class BoardStore : IBoardStore
                 """));
         SqliteMigrationRunner.Apply(connection, "board-research", 5, MigrationKind.Additive, (db, transaction) =>
             SqliteSchema.Execute(db, transaction, ResearchProgressSchemaSql));
+        // Preserve the original elapsed clock when a long attempt refreshes the shared lease.
+        SqliteMigrationRunner.Apply(connection, "board-research", 6, MigrationKind.Additive, (db, transaction) =>
+        {
+            SqliteSchema.AdoptStatement(db, transaction, "ALTER TABLE BoardResearchRuns ADD COLUMN AttemptRunId TEXT");
+            SqliteSchema.AdoptStatement(db, transaction, "ALTER TABLE BoardResearchRuns ADD COLUMN AttemptStartedUTC TEXT");
+        });
         // VIBE-423: which source an unlinked tracker connection pulled, so a reconnect reuses its id.
         // Additive, no backfill (BoardStore.TrackerReconnect.cs).
         SqliteMigrationRunner.Apply(connection, "board-tracker-reconnect", 1, MigrationKind.Additive, (db, transaction) =>

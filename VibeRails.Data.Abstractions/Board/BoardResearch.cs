@@ -51,9 +51,15 @@ public sealed record BoardResearchClaim(string RunId, BoardCardRecord Card, stri
 {
     /// <summary>The version current at claim time, or null if no research had been saved.</summary>
     public string? ExpectedLatestId { get; init; }
+    /// <summary>Renew the five-minute lease on progress for attempts with an extended deadline.</summary>
+    public bool RenewLease { get; init; }
 }
 /// <summary>A proposed relationship, validated again inside the completion transaction.</summary>
-public sealed record BoardResearchLink(string CardId, string Reason);
+public sealed record BoardResearchLink(string CardId, string Reason)
+{
+    /// <summary>Maximum number of distinct link proposals accepted on completion.</summary>
+    public const int MaxCount = 16;
+}
 
 /// <summary>Identifies the exact card state used to research an attempt.</summary>
 public static class BoardResearchSnapshot
@@ -76,8 +82,8 @@ public partial interface IBoardStore
     Task<BoardResearchStatus?> SendResearchNowAsync(string projectPath, string cardId, DateTime dueUtc, CancellationToken ct = default);
     /// <summary>Requests one new round if the eligible card and previous attempt still match the displayed status.</summary>
     Task<BoardResearchStatus?> RequestResearchAsync(string projectPath, string cardId, string requestToken, CancellationToken ct = default);
-    /// <summary>Records only the current step number and how many sources the attempt has read.</summary>
-    Task ReportResearchStepAsync(BoardResearchClaim claim, int step, int sourceCount, CancellationToken ct = default);
+    /// <summary>Reports progress, renewing an extended lease. Returns false for an expired or replaced claim.</summary>
+    Task<bool> ReportResearchStepAsync(BoardResearchClaim claim, int step, int sourceCount, CancellationToken ct = default);
     /// <summary>Lists a bounded batch of due cards, with explicit requests first.</summary>
     Task<IReadOnlyList<string>> GetResearchCandidatesAsync(string projectPath, CancellationToken ct = default);
     /// <summary>Atomically claims a due attempt across root processes, or records a small change.</summary>

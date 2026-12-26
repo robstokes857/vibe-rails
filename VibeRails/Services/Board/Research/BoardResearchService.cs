@@ -52,11 +52,23 @@ public sealed class BoardResearchService(IBoardStore store, IBoardResearchClient
     {
         public readonly long Started = System.Diagnostics.Stopwatch.GetTimestamp();
         public readonly string Label = $"{claim.Card.Key} ({claim.Card.Id}) attempt {claim.RunId}";
+        public ResearchBudget? Negotiated { get; private set; }
+        public ResearchBudget Limits => Negotiated ?? ResearchBudget.Legacy;
         public int InputTokens, OutputTokens, Rounds;
         public string State = "failed";
         public string? Brief;
         public string? Reason = "unavailable";
         public string? Detail;
+
+        public BoardResearchClaim ApplyBudget(ResearchBudget? budget, CancellationTokenSource deadline)
+        {
+            if (budget is { IsValid: false }) throw new InvalidOperationException("Invalid research limits.");
+            Negotiated = budget;
+            if (Limits.Deadline <= ResearchBudget.Legacy.Deadline) return claim;
+            var remaining = Limits.Deadline - System.Diagnostics.Stopwatch.GetElapsedTime(Started);
+            deadline.CancelAfter(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
+            return claim with { RenewLease = true };
+        }
 
         public void End(string? reason, string? detail = null) { Reason = reason; Detail = detail; }
 
@@ -73,7 +85,7 @@ public sealed class BoardResearchService(IBoardStore store, IBoardResearchClient
         write(LogEventLevel.Information, $"[BoardResearch] Researching {attempt.Label}.");
         var tools = new BoardResearchTools(store, search, claim);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromMinutes(4));
+        deadline.CancelAfter(ResearchBudget.Legacy.Deadline);
         using var monitorStop = new CancellationTokenSource();
         var fingerprint = client.AccountFingerprint();
         var monitor = WatchAsync(claim, fingerprint, deadline, monitorStop.Token);
@@ -82,13 +94,17 @@ public sealed class BoardResearchService(IBoardStore store, IBoardResearchClient
             if (fingerprint is null) attempt.End("account_required", "no linked account with remote access");
             else if (!await client.IsEnabledAsync(fingerprint, deadline.Token))
                 attempt.End("unavailable", "the availability check did not allow research");
-            else await RunStepsAsync(attempt, claim, tools, fingerprint, deadline.Token);
+            else
+            {
+                claim = attempt.ApplyBudget(client.GetBudget(fingerprint), deadline);
+                await RunStepsAsync(attempt, claim, tools, fingerprint, deadline.Token);
+            }
         }
         catch (OperationCanceledException)
         {
             // Failed either way, so an attempt cut short by a closing backend gets the same one retry.
             attempt.End("interrupted", ct.IsCancellationRequested ? "the backend is stopping"
-                : "stopped by the four-minute deadline, a large description change, a research edit, lost eligibility or an account change");
+                : "stopped by the deadline, a large description change, a research edit, lost eligibility or an account change");
         }
         // The stored reason stays generic; the outcome line and the client's request/response lines carry the detail.
         catch (Exception ex) { attempt.End("unavailable", $"{ex.GetType().Name}: {ex.Message}"); }
@@ -105,6 +121,8 @@ public sealed class BoardResearchService(IBoardStore store, IBoardResearchClient
 
     private async Task RunStepsAsync(Attempt attempt, BoardResearchClaim claim, BoardResearchTools tools, string fingerprint, CancellationToken ct)
     {
+        var limits = attempt.Limits;
+        var transcriptChars = 0;
         var turns = new List<ResearchTurn>();
         var ids = new HashSet<string>(StringComparer.Ordinal);
         var card = new ResearchCard(claim.Card.Key, claim.Card.Title,
@@ -113,14 +131,16 @@ public sealed class BoardResearchService(IBoardStore store, IBoardResearchClient
         var sources = tools.Enhanced
             ? await BoardResearchSources.PrepareAsync(store, claim.Card, tools, proxy, flags, scopes, write, ct)
             : null;
-        for (var round = 0; round <= 6; round++)
+        for (var round = 0; round <= limits.MaxTurns; round++)
         {
             ct.ThrowIfCancellationRequested();
             if (!client.CanContinue(fingerprint)) { attempt.End("access_revoked"); return; }
             if (!await store.IsResearchCurrentAsync(claim, ct)) { attempt.End("card_changed"); return; }
+            if (!await store.ReportResearchStepAsync(claim, round + 1, tools.Sources.Count, ct))
+            { attempt.End("card_changed"); return; }
             attempt.Rounds = round + 1;
-            await store.ReportResearchStepAsync(claim, attempt.Rounds, tools.Sources.Count, ct);
-            var response = await client.StepAsync(fingerprint, new(card, turns, claim.RunId, round + 1) { Sources = sources }, ct);
+            var response = await client.StepAsync(fingerprint, new(card, turns, claim.RunId, round + 1)
+                { Sources = sources, Budget = attempt.Negotiated }, ct);
             attempt.InputTokens += response.InputTokens;
             attempt.OutputTokens += response.OutputTokens;
             using (var usageDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
@@ -132,10 +152,11 @@ public sealed class BoardResearchService(IBoardStore store, IBoardResearchClient
                 attempt.End(null);
                 return;
             }
-            if (round == 6 || response.Calls.Count == 0 || ids.Count + response.Calls.Count > 16
-                || attempt.InputTokens + attempt.OutputTokens > 150_000) { attempt.End("budget_reached"); return; }
+            if (!limits.AllowsBatch(round, ids.Count, transcriptChars, attempt.InputTokens + attempt.OutputTokens, response.Calls.Count))
+            { attempt.End("budget_reached"); return; }
             var results = await ExecuteCallsAsync(response.Calls, ids, claim, tools, fingerprint, ct);
             if (results is null) { attempt.End("card_changed"); return; }
+            transcriptChars += response.Calls.Sum(call => call.Arguments.Length) + results.Sum(result => result.Output.Length);
             turns.Add(new(response.Calls, results));
         }
     }
@@ -147,7 +168,8 @@ public sealed class BoardResearchService(IBoardStore store, IBoardResearchClient
         var results = new List<ResearchResult>();
         foreach (var call in calls)
         {
-            if (call is null || !ids.Add(call.Id)) throw new InvalidOperationException("Repeated tool call.");
+            if (call?.Arguments is not { Length: <= ResearchBudget.MaxArguments } || !ids.Add(call.Id))
+                throw new InvalidOperationException("Invalid or repeated tool call.");
             if (!client.CanContinue(fingerprint)) return null;
             ct.ThrowIfCancellationRequested();
             if (!await store.IsResearchCurrentAsync(claim, ct)) return null;

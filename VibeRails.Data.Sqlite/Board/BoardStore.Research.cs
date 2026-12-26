@@ -235,16 +235,32 @@ public sealed partial class BoardStore
     }
 
     /// <inheritdoc />
-    public async Task ReportResearchStepAsync(BoardResearchClaim claim, int step, int sourceCount, CancellationToken ct = default)
+    public async Task<bool> ReportResearchStepAsync(BoardResearchClaim claim, int step, int sourceCount, CancellationToken ct = default)
     {
         await using var db = await OpenAsync(ct);
-        await ResearchExecuteAsync(db, null, """
+        await using var tx = claim.RenewLease ? db.BeginTransaction() : null;
+        var now = DateTime.UtcNow;
+        var cutoff = ToDb(now - ResearchExpiry);
+        if (claim.RenewLease)
+        {
+            // Older workers expire a claim five minutes after StartedUTC. Keep that lease
+            // current, saving the original clock against this run only, even across versions.
+            var renewed = await ResearchExecuteAsync(db, tx, """
+                UPDATE BoardResearchRuns SET StartedUTC = $now, AttemptRunId = RunId,
+                    AttemptStartedUTC = CASE WHEN AttemptRunId = RunId THEN AttemptStartedUTC ELSE StartedUTC END
+                WHERE CardId = $id AND RunId = $run AND State = 'running' AND StartedUTC > $cutoff;
+                """, ct, ("$id", claim.Card.Id), ("$run", claim.RunId), ("$now", ToDb(now)), ("$cutoff", cutoff));
+            if (renewed == 0) return false;
+        }
+        var reported = await ResearchExecuteAsync(db, tx, """
             INSERT INTO BoardResearchProgress (CardId, RunId, Step, SourceCount)
             SELECT CardId, RunId, $step, $sources FROM BoardResearchRuns
-            WHERE CardId = $id AND RunId = $run AND State = 'running'
+            WHERE CardId = $id AND RunId = $run AND State = 'running' AND StartedUTC > $cutoff
             ON CONFLICT(CardId) DO UPDATE SET RunId = excluded.RunId, CardUpdatedUTC = NULL,
                 RequestedUTC = NULL, Step = excluded.Step, SourceCount = excluded.SourceCount;
-            """, ct, ("$id", claim.Card.Id), ("$run", claim.RunId), ("$step", step), ("$sources", sourceCount));
+            """, ct, ("$id", claim.Card.Id), ("$run", claim.RunId), ("$step", step), ("$sources", sourceCount), ("$cutoff", cutoff));
+        if (tx is not null) await tx.CommitAsync(ct);
+        return reported == 1;
     }
 
     private static async Task<BoardResearchStatus> ReadResearchDetailAsync(SqliteConnection db, SqliteTransaction? tx,
@@ -286,7 +302,8 @@ public sealed partial class BoardStore
     private static string ResearchStatusColumns(bool agentMade) => $"""
         r.State, r.Reason, r.StartedUTC, c.UpdatedUTC, p.RequestedUTC, p.Step, p.SourceCount,
         {ResearchDescribedSql} AS Described, {ResearchWorkStartedSql} AS Working,
-        {(agentMade ? "NULL AS EndedUTC" : $"""
+        {(agentMade ? "NULL AS EndedUTC, NULL AS AttemptStartedUTC" : $"""
+            CASE WHEN r.AttemptRunId = r.RunId THEN r.AttemptStartedUTC END AS AttemptStartedUTC,
             r.EndedUTC, CASE WHEN r.Basis IS NOT NULL THEN r.Tries END AS Tries,
             CASE WHEN {ResearchCompareSql} THEN r.Basis END AS Basis,
             CASE WHEN {ResearchCompareSql} THEN c.Description END AS Description
@@ -304,7 +321,7 @@ public sealed partial class BoardStore
         if (state == "queued") return QueuedResearch(reason, null); // An older version's explicit Retry.
         if (state == "running") return new(state, Reason: reason)
         {
-            Progress = new(state, StartedUtc: ParseDb((string)row["StartedUTC"]),
+            Progress = new(state, StartedUtc: ParseDb(row["AttemptStartedUTC"] as string ?? (string)row["StartedUTC"]),
                 Step: row["Step"] is long step ? (int)step : null,
                 SourceCount: row["SourceCount"] is long count ? (int)count : null)
         };
@@ -562,7 +579,7 @@ public sealed partial class BoardStore
     public async Task<bool> FinishResearchAsync(BoardResearchClaim claim, string state, string? brief,
         IReadOnlyList<BoardResearchLink> links, int inputTokens, int outputTokens, string? reason, CancellationToken ct = default)
     {
-        if (state is not ("complete" or "failed" or "cancelled") || brief?.Length > 20_000 || links.Count > 16)
+        if (state is not ("complete" or "failed" or "cancelled") || brief?.Length > 20_000 || links.Count > BoardResearchLink.MaxCount)
             throw new BoardValidationException("Invalid research result.");
         await using var db = await OpenAsync(ct);
         await using var tx = db.BeginTransaction();

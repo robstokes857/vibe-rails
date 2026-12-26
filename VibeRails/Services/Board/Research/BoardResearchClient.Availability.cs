@@ -17,6 +17,7 @@ public sealed partial class BoardResearchClient
         public DateTimeOffset RefreshAt;
         public bool Enabled;
         public bool Sources;
+        public ResearchBudget? Budget;
         public Task<bool>? Refresh;
     }
 
@@ -57,34 +58,57 @@ public sealed partial class BoardResearchClient
                 && accountKeys.SameAccount(cache.Fingerprint, accountFingerprint);
     }
 
-    private async Task<bool> RefreshAvailabilityAsync(Availability cache, string apiKey)
+    /// <inheritdoc />
+    public ResearchBudget? GetBudget(string accountFingerprint)
     {
+        lock (checkSync)
+            return availability is { Enabled: true } cache && clock.GetUtcNow() < cache.RefreshAt
+                && accountKeys.SameAccount(cache.Fingerprint, accountFingerprint) ? cache.Budget : null;
+    }
+
+    // Accept only the negotiated fields. An explicitly null or malformed budget must
+    // fail the whole check, while its absence is the normal legacy response.
+    private static (bool Enabled, bool Sources, ResearchBudget? Budget) ReadAvailability(byte[] body)
+    {
+        using var json = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
+        if (json.RootElement.ValueKind != JsonValueKind.Object) return default;
         var enabled = false;
         var sources = false;
+        ResearchBudget? budget = null;
+        foreach (var field in json.RootElement.EnumerateObject())
+        {
+            switch (field.Name)
+            {
+                case "enabled" when field.Value.ValueKind == JsonValueKind.True:
+                    enabled = true;
+                    break;
+                case "sources" when field.Value.ValueKind is JsonValueKind.True or JsonValueKind.False:
+                    sources = field.Value.GetBoolean();
+                    break;
+                case "budget":
+                    budget = field.Value.Deserialize(ResearchJson.Default.ResearchBudget);
+                    if (budget is not { IsValid: true }) return default;
+                    break;
+                default: return default;
+            }
+        }
+        return enabled ? (true, sources, budget) : default;
+    }
+
+    private async Task<bool> RefreshAvailabilityAsync(Availability cache, string apiKey)
+    {
+        (bool Enabled, bool Sources, ResearchBudget? Budget) check = default;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10), clock);
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, CheckEndpoint);
             request.Headers.Add("X-Api-Key", apiKey);
             request.Headers.Add("X-Board-Research-Sources", "1");
+            request.Headers.Add("X-Board-Research-Budget", "1");
             var (response, body) = await ExchangeAsync(request, null, 4096, deadline.Token);
             using var _ = response;
             if (response.IsSuccessStatusCode && body is not null)
-            {
-                using var json = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
-                var root = json.RootElement;
-                if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("enabled", out var value)
-                    && value.ValueKind == JsonValueKind.True)
-                {
-                    var count = root.EnumerateObject().Count();
-                    enabled = count == 1;
-                    if (count == 2 && root.TryGetProperty("sources", out var support))
-                    {
-                        enabled = support.ValueKind is JsonValueKind.True or JsonValueKind.False;
-                        sources = support.ValueKind == JsonValueKind.True;
-                    }
-                }
-            }
+                check = ReadAvailability(body);
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or IOException)
         {
@@ -92,12 +116,11 @@ public sealed partial class BoardResearchClient
         }
         lock (checkSync)
         {
-            cache.Enabled = enabled;
-            cache.Sources = sources;
+            (cache.Enabled, cache.Sources, cache.Budget) = check;
             cache.RefreshAt = clock.GetUtcNow().AddMinutes(15);
         }
-        write(enabled ? LogEventLevel.Information : LogEventLevel.Warning,
-            $"[BoardResearch] Availability check result: {(enabled ? "enabled" : "not enabled")}, cached until {cache.RefreshAt.UtcDateTime:yyyy-MM-dd HH:mm:ss}Z.");
-        return enabled;
+        write(check.Enabled ? LogEventLevel.Information : LogEventLevel.Warning,
+            $"[BoardResearch] Availability check result: {(check.Enabled ? "enabled" : "not enabled")}, cached until {cache.RefreshAt.UtcDateTime:yyyy-MM-dd HH:mm:ss}Z.");
+        return check.Enabled;
     }
 }

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using VibeRails.Services.Board.Research;
 using VibeRails.Services.Integrations.VibeCodeRemote;
 using VibeRails.Utils;
@@ -9,6 +10,71 @@ namespace Tests.Services.Board;
 
 public sealed partial class BoardResearchClientTests
 {
+    [Fact]
+    public async Task BudgetIsNegotiatedPerAccountAndMissingLimitsKeepLegacyRequestsUnchanged()
+    {
+        var clock = new Clock();
+        var settings = new Settings { RemoteAccess = true, ApiKey = "test-only-key" };
+        var budget = new ResearchBudget(12, 32, 180_000);
+        var legacy = false;
+        using var handler = new Handler(request =>
+        {
+            Assert.Equal("1", Assert.Single(request.Headers.GetValues("X-Board-Research-Budget")));
+            return new(HttpStatusCode.OK)
+            {
+                Content = legacy ? JsonContent.Create(new { enabled = true }) :
+                    JsonContent.Create(new { enabled = true, sources = true, budget })
+            };
+        });
+        using var http = new HttpClient(handler);
+        var client = new BoardResearchClient(http, () => settings, new(directory), clock);
+        var account = client.AccountFingerprint()!;
+        Assert.Null(client.GetBudget(account));
+        Assert.True(await client.IsEnabledAsync(account, Ct));
+        Assert.Equal(budget, client.GetBudget(account));
+        Assert.Null(client.GetBudget("not-the-same-account"));
+        Assert.True(client.SupportsSources(account));
+        var request = Request with { Budget = client.GetBudget(account) };
+        var limits = JsonSerializer.SerializeToElement(request, ResearchJson.Default.ResearchRequest).GetProperty("budget");
+        Assert.Equal("""{"maxTurns":12,"maxCalls":32,"maxTranscriptChars":180000}""", limits.GetRawText());
+        legacy = true;
+        Assert.True(await client.IsEnabledAsync(account, Ct));
+        Assert.Equal(budget, client.GetBudget(account));
+        Assert.Equal(1, handler.Calls);
+        clock.Now += TimeSpan.FromMinutes(15);
+        Assert.Null(client.GetBudget(account));
+        Assert.True(await client.IsEnabledAsync(account, Ct));
+        Assert.Null(client.GetBudget(account));
+        Assert.False(JsonSerializer.SerializeToElement(Request, ResearchJson.Default.ResearchRequest).TryGetProperty("budget", out _));
+        Assert.Equal(2, handler.Calls);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("""{"maxTurns":0,"maxCalls":32,"maxTranscriptChars":180000}""")]
+    [InlineData("""{"maxTurns":17,"maxCalls":32,"maxTranscriptChars":180000}""")]
+    [InlineData("""{"maxTurns":12,"maxCalls":45,"maxTranscriptChars":180000}""")]
+    [InlineData("""{"maxTurns":12,"maxCalls":32,"maxTranscriptChars":240001}""")]
+    [InlineData("""{"maxTurns":"12","maxCalls":32,"maxTranscriptChars":180000}""")]
+    [InlineData("""{"maxTurns":12,"maxTurns":1,"maxCalls":32,"maxTranscriptChars":180000}""")]
+    [InlineData("""{"maxTurns":12,"maxCalls":32}""")]
+    [InlineData("""{"maxTurns":12,"maxCalls":32,"maxTranscriptChars":180000,"other":1}""")]
+    public async Task InvalidNegotiatedBudgetFailsClosedAndCachesTheDenial(string budget)
+    {
+        using var handler = new Handler(_ => new(HttpStatusCode.OK)
+        {
+            Content = new StringContent("{\"enabled\":true,\"sources\":true,\"budget\":" + budget + "}")
+        });
+        using var http = new HttpClient(handler);
+        var client = new BoardResearchClient(http, () => new Settings { RemoteAccess = true, ApiKey = "test-only-key" }, new(directory));
+        var account = client.AccountFingerprint()!;
+        Assert.False(await client.IsEnabledAsync(account, Ct));
+        Assert.False(await client.IsEnabledAsync(account, Ct));
+        Assert.False(client.SupportsSources(account));
+        Assert.Null(client.GetBudget(account));
+        Assert.Equal(1, handler.Calls);
+    }
+
     [Fact]
     public async Task NewSourcesIncludeLocalFilesWithNegotiationAndLiveAccountAccess()
     {
