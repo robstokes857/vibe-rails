@@ -1,19 +1,19 @@
 # Automatic card research (VIBE-398)
 
-Research runs automatically for new human-created cards. A linked viberails.ai account with
+Research runs automatically for new cards created by people or agents. A linked viberails.ai account with
 remote access and an open root backend are required. There is no Board switch or Pro requirement.
 The new-card editor and Board settings explain that selected card details, project and Board
 context, attachments, related discussion and relevant text files go through viberails.ai to
 OpenAI. viberails.ai retains the exchanges. All eligible cards, including imported issues,
 can use working files, other projects and personal folders when the relay supports sources.
 Members of a synced Board can see the findings.
-Agent-made cards and read-only shared copies are excluded.
+Read-only shared copies are excluded.
 
 Jira and Azure DevOps items qualify from the first pull. Findings stay off the tracker.
 The Research comment carries `syncToJira=false`, which both tracker delivery triggers honour,
-and research versions use `change` rows that neither queues. Hosted browser cards qualify after
-sync through the additive `researchEligible: { to: true }` creation-log field. Hosted MCP
-creation does not carry it.
+and research versions use `change` rows that neither queues. Hosted browser and MCP cards qualify
+after sync through the `researchEligible: { to: true }` creation-log field. Remote cards without
+that marker stay excluded.
 
 The root's `BoardResearchJob` checks its own project every five seconds and runs one card at a
 time. `IBoardStore` claims each card transactionally across processes. No daemon, shell tool,
@@ -33,9 +33,12 @@ Non-Git projects support attachments and local file reads.
 - **On demand.** In the saved card's Research section, use **Research now** for a first
   attempt, **Research again** to refresh existing findings, or **Retry research** after a
   final failure. An idle card starts a fresh round immediately, even without a change. This
-  includes older human-created cards that predate automatic research. The same source,
+  includes older cards that predate automatic research. The same source,
   account, description and work checks apply. During a countdown, the section shortens the
   wait like **Send now**. In particular, **Retry now** uses the scheduled retry.
+  The card's **More actions** menu offers **Research** if the card never queued and
+  **Retry research** after a failure. During the retry countdown this sends the scheduled
+  retry early. Both shortcuts use the saved card and preserve unsaved edits.
 - **A large change.** More than half of the description the attempt read differs
   (`BoardResearchChange.IsLarge`: drop the text both share at the start and end, and compare what
   is left of the longer one with the researched length; any text after an empty description
@@ -50,9 +53,10 @@ Non-Git projects support attachments and local file reads.
   or died mid-run) is tried once more a minute after it ended. This limit applies to each
   round, including one requested by the user. A provider call is never replayed within an
   attempt. A failed refresh keeps the previous findings and their history.
-- **Agent work.** Research never holds a launch. Once agent work starts on the card (any linked
-  session: Start work, Chat, a lane Automation or an agent attaching; desktop agent activity; or a
-  lane run that began), nothing new starts: no first attempt, retry or re-research. An attempt
+- **Agent work.** Research never holds a launch. Creating a card over MCP can automatically
+  link the creator's terminal or record desktop presence. Neither that attribution nor its
+  heartbeat starts work. A later tracked write, explicit attachment, Start work, Chat or a
+  lane run blocks new attempts, including retries and refreshes. An attempt
   already running can finish. The claim remembers the latest research version, including when
   there was none. If someone edits or removes the research before completion, the result is
   marked `stale` with reason `research_changed`. Usage is recorded and the newer findings or
@@ -175,13 +179,14 @@ usage in `board.db`. Existing tables/data stay in place. A result is applied onl
 is current and the description has not changed by more than half. A one-second watcher cancels
 calls after such a change, when eligibility is lost or when the linked account changes. The
 claim still stores the card snapshot older versions compare.
-`board-research/2` added a nullable creation marker for agent-made cards and a separate
-agent run table for 10.14.15, the only version that researched agent-made cards. The current
-version no longer writes the marker, so 10.14.15 skips agent cards it creates too. It still
-reads that table for status and cancels pending agent runs as ineligible. The schema stays.
+`board-research/2` added a creation marker and a separate agent run table for 10.14.15.
+New attempts use `BoardResearchRuns` for all creators and leave the old marker unset.
+The desktop still cancels pending legacy runs and displays their status until a modern
+request takes over.
 
-`board-research/4` adds the queue index. Its migration timestamp is the cutoff for first
-attempts, so opening an existing database does not send its backlog. Explicitly requesting
+`board-research/4` sets the original cutoff for first attempts. `board-research/7` indexes
+all live cards and sets a separate cutoff for agent creations. This preserves the existing
+queue without sending an agent backlog on upgrade. Explicitly requesting
 research on a project transfer admits that individual older card to the normal queue.
 A manual request admits just the selected older card for its current saved edit.
 Hosted cards keep their

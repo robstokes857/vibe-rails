@@ -46,6 +46,8 @@ public sealed partial class BoardService
 
         async Task<DTOs.BoardSessionDto> DeclareWorkAsync(BoardSessionRecord record)
         {
+            if (record.Origin == BoardSessionRecord.McpOrigin)
+                await store.MarkCreatorSessionWorkingAsync(projectPath, card.Id, id, cancellationToken);
             if (work && record.Origin == "chat"
                 && await store.AuthorizeDiscussionWorkAsync(projectPath, card.Id, id, cancellationToken))
                 record = record with { Origin = BoardSessionRecord.ChatWorkOrigin };

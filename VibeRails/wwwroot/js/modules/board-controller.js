@@ -2134,10 +2134,12 @@ export class BoardController {
     // The dialog header carries a saved card's IDs and More actions (VIBE-409); a draft has neither.
     mountCardHeader(editor, card) {
         const board = this.boardById(card.boardId);
-        const cloneable = !(card.shared || board?.shared || boardTracker(board) || cardTracker(card));
+        const shared = card.shared || board?.shared;
+        const cloneable = !(shared || boardTracker(board) || cardTracker(card));
         return mountCardHeader(editor.closest('.modal-content')?.querySelector('.modal-header'), card, {
             getCard: () => editor._boardCard || card,
-            onClone: cloneable ? () => void this.cloneCard(editor) : null
+            onClone: cloneable ? () => void this.cloneCard(editor) : null,
+            onResearch: shared ? null : () => void editor._boardResearch?.sendNow()
         });
     }
 
@@ -2308,8 +2310,9 @@ export class BoardController {
         bindAgentProvenance(editor.querySelector('[data-board-agent-provenance]'),
             (sessionId, seekToUtc) => this.openSessionReplay({ id: sessionId }, { seekToUtc }));
         editor.querySelector('[data-board-recheck-ghost]')?.addEventListener('click', () => void this.recheckCardGhost(editor));
-        this.composerDisposers.push(this.mountCardHeader(editor, card));
-        this.mountResearch(editor, card);
+        const header = this.mountCardHeader(editor, card);
+        if (header) this.composerDisposers.push(header.dispose);
+        this.mountResearch(editor, card, header?.setResearchAction);
         this.cardAutomations = bindCardAutomations(editor, card, {
             app: this.app,
             onQueued: () => void this.refreshSessionActivity(),
@@ -2585,11 +2588,12 @@ export class BoardController {
     // The Research section (VIBE-409, VIBE-410). board-research.js keeps its status line and
     // board-research-view.js draws the research and its History; the comment thread never holds
     // research. renderCardDiscussion draws it again whenever the card is read.
-    mountResearch(editor, card) {
+    mountResearch(editor, card, onMenuAction) {
         const root = editor.querySelector('[data-card-research]');
         const header = editor.closest('.modal-content')?.querySelector('.modal-header');
         const badge = root && card?.id ? mountResearchBadge(cardHeaderSlot(header), button => research.sendNow(button)) : null;
         const research = mountCardResearch(this.app, root, card, {
+            onMenuAction,
             onProgress: progress => {
                 badge?.update(progress);
                 // A request can wake a previously idle tile between full activity polls.

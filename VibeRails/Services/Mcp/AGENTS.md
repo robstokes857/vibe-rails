@@ -77,6 +77,11 @@ ends. Follow-up writes using the same app preserve its declared name. A nameless
 connection can reuse its declaration from a successful tracked write on later calls.
 Presence failures must not turn an already-committed card write into a reported write failure.
 
+Cards created through MCP qualify for automatic research. The implicit terminal link and
+desktop activity from creation are marked `CreationOnly`. They still provide normal defaults,
+attribution and presence. A heartbeat preserves that distinction. An explicit attachment or
+a later tracked write counts as work and prevents new research attempts.
+
 The in-process stdio host renews a 90-second lease every 20 seconds while its MCP connection
 lives; normal EOF stops the host and ends its marks, and crashes expire without a daemon.
 HTTP clients refresh on successful tracked card writes or explicit attachment only, not reads.

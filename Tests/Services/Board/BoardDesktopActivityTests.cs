@@ -155,6 +155,7 @@ public sealed class BoardDesktopActivityTests : IDisposable
             DROP TRIGGER BoardColumns_EndDesktopActivity;
             DROP TABLE BoardDesktopActivity;
             DELETE FROM SchemaMigrations WHERE Component = 'board-desktop-activity';
+            DELETE FROM SchemaMigrations WHERE Component = 'board-research' AND Version = 7;
             """);
         var upgraded = new BoardStore(_connectionString, _connectionString);
         Assert.NotNull(await upgraded.FindCardAsync(_project, card.Id, Ct));

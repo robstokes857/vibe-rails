@@ -241,7 +241,11 @@ public sealed partial class BoardStoreTests : IDisposable
         command.CommandText = "UPDATE BoardCardSessions SET DisplayName = 'Legacy name' WHERE SessionId = 'sess-old';";
         await command.ExecuteNonQueryAsync(Ct);
         Assert.Equal("Legacy name", Assert.Single((await upgraded.GetCardDetailAsync(_project, first.Id, Ct))!.Sessions).DisplayName);
-        command.CommandText = "DELETE FROM BoardCardSessions WHERE SessionId = 'sess-old'; INSERT INTO BoardCardSessions SELECT SessionId, CardId, TabId, Selection, Cli, DisplayName, Origin, CreatedUTC FROM BoardAdditionalCardSessions;";
+        command.CommandText = """
+            DELETE FROM BoardCardSessions WHERE SessionId = 'sess-old';
+            INSERT INTO BoardCardSessions (SessionId, CardId, TabId, Selection, Cli, DisplayName, Origin, CreatedUTC)
+            SELECT SessionId, CardId, TabId, Selection, Cli, DisplayName, Origin, CreatedUTC FROM BoardAdditionalCardSessions;
+            """;
         await command.ExecuteNonQueryAsync(Ct);
         Assert.Single((await upgraded.GetCardDetailAsync(_project, second.Id, Ct))!.Sessions);
         Assert.True(await upgraded.UnlinkSessionAsync(_project, second.Id, "sess-old", Ct));

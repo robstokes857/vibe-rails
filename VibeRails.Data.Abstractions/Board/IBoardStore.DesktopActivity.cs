@@ -9,9 +9,12 @@ public partial interface IBoardStore
     /// Starts or refreshes a desktop MCP client's activity on a live, open card in the project.
     /// The host supplies an opaque client ID and a future lease expiry. A new explicit start
     /// may reactivate a previously ended lease. Returns false for an unavailable or closed card.
+    /// Only the initial lease from card creation sets <paramref name="creationOnly"/>. A later
+    /// write or explicit attachment counts as work for research, even after the lease expires.
     /// </summary>
     Task<bool> StartDesktopActivityAsync(string projectPath, string cardId, string clientId,
-        string clientLabel, DateTime expiresUtc, CancellationToken cancellationToken = default, string? agentName = null);
+        string clientLabel, DateTime expiresUtc, CancellationToken cancellationToken = default, string? agentName = null,
+        bool creationOnly = false);
 
     /// <summary>Renews only this host-generated client's unexpired, non-ended leases.</summary>
     Task RenewDesktopActivityAsync(string clientId, DateTime expiresUtc,

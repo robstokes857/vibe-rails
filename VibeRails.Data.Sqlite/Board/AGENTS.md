@@ -31,9 +31,8 @@ without touching or promoting the card.
 
 `board-research/1` (VIBE-398) adds BoardResearchSettings, BoardResearchRuns and BoardResearchUsage.
 `board-research/2` adds nullable `BoardCards.ResearchAgentEligible` and `BoardAgentResearchRuns`.
-Only 10.14.15 wrote the marker (1 on new agent-made cards) and researched those cards. Agent-made
-cards are no longer researched (VIBE-402): the column is not written, eligibility requires
-`AgentMade = 0`, and agent run rows are only read for status or cancelled as ineligible. Its
+Only 10.14.15 wrote this marker and used this separate queue. Leave the marker unset. The
+legacy runs are read for status until a modern request and pending ones are cancelled. Its
 settings trigger still cancels them when any version disables research. No backfill, no cleanup.
 `board-research/3` (VIBE-402, additive) adds nullable `BoardResearchRuns.Basis` (the description
 an attempt read), `Tries`, `EndedUTC` and `CheckedUTC` (the card edit already judged a small
@@ -41,7 +40,7 @@ change). The candidate query and claim apply the start, retry, large-change and 
 in SQL, except the size of a change, which the claim judges in its transaction. Older rows keep
 NULLs and never restart automatically. Older versions ignore the columns.
 `board-research/4` adds a partial index for the queue. Its `AppliedUTC` marks the start of
-automatic research for new human-created cards, including Jira and Azure DevOps imports.
+automatic research for cards created by people and for Jira and Azure DevOps imports.
 Existing attempts keep their normal retry and change rules. Never enqueue an untouched
 backlog on upgrade. Leave the legacy settings table and trigger for older clients. This
 version neither reads nor writes the preference. Claims and completion are conditional
@@ -70,6 +69,15 @@ without backfill. For attempts longer than four minutes, each progress report re
 An expired or replaced lease cannot be renewed. Elapsed progress uses the original
 `AttemptStartedUTC` only when `AttemptRunId` still matches `RunId`. An older writer can
 therefore start another run without clearing either field.
+
+`board-research/7` adds an index on all live cards. Its `AppliedUTC` starts automatic research
+for new agent creations. Keep the original cutoff for other cards. New attempts share
+`BoardResearchRuns`, including retries and manual refreshes. The active lease on an agent
+card uses `agent_running` on disk so a concurrently open older root cannot cancel it as
+ineligible. Both active states report `running` to callers. The nullable `CreationOnly`
+columns on `BoardCardSessions` and `BoardDesktopActivity` distinguish automatic MCP creator
+attribution from subsequent work. A later tracked write or explicit attachment clears the
+marker. An ordinary lease renewal preserves it. No older row is backfilled.
 
 `board-session-commits/1` and `board-agent-skips/1` (VIBE-338, additive, no backfill;
 `BoardStore.SessionCommits.cs`). `BoardSessionCommits` keys on card and sha: the post-commit hook

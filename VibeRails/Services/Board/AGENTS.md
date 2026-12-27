@@ -1,7 +1,8 @@
 # Working on Vibe Board
 
-Research runs automatically for new human-created cards on every writable Board with a linked
-account. It is free and has no Board switch. Agent-made cards are never researched (VIBE-402).
+Research runs automatically for new cards created by people or agents on every writable Board
+with a linked account. It is free and has no Board switch. Hosted browser and MCP cards qualify
+after sync. The automatic creator link and desktop presence alone do not count as starting work.
 Items pulled from Jira or Azure DevOps count from the first pull, and findings stay off the tracker.
 The open root waits for at least 20 characters in the saved description and 15 seconds
 without changes. A failed first attempt gets one retry after a minute. Attachment changes, a requested

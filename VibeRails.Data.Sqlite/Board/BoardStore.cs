@@ -660,8 +660,8 @@ public sealed partial class BoardStore : IBoardStore
             await using var maker = connection.CreateCommand();
             maker.Transaction = transaction;
             maker.CommandText = """
-                INSERT INTO BoardDesktopActivity (CardId, ClientId, ClientLabel, ExpiresUTC, EndedUTC)
-                VALUES ($card, 'creator', $name, $now, $now);
+                INSERT INTO BoardDesktopActivity (CardId, ClientId, ClientLabel, ExpiresUTC, EndedUTC, CreationOnly)
+                VALUES ($card, 'creator', $name, $now, $now, 1);
                 """;
             maker.Parameters.AddWithValue("$card", id);
             maker.Parameters.AddWithValue("$name", appName);
@@ -1139,7 +1139,7 @@ public sealed partial class BoardStore : IBoardStore
 
     // ------------------------------------------------------------------ sessions
 
-    public async Task<BoardSessionRecord?> LinkSessionAsync(string projectPath, string cardId, string sessionId, string? tabId, string selection, string cli, string displayName, string origin, CancellationToken cancellationToken = default)
+    public async Task<BoardSessionRecord?> LinkSessionAsync(string projectPath, string cardId, string sessionId, string? tabId, string selection, string cli, string displayName, string origin, CancellationToken cancellationToken = default, bool creationOnly = false)
     {
         var project = NormalizeProjectPath(projectPath);
         await using var connection = await OpenAsync(cancellationToken);
@@ -1171,11 +1171,15 @@ public sealed partial class BoardStore : IBoardStore
             insert.Transaction = transaction;
             // Keep the original link in the legacy table. Additional links do not replace it,
             // and survive its removal; no data rewrite or historical backfill is needed.
-            var table = hasLinks ? "BoardAdditionalCardSessions" : "BoardCardSessions";
-            insert.CommandText = $"""
-                INSERT INTO {table} (SessionId, CardId, TabId, Selection, Cli, DisplayName, Origin, CreatedUTC)
+            insert.CommandText = hasLinks ? """
+                INSERT INTO BoardAdditionalCardSessions (SessionId, CardId, TabId, Selection, Cli, DisplayName, Origin, CreatedUTC)
                 VALUES ($session, $card, $tab, $selection, $cli, $name, $origin, $created);
+                """ : """
+                INSERT INTO BoardCardSessions (SessionId, CardId, TabId, Selection, Cli, DisplayName, Origin, CreatedUTC, CreationOnly)
+                VALUES ($session, $card, $tab, $selection, $cli, $name, $origin, $created, $creationOnly);
                 """;
+            if (!hasLinks)
+                insert.Parameters.AddWithValue("$creationOnly", creationOnly && origin == BoardSessionRecord.McpOrigin ? 1 : DBNull.Value);
             insert.Parameters.AddWithValue("$session", record.SessionId);
             insert.Parameters.AddWithValue("$card", record.CardId);
             insert.Parameters.AddWithValue("$tab", (object?)record.TabId ?? DBNull.Value);
@@ -2218,8 +2222,7 @@ public sealed partial class BoardStore : IBoardStore
             SqliteSchema.Execute(db, transaction, AgentSkipsSchemaSql));
         SqliteMigrationRunner.Apply(connection, "board-research", 1, MigrationKind.Additive, (db, transaction) =>
             SqliteSchema.Execute(db, transaction, ResearchSchemaSql));
-        // Shipped in 10.14.15, which researched new agent-made cards. The column is no longer written
-        // and agent-made cards are never researched (VIBE-402); the schema stays for older versions.
+        // 10.14.15 used a separate agent queue. Current attempts use BoardResearchRuns for all creators.
         SqliteMigrationRunner.Apply(connection, "board-research", 2, MigrationKind.Additive, (db, transaction) =>
         {
             SqliteSchema.AdoptStatement(db, transaction, "ALTER TABLE BoardCards ADD COLUMN ResearchAgentEligible INTEGER");
@@ -2244,6 +2247,17 @@ public sealed partial class BoardStore : IBoardStore
         {
             SqliteSchema.AdoptStatement(db, transaction, "ALTER TABLE BoardResearchRuns ADD COLUMN AttemptRunId TEXT");
             SqliteSchema.AdoptStatement(db, transaction, "ALTER TABLE BoardResearchRuns ADD COLUMN AttemptStartedUTC TEXT");
+        });
+        // Keep the original cutoff for people and imports. This receipt admits new agent cards
+        // without sending the existing backlog. The old partial index only covers AgentMade = 0.
+        SqliteMigrationRunner.Apply(connection, "board-research", 7, MigrationKind.Additive, (db, transaction) =>
+        {
+            SqliteSchema.AdoptStatement(db, transaction, "ALTER TABLE BoardCardSessions ADD COLUMN CreationOnly INTEGER");
+            SqliteSchema.AdoptStatement(db, transaction, "ALTER TABLE BoardDesktopActivity ADD COLUMN CreationOnly INTEGER");
+            SqliteSchema.Execute(db, transaction, $"""
+                CREATE INDEX IF NOT EXISTS IX_BoardCards_ResearchAll
+                ON BoardCards(ProjectPath{ProjectPathCollation}, CreatedUTC, Id) WHERE DeletedUTC IS NULL;
+                """);
         });
         // VIBE-423: which source an unlinked tracker connection pulled, so a reconnect reuses its id.
         // Additive, no backfill (BoardStore.TrackerReconnect.cs).

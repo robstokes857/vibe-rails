@@ -215,7 +215,8 @@ public sealed partial class BoardStoreTests
             INSERT INTO BoardContextSamples VALUES ($id, $id, NULL, $now, 'work', NULL, NULL, 1, 1, 1, 1, '{}');
             INSERT INTO BoardCodeLinks VALUES ($id, $id, 'https://github.com/example/repo/pull/1', 'pr', 'PR', $now);
             INSERT INTO BoardCodeQualityExemptions VALUES ($id, $project, 'a.cs', $id, '{}', NULL, NULL);
-            INSERT INTO BoardDesktopActivity VALUES ($id, 'client', 'Client', $now, NULL);
+            INSERT INTO BoardDesktopActivity (CardId, ClientId, ClientLabel, ExpiresUTC, EndedUTC)
+            VALUES ($id, 'client', 'Client', $now, NULL);
             INSERT INTO BoardLaneWorkflows VALUES ($id, $id, $lane, 0, 1);
             INSERT INTO BoardLaneWorkflowSteps VALUES ($id, 1, 0, $id);
             INSERT INTO BoardLaneStepReports (EventKey, JobId, Status, Summary, CreatedUTC) VALUES ($id, 1, 'succeeded', 'Report', $now);

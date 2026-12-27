@@ -32,11 +32,11 @@ test('identity values are escaped', () => {
 });
 
 test('mounting needs a dialog header with a Close button and a saved card', () => {
-    assert.equal(typeof mountCardHeader(null, card()), 'function');
-    assert.equal(typeof mountCardHeader({ querySelector: () => null }, card()), 'function');
+    assert.equal(mountCardHeader(null, card()), null);
+    assert.equal(mountCardHeader({ querySelector: () => null }, card()), null);
     let inserted = false;
     const header = { querySelector: selector => selector === '.btn-close' ? { insertAdjacentHTML() { inserted = true; } } : null };
-    mountCardHeader(header, { id: null })();
+    assert.equal(mountCardHeader(header, { id: null }), null);
     assert.equal(inserted, false, 'a draft mounts nothing');
     assert.equal(cardHeaderSlot(null), null);
     assert.equal(cardHeaderSlot({ querySelector: () => undefined }), null);

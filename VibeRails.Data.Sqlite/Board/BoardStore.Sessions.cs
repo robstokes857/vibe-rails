@@ -5,6 +5,25 @@ namespace VibeRails.Services.Board;
 public sealed partial class BoardStore
 {
     /// <inheritdoc />
+    public async Task MarkCreatorSessionWorkingAsync(string projectPath, string cardId, string sessionId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await OpenAsync(cancellationToken);
+        await using var cmd = db.CreateCommand();
+        cmd.CommandText = $"""
+            UPDATE BoardCardSessions SET CreationOnly = NULL
+            WHERE CardId = $card AND SessionId = $session AND CreationOnly = 1 AND EXISTS (
+                SELECT 1 FROM BoardCards c JOIN BoardColumns k ON k.Id = c.ColumnId
+                WHERE c.Id = $card AND c.ProjectPath = $project{ProjectPathCollation} AND c.DeletedUTC IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM BoardSharedOrigins o WHERE o.BoardId = k.BoardId));
+            """;
+        cmd.Parameters.AddWithValue("$card", cardId);
+        cmd.Parameters.AddWithValue("$session", sessionId);
+        cmd.Parameters.AddWithValue("$project", NormalizeProjectPath(projectPath));
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <inheritdoc />
     public async Task<bool> AuthorizeDiscussionWorkAsync(string projectPath, string cardId, string sessionId,
         CancellationToken cancellationToken = default)
     {

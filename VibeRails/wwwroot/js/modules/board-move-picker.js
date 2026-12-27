@@ -51,7 +51,9 @@ export function mountMovePicker(host, card, signal) {
         const available = destinations.filter(item => item.projectPath === project.value);
         fill(board, new Map(available.map(item => [item.boardId, item.boardName])), card.boardId, 'boards');
         refresh.checked = false;
-        refreshField.hidden = !transferring() || !!card.agentMade || !!card.sessions?.length;
+        // An MCP link to the creator can be automatic. The store checks for subsequent work.
+        const hasWork = card.sessions?.some(session => session.origin !== 'mcp' || session.id !== card.agentMadeSessionId);
+        refreshField.hidden = !transferring() || !!hasWork;
         lanes();
     }
     function lanes() {

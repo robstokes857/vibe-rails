@@ -45,7 +45,8 @@ public sealed partial class BoardStore
 
     /// <inheritdoc />
     public async Task<bool> StartDesktopActivityAsync(string projectPath, string cardId, string clientId,
-        string clientLabel, DateTime expiresUtc, CancellationToken cancellationToken = default, string? agentName = null)
+        string clientLabel, DateTime expiresUtc, CancellationToken cancellationToken = default, string? agentName = null,
+        bool creationOnly = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
         var now = DateTime.UtcNow;
@@ -54,19 +55,22 @@ public sealed partial class BoardStore
         await RequireWritableCardAsync(connection, null, cardId, cancellationToken);
         await using var command = connection.CreateCommand();
         // One statement validates current membership and starts the lease atomically, including
-        // when another process closes or deletes the card at the same time.
+        // when another process closes or deletes the card at the same time. A delayed creation
+        // lease must never undo a write or explicit attachment that reached the store first.
         command.CommandText = $"""
-            INSERT INTO BoardDesktopActivity (CardId, ClientId, ClientLabel, ExpiresUTC, EndedUTC)
-            SELECT c.Id, $client, COALESCE($name, $label), $expires, NULL
+            INSERT INTO BoardDesktopActivity (CardId, ClientId, ClientLabel, ExpiresUTC, EndedUTC, CreationOnly)
+            SELECT c.Id, $client, COALESCE($name, $label), $expires, NULL, CASE WHEN $creationOnly THEN 1 END
             FROM BoardCards c JOIN BoardColumns lane ON lane.Id = c.ColumnId
             WHERE c.Id = $card AND c.ProjectPath = $project{ProjectPathCollation}
                 AND c.DeletedUTC IS NULL AND NOT {DesktopClosedLaneSql("lane.Name")}
             ON CONFLICT(CardId, ClientId) DO UPDATE SET
-                ClientLabel = COALESCE($name, BoardDesktopActivity.ClientLabel), ExpiresUTC = excluded.ExpiresUTC, EndedUTC = NULL;
+                ClientLabel = COALESCE($name, BoardDesktopActivity.ClientLabel), ExpiresUTC = excluded.ExpiresUTC, EndedUTC = NULL,
+                CreationOnly = CASE WHEN $creationOnly THEN BoardDesktopActivity.CreationOnly END;
             """;
         command.Parameters.AddWithValue("$client", clientId);
         command.Parameters.AddWithValue("$label", clientLabel);
         command.Parameters.AddWithValue("$name", (object?)agentName ?? DBNull.Value);
+        command.Parameters.AddWithValue("$creationOnly", creationOnly);
         command.Parameters.AddWithValue("$expires", ToDb(expiresUtc));
         command.Parameters.AddWithValue("$card", cardId);
         command.Parameters.AddWithValue("$project", NormalizeProjectPath(projectPath));

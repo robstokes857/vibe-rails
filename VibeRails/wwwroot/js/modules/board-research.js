@@ -14,7 +14,7 @@ export const researchDisclosureMarkup = () => `<section class="mt-3 mb-3">
     <p class="board-editor-muted" id="board-research-disclosure">While this desktop is open and linked to viberails.ai, Vibe Rails automatically researches new cards. ${researchSources}</p>
     <details class="board-editor-muted mt-2">
         <summary>Which cards get researched and when?</summary>
-        <p class="mt-2 mb-2">Research covers cards you create here, cards from viberails.ai after sync and items pulled from Jira or Azure DevOps. Cards made by agents are excluded. Your description stays unchanged and findings are not posted to Jira or Azure DevOps.</p>
+        <p class="mt-2 mb-2">Research covers new cards you or an agent create here. It also covers cards synced from viberails.ai and items pulled from Jira or Azure DevOps. Your description stays unchanged and findings are not posted to Jira or Azure DevOps.</p>
         <p class="mb-2">Research starts after 15 seconds without changes once the description has at least 20 characters. Hover over the countdown or focus it to send the saved card now. Research runs again if attachments change or more than half the description changes.</p>
         <p class="mb-0">If the first attempt fails, research retries once after a minute. Open Research on a saved card to start early, retry a failure or refresh the findings. Once agent work starts, only research already running can finish.</p>
     </details>
@@ -119,14 +119,16 @@ function idleText(value, view) {
 const usageText = value => value.inputTokens || value.outputTokens
     ? ` Used ${Number(value.inputTokens || 0).toLocaleString()} input and ${Number(value.outputTokens || 0).toLocaleString()} output tokens.` : '';
 
-// A countdown always uses Send now. Only the server can offer a fresh round on an idle card.
-function requestLabel(value, view) {
+// The menu shortcuts cover only an unqueued card and a failure. A countdown always uses Send now.
+// Only the server can offer a fresh round on an idle card.
+function requestAction(value, view) {
     if (value.state === 'queued') {
-        if (!(Date.parse(value.progress?.dueUtc) > Date.now())) return '';
-        if (value.progress.retry || value.reason === 'retry') return 'Retry now';
-    } else if (!value.requestToken || value.state === 'running') return '';
-    if (value.state === 'failed') return 'Retry research';
-    return view === 'findings' ? 'Research again' : 'Research now';
+        if (!(Date.parse(value.progress?.dueUtc) > Date.now())) return null;
+        if (value.progress.retry || value.reason === 'retry') return { label: 'Retry now', menu: 'Retry research' };
+    } else if (!value.requestToken || value.state === 'running') return null;
+    if (value.state === 'failed') return { label: 'Retry research', menu: 'Retry research' };
+    if (view === 'findings') return { label: 'Research again' };
+    return { label: 'Research now', menu: value.state === 'off' && !view ? 'Research' : null };
 }
 
 // An edit, a new research version or the start of work can invalidate a request without changing a badge.
@@ -161,7 +163,7 @@ export async function sendResearchNow(app, cardId, progress, button, signal) {
  * records what it drew in the section's `data-research-view` and calls `render()`; `onFindings` fires
  * when an attempt saves new findings while the editor is open, so the owner can read the card again.
  */
-export function mountCardResearch(app, root, card, { onFindings = null, onProgress = null } = {}) {
+export function mountCardResearch(app, root, card, { onFindings = null, onProgress = null, onMenuAction = null } = {}) {
     if (!root || !card?.id) return null;
     const abort = new AbortController();
     const status = root.querySelector('[data-research-status]');
@@ -182,7 +184,9 @@ export function mountCardResearch(app, root, card, { onFindings = null, onProgre
     function render() {
         if (!last || !live()) return;
         const shown = view() || (arriving ? 'findings' : '');
-        const label = requestLabel(last, shown);
+        const action = requestAction(last, shown);
+        const label = action?.label || '';
+        onMenuAction?.(sending ? null : action?.menu ?? null);
         root.hidden = hideEmptySection(shown, label);
         actions.hidden = !label;
         if (!sending && request.textContent !== label) request.textContent = label;
@@ -212,6 +216,7 @@ export function mountCardResearch(app, root, card, { onFindings = null, onProgre
         } catch {
             if (!current(read)) return;
             onProgress?.(null);
+            onMenuAction?.(null);
             last = null;
             actions.hidden = true;
             root.hidden = root.dataset.researchOwnerRemoved === 'true';
@@ -221,11 +226,12 @@ export function mountCardResearch(app, root, card, { onFindings = null, onProgre
     }
     void refresh();
     request.addEventListener('click', () => void sendNow(request), { signal: abort.signal });
-    async function sendNow(button) {
+    async function sendNow(button = request) {
         if (!live() || !last || button.disabled || sending) return;
-        // The header and section share one submission. Ignore any status read started before it.
+        // The menu uses the section button. It shares one submission with the countdown badge.
         revision++;
         sending = true;
+        onMenuAction?.(null);
         refreshing = false;
         clearTimeout(timer);
         if (button !== request) request.disabled = true;

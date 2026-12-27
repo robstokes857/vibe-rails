@@ -138,6 +138,7 @@ test('research an agent saved reads as findings even where automatic research ne
 test('automatic research discloses the account, sources, retention and tracker limits without a switch', () => {
     const disclosure = researchDisclosureMarkup();
     assert.match(disclosure, /linked to viberails\.ai/);
+    assert.match(disclosure, /new cards you or an agent create/);
     assert.match(disclosure, /items pulled from Jira or Azure DevOps/);
     assert.match(disclosure, /findings are not posted to Jira or Azure DevOps/);
     for (const notice of [disclosure, newCardResearchMarkup()]) {
@@ -167,17 +168,22 @@ function section(view = '') {
 }
 
 test('only the server can offer a fresh round, including older cards and cards with deleted findings', async () => {
-    for (const [state, view, label] of [
-        ['off', '', 'Research now'], ['complete', '', 'Research now'], ['complete', 'findings', 'Research again'],
-        ['failed', '', 'Retry research'], ['failed', 'findings', 'Retry research'], ['stale', 'findings', 'Research again']
+    for (const [state, view, label, shortcut = null] of [
+        ['off', '', 'Research now', 'Research'], ['off', 'findings', 'Research again'],
+        ['complete', '', 'Research now'], ['complete', 'findings', 'Research again'],
+        ['failed', '', 'Retry research', 'Retry research'], ['failed', 'findings', 'Retry research', 'Retry research'],
+        ['stale', 'findings', 'Research again']
     ]) {
         const { root, actions, request, status } = section(view);
         root.dataset.researchOwnerRemoved = String(state === 'complete' && !view);
-        const control = mountCardResearch({ apiCall: async () => ({ state, requestToken: 'one' }) }, root, { id: 'c' });
+        let menu;
+        const control = mountCardResearch({ apiCall: async () => ({ state, requestToken: 'one' }) }, root, { id: 'c' },
+            { onMenuAction: label => { menu = label; } });
         await turn();
         assert.equal(root.hidden, false);
         assert.equal(actions.hidden, false);
         assert.equal(request.textContent, label);
+        assert.equal(menu, shortcut);
         assert.doesNotMatch(status.textContent, /ineligible/);
         control.dispose();
     }
@@ -247,17 +253,22 @@ test('failed manual request reads current permissions, and closing the card drop
         },
         showToast: (_, message) => errors.push(message)
     };
-    const control = mountCardResearch(app, root, { id: 'c 1' });
+    let menu;
+    const control = mountCardResearch(app, root, { id: 'c 1' }, { onMenuAction: label => { menu = label; } });
     await turn();
-    request.dispatchEvent(new Event('click'));
+    assert.equal(menu, 'Retry research');
+    void control.sendNow();
+    assert.equal(menu, null);
     await turn();
     assert.deepEqual(errors, ['The card changed.']);
     assert.equal(request.textContent, 'Research now');
-    request.dispatchEvent(new Event('click'));
+    assert.equal(menu, 'Research');
+    void control.sendNow();
     request.dispatchEvent(new Event('click'));
     control.dispose();
     resolvePost({ state: 'queued', progress: { state: 'queued' } });
     await turn();
+    assert.equal(menu, null);
     assert.equal(actions.hidden, false);
     assert.deepEqual(posts, ['/api/v1/board/cards/c%201/research/request?requestToken=one%20%2B%20%2F%3F',
         '/api/v1/board/cards/c%201/research/request?requestToken=two']);

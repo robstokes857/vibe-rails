@@ -1,6 +1,6 @@
 // A saved card's identity lives in the card dialog's header (VIBE-409, DESIGN_SYSTEM.md "Card identity
 // and cloning"): Display ID and Permanent ID as selectable code values with their own copy buttons, a
-// slot for a badge or link another feature adds, and a More actions menu that holds Clone card.
+// slot for a badge or link another feature adds, and a More actions menu for cloning and research.
 // The side rail no longer repeats any of it. Display IDs stay read-only here (VB-69).
 import { escapeHtml } from './utils.js';
 import { cardDisplayId } from './board-card-label.js';
@@ -90,31 +90,58 @@ function cloneCommand(onClone) {
     return button;
 }
 
-/** More actions as a menu; where a popover cannot be built, its one command sits in the header instead. */
-function mountActions(host, onClone) {
-    const command = cloneCommand(onClone);
+/** Tracker cards can offer research without Clone card. Never leave an empty menu behind. */
+function mountActions(host, onClone, onResearch, close) {
+    const clone = onClone ? cloneCommand(onClone) : null;
     const menu = actionMenu('More actions');
-    if (menu) {
-        menu.panel.append(command);
-        host.append(menu.root);
-    } else {
-        command.className = 'btn btn-sm btn-secondary';
-        host.append(command);
+    if (!menu) {
+        // Without popovers, keep Clone in the header and research in its section.
+        if (clone) {
+            clone.className = 'btn btn-sm btn-secondary';
+            host.append(clone);
+        }
+        return null;
     }
-    return () => menu?.dispose();
+    if (clone) {
+        menu.panel.append(clone);
+        host.append(menu.root);
+    }
+    if (!onResearch) return menu;
+    const research = document.createElement('button');
+    research.type = 'button';
+    research.title = 'Research uses the saved card.';
+    research.innerHTML = '<i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i> <span></span>';
+    research.addEventListener('click', onResearch);
+    function setResearchAction(label) {
+        if (label) {
+            if (research.lastElementChild.textContent !== label) research.lastElementChild.textContent = label;
+            if (!research.parentNode) menu.panel.append(research);
+            if (!menu.root.parentNode) host.append(menu.root);
+        } else if (research.parentNode) {
+            if (document.activeElement === research || (!clone && document.activeElement === menu.toggle))
+                (clone || close).focus({ preventScroll: true });
+            research.remove();
+            if (!clone) {
+                menu.dispose();
+                menu.root.remove();
+            }
+        }
+    }
+    return { setResearchAction, dispose: menu.dispose };
 }
 
 /**
  * Mounts the tools before the dialog's Close button. `getCard` returns the card as last saved, so a
- * copy never hands out a stale ID; `onClone` is null where the card cannot be cloned, which leaves the
- * header without a menu. Returns the disposer.
+ * copy never hands out a stale ID. The Research section supplies the current shortcut as status changes.
  */
-export function mountCardHeader(header, card, { getCard = () => card, onClone = null } = {}) {
+export function mountCardHeader(header, card, { getCard = () => card, onClone = null, onResearch = null } = {}) {
     const close = header?.querySelector?.('.btn-close');
-    if (!close || !card?.id) return () => {};
+    if (!close || !card?.id) return null;
     close.insertAdjacentHTML('beforebegin', cardHeaderHtml(card));
     const tools = header.querySelector('[data-board-card-header]');
     const disposers = IDENTITIES.map(identity => bindIdentityCopy(tools, getCard, identity));
-    if (onClone) disposers.push(mountActions(tools.querySelector('[data-board-card-header-actions]'), onClone));
-    return () => disposers.forEach(dispose => dispose());
+    const actions = onClone || onResearch
+        ? mountActions(tools.querySelector('[data-board-card-header-actions]'), onClone, onResearch, close) : null;
+    if (actions) disposers.push(actions.dispose);
+    return { setResearchAction: actions?.setResearchAction, dispose: () => disposers.forEach(dispose => dispose()) };
 }

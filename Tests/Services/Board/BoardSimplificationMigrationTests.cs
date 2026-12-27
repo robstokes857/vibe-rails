@@ -28,7 +28,9 @@ public sealed class BoardSimplificationMigrationTests : IDisposable
         Assert.Equal(1L, Scalar(db, "SELECT COUNT(*) FROM SchemaMigrations WHERE Component='board' AND Version = 11;"));
         Assert.Equal(1L, Scalar(db, "SELECT COUNT(*) FROM SchemaMigrations WHERE Component='board-desktop-activity' AND Version = 1;"));
         Assert.Equal(0L, Scalar(db, "SELECT COUNT(*) FROM BoardDesktopActivity;"));
-        Assert.Equal(3L, Scalar(db, "SELECT COUNT(*) FROM SchemaMigrations WHERE Component='board-research' AND Version IN (4,5,6);"));
+        Assert.Equal(4L, Scalar(db, "SELECT COUNT(*) FROM SchemaMigrations WHERE Component='board-research' AND Version IN (4,5,6,7);"));
+        Assert.True(SqliteSchema.HasColumn(db, null, "BoardCardSessions", "CreationOnly"));
+        Assert.True(SqliteSchema.HasColumn(db, null, "BoardDesktopActivity", "CreationOnly"));
         Assert.True(SqliteSchema.HasColumn(db, null, "BoardResearchRuns", "AttemptRunId"));
         Assert.True(SqliteSchema.HasColumn(db, null, "BoardResearchRuns", "AttemptStartedUTC"));
         Assert.Equal(0L, Scalar(db, "SELECT COUNT(*) FROM BoardResearchProgress;"));
@@ -89,9 +91,11 @@ public sealed class BoardSimplificationMigrationTests : IDisposable
             DELETE FROM SchemaMigrations WHERE Component = 'board-history';
             DROP TABLE BoardResearchProgress;
             DROP INDEX IX_BoardCards_ResearchQueue;
+            DROP INDEX IX_BoardCards_ResearchAll;
+            ALTER TABLE BoardCardSessions DROP COLUMN CreationOnly;
             ALTER TABLE BoardResearchRuns DROP COLUMN AttemptRunId;
             ALTER TABLE BoardResearchRuns DROP COLUMN AttemptStartedUTC;
-            DELETE FROM SchemaMigrations WHERE Component = 'board-research' AND Version IN (4,5,6);
+            DELETE FROM SchemaMigrations WHERE Component = 'board-research' AND Version IN (4,5,6,7);
             DROP TRIGGER BoardCards_Launch_Insert;
             DROP TRIGGER BoardCards_Launch_Move;
             DROP TRIGGER BoardCards_Launch_Delete;

@@ -8,14 +8,16 @@ public sealed partial class BoardResearchTests
         SqlAsync("UPDATE BoardCards SET CreatedUTC = $old WHERE Id = $id",
             ("$old", Ago(TimeSpan.FromDays(1))), ("$id", id));
 
-    [Fact]
-    public async Task ProjectTransferRefreshStartsAnUntouchedPreUpgradeCardOnceWithoutQueuingItsNeighbours()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProjectTransferRefreshStartsAnUntouchedPreUpgradeCardOnceWithoutQueuingItsNeighbours(bool agent)
     {
         var destination = Path.Combine(root, "website");
         await store.EnsureDefaultColumnsAsync(destination, Ct);
         var lane = (await store.GetMoveLanesAsync(null, Ct)).First(x => x.ProjectPath == destination);
-        var card = await CardAsync(description: "short");
-        var other = await CardAsync();
+        var card = await CardAsync(agent, description: "short");
+        var other = await CardAsync(agent);
         await PredateResearchAsync(card.Id);
         await PredateResearchAsync(other.Id);
         Assert.Equal("off", (await store.GetResearchStatusAsync(root, card.Id, Ct))!.State);
@@ -49,7 +51,6 @@ public sealed partial class BoardResearchTests
     }
 
     [Theory]
-    [InlineData("agent")]
     [InlineData("remote-without-marker")]
     [InlineData("prior-work")]
     [InlineData("later-work")]
@@ -57,7 +58,7 @@ public sealed partial class BoardResearchTests
     public async Task ProjectTransferRefreshOnPreUpgradeCardsHonoursSourceAndWorkRules(string condition)
     {
         var destination = Path.Combine(root, "website");
-        var card = await CardAsync(agent: condition == "agent");
+        var card = await CardAsync(agent: true);
         await PredateResearchAsync(card.Id);
         if (condition == "remote-without-marker")
             await SqlAsync("UPDATE BoardCards SET RemoteCreated = 1 WHERE Id = $id", ("$id", card.Id));

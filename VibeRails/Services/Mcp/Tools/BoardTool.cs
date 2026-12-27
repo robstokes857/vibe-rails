@@ -524,8 +524,8 @@ public sealed partial class BoardTool(
                 WorkflowMode: workflowMode, ManagerSelection: managerSelection, ManagerBaseLlmOptions: managerBaseLlmOptions,
                 Points: points is null or 0 ? default : PointsElement(points.Value), Blocked: blocked), cancellationToken, author,
                 desktopAppName: desktopActivity?.IsDesktop == true ? maker.Name ?? "Desktop app" : null);
-            await AutoLinkSessionAsync(project, created.Id, cancellationToken);
-            await TrackDesktopActivityAsync(server, project, created.Id, author.Label, cancellationToken, declaredName);
+            await AutoLinkSessionAsync(project, created.Id, cancellationToken, creationOnly: true);
+            await TrackDesktopActivityAsync(server, project, created.Id, author.Label, cancellationToken, declaredName, creationOnly: true);
             return $"Created {created.Key}: {created.Title}"
                 // Confirms what was recorded to a caller that supplied either; older callers' reply is unchanged.
                 + (created.AgentMade && (agentName is not null || sessionId is not null)
@@ -982,12 +982,12 @@ public sealed partial class BoardTool(
     }
 
     private async Task TrackDesktopActivityAsync(McpServer? server, string project, string cardId, string label,
-        CancellationToken cancellationToken, string? agentName = null)
+        CancellationToken cancellationToken, string? agentName = null, bool creationOnly = false)
     {
         try
         {
             if (desktopActivity is not null && SameProject(project, await projects.ResolveAsync(cancellationToken)))
-                await desktopActivity.TrackAsync(server, project, cardId, label, cancellationToken, agentName);
+                await desktopActivity.TrackAsync(server, project, cardId, label, cancellationToken, agentName, creationOnly);
         }
         catch (Exception) { /* Never turn an already-committed Board write into a failure. */ }
     }
@@ -1070,7 +1070,7 @@ public sealed partial class BoardTool(
     /// An entirely unlinked VibeRails session gets its first link when it writes to a card.
     /// Additional cards require AttachBoardSession. Reads never call this.
     /// </summary>
-    private async Task AutoLinkSessionAsync(string project, string cardId, CancellationToken cancellationToken)
+    private async Task AutoLinkSessionAsync(string project, string cardId, CancellationToken cancellationToken, bool creationOnly = false)
     {
         // Desktop clients may inherit a session correlation ID without owning a terminal tab.
         // Their presence is tracked separately and must not manufacture a terminal attachment.
@@ -1086,12 +1086,16 @@ public sealed partial class BoardTool(
         {
             var existing = await store.FindSessionLinkAsync(sessionId, cancellationToken);
             if (existing is not null)
+            {
+                if (!creationOnly && existing.CardId == cardId)
+                    await store.MarkCreatorSessionWorkingAsync(project, cardId, sessionId, cancellationToken);
                 return;
+            }
             var tabId = Environment.GetEnvironmentVariable(LocalToolApiContext.CurrentTabIdVariable);
             var author = await store.FindSessionAuthorAsync(sessionId, cancellationToken);
             await store.LinkSessionAsync(project, cardId, sessionId, string.IsNullOrWhiteSpace(tabId) ? null : tabId.Trim(),
                 selection: string.Empty, cli: author?.Cli ?? string.Empty, displayName: author?.Label ?? "Agent session",
-                BoardSessionRecord.McpOrigin, cancellationToken);
+                BoardSessionRecord.McpOrigin, cancellationToken, creationOnly);
         }
         catch (BoardConflictException)
         {

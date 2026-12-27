@@ -24,7 +24,7 @@ for (const width of [1440, 390]) {
         await page.screenshot({ path: testInfo.outputPath(`research-settings-${width}.png`) });
         const summary = page.getByText('Which cards get researched and when?', { exact: true });
         await summary.press('Enter');
-        await expect(page.getByText('Research covers cards you create here', { exact: false })).toBeVisible();
+        await expect(page.getByText('Research covers new cards you or an agent create here', { exact: false })).toBeVisible();
         expect(settingsRequests).toBe(0);
     });
 
@@ -153,6 +153,85 @@ test('card research on demand queues one saved card and resumes progress on reop
     expect(posts).toEqual([['POST', 'first', null]]);
 });
 
+test('card research from More actions starts and retries the saved card without touching the draft', async ({ page }, info) => {
+    let saved, release;
+    const requests = await openBoard(page, { onCard: card => { saved = card; card.sessions = []; } });
+    const pending = new Promise(resolve => { release = resolve; });
+    let status = { state: 'off', requestToken: 'first +/?' };
+    const posts = [];
+    await page.route('**/api/v1/board/cards/card_test/research', route => route.fulfill({ json: status }));
+    await page.route('**/api/v1/board/cards/card_test/research/request**', async route => {
+        posts.push([route.request().method(), new URL(route.request().url()).searchParams.get('requestToken'), route.request().postData()]);
+        await pending;
+        saved.researchProgress = { state: posts.length === 1 ? 'queued' : 'running' };
+        status = { state: saved.researchProgress.state, progress: saved.researchProgress };
+        await route.fulfill({ json: status });
+    });
+    await page.locator('.board-card').click();
+    const draft = page.locator('[data-board-composer="description"] textarea');
+    await draft.fill('Owner draft stays here');
+    const more = page.getByRole('button', { name: 'More actions', exact: true });
+    const commands = page.getByRole('group', { name: 'More actions', exact: true });
+    const sectionButton = page.locator('[data-research-request]');
+    await more.click();
+    await expect(commands.getByRole('button')).toHaveText(['Clone card', 'Research']);
+    await commands.screenshot({ path: info.outputPath('research-menu.png') });
+    await commands.getByRole('button', { name: 'Research', exact: true }).press('Enter');
+    await expect(more).toHaveAttribute('aria-expanded', 'false');
+    await expect(more).toBeFocused();
+    await expect(sectionButton).toBeDisabled();
+    await more.click();
+    await expect(commands.getByRole('button')).toHaveText(['Clone card']);
+    release();
+    await expect(page.locator('[data-research-status]')).toContainText('Research is queued');
+    await expect(commands.getByRole('button')).toHaveText(['Clone card']);
+
+    // The menu is still open when the worker reports a final failure.
+    saved.researchProgress = { state: 'failed' };
+    status = { state: 'failed', progress: saved.researchProgress, requestToken: 'retry' };
+    await commands.getByRole('button', { name: 'Retry research', exact: true }).click();
+    await expect(more).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('[data-research-status]')).toHaveText('Researching…');
+    await more.click();
+    await expect(commands.getByRole('button')).toHaveText(['Clone card']);
+    saved.researchProgress = { state: 'failed' };
+    status = { state: 'failed', progress: saved.researchProgress }; // No longer eligible.
+    await expect(page.locator('[data-research-status]')).toContainText('Research did not finish');
+    await expect(commands.getByRole('button')).toHaveText(['Clone card']);
+    await expect(draft).toHaveValue('Owner draft stays here');
+    expect(posts).toEqual([['POST', 'first +/?', null], ['POST', 'retry', null]]);
+    expect(requests.filter(r => r.path === '/api/v1/board/cards/card_test' && r.method !== 'GET')).toEqual([]);
+});
+
+test('card research from More actions on a tracker card expedites the scheduled retry', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 910 });
+    const dueUtc = new Date(Date.now() + 60000).toISOString().replace('Z', '1234Z');
+    let saved;
+    await openBoard(page, { onCard: card => {
+        saved = card;
+        Object.assign(card, { sessions: [], remoteProvider: 'jira', remoteIssueKey: 'DEMO-42',
+            researchProgress: { state: 'queued', retry: true, dueUtc } });
+    } });
+    const posts = [];
+    await page.route('**/api/v1/board/cards/card_test/research**', route => {
+        if (route.request().method() === 'POST') {
+            const url = new URL(route.request().url());
+            posts.push([url.pathname, url.searchParams.get('dueUtc')]);
+            saved.researchProgress = { state: 'queued' };
+        }
+        return route.fulfill({ json: { state: 'queued', progress: saved.researchProgress } });
+    });
+    await page.locator('.board-card').click();
+    const more = page.getByRole('button', { name: 'More actions', exact: true });
+    await more.click();
+    const commands = page.getByRole('group', { name: 'More actions', exact: true });
+    await expect(commands.getByRole('button')).toHaveText(['Retry research']);
+    await commands.getByRole('button').click();
+    await expect(page.locator('[data-research-status]')).toContainText('Research is queued');
+    await expect(more).toBeHidden();
+    expect(posts).toEqual([['/api/v1/board/cards/card_test/research/send-now', dueUtc]]);
+});
+
 test('card research refresh keeps findings and history through failure, then retries without saving edits', async ({ page }, info) => {
     await page.setViewportSize({ width: 390, height: 910 });
     let saved;
@@ -207,6 +286,9 @@ test('card research refresh keeps findings and history through failure, then ret
     expect(tokens).toEqual(['first', 'second']);
     // Agent activity can remove the action even when the last attempt and its badge never change.
     await expect(section.getByRole('button', { name: 'Research again' })).toBeVisible();
+    await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    await expect(page.getByRole('group', { name: 'More actions' }).getByRole('button')).toHaveText(['Clone card']);
+    await page.keyboard.press('Escape');
     saved.sessions = [{ id: 'work', displayName: 'Started work', cli: 'codex', active: false }];
     status.requestToken = null;
     await page.evaluate(() => window.app.boardController.refreshSessionActivity());
@@ -2673,7 +2755,14 @@ const moveTargets = [
 for (const width of [1440, 390]) test(`cross-project move previews sharing and reopens the transferred card at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 950 });
     let current, moved;
-    await openBoard(page, { onCard: card => { current = card; card.sessions = []; } });
+    await openBoard(page, { onCard: card => {
+        current = card;
+        if (width === 390) {
+            card.agentMade = true;
+            card.agentMadeSessionId = card.sessions[0].id;
+            card.sessions[0].origin = 'mcp';
+        } else card.sessions = [];
+    } });
     await page.route('**/api/v1/board/move-destinations', route => route.fulfill({ json: moveTargets }));
     await page.route('**/api/v1/board/cards/card_test/move-preview?**', route =>
         route.fulfill({ json: { destination: moveTargets[2], automations: [] } }));

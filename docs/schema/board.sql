@@ -41,6 +41,9 @@ CREATE INDEX IX_BoardCards_Column ON BoardCards(ColumnId, Position);
 -- index IX_BoardCards_PostProcessPending
 CREATE INDEX IX_BoardCards_PostProcessPending ON BoardCards(ColumnId) WHERE PostProcessed = 0;
 
+-- index IX_BoardCards_ResearchAll
+CREATE INDEX IX_BoardCards_ResearchAll ON BoardCards(ProjectPath COLLATE NOCASE, CreatedUTC, Id) WHERE DeletedUTC IS NULL;
+
 -- index IX_BoardCards_ResearchQueue
 CREATE INDEX IX_BoardCards_ResearchQueue ON BoardCards(ProjectPath COLLATE NOCASE, CreatedUTC, Id) WHERE DeletedUTC IS NULL AND AgentMade = 0;
 
@@ -210,7 +213,7 @@ CREATE TABLE BoardCardOptions ( CardId TEXT PRIMARY KEY REFERENCES BoardCards(Id
 CREATE TABLE BoardCardSequences ( ProjectPath TEXT PRIMARY KEY COLLATE NOCASE, LastNumber INTEGER NOT NULL );
 
 -- table BoardCardSessions
-CREATE TABLE BoardCardSessions ( SessionId TEXT PRIMARY KEY, CardId TEXT NOT NULL REFERENCES BoardCards(Id) ON DELETE CASCADE, TabId TEXT NULL, Selection TEXT NOT NULL, Cli TEXT NOT NULL, DisplayName TEXT NOT NULL, Origin TEXT NOT NULL, CreatedUTC TEXT NOT NULL );
+CREATE TABLE BoardCardSessions ( SessionId TEXT PRIMARY KEY, CardId TEXT NOT NULL REFERENCES BoardCards(Id) ON DELETE CASCADE, TabId TEXT NULL, Selection TEXT NOT NULL, Cli TEXT NOT NULL, DisplayName TEXT NOT NULL, Origin TEXT NOT NULL, CreatedUTC TEXT NOT NULL , CreationOnly INTEGER);
 
 -- table BoardCards
 CREATE TABLE BoardCards ( Id TEXT PRIMARY KEY, ProjectPath TEXT NOT NULL, Number INTEGER NOT NULL, ColumnId TEXT NOT NULL REFERENCES BoardColumns(Id), Position INTEGER NOT NULL, Title TEXT NOT NULL, Description TEXT NOT NULL DEFAULT '', Assignee TEXT NULL, Priority TEXT NOT NULL DEFAULT 'medium', Type TEXT NOT NULL DEFAULT 'task', Points INTEGER NULL, Tags TEXT NOT NULL DEFAULT '[]', Blocked INTEGER NOT NULL DEFAULT 0, CreatedUTC TEXT NOT NULL, UpdatedUTC TEXT NOT NULL, Flagged INTEGER NOT NULL DEFAULT 0, CardKey TEXT, DeletedUTC TEXT, DisplayId TEXT, AgentMade INTEGER NOT NULL DEFAULT 0, AgentMadeBy TEXT, AgentMadeSessionId TEXT, WorkflowMode TEXT, ManagerSelection TEXT, ManagerOptionsJson TEXT, Pinned INTEGER, RemoteCreated INTEGER, PostProcessed INTEGER NOT NULL DEFAULT 1, GhostReason TEXT, ResearchAgentEligible INTEGER, UNIQUE(ProjectPath, Number) );
@@ -261,7 +264,7 @@ CREATE TABLE BoardDeletedComments ( CommentId TEXT PRIMARY KEY REFERENCES BoardC
 CREATE TABLE BoardDeletedTrackerItems ( Provider TEXT NOT NULL, ConnectionId TEXT NOT NULL, ItemId TEXT NOT NULL, CardId TEXT NOT NULL, ProjectPath TEXT NOT NULL, DeletedUTC TEXT NOT NULL, PRIMARY KEY (Provider, ConnectionId, ItemId) );
 
 -- table BoardDesktopActivity
-CREATE TABLE BoardDesktopActivity ( CardId TEXT NOT NULL, ClientId TEXT NOT NULL, ClientLabel TEXT NOT NULL, ExpiresUTC TEXT NOT NULL, EndedUTC TEXT, PRIMARY KEY (CardId, ClientId) );
+CREATE TABLE BoardDesktopActivity ( CardId TEXT NOT NULL, ClientId TEXT NOT NULL, ClientLabel TEXT NOT NULL, ExpiresUTC TEXT NOT NULL, EndedUTC TEXT, CreationOnly INTEGER, PRIMARY KEY (CardId, ClientId) );
 
 -- table BoardDisplaySequences
 CREATE TABLE BoardDisplaySequences ( ProjectPath TEXT NOT NULL COLLATE NOCASE, Prefix TEXT NOT NULL COLLATE NOCASE, LastNumber INTEGER NOT NULL, PRIMARY KEY (ProjectPath, Prefix) );

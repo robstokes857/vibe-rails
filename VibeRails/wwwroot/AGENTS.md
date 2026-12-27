@@ -23,7 +23,7 @@ The saved card's Research section offers **Research now** for a first request, *
 again** for a refresh and **Retry research** after a final failure (VIBE-439). The status
 response includes `requestToken` only when a fresh round is available. Send it unchanged to
 `POST …/research/request`. During a countdown use the existing Send now route with
-`dueUtc`, including for **Retry now**. Both controls share a submission guard. Recheck
+`dueUtc`, including for **Retry now**. The section, badge and More actions menu share a submission guard. Recheck
 status after a request, a saved edit, a research version change or a change in agent
 activity. Preserve drafts and earlier findings through queued, running and failed attempts.
 Keep the source disclosure available beside the action.
@@ -78,8 +78,9 @@ The rules are in DESIGN_SYSTEM.md ("Card identity and cloning", "Card descriptio
   resized, lifts that cap to measure and puts the panel's scroll position back; it must never run
   for the panel's own scroll events, or the panel returns to its first row on every wheel tick
   and its end cannot be reached (VIBE-409 review). A menu opens at its first row. **Clone card**
-  is its one command today; a shared or tracker card has no menu. Add a card command there, not
-  as a button in the rail.
+  comes first where available. The Research section supplies **Research** for an eligible card
+  that never queued or **Retry research** after a failure, including during the automatic retry
+  countdown. Tracker cards can offer research alone. Shared cards and drafts have no menu.
 - **Rail order.** Maker and ghost recheck (only when they apply), the fields, **Linked cards**,
   Discuss this card, the two switches, then the rest.
 - **Description toolbar.** One row: Code, Attach, **Variables** (`composerMarkup({ variables:
@@ -323,7 +324,8 @@ starting a different session clears local state. Clearing the card flag clears i
 `board-card-organize.js` renders the saved card's **Move or merge** section. Its
 `board-move-picker.js` loads the writable local Project, Board and Lane selectors on demand.
 Confirm the destination, publication implications and lane Automation count, offer research
-refresh for cross-project moves and keep drafts intact. The server resolves the project from
+refresh for cross-project moves and keep drafts intact. A creator's automatic MCP link can
+still qualify for research. The store checks for subsequent work. The server resolves the project from
 the selected board and lane IDs. After a transfer, refresh the open project and display the card
 in the local cross-project editor. Dispose the pickers on close/replacement/unload. The existing
 navbar **Sign in** opens the device approval flow when signed out. The top navigation is the

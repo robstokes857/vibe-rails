@@ -1081,18 +1081,19 @@ see [the component contract](VibeRails/Services/ReviewRequests/README.md).
 
 ### Automatic card research (VIBE-398)
 
-Research runs automatically for new human-created cards with a linked account, including
-synced browser creations and Jira or Azure DevOps imports. The Board discloses that selected
+Research runs automatically with a linked account for new cards created by people or agents,
+including synced browser and MCP creations and Jira or Azure DevOps imports. The Board discloses that selected
 card details, project and Board context, related discussion, attachments and relevant text files go through viberails.ai to
 OpenAI and that viberails.ai retains these exchanges. No Pro plan or Board switch is required.
-An upgrade does not enqueue previously unresearched old cards. Agent creations and shared
-copies are excluded. The root-only status, Send now and request routes require both dashboard
+An upgrade does not enqueue previously unresearched old cards. Read-only shared copies and
+remote cards without the creation marker are excluded. The root-only status, Send now and request routes require both dashboard
 credentials and derive the project server-side. Both POSTs require a linked account. Send now
 matches the displayed deadline to an eligible countdown. A request starts a new round on one
 idle card, including an older card or one that exhausted its retry. The status response's
 `requestToken` checks the saved edit, research version and last attempt for concurrency. It grants no access.
 The store validates and queues atomically. Claims recheck source eligibility, description
-length and absence of agent work. The worker rechecks account access and retains the same
+length and absence of agent work. An automatic creator link or presence mark alone does
+not establish that work started. The worker rechecks account access and retains the same
 attempt limit per round. Claims and results stay behind `IBoardStore`.
 The fixed HTTPS `/api/v1/board-research/step` endpoint receives a header-only Integrations API key;
 the client disables redirects/cookies/retries, bounds responses to 128 KiB and each exchange to

@@ -837,7 +837,10 @@ for data limits, vendor provenance, themes/CSP, lifecycle and regression tests.
 
 ### Vibe Board
 
-The open root backend automatically researches new human-created cards with a linked account.
+With a linked account, the open root backend automatically researches new cards created by
+people or agents. This includes marked hosted creations after sync and tracker imports.
+The automatic session link or desktop presence from MCP creation records attribution. An
+explicit attachment or subsequent tracked write counts as starting work.
 Research is free and has no per-board switch. **Send now** wakes the same worker and
 prioritizes the saved card for its pending attempt. A manual request on an idle card starts a
 fresh round through that queue, including after the automatic retry fails. The saved edit
