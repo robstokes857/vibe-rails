@@ -511,7 +511,10 @@ public class McpServerHttpTests : IAsyncLifetime
         var result = await client.CallToolAsync("add_board_comment", new Dictionary<string, object?> { ["body"] = "Started", ["card"] = "author-card" }, cancellationToken: ct);
 
         Assert.Contains(" as Codex at ", Assert.Single(result.Content.OfType<TextContentBlock>()).Text);
-        Assert.Equal(BoardAuthor.Agent("Codex", "Codex", null), written);
+        Assert.NotNull(written);
+        // Desktop provenance is local to the connection, separate from the visible author and terminal session.
+        Assert.False(string.IsNullOrWhiteSpace(written.DesktopClientId));
+        Assert.Equal(BoardAuthor.Agent("Codex", "Codex", null), written with { DesktopClientId = null });
         Assert.True(syncToJira);
         await client.CallToolAsync("add_board_comment", new Dictionary<string, object?>
             { ["body"] = "Started", ["card"] = "author-card", ["syncToJira"] = false }, cancellationToken: ct);
