@@ -77,9 +77,10 @@ public sealed partial class BoardStore
 
     // Admit a pre-upgrade card only on explicit request. A transfer refresh (step zero with no
     // run) survives edits. A request in the card dialog is valid only for the matching saved edit.
-    private const string ResearchNewCardSql = """
+    private const string AgentResearchCutoffSql = "(SELECT AppliedUTC FROM SchemaMigrations WHERE Component = 'board-research' AND Version = 7)";
+    private const string ResearchNewCardSql = $"""
         (CASE WHEN c.AgentMade = 1 THEN
-            c.CreatedUTC >= (SELECT AppliedUTC FROM SchemaMigrations WHERE Component = 'board-research' AND Version = 7)
+            c.CreatedUTC >= {AgentResearchCutoffSql}
             AND NOT EXISTS (SELECT 1 FROM BoardAgentResearchRuns legacy WHERE legacy.CardId = c.Id)
         ELSE c.CreatedUTC >= (SELECT AppliedUTC FROM SchemaMigrations WHERE Component = 'board-research' AND Version = 4) END)
         """;
@@ -99,14 +100,24 @@ public sealed partial class BoardStore
     private static readonly string ResearchDescribedSql =
         $"length(trim(c.Description, ' ' || char(9, 10, 13))) >= {ResearchMinimumDescription}";
 
-    // MCP attributes the card to its creator before work starts. A later write or explicit
-    // attachment ends that exception. A launch can also refine an early MCP link in place.
-    private const string ResearchWorkStartedSql = """
-        (EXISTS (SELECT 1 FROM BoardCardSessions w WHERE w.CardId = c.Id
-                AND (w.Origin <> 'mcp' OR w.CreationOnly IS NOT 1))
-            OR EXISTS (SELECT 1 FROM BoardAdditionalCardSessions w WHERE w.CardId = c.Id)
+    // Older MCP links have no marker. Only the recorded creator's own pre-upgrade link can
+    // be attribution. The creation cutoff still keeps those cards out of the automatic queue.
+    // An explicit work mark (0) or a launch that refined the origin always wins. Creator
+    // progress and commits also count when the old link or an unlinked card has no marker.
+    private const string ResearchSessionWorkSql = $"""
+        (w.Origin <> 'mcp' OR COALESCE(w.CreationOnly,
+            c.AgentMade = 1 AND w.SessionId IS c.AgentMadeSessionId AND w.CreatedUTC < {AgentResearchCutoffSql}, 0) <> 1)
+        """;
+    private const string ResearchWorkStartedSql = $"""
+        (c.ResearchWorkStarted IS 1
+            OR EXISTS (SELECT 1 FROM BoardCardSessions w WHERE w.CardId = c.Id AND {ResearchSessionWorkSql})
+            OR EXISTS (SELECT 1 FROM BoardAdditionalCardSessions w WHERE w.CardId = c.Id AND {ResearchSessionWorkSql})
             OR EXISTS (SELECT 1 FROM BoardDesktopActivity w WHERE w.CardId = c.Id
                 AND w.ClientId <> 'creator' AND w.CreationOnly IS NOT 1)
+            OR (c.AgentMadeSessionId IS NOT NULL AND (
+                EXISTS (SELECT 1 FROM BoardComments w WHERE w.CardId = c.Id AND w.SessionId = c.AgentMadeSessionId
+                    AND w.AuthorKind = 'agent' AND w.Kind IN ('comment','note'))
+                OR EXISTS (SELECT 1 FROM BoardSessionCommits w WHERE w.CardId = c.Id AND w.SessionId = c.AgentMadeSessionId)))
             OR EXISTS (SELECT 1 FROM BoardLaunchEvents w WHERE w.CardId = c.Id AND w.RunId IS NOT NULL))
         """;
 

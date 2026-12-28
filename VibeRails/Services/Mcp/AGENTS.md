@@ -79,8 +79,14 @@ Presence failures must not turn an already-committed card write into a reported 
 
 Cards created through MCP qualify for automatic research. The implicit terminal link and
 desktop activity from creation are marked `CreationOnly`. They still provide normal defaults,
-attribution and presence. A heartbeat preserves that distinction. An explicit attachment or
-a later tracked write counts as work and prevents new research attempts.
+attribution and presence. The creator's edits, file attachments, lane moves, ordinary session
+links and heartbeats preserve that distinction, including on an additional card. Call
+`attach_board_session` with `work=true` when starting authorized implementation, even if you
+created or already attached to the card. A discussion needs explicit user authorization first.
+Another terminal, a work declaration, a code link from the attached creator or a progress
+comment prevents new attempts. A local MCP comment records work even when the writer has
+a different default card. Cross-project writes still leave the caller's default and live
+desktop presence alone. An explicit attachment can start presence there.
 
 The in-process stdio host renews a 90-second lease every 20 seconds while its MCP connection
 lives; normal EOF stops the host and ends its marks, and crashes expire without a daemon.

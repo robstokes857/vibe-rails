@@ -231,7 +231,11 @@ public sealed partial class BoardStoreTests : IDisposable
         await legacy.OpenAsync(Ct);
         await using var command = legacy.CreateCommand();
         // Model board/9 in this disposable fixture; the old table and its data remain in place.
-        command.CommandText = "DROP TABLE BoardAdditionalCardSessions; DELETE FROM SchemaMigrations WHERE Component = 'board' AND Version = 10;";
+        command.CommandText = """
+            DROP TABLE BoardAdditionalCardSessions;
+            DELETE FROM SchemaMigrations WHERE Component = 'board' AND Version = 10;
+            DELETE FROM SchemaMigrations WHERE Component = 'board-research' AND Version = 8;
+            """;
         await command.ExecuteNonQueryAsync(Ct);
         var upgraded = new BoardStore(_connectionString, _connectionString);
         await upgraded.LinkSessionAsync(_project, second.Id, "sess-old", null, "base:codex", "codex", "Codex", BoardSessionRecord.McpOrigin, Ct);
@@ -725,7 +729,10 @@ public sealed partial class BoardStoreTests : IDisposable
         await connection.OpenAsync(Ct);
         await using var legacy = connection.CreateCommand();
         // Even inconsistent links written outside the service must not fan out across projects.
-        legacy.CommandText = "INSERT INTO BoardAdditionalCardSessions SELECT SessionId, $foreign, TabId, Selection, Cli, DisplayName, Origin, CreatedUTC FROM BoardCardSessions WHERE SessionId = 'shared';";
+        legacy.CommandText = """
+            INSERT INTO BoardAdditionalCardSessions (SessionId, CardId, TabId, Selection, Cli, DisplayName, Origin, CreatedUTC)
+            SELECT SessionId, $foreign, TabId, Selection, Cli, DisplayName, Origin, CreatedUTC FROM BoardCardSessions WHERE SessionId = 'shared';
+            """;
         legacy.Parameters.AddWithValue("$foreign", outside.Id);
         await legacy.ExecuteNonQueryAsync(Ct);
         const string sha = "89abcdef0123456789abcdef0123456789abcdef";

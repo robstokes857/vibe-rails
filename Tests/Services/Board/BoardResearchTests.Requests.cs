@@ -6,6 +6,64 @@ namespace Tests.Services.Board;
 
 public sealed partial class BoardResearchTests
 {
+    [Theory]
+    [InlineData("different-terminal")]
+    [InlineData("launch")]
+    [InlineData("progress")]
+    [InlineData("commit")]
+    public async Task OlderCreatorAttributionDoesNotOverrideEvidenceOfWork(string evidence)
+    {
+        var card = await CardAsync(agent: true);
+        await store.LinkSessionAsync(root, card.Id, evidence == "different-terminal" ? "worker" : "maker",
+            null, "base:codex", "Codex", "Codex", evidence == "launch" ? "launch" : "mcp", Ct);
+        await SqlAsync("""
+            UPDATE BoardCards SET CreatedUTC = $old, AgentMadeSessionId = 'maker';
+            UPDATE BoardCardSessions SET CreatedUTC = $old, CreationOnly = NULL;
+            """, ("$old", Ago(TimeSpan.FromDays(1))));
+        if (evidence == "progress")
+        {
+            await store.AddCommentAsync(root, card.Id, BoardAuthor.Agent("Codex", "codex", "maker"), "Started work.", Ct);
+            await SqlAsync("UPDATE BoardCards SET ResearchWorkStarted = NULL");
+        }
+        if (evidence == "commit")
+            await SqlAsync("""
+                INSERT INTO BoardSessionCommits (CardId, Sha, SessionId, RepositoryPath, RecordedUTC)
+                VALUES ($card, $sha, 'maker', $root, $at);
+                """, ("$card", card.Id), ("$sha", new string('a', 40)), ("$root", root), ("$at", Ago(TimeSpan.FromHours(1))));
+        Assert.Null((await store.GetResearchStatusAsync(root, card.Id, Ct))!.RequestToken);
+        Assert.Empty(await store.GetResearchCandidatesAsync(root, Ct));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OlderCreatorLinkAllowsOneRequestedCardWithoutQueuingTheBacklog(bool additional)
+    {
+        var card = await CardAsync(agent: true);
+        var other = await CardAsync(agent: true);
+        if (additional)
+            await store.LinkSessionAsync(root, other.Id, "maker", null, "base:codex", "Codex", "Codex", "launch", Ct);
+        await store.LinkSessionAsync(root, card.Id, "maker", null, "base:codex", "Codex", "Codex", "mcp", Ct);
+        // The previous desktop stored the creator's ID, but left no creation-only marker.
+        await SqlAsync("""
+            UPDATE BoardCards SET CreatedUTC = $old, AgentMadeSessionId = 'maker';
+            UPDATE BoardCardSessions SET CreatedUTC = $old, CreationOnly = NULL;
+            UPDATE BoardAdditionalCardSessions SET CreatedUTC = $old, CreationOnly = NULL;
+            """, ("$old", Ago(TimeSpan.FromDays(1))));
+        Assert.Empty(await store.GetResearchCandidatesAsync(root, Ct));
+        var idle = (await store.GetResearchStatusAsync(root, card.Id, Ct))!;
+        Assert.NotNull(idle.RequestToken);
+        await store.RequestResearchAsync(root, card.Id, idle.RequestToken, Ct);
+        Assert.Equal([card.Id], await store.GetResearchCandidatesAsync(root, Ct));
+        Assert.Equal(new BoardResearchProgress("queued"), await ProgressAsync(card));
+        var claim = await store.ClaimResearchAsync(root, card.Id, Ct);
+        Assert.NotNull(claim);
+        Assert.True(await store.FinishResearchAsync(claim, "complete", "Findings", [], 2, 1, null, Ct));
+        Assert.NotNull((await store.GetResearchStatusAsync(root, card.Id, Ct))!.RequestToken);
+        await store.MarkCreatorSessionWorkingAsync(root, card.Id, "maker", Ct);
+        Assert.Null((await store.GetResearchStatusAsync(root, card.Id, Ct))!.RequestToken);
+    }
+
     [Fact]
     public async Task OnDemandResearchAdmitsOnlyTheSelectedOlderCardAndOnlyOnceAcrossWindows()
     {

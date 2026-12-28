@@ -46,11 +46,14 @@ public sealed partial class BoardTool
             var author = await store.FindSessionAuthorAsync(sessionId, cancellationToken);
             if (author is not null) return author;
         }
-        if (server is null) return BoardAuthor.Agent("Agent", null, sessionId);
-        var client = ClientAuthor(server.ClientInfo, sessionId);
-        if (client is not null || desktopActivity?.IsDesktop != true) return client;
-        var name = desktopName ?? await desktopActivity.GetDeclaredNameAsync(server, cancellationToken);
-        return CleanClientLabel(name) is { } label ? BoardAuthor.Agent(label, null, null) : null;
+        var client = server is null ? BoardAuthor.Agent("Agent", null, sessionId) : ClientAuthor(server.ClientInfo, sessionId);
+        if (desktopActivity?.IsDesktop != true) return client;
+        if (client is null && server is not null)
+        {
+            var name = desktopName ?? await desktopActivity.GetDeclaredNameAsync(server, cancellationToken);
+            if (CleanClientLabel(name) is { } label) client = BoardAuthor.Agent(label, null, null);
+        }
+        return client is null ? null : client with { DesktopClientId = desktopActivity.ClientId(server, client.Label) };
     }
 
     /// <summary>

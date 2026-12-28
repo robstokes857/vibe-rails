@@ -2,7 +2,7 @@
 
 Research runs automatically for new cards created by people or agents. A linked viberails.ai account with
 remote access and an open root backend are required. There is no Board switch or Pro requirement.
-The new-card editor and Board settings explain that selected card details, project and Board
+The new and saved card editors explain that selected card details, project and Board
 context, attachments, related discussion and relevant text files go through viberails.ai to
 OpenAI. viberails.ai retains the exchanges. All eligible cards, including imported issues,
 can use working files, other projects and personal folders when the relay supports sources.
@@ -53,10 +53,12 @@ Non-Git projects support attachments and local file reads.
   or died mid-run) is tried once more a minute after it ended. This limit applies to each
   round, including one requested by the user. A provider call is never replayed within an
   attempt. A failed refresh keeps the previous findings and their history.
-- **Agent work.** Research never holds a launch. Creating a card over MCP can automatically
-  link the creator's terminal or record desktop presence. Neither that attribution nor its
-  heartbeat starts work. A later tracked write, explicit attachment, Start work, Chat or a
-  lane run blocks new attempts, including retries and refreshes. An attempt
+- **Agent work.** Research never holds a launch. The creator can link their own MCP terminal
+  or desktop client and finish editing the card, attach files or move the draft between lanes,
+  even when the terminal already has a default card. The quiet period follows the saved edit.
+  Pass `work=true` to `attach_board_session` when starting authorized implementation.
+  Another terminal, a work declaration, a local agent progress comment, Start work, Chat or
+  a lane run blocks new attempts, including retries and refreshes. An attempt
   already running can finish. The claim remembers the latest research version, including when
   there was none. If someone edits or removes the research before completion, the result is
   marked `stale` with reason `research_changed`. Usage is recorded and the newer findings or
@@ -189,8 +191,11 @@ all live cards and sets a separate cutoff for agent creations. This preserves th
 queue without sending an agent backlog on upgrade. Explicitly requesting
 research on a project transfer admits that individual older card to the normal queue.
 A manual request admits just the selected older card for its current saved edit.
-Hosted cards keep their
-original creation time. A card with an existing attempt retains its retry and change rules.
+For older MCP links that predate the creation marker, only the recorded creator's terminal
+can qualify as attribution. `board-research/8` adds the nullable marker to additional session
+links and records local agent progress on the card independently of a session link.
+Neither field needs a backfill. Hosted cards keep their original creation time.
+A card with an existing attempt retains its retry and change rules.
 No legacy `BoardResearchSettings` row is read or updated. Older versions can still use the
 table. The Board settings GET and PUT routes for research are retired.
 
@@ -217,7 +222,8 @@ Its `syncToJira=false` metadata prevents automatic tracker delivery. Research st
 local. Sources actually read are listed separately from model-written findings.
 See [Research versions](#research-versions-agents-keep-it-current-vibe-410).
 
-The tile and the open card show the same desktop-only progress. The activity batch carries
+The tile and the open card show the same desktop-only progress. When a Board refresh
+discovers new cards after the activity read, it checks those tiles immediately. The activity batch carries
 `researchProgress` and the card's research status carries `progress`. Both use the store's
 eligibility rules. The countdown ends at `dueUtc`, the earliest claim time, including the
 one-minute retry delay if applicable. The badge stays queued until the worker claims the card.

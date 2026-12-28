@@ -6,7 +6,7 @@ const IMAGE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAw
 const DESCRIPTION = 'Repro screenshot\n![Screenshot.png](attachment:att_image)\n<img src=x onerror="window.__injected=true">';
 
 for (const width of [1440, 390]) {
-    test(`card research disclosure has no opt-out at ${width}px`, async ({ page }, testInfo) => {
+    test(`card research stays out of Board settings at ${width}px`, async ({ page }) => {
         await page.setViewportSize({ width, height: 950 });
         await openBoard(page);
         let settingsRequests = 0;
@@ -15,23 +15,21 @@ for (const width of [1440, 390]) {
             return route.fulfill({ status: 404 });
         });
         await page.getByRole('button', { name: 'Board settings', exact: true }).click();
-        await expect(page.getByLabel('Automatically research new cards')).toHaveCount(0);
-        await expect(page.locator('#board-research-disclosure')).toContainText('automatically researches');
-        await expect(page.locator('#board-research-disclosure')).toContainText('OpenAI');
-        await expect(page.locator('#board-research-disclosure')).toContainText('uncommitted files, other projects and personal folders');
-        await expect(page.locator('#board-research-disclosure')).toContainText('files ignored by Git and protected paths');
-        await expect(page.locator('#board-research-disclosure')).toContainText('Board members can see synced findings');
-        await page.screenshot({ path: testInfo.outputPath(`research-settings-${width}.png`) });
-        const summary = page.getByText('Which cards get researched and when?', { exact: true });
-        await summary.press('Enter');
-        await expect(page.getByText('Research covers new cards you or an agent create here', { exact: false })).toBeVisible();
+        const settings = page.locator('[data-board-board-editor]');
+        await expect(settings).toBeVisible();
+        await expect(settings).not.toContainText(/Automatic card research|Which cards get researched|automatically researches|OpenAI/);
+        await expect(settings.getByLabel('Automatically research new cards')).toHaveCount(0);
         expect(settingsRequests).toBe(0);
     });
 
     test(`card research automatic status and results preserve drafts at ${width}px`, async ({ page }, testInfo) => {
         await page.setViewportSize({ width, height: 950 });
         let saved;
-        await openBoard(page, { onCard: card => { saved = card; } });
+        await openBoard(page, { onCard: card => {
+            saved = card;
+            card.displayId = 'WORKFLOW-4';
+            card.key = 'DEMO-ABCDE12345-4';
+        } });
         let research = { state: 'waiting', reason: 'description' };
         let reads = 0;
         const methods = [];
@@ -43,11 +41,20 @@ for (const width of [1440, 390]) {
         await page.locator('.board-card').click();
         const editor = page.locator('[data-board-card-editor]');
         const description = editor.locator('[data-board-composer="description"] textarea');
-        await description.fill('Unsaved owner changes');
+        const draft = 'Unsaved owner changes\n'.repeat(80);
+        await description.fill(draft);
+        const section = editor.locator('[data-card-research]');
         const status = editor.locator('[data-research-status]');
         await expect(status).toHaveText('Research starts once the description has at least 20 characters.');
         // The saved description is still too short, even while editing a longer draft.
         await expect(editor.locator('[data-research-request]')).toBeHidden();
+        const disclosure = section.getByText('Research uses the saved card. What gets shared?');
+        const sources = section.getByText(/A linked viberails\.ai account is required/);
+        await expect(disclosure).toBeVisible();
+        await disclosure.press('Enter');
+        await expect(sources).toBeVisible();
+        await expect(sources).toContainText('uncommitted files, other projects and personal folders');
+        await expect(sources).toContainText('OpenAI through viberails.ai, which retains these exchanges');
         const badge = page.locator('.modal-header [data-research-badge]');
         await expect(badge).toHaveCount(0);
         research = { state: 'queued', progress: { state: 'queued', dueUtc: new Date(Date.now() + 15000).toISOString() } };
@@ -55,9 +62,16 @@ for (const width of [1440, 390]) {
         await expect(editor.getByRole('button', { name: 'Research now' })).toBeVisible();
         await expect(badge).toHaveText(/^Research in \d+s$/);
         await expect(badge.locator('.vb-spinner')).toHaveCount(0);
-        research = { state: 'running', progress: { state: 'running' } };
-        await expect(status).toHaveText('Researching…');
-        await expect(badge).toHaveText('Researching card');
+        research = { state: 'running', progress: { state: 'running', startedUtc: new Date(Date.now() - 65000).toISOString(), step: 3, sourceCount: 2 } };
+        await expect(status).toContainText('Step 3 · 2 sources read');
+        await expect(status).toHaveCSS('font-weight', '600');
+        await expect(editor.locator('[data-research-request]')).toBeHidden();
+        await expect(sources).toBeVisible();
+        await disclosure.press('Enter');
+        await expect(sources).toBeHidden();
+        await expect(badge).toHaveText(/^Researching step 3 · 1:\d\d$/);
+        await editor.locator('.board-editor-scroll').evaluate(scroll => { scroll.scrollTop = scroll.scrollHeight; });
+        await expect(badge).toBeInViewport({ ratio: 1 });
         await expect(badge.locator('.vb-spinner')).toBeVisible();
         const header = page.locator('.board-card-modal-dialog .modal-header');
         for (const size of width === 390 ? [320, 375, 390] : [768, 1024, 1440]) {
@@ -76,11 +90,12 @@ for (const width of [1440, 390]) {
             text: brief, createdAt: '2026-12-10T15:41:00Z' } };
         research = { state: 'complete', brief, inputTokens: 200, outputTokens: 40,
             progress: { state: 'complete', endedUtc: new Date().toISOString() } };
-        const section = editor.locator('[data-card-research]');
         const findings = section.locator('[data-research-findings] .board-comment');
         await expect(findings).toHaveCount(1); // the editor reads the card again when new findings are saved
         await expect(badge).toHaveText('Research complete');
-        await expect(status).toHaveText('Check these findings against your current working files. Used 200 input and 40 output tokens.');
+        await expect(status).toHaveText('Research complete. Check these findings against your current working files. Used 200 input and 40 output tokens.');
+        await expect(status).not.toHaveCSS('font-weight', '600');
+        await expect(disclosure).toBeVisible();
         await expect(findings.locator('.board-comment-author')).toHaveText('Card research');
         await expect(section.locator('[data-research-history]')).toBeHidden();
         await expect(findings.locator('h2')).toHaveText(['Findings', 'Starting points']);
@@ -103,7 +118,8 @@ for (const width of [1440, 390]) {
         });
         expect(tops.research - tops.composer).toBeLessThanOrEqual(24);
         expect(tops.research).toBeLessThan(tops.attachments);
-        await expect(description).toHaveValue('Unsaved owner changes');
+        await expect(description).toHaveValue(draft);
+        await section.scrollIntoViewIfNeeded();
         expect(await page.evaluate(() => window.researchXss)).toBeUndefined();
         expect(new Set(methods)).toEqual(new Set(['GET']));
         await page.screenshot({ path: testInfo.outputPath(`research-result-${width}.png`) });
@@ -143,6 +159,7 @@ test('card research on demand queues one saved card and resumes progress on reop
     expect((await request.boundingBox()).width).toBeCloseTo(width, 0);
     release();
     await expect(request).toBeHidden();
+    await expect(section.getByText(/A linked viberails\.ai account is required/)).toBeVisible();
     await expect(tile.locator('[data-research-badge]')).toHaveText('Research queued');
     await page.evaluate(() => window.app.closeModal());
     saved.researchProgress = { state: 'running', step: 2, sourceCount: 1, startedUtc: new Date().toISOString() };
@@ -301,9 +318,13 @@ for (const [width, provider] of [[1440, 'jira'], [390, 'ado']]) {
         await page.setViewportSize({ width, height: 900 });
         await page.emulateMedia({ reducedMotion: width < 400 ? 'reduce' : 'no-preference' });
         let saved;
-        const requests = await openBoard(page, { onCard: card => {
+        const columns = ['Ready', 'Build', 'Review', 'Test', 'Done'].map((name, position) => ({
+            id: position ? `col_${position}` : 'col_ready', name, position, boardId: 'brd_main'
+        }));
+        const requests = await openBoard(page, { columns, onCard: card => {
             saved = card;
-            card.displayId = 'VIBE-424';
+            card.displayId = 'WORKFLOW-4';
+            card.agentMade = true;
             card.remoteProvider = provider;
             card.remoteIssueKey = provider === 'jira' ? 'DEMO-42' : '42';
             card.researchProgress = { state: 'queued', dueUtc: new Date(Date.now() + 15000).toISOString() };
@@ -314,11 +335,12 @@ for (const [width, provider] of [[1440, 'jira'], [390, 'ado']]) {
         const initial = await badge.textContent();
         await expect(badge).not.toHaveText(initial);
         await expect(badge.locator('.vb-spinner')).toHaveCount(0);
+        expect(await tile.locator('.board-key').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
         await tile.screenshot({ path: testInfo.outputPath(`countdown-${width}.png`) });
         saved.researchProgress = { state: 'queued', dueUtc: new Date(Date.now() - 1000).toISOString() };
         await expect(badge).toHaveText('Research queued');
-        saved.researchProgress = { state: 'running' };
-        await expect(badge).toHaveText('Researching card');
+        saved.researchProgress = { state: 'running', startedUtc: new Date(Date.now() - 65000).toISOString(), step: 12 };
+        await expect(badge).toHaveText(/^Researching step 12 · 1:\d\d$/);
         const spinner = badge.locator('.vb-spinner');
         await expect(spinner).toBeVisible();
         expect(await spinner.evaluate(el => getComputedStyle(el, '::before').animationName))
@@ -327,6 +349,8 @@ for (const [width, provider] of [[1440, 'jira'], [390, 'ado']]) {
         const box = await badge.boundingBox();
         expect(box.x + box.width).toBeLessThanOrEqual(pin.x);
         await tile.screenshot({ path: testInfo.outputPath(`running-${width}.png`) });
+        for (const part of [tile.locator('.board-key'), badge, tile.locator('.board-card-top')])
+            expect(await part.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
         saved.researchProgress = { state: 'failed' };
         await expect(badge).toHaveText('Research failed');
         expect(requests.filter(r => r.path === '/api/v1/board/cards/card_test/research')).toEqual([]);
@@ -366,12 +390,12 @@ test('card research Send now on hover submits once from the tile and shows live 
     await expect(send).toHaveCount(0);
     expect(posts).toEqual([['POST', dueUtc]]);
     saved.researchProgress = { state: 'running', startedUtc: new Date(Date.now() - 65000).toISOString(), step: 2, sourceCount: 1 };
-    await expect(badge).toHaveText(/^Research · Step 2 · 1:\d\d$/);
+    await expect(badge).toHaveText(/^Researching step 2 · 1:\d\d$/);
     const initial = await badge.textContent();
     await expect(badge).not.toHaveText(initial);
     await tile.screenshot({ path: info.outputPath('running-step.png') });
     saved.researchProgress.step = 3;
-    await expect(badge).toContainText('Step 3');
+    await expect(badge).toContainText('step 3');
 });
 
 test('card research Send now from the keyboard keeps the draft and refreshes status after a failed send', async ({ page }) => {
@@ -520,6 +544,7 @@ for (const width of [1440, 390]) {
         expect(deleteBox.x + deleteBox.width, 'Delete is inside the entry').toBeLessThanOrEqual(entryBox.x + entryBox.width + 1);
         expect(deleteBox.x).toBeGreaterThanOrEqual(entryBox.x);
         await expect(section.locator('[data-research-status]')).toHaveText('Check these findings against your current working files.');
+        await expect(section.getByText('Research uses the saved card. What gets shared?')).toBeVisible();
         // Research an agent saved shows even on an ineligible card, and never in the thread.
         await expect(editor.locator('[data-board-comments]')).not.toContainText('board-sync.cs');
         await expect(editor.locator('[data-board-count="comments"]')).toHaveText('1');

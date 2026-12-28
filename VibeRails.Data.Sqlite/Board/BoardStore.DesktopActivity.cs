@@ -46,7 +46,7 @@ public sealed partial class BoardStore
     /// <inheritdoc />
     public async Task<bool> StartDesktopActivityAsync(string projectPath, string cardId, string clientId,
         string clientLabel, DateTime expiresUtc, CancellationToken cancellationToken = default, string? agentName = null,
-        bool creationOnly = false)
+        BoardDesktopActivityKind kind = BoardDesktopActivityKind.Work)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
         var now = DateTime.UtcNow;
@@ -56,21 +56,28 @@ public sealed partial class BoardStore
         await using var command = connection.CreateCommand();
         // One statement validates current membership and starts the lease atomically, including
         // when another process closes or deletes the card at the same time. A delayed creation
-        // lease must never undo a write or explicit attachment that reached the store first.
+        // lease or edit must never undo work that reached the store first. The app name
+        // only classifies drafting after a reconnect. Lease ownership still uses ClientId.
         command.CommandText = $"""
             INSERT INTO BoardDesktopActivity (CardId, ClientId, ClientLabel, ExpiresUTC, EndedUTC, CreationOnly)
-            SELECT c.Id, $client, COALESCE($name, $label), $expires, NULL, CASE WHEN $creationOnly THEN 1 END
+            SELECT c.Id, $client, COALESCE($name, $label), $expires, NULL,
+                CASE WHEN $creationOnly OR (NOT $work AND c.AgentMade = 1 AND EXISTS (
+                    SELECT 1 FROM BoardDesktopActivity creator
+                    WHERE creator.CardId = c.Id AND creator.CreationOnly = 1
+                        AND creator.ClientLabel = COALESCE($name, $label) AND creator.ClientLabel <> 'Desktop app'
+                )) THEN 1 END
             FROM BoardCards c JOIN BoardColumns lane ON lane.Id = c.ColumnId
             WHERE c.Id = $card AND c.ProjectPath = $project{ProjectPathCollation}
                 AND c.DeletedUTC IS NULL AND NOT {DesktopClosedLaneSql("lane.Name")}
             ON CONFLICT(CardId, ClientId) DO UPDATE SET
                 ClientLabel = COALESCE($name, BoardDesktopActivity.ClientLabel), ExpiresUTC = excluded.ExpiresUTC, EndedUTC = NULL,
-                CreationOnly = CASE WHEN $creationOnly THEN BoardDesktopActivity.CreationOnly END;
+                CreationOnly = CASE WHEN NOT $work THEN BoardDesktopActivity.CreationOnly END;
             """;
         command.Parameters.AddWithValue("$client", clientId);
         command.Parameters.AddWithValue("$label", clientLabel);
         command.Parameters.AddWithValue("$name", (object?)agentName ?? DBNull.Value);
-        command.Parameters.AddWithValue("$creationOnly", creationOnly);
+        command.Parameters.AddWithValue("$creationOnly", kind == BoardDesktopActivityKind.Creation);
+        command.Parameters.AddWithValue("$work", kind == BoardDesktopActivityKind.Work);
         command.Parameters.AddWithValue("$expires", ToDb(expiresUtc));
         command.Parameters.AddWithValue("$card", cardId);
         command.Parameters.AddWithValue("$project", NormalizeProjectPath(projectPath));

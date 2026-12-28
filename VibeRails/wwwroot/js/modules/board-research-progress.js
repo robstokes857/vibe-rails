@@ -15,11 +15,11 @@ export function researchBadgeLabel(progress, now = Date.now()) {
         }
         case 'running': {
             const started = Date.parse(progress.startedUtc);
-            if (!Number.isFinite(started)) return 'Researching card';
+            if (!Number.isFinite(started)) return 'Researching';
             const seconds = Math.max(0, Math.floor((now - started) / 1000));
             const elapsed = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-            const step = Number.isInteger(progress.step) ? ` · Step ${progress.step}` : '';
-            return `Research${step} · ${elapsed}`;
+            const step = Number.isInteger(progress.step) ? `step ${progress.step} · ` : '';
+            return `Researching ${step}${elapsed}`;
         }
         case 'complete': return Date.parse(progress.endedUtc) + 5000 > now ? 'Research complete' : '';
         case 'failed': return 'Research failed';

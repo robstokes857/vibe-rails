@@ -554,8 +554,8 @@ public class McpServerHttpTests : IAsyncLifetime
             .ReturnsAsync(new BoardCommentDto("desktop-comment", new BoardAuthorDto("agent", "Codex", "Codex"), "Done", DateTime.UtcNow));
         var store = Mock.Get(_app.Services.GetRequiredService<IBoardStore>());
         var startedIds = new List<string>();
-        store.Setup(s => s.StartDesktopActivityAsync(project, cardId, It.IsAny<string>(), "Codex", It.IsAny<DateTime>(), It.IsAny<CancellationToken>(), It.IsAny<string?>(), false))
-            .Callback<string, string, string, string, DateTime, CancellationToken, string?, bool>((_, _, id, _, _, _, _, _) => startedIds.Add(id)).ReturnsAsync(true);
+        store.Setup(s => s.StartDesktopActivityAsync(project, cardId, It.IsAny<string>(), "Codex", It.IsAny<DateTime>(), It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<BoardDesktopActivityKind>()))
+            .Callback<string, string, string, string, DateTime, CancellationToken, string?, BoardDesktopActivityKind>((_, _, id, _, _, _, _, _) => startedIds.Add(id)).ReturnsAsync(true);
         await using var client = await McpClient.CreateAsync(
             new HttpClientTransport(new HttpClientTransportOptions { Endpoint = _endpoint, TransportMode = HttpTransportMode.StreamableHttp },
                 SharedClient, NullLoggerFactory.Instance, ownsHttpClient: false),

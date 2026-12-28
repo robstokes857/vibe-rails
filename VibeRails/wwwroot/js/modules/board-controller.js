@@ -61,7 +61,7 @@ import { cardSharingSection, bindCardSharing } from './board-card-sharing.js';
 import { requestReviewSection, bindRequestReview, commitApprovalBadge } from './board-card-request-review.js';
 import { cardReviewsSection, bindCardReviews } from './board-card-reviews.js';
 import { contextSectionMarkup, bindCardContext } from './board-card-context.js';
-import { newCardResearchMarkup, researchDisclosureMarkup, researchSectionMarkup, mountCardResearch, researchView, researchStamp, sendResearchNow } from './board-research.js';
+import { newCardResearchMarkup, researchSectionMarkup, mountCardResearch, researchView, researchStamp, sendResearchNow } from './board-research.js';
 import { mountResearchBadge, ResearchTiles } from './board-research-progress.js';
 import { ResearchSection } from './board-research-view.js';
 import { cardDisplayId, cardLabel } from './board-card-label.js';
@@ -416,25 +416,33 @@ export class BoardController {
             const nextCards = [...cards.values()];
             const changed = JSON.stringify([this.state.boards, this.state.columns, this.state.cards, this.cardPage])
                 !== JSON.stringify([boards, columns, nextCards, page.lanes ? { ...page, cards: nextCards } : null]);
+            const previousCards = this.state.cards;
             this.state.boards = boards;
             this.state.columns = columns;
             this.state.cards = nextCards;
             this.cardPage = page.lanes ? { ...page, cards: nextCards } : null;
             this._boardSnapshotSeen = changeToken ? { token: changeToken, generation, boardId, at: Date.now() } : null;
             if (changed) this.renderAll(); // renderLanes preserves horizontal and lane scroll positions.
+            // Activity was read before the snapshot. A new MCP or imported card would otherwise
+            // miss up to two ten-second polls, longer than the entire research countdown.
+            if (changed && this._activityPoll) {
+                const previous = new Set(previousCards.map(card => card.id));
+                const added = nextCards.filter(card => !previous.has(card.id));
+                if (added.length) void this.refreshSessionActivity({ researchOnly: true, added });
+            }
         } catch (error) {
             if (current()) console.warn('Could not refresh Board cards:', error);
         }
     }
 
     // Full polls include the editor even if its tile isn't loaded. The faster research poll
-    // follows only pending tiles. Neither reads the unloaded remainder of a completed lane.
+    // follows pending or newly discovered tiles. Neither reads unloaded history.
     async readActivityBatches(activityCards, { boardId, cardId, researchOnly, current, signal }) {
         const empty = { cards: [], columnIds: [], changeToken: null };
         if (!boardId) return empty;
         const loaded = new Set(activityCards.map(card => card.id));
         if (!researchOnly && cardId) loaded.add(cardId);
-        const ids = researchOnly ? [...loaded].filter(id => this.researchTiles.pending(id)) : [...loaded];
+        const ids = [...loaded];
         if (researchOnly && !ids.length) return { ...empty, requestedIds: [] };
         const cards = [];
         let columnIds = [], changeToken = null;
@@ -457,7 +465,7 @@ export class BoardController {
     }
 
     // Returns the Board change token of this round's first activity read, if it read any (VIBE-322).
-    async refreshSessionActivity({ forceDetail = false, researchOnly = false } = {}) {
+    async refreshSessionActivity({ forceDetail = false, researchOnly = false, added = null } = {}) {
         if (this.app.isUiHidden()) return;
         const root = this.root;
         const editor = document.querySelector('[data-board-card-editor]');
@@ -466,11 +474,11 @@ export class BoardController {
         // The two-second research poll has its own slot, so it never holds back a full read (which
         // covers research too and cancels it). A session event that finds a full read in flight
         // rereads the open card once that read ends, instead of being dropped.
-        if (this._activityAbort || (researchOnly && this._researchAbort)) {
-            if (forceDetail) this._activityForced = true;
+        if (this._activityAbort || (researchOnly && !added && this._researchAbort)) {
+            if (forceDetail || added) this._activityForced = true;
             return;
         }
-        if (!researchOnly) this._researchAbort?.abort();
+        if (!researchOnly || added) this._researchAbort?.abort();
         const generation = this._activityGeneration;
         const refreshGeneration = this._refreshGeneration;
         const boardId = this.state.boardId;
@@ -486,8 +494,9 @@ export class BoardController {
         else this._activityAbort = abort;
         const searchCards = onBoard ? this.boardSearch?.cards?.filter(card =>
             card.isCurrentProject && card.boardId === boardId) || [] : [];
-        const activityCards = [...this.state.cards, ...searchCards];
-        const activityRead = this.readActivityBatches(activityCards, {
+        const activityCards = added ?? [...this.state.cards, ...searchCards];
+        const requested = researchOnly && !added ? activityCards.filter(card => this.researchTiles.pending(card.id)) : activityCards;
+        const activityRead = this.readActivityBatches(requested, {
             boardId: onBoard ? boardId : null, cardId, researchOnly, current, signal: abort.signal
         });
         // With a stamp seen for this editor, read the activity first and fetch the card only when
@@ -1654,7 +1663,7 @@ export class BoardController {
             this.persistBoardSelection();
             this.renderAll();
             // Include newly saved or imported cards immediately, even with the editor closed.
-            if (this._activityPoll) void this.refreshSessionActivity();
+            if (this._activityPoll) void this.refreshSessionActivity({ forceDetail: Boolean(this._activityAbort) });
         } catch (error) {
             if (isCurrent()) this.app.showToast('Board', error?.message || 'Failed to refresh the board.', 'error');
         } finally {
@@ -3622,7 +3631,6 @@ export class BoardController {
                     ? 'Create a new card to work on another board. Cards can move between lanes on this board.'
                     : 'A new board starts with the default lanes. Card keys stay unique across the whole project.'}</p>
                 ${board ? boardSyncSection() : '<p class="board-editor-muted">New boards stay local until you enable viberails.ai sync in Board settings. Save the board to configure its agent context.</p>'}
-                ${board && !board.shared ? researchDisclosureMarkup() : ''}
                 <div class="board-editor-actions mt-4">
                     ${board ? `<button type="button" class="btn btn-sm btn-outline-danger" data-board-delete-board>
                         <i class="fa-solid fa-trash" aria-hidden="true"></i> Delete board

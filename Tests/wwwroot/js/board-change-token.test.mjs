@@ -58,6 +58,29 @@ test('an unchanged change token skips the lane and card snapshot', async t => {
     assert.equal(await round(h, 't2'), false);
 });
 
+test('a card arriving between activity and the snapshot gets its own research countdown immediately', async t => {
+    const h = harness(t);
+    h.controller._activityPoll = 1;
+    const done = h.controller.refreshVisibleBoard();
+    assert.deepEqual(h.requests[0].body.cardIds, ['card']);
+    h.requests[0].resolve({ cards: [{ id: 'card', researchProgress: { state: 'running' } }], changeToken: 'new' });
+    await tick();
+    for (const request of h.requests.slice(1)) {
+        request.resolve(request.url.includes('/boards') ? { boards: h.controller.state.boards }
+            : request.url.includes('/columns') ? { columns: h.controller.state.columns }
+            : { cards: [...h.controller.state.cards, { id: 'new-card', columnId: 'lane' }] });
+    }
+    await done;
+    const added = h.requests.at(-1);
+    assert.ok(isActivity(added));
+    assert.deepEqual(added.body.cardIds, ['new-card']);
+    const countdown = { state: 'queued', dueUtc: new Date(Date.now() + 10000).toISOString() };
+    added.resolve({ cards: [{ id: 'new-card', researchProgress: countdown }] });
+    await tick();
+    assert.equal(h.controller.researchTiles.progress('new-card'), countdown);
+    assert.equal(h.controller.researchTiles.progress('card').state, 'running');
+});
+
 test('the manager chip is polled every round, with or without a snapshot', async t => {
     const h = harness(t);
     let polls = 0;

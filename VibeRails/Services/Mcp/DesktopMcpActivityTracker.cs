@@ -52,7 +52,7 @@ public sealed class DesktopMcpActivityTracker : BackgroundService
 
     /// <summary>Best-effort activity after an already-successful Board write; never changes that write's result.</summary>
     public async Task<bool> TrackAsync(McpServer? server, string project, string cardId, string label,
-        CancellationToken cancellationToken = default, string? agentName = null, bool creationOnly = false)
+        CancellationToken cancellationToken = default, string? agentName = null, BoardDesktopActivityKind kind = BoardDesktopActivityKind.Work)
     {
         if (!IsDesktop) return false;
         try
@@ -70,7 +70,7 @@ public sealed class DesktopMcpActivityTracker : BackgroundService
                 if (!clients.TryGetValue(id, out var previous) && clients.Count >= MaximumClients) return false;
                 var expiry = now + LeaseDuration;
                 var appLabel = BoardAuthor.IsGenericAgentLabel(label) ? "Desktop app" : BoardPromptComposer.SanitizeLine(label, 60);
-                if (!await store.StartDesktopActivityAsync(project, cardId, id, appLabel, expiry, timeout.Token, agentName, creationOnly)) return false;
+                if (!await store.StartDesktopActivityAsync(project, cardId, id, appLabel, expiry, timeout.Token, agentName, kind)) return false;
                 clients[id] = new ClientActivity(expiry, IsAggregate(server) ? null : agentName ?? previous.DeclaredName);
                 return true;
             }

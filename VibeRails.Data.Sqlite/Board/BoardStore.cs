@@ -661,9 +661,10 @@ public sealed partial class BoardStore : IBoardStore
             maker.Transaction = transaction;
             maker.CommandText = """
                 INSERT INTO BoardDesktopActivity (CardId, ClientId, ClientLabel, ExpiresUTC, EndedUTC, CreationOnly)
-                VALUES ($card, 'creator', $name, $now, $now, 1);
+                VALUES ($card, $client, $name, $now, $now, 1);
                 """;
             maker.Parameters.AddWithValue("$card", id);
+            maker.Parameters.AddWithValue("$client", author.DesktopClientId ?? "creator");
             maker.Parameters.AddWithValue("$name", appName);
             maker.Parameters.AddWithValue("$now", ToDb(now));
             await maker.ExecuteNonQueryAsync(cancellationToken);
@@ -1084,7 +1085,13 @@ public sealed partial class BoardStore : IBoardStore
         }
         if (stamp is not null) await ForgetSkippedEntryAsync(connection, transaction, stamp, cancellationToken);
         if (!await IsDeletedAsync(connection, transaction, card.Id, cancellationToken))
-            await TouchCardAsync(connection, transaction, card.Id, cancellationToken);
+        {
+            // A progress write by key may have no session link or live desktop lease. Record
+            // it with the comment. Synced history and tracker imports are not local agent work.
+            var work = stamp is null && author.Kind == BoardAuthor.AgentKind
+                && (author.SessionId is not null || author.DesktopClientId is not null);
+            await TouchCardAsync(connection, transaction, card.Id, cancellationToken, work);
+        }
         await transaction.CommitAsync(cancellationToken);
         return comment;
     }
@@ -1171,15 +1178,12 @@ public sealed partial class BoardStore : IBoardStore
             insert.Transaction = transaction;
             // Keep the original link in the legacy table. Additional links do not replace it,
             // and survive its removal; no data rewrite or historical backfill is needed.
-            insert.CommandText = hasLinks ? """
-                INSERT INTO BoardAdditionalCardSessions (SessionId, CardId, TabId, Selection, Cli, DisplayName, Origin, CreatedUTC)
-                VALUES ($session, $card, $tab, $selection, $cli, $name, $origin, $created);
-                """ : """
-                INSERT INTO BoardCardSessions (SessionId, CardId, TabId, Selection, Cli, DisplayName, Origin, CreatedUTC, CreationOnly)
+            var table = hasLinks ? "BoardAdditionalCardSessions" : "BoardCardSessions";
+            insert.CommandText = $"""
+                INSERT INTO {table} (SessionId, CardId, TabId, Selection, Cli, DisplayName, Origin, CreatedUTC, CreationOnly)
                 VALUES ($session, $card, $tab, $selection, $cli, $name, $origin, $created, $creationOnly);
                 """;
-            if (!hasLinks)
-                insert.Parameters.AddWithValue("$creationOnly", creationOnly && origin == BoardSessionRecord.McpOrigin ? 1 : DBNull.Value);
+            insert.Parameters.AddWithValue("$creationOnly", creationOnly && origin == BoardSessionRecord.McpOrigin ? 1 : 0);
             insert.Parameters.AddWithValue("$session", record.SessionId);
             insert.Parameters.AddWithValue("$card", record.CardId);
             insert.Parameters.AddWithValue("$tab", (object?)record.TabId ?? DBNull.Value);
@@ -1886,12 +1890,15 @@ public sealed partial class BoardStore : IBoardStore
         }
     }
 
-    private static async Task TouchCardAsync(SqliteConnection connection, SqliteTransaction transaction, string cardId, CancellationToken cancellationToken)
+    private static async Task TouchCardAsync(SqliteConnection connection, SqliteTransaction transaction, string cardId, CancellationToken cancellationToken,
+        bool researchWorkStarted = false)
     {
         await RequireWritableCardAsync(connection, transaction, cardId, cancellationToken);
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = "UPDATE BoardCards SET UpdatedUTC = $updated WHERE Id = $id;";
+        command.CommandText = researchWorkStarted
+            ? "UPDATE BoardCards SET UpdatedUTC = $updated, ResearchWorkStarted = 1 WHERE Id = $id;"
+            : "UPDATE BoardCards SET UpdatedUTC = $updated WHERE Id = $id;";
         command.Parameters.AddWithValue("$updated", ToDb(DateTime.UtcNow));
         command.Parameters.AddWithValue("$id", cardId);
         await command.ExecuteNonQueryAsync(cancellationToken);
@@ -2258,6 +2265,12 @@ public sealed partial class BoardStore : IBoardStore
                 CREATE INDEX IF NOT EXISTS IX_BoardCards_ResearchAll
                 ON BoardCards(ProjectPath{ProjectPathCollation}, CreatedUTC, Id) WHERE DeletedUTC IS NULL;
                 """);
+        });
+        // The creator may already have a default card, so attribution can be an additional link.
+        SqliteMigrationRunner.Apply(connection, "board-research", 8, MigrationKind.Additive, (db, transaction) =>
+        {
+            SqliteSchema.AdoptStatement(db, transaction, "ALTER TABLE BoardAdditionalCardSessions ADD COLUMN CreationOnly INTEGER");
+            SqliteSchema.AdoptStatement(db, transaction, "ALTER TABLE BoardCards ADD COLUMN ResearchWorkStarted INTEGER");
         });
         // VIBE-423: which source an unlinked tracker connection pulled, so a reconnect reuses its id.
         // Additive, no backfill (BoardStore.TrackerReconnect.cs).

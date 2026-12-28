@@ -5190,7 +5190,11 @@
                 /* Research (VIBE-409): one status line, then the findings as the comment they are. */
                 .board-research [data-research-status] { margin: 0; }
                 .board-research [data-research-status]:empty { display: none; }
-                .board-research-actions:not([hidden]) {
+                .board-research[data-research-state="running"] [data-research-status] {
+                    color: var(--tone-active-fg);
+                    font-weight: 600;
+                }
+                .board-research-actions {
                     display: flex;
                     flex-wrap: wrap;
                     align-items: center;

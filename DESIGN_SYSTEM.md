@@ -114,7 +114,8 @@ their existing exclusions.
 
 With a linked account and an open desktop, research runs automatically on new cards created
 by people or agents. This includes hosted cards after sync and items pulled from Jira or
-Azure DevOps. There is no Board switch or Pro requirement. Keep a read-only disclosure that
+Azure DevOps. There is no Board switch or Pro requirement. Keep research out of Board settings.
+In the card editor, explain that
 selected card details, project and Board context, attachments, related discussion and relevant text
 files go through viberails.ai to OpenAI. VibeRails retains these exchanges. Research can read
 uncommitted files, other projects and personal folders for all eligible cards, including imports.
@@ -148,8 +149,9 @@ During either countdown, the badge reveals **Send now** on hover or keyboard foc
 action visible on touch screens. It skips the remaining wait for this saved card only. Keep
 the badge in place while sending and show **Research queued** if the worker is busy.
 
-Only running research gets an active spinner. Show elapsed time and the current research
-step on the badge, with a plain-language update in the Research section as work advances.
+Only running research gets an active spinner. Label the active badge **Researching** with the
+current step and elapsed time. Keep it visible even with a long description. Highlight the
+live status in the Research section and say when research finishes alongside the findings.
 Use a static icon for reduced motion and keep ticking seconds out of live announcements.
 Briefly show **Research complete** in the success tone when an attempt finishes. Show
 **Research failed** in the danger tone for a final failure. The one automatic retry waits

@@ -76,8 +76,16 @@ for new agent creations. Keep the original cutoff for other cards. New attempts 
 card uses `agent_running` on disk so a concurrently open older root cannot cancel it as
 ineligible. Both active states report `running` to callers. The nullable `CreationOnly`
 columns on `BoardCardSessions` and `BoardDesktopActivity` distinguish automatic MCP creator
-attribution from subsequent work. A later tracked write or explicit attachment clears the
-marker. An ordinary lease renewal preserves it. No older row is backfilled.
+attribution from subsequent work. The creator's card edits, ordinary MCP link and lease
+renewals preserve attribution. Work declarations and progress comments end it.
+
+`board-research/8` adds the same nullable marker to `BoardAdditionalCardSessions` and a
+nullable `BoardCards.ResearchWorkStarted` marker for local agent progress. Write the latter
+in the comment transaction even for an unlinked terminal or desktop. Tracker imports and
+synced discussion leave it alone. Removing a progress comment does not undo work. Each
+terminal link records 1 for attribution or 0 for work. A NULL link from before version 7
+can count as attribution only for the exact MCP creator session. The cutoff still applies
+to automatic research. An older card needs an individual request. No row is backfilled.
 
 `board-session-commits/1` and `board-agent-skips/1` (VIBE-338, additive, no backfill;
 `BoardStore.SessionCommits.cs`). `BoardSessionCommits` keys on card and sha: the post-commit hook

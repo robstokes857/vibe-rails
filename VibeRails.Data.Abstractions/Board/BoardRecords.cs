@@ -151,6 +151,9 @@ public sealed record BoardSessionOutcomeRecord(string SessionId, DateTime? Ended
 
 public sealed record BoardAuthor(string Kind, string Label, string? Cli, string? SessionId, string? Purpose = null)
 {
+    // Local MCP provenance only. Never exposed as a terminal session or included in sync.
+    internal string? DesktopClientId { get; init; }
+
     public const string UserKind = "user";
     public const string AgentKind = "agent";
     public const string SystemKind = "system";

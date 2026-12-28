@@ -20238,6 +20238,8 @@ body.performance-mode .brand-text-sm {
 .board-research-slot:empty,
 .board-card-header-extras:has(> .board-research-slot:only-child:empty) { display: none; }
 .board-card-top .board-research-slot:not(:empty) + .board-card-pin { margin-left: 0; }
+.board-card .board-card-top:has(.board-research-badge) { column-gap: var(--space-1); }
+.board-card-top .board-research-badge { padding-inline: var(--space-1); }
 .board-research-badge {
     grid-area: 1 / 1;
     display: inline-flex;
@@ -20273,7 +20275,21 @@ body.performance-mode .brand-text-sm {
         .board-card-top:has(.board-research-send) :is(.board-key, .board-card-pin) { align-self: flex-start; }
     }
 }
-.board-research-badge[data-research-badge="running"] { color: var(--tone-active-fg); background: var(--tone-active-bg); }
+.board-research-badge[data-research-badge="running"] {
+    color: var(--tone-active-fg);
+    background: var(--tone-active-bg);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 45%, transparent);
+}
+.board-research-badge .vb-spinner { --vb-spin-color: var(--tone-active-fg); }
+/* Let the step and elapsed time share a second line before squeezing the card ID. */
+.board-card-top .board-research-slot:has([data-research-badge="running"]) { flex-shrink: 1; }
+.board-card-top:has([data-research-badge="running"]) .board-key { flex-shrink: 0; max-width: 45%; }
+.board-card-top .board-research-badge[data-research-badge="running"] {
+    white-space: normal;
+    text-wrap: balance;
+    line-height: 1.25;
+    justify-content: center;
+}
 .board-research-badge[data-research-badge="complete"] { color: var(--tone-success-fg); background: var(--tone-success-bg); }
 .board-research-badge[data-research-badge="failed"] { color: var(--tone-danger-fg); background: var(--tone-danger-bg); }
 @media (prefers-reduced-motion: reduce) {

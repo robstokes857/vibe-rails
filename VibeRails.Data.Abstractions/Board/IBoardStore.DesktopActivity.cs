@@ -3,18 +3,20 @@ namespace VibeRails.Services.Board;
 /// <summary>The app displayed on a card and whether a desktop lease is currently live.</summary>
 public sealed record BoardDesktopActivity(string AppName, bool IsActive);
 
+/// <summary>Only creation establishes creator attribution. Editing or linking preserves it until work begins.</summary>
+public enum BoardDesktopActivityKind { Work, Creation, EditOrLink }
+
 public partial interface IBoardStore
 {
     /// <summary>
     /// Starts or refreshes a desktop MCP client's activity on a live, open card in the project.
     /// The host supplies an opaque client ID and a future lease expiry. A new explicit start
     /// may reactivate a previously ended lease. Returns false for an unavailable or closed card.
-    /// Only the initial lease from card creation sets <paramref name="creationOnly"/>. A later
-    /// write or explicit attachment counts as work for research, even after the lease expires.
+    /// A creator can continue drafting. Work on the card blocks new research attempts even after lease expiry.
     /// </summary>
     Task<bool> StartDesktopActivityAsync(string projectPath, string cardId, string clientId,
         string clientLabel, DateTime expiresUtc, CancellationToken cancellationToken = default, string? agentName = null,
-        bool creationOnly = false);
+        BoardDesktopActivityKind kind = BoardDesktopActivityKind.Work);
 
     /// <summary>Renews only this host-generated client's unexpired, non-ended leases.</summary>
     Task RenewDesktopActivityAsync(string clientId, DateTime expiresUtc,

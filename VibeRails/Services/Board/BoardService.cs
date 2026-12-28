@@ -727,7 +727,11 @@ public sealed partial class BoardService(
         return await SessionDtosAsync(projectPath, detail.Sessions, live, cancellationToken);
     }
 
-    public async Task<BoardSessionDto?> LinkSessionAsync(string projectPath, string idOrKey, string sessionId, string? tabId, string selection, string cli, string displayName, string origin, CancellationToken cancellationToken = default)
+    public Task<BoardSessionDto?> LinkSessionAsync(string projectPath, string idOrKey, string sessionId, string? tabId, string selection, string cli, string displayName, string origin, CancellationToken cancellationToken = default) =>
+        LinkSessionAsync(projectPath, idOrKey, sessionId, tabId, selection, cli, displayName, origin, cancellationToken, creationOnly: false);
+
+    private async Task<BoardSessionDto?> LinkSessionAsync(string projectPath, string idOrKey, string sessionId, string? tabId,
+        string selection, string cli, string displayName, string origin, CancellationToken cancellationToken, bool creationOnly)
     {
         var id = NormalizeSessionId(sessionId);
         var existing = await store.FindCardAsync(projectPath, idOrKey, cancellationToken);
@@ -737,7 +741,7 @@ public sealed partial class BoardService(
             throw new BoardValidationException("Choose an existing session from this project.");
         var name = string.IsNullOrWhiteSpace(displayName) ? "Working session" : displayName.Trim();
         if (name.Length > 120) name = name[..120];
-        var record = await store.LinkSessionAsync(projectPath, existing.Id, id, tabId, selection, cli, name, origin, cancellationToken);
+        var record = await store.LinkSessionAsync(projectPath, existing.Id, id, tabId, selection, cli, name, origin, cancellationToken, creationOnly);
         if (record is null)
             return null;
         var live = await liveSessions.GetLiveSessionsAsync(cancellationToken);

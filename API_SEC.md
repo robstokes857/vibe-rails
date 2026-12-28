@@ -1092,8 +1092,12 @@ matches the displayed deadline to an eligible countdown. A request starts a new 
 idle card, including an older card or one that exhausted its retry. The status response's
 `requestToken` checks the saved edit, research version and last attempt for concurrency. It grants no access.
 The store validates and queues atomically. Claims recheck source eligibility, description
-length and absence of agent work. An automatic creator link or presence mark alone does
-not establish that work started. The worker rechecks account access and retains the same
+length and absence of agent work. The creator can link a session, edit the draft, add files
+and move it between lanes before work starts. A matching desktop app name can preserve draft
+status on reconnect. It grants no permissions or control over another client's lease.
+Local agent progress blocks new attempts even without a session link. Older, unmarked
+links require a matching creator session and a link predating automatic agent research.
+The worker rechecks account access and retains the same
 attempt limit per round. Claims and results stay behind `IBoardStore`.
 The fixed HTTPS `/api/v1/board-research/step` endpoint receives a header-only Integrations API key;
 the client disables redirects/cookies/retries, bounds responses to 128 KiB and each exchange to

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-    mountCardResearch, newCardResearchMarkup, researchSectionMarkup, researchDisclosureMarkup, researchStamp, researchStatusText, researchView
+    mountCardResearch, newCardResearchMarkup, researchSectionMarkup, researchStamp, researchStatusText, researchView
 } from '../../../VibeRails/wwwroot/js/modules/board-research.js';
 import { researchBadgeHtml, researchBadgeLabel, ResearchTiles } from '../../../VibeRails/wwwroot/js/modules/board-research-progress.js';
 
@@ -46,9 +46,8 @@ test('the section is visible at once when the card has something to draw, and Hi
         assert.match(html, /data-research-findings/);
         assert.match(html, /<details class="board-research-history" data-research-history hidden>\s*<summary><span data-research-history-label>History<\/span><\/summary>/);
         assert.match(html, /data-research-history-list/);
-        assert.match(html, /data-research-actions hidden>/);
-        assert.match(html, /<button type="button"[^>]+data-research-request/);
-        assert.match(html, /Research uses the saved card/);
+        assert.match(html, /<button type="button"[^>]+data-research-request hidden>/);
+        assert.match(html, /<details class="board-editor-muted">\s*<summary>Research uses the saved card/);
         assert.match(html, /uncommitted files, other projects and personal folders/);
         assert.match(html, /to OpenAI through viberails\.ai, which retains these exchanges/);
         assert.doesNotMatch(html, /data-research-brief|<details[^>]* open/);
@@ -58,7 +57,9 @@ test('the section is visible at once when the card has something to draw, and Hi
 });
 
 test('status says what the section shows without sending the reader to Comments', () => {
-    assert.equal(researchStatusText({ state: 'complete' }, 'findings'), 'Check these findings against your current working files.');
+    assert.equal(researchStatusText({ state: 'complete' }, 'findings'), 'Research complete. Check these findings against your current working files.');
+    assert.equal(researchStatusText({ state: 'complete' }, 'findings', { author: { kind: 'agent' } }),
+        'Check these findings against your current working files.');
     assert.equal(researchStatusText({ state: 'complete' }), "This card's research was deleted.");
     assert.equal(researchStatusText({ state: 'complete' }, 'removed'), 'An agent removed this research. History shows what it said.');
     assert.equal(researchStatusText({ state: 'complete', reason: 'account_required' }, 'findings'), 'Link your viberails.ai account to research cards.');
@@ -66,7 +67,6 @@ test('status says what the section shows without sending the reader to Comments'
     assert.match(researchStatusText({ state: 'queued', reason: 'retry' }), /Trying once more/);
     assert.match(researchStatusText({ state: 'queued', reason: 'changed' }), /research will run again/);
     assert.match(researchStatusText({ state: 'queued' }), /15 seconds without changes/);
-    assert.match(researchDisclosureMarkup(), /15 seconds without changes/);
     assert.match(researchStatusText({ state: 'queued', progress: { dueUtc: '2000-01-01T00:00:00Z' } }), /is queued/);
     assert.match(researchStatusText({ state: 'waiting' }), /at least 20 characters/);
     assert.equal(researchStatusText({ state: 'off' }), 'This card is ineligible for automatic research.');
@@ -85,7 +85,7 @@ test('badges count down to eligibility and wait for the server to report a runni
     assert.equal(researchBadgeLabel(queued, due + 90000), 'Research queued');
     assert.equal(researchBadgeLabel({ ...queued, retry: true }, due - 59001), 'Research retry in 60s');
     assert.doesNotMatch(researchBadgeHtml(queued), /vb-spinner|aria-live/);
-    assert.match(researchBadgeHtml({ state: 'running' }), /vb-spinner.*Researching card/);
+    assert.match(researchBadgeHtml({ state: 'running' }), /vb-spinner.*Researching/);
     assert.match(researchBadgeHtml({ state: 'failed' }), /Research failed/);
     assert.equal(researchBadgeLabel({ state: 'complete', endedUtc: dueUtc }, due + 1200), 'Research complete');
     assert.equal(researchBadgeLabel({ state: 'complete', endedUtc: dueUtc }, due + 5000), '');
@@ -100,8 +100,8 @@ test('only countdowns offer Send now and running steps use the actual start time
     assert.match(researchBadgeHtml({ ...pending, retry: true }, now), /<button.*Send now/);
     assert.doesNotMatch(researchBadgeHtml(pending, now + 15000), /<button/);
     const progress = { state: 'running', startedUtc: new Date(now).toISOString(), step: 3, sourceCount: 2 };
-    assert.equal(researchBadgeLabel(progress, now + 74000), 'Research · Step 3 · 1:14');
-    assert.equal(researchBadgeLabel(progress, now - 2000), 'Research · Step 3 · 0:00');
+    assert.equal(researchBadgeLabel(progress, now + 74000), 'Researching step 3 · 1:14');
+    assert.equal(researchBadgeLabel(progress, now - 2000), 'Researching step 3 · 0:00');
     assert.doesNotMatch(researchBadgeHtml(progress, now), /<button|aria-live/);
     assert.doesNotMatch(researchBadgeHtml({ ...progress, step: '<script>' }, now), /script/);
     assert.equal(researchStatusText({ state: 'running', progress }), 'Step 3 · 2 sources read · Reviewing the results…');
@@ -114,7 +114,7 @@ test('a partial activity read updates only pending tiles and a full read drops m
     assert.equal(tiles.polling, true);
     assert.equal(tiles.pending('b'), false);
     tiles.update(null, [{ id: 'a', researchProgress: { state: 'running' } }], ['a']);
-    assert.match(tiles.html('a'), /Researching card/);
+    assert.match(tiles.html('a'), /Researching/);
     assert.match(tiles.html('b'), /Research failed/);
     tiles.update(null, [], ['a']);
     assert.equal(tiles.polling, false);
@@ -135,22 +135,21 @@ test('research an agent saved reads as findings even where automatic research ne
     assert.match(researchStatusText({ state: 'stale', reason: 'research_changed' }, 'findings'), /newer version was kept/);
 });
 
-test('automatic research discloses the account, sources, retention and tracker limits without a switch', () => {
-    const disclosure = researchDisclosureMarkup();
-    assert.match(disclosure, /linked to viberails\.ai/);
-    assert.match(disclosure, /new cards you or an agent create/);
-    assert.match(disclosure, /items pulled from Jira or Azure DevOps/);
-    assert.match(disclosure, /findings are not posted to Jira or Azure DevOps/);
-    for (const notice of [disclosure, newCardResearchMarkup()]) {
+test('new and saved card editors disclose research sources and retention without a switch', () => {
+    assert.match(newCardResearchMarkup(), /linked account, Vibe Rails automatically researches/);
+    assert.match(researchSectionMarkup(), /linked viberails\.ai account is required/);
+    for (const notice of [researchSectionMarkup(), newCardResearchMarkup()]) {
         assert.match(notice, /uncommitted files, other projects and personal folders/);
         assert.match(notice, /every eligible card, including imports/);
         assert.match(notice, /skips files ignored by Git and protected paths/);
         assert.match(notice, /project and Board context, attachments/);
         assert.match(notice, /relevant text files to OpenAI through viberails\.ai, which retains these exchanges/);
         assert.match(notice, /Board members can see synced findings/);
-        assert.doesNotMatch(notice, /<input|<button|role="switch"|\bPro\b|App settings/);
+        assert.doesNotMatch(notice, /<input|role="switch"|\bPro\b|App settings/);
     }
-    assert.match(disclosure, /attachments change/);
+});
+
+test('research status reports attachment changes and project moves', () => {
     assert.match(researchStatusText({ state: 'queued', reason: 'attachments_changed' }), /Attachments changed/);
     assert.match(researchStatusText({ state: 'queued', reason: 'project_changed' }), /new project/);
     assert.match(researchStatusText({ state: 'stale', reason: 'transferred' }), /different project/);
@@ -159,12 +158,11 @@ test('automatic research discloses the account, sources, retention and tracker l
 
 function section(view = '') {
     const status = { textContent: '' };
-    const actions = { hidden: true };
-    const request = Object.assign(new EventTarget(), { disabled: false, textContent: '' });
-    const elements = { '[data-research-status]': status, '[data-research-actions]': actions, '[data-research-request]': request };
+    const request = Object.assign(new EventTarget(), { hidden: true, disabled: false, textContent: '' });
+    const elements = { '[data-research-status]': status, '[data-research-request]': request };
     const root = { hidden: true, isConnected: true, dataset: { researchView: view },
         querySelector: selector => elements[selector] };
-    return { root, status, actions, request };
+    return { root, status, request };
 }
 
 test('only the server can offer a fresh round, including older cards and cards with deleted findings', async () => {
@@ -174,30 +172,31 @@ test('only the server can offer a fresh round, including older cards and cards w
         ['failed', '', 'Retry research', 'Retry research'], ['failed', 'findings', 'Retry research', 'Retry research'],
         ['stale', 'findings', 'Research again']
     ]) {
-        const { root, actions, request, status } = section(view);
+        const { root, request, status } = section(view);
         root.dataset.researchOwnerRemoved = String(state === 'complete' && !view);
         let menu;
         const control = mountCardResearch({ apiCall: async () => ({ state, requestToken: 'one' }) }, root, { id: 'c' },
             { onMenuAction: label => { menu = label; } });
         await turn();
         assert.equal(root.hidden, false);
-        assert.equal(actions.hidden, false);
+        assert.equal(request.hidden, false);
         assert.equal(request.textContent, label);
         assert.equal(menu, shortcut);
         assert.doesNotMatch(status.textContent, /ineligible/);
         control.dispose();
     }
     for (const state of ['off', 'skipped', 'waiting', 'queued', 'running', 'complete', 'failed']) {
-        const { root, actions } = section();
+        const { root, request } = section();
         const control = mountCardResearch({ apiCall: async () => ({ state }) }, root, { id: 'c' });
         await turn();
-        assert.equal(actions.hidden, true, state);
+        assert.equal(request.hidden, true, state);
+        assert.equal(root.hidden, state === 'off', state);
         control.dispose();
     }
 });
 
 test('two controls share one send, preserving the exact retry deadline and dropping stale polls', async () => {
-    const { root, request, actions } = section();
+    const { root, request } = section();
     const dueUtc = new Date(Date.now() + 60000).toISOString().replace('Z', '1234Z');
     const initial = { state: 'queued', progress: { state: 'queued', retry: true, dueUtc } };
     const queued = { state: 'queued', progress: { state: 'queued' } };
@@ -228,7 +227,7 @@ test('two controls share one send, preserving the exact retry deadline and dropp
         await turn();
         resolveOld(initial);
         await turn();
-        assert.equal(actions.hidden, true);
+        assert.equal(request.hidden, true);
         assert.deepEqual(posts, [`/api/v1/board/cards/c/research/send-now?dueUtc=${encodeURIComponent(dueUtc)}`]);
     } finally {
         control.dispose();
@@ -237,7 +236,7 @@ test('two controls share one send, preserving the exact retry deadline and dropp
 });
 
 test('failed manual request reads current permissions, and closing the card drops a late response', async () => {
-    const { root, request, actions } = section();
+    const { root, request } = section();
     const posts = [], errors = [];
     let value = { state: 'failed', requestToken: 'one + /?' };
     let resolvePost;
@@ -269,7 +268,7 @@ test('failed manual request reads current permissions, and closing the card drop
     resolvePost({ state: 'queued', progress: { state: 'queued' } });
     await turn();
     assert.equal(menu, null);
-    assert.equal(actions.hidden, false);
+    assert.equal(request.hidden, false);
     assert.deepEqual(posts, ['/api/v1/board/cards/c%201/research/request?requestToken=one%20%2B%20%2F%3F',
         '/api/v1/board/cards/c%201/research/request?requestToken=two']);
 });
@@ -283,7 +282,7 @@ test('the status line follows the read, with usage, and keeps findings visible f
     await turn();
     assert.deepEqual(calls, [['/api/v1/board/cards/card%20a/research', 'GET']]);
     assert.equal(shown.root.hidden, false);
-    assert.equal(shown.status.textContent, `Check these findings against your current working files. Used ${(30654).toLocaleString()} input and ${(1706).toLocaleString()} output tokens.`);
+    assert.equal(shown.status.textContent, `Research complete. Check these findings against your current working files. Used ${(30654).toLocaleString()} input and ${(1706).toLocaleString()} output tokens.`);
     // The owner deletes the research and the section is drawn again: the line stops pointing at it.
     shown.root.dataset.researchView = '';
     control.render();
@@ -340,10 +339,10 @@ test('idle cards renew permission after a small edit, new research version or li
         reads++;
         return { state: 'failed', requestToken: token, progress };
     } };
-    const { root, actions } = section();
+    const { root, request } = section();
     const control = mountCardResearch(app, root, card);
     await turn();
-    assert.equal(actions.hidden, false);
+    assert.equal(request.hidden, false);
     token = 'two';
     card.updatedAt = '2026-12-15T10:05:00Z';
     control.observeCard(card);
@@ -360,7 +359,7 @@ test('idle cards renew permission after a small edit, new research version or li
     control.observeCard(card);
     await turn();
     assert.equal(reads, 4);
-    assert.equal(actions.hidden, true);
+    assert.equal(request.hidden, true);
     control.dispose();
 });
 
@@ -382,13 +381,13 @@ test('new findings saved while the editor is open ask the owner to read the card
         assert.equal(read, 1);
         assert.equal(timers.length, 0, 'a finished attempt is not polled');
         // The owner has not drawn the new research yet: the line must not call it deleted.
-        assert.equal(status.textContent, 'Check these findings against your current working files.');
+        assert.equal(status.textContent, 'Research complete. Check these findings against your current working files.');
         // Once the owner has drawn the section, the line speaks for what is in it.
         control.render();
         assert.match(status.textContent, /^This card's research was deleted\./, 'read again, and there was none');
         root.dataset.researchView = 'findings';
         control.render();
-        assert.equal(status.textContent, 'Check these findings against your current working files.');
+        assert.equal(status.textContent, 'Research complete. Check these findings against your current working files.');
         control.dispose();
 
         // Nobody to draw it (no owner callback): the line says only what is true now.

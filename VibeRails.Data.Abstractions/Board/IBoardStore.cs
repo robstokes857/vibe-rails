@@ -89,9 +89,9 @@ public partial interface IBoardStore
     /// <summary>Whether a recorded local session's working directory belongs to this project. Missing sessions are not visible.</summary>
     Task<bool> IsSessionVisibleInProjectAsync(string projectPath, string sessionId, CancellationToken cancellationToken = default);
 
-    /// <summary>Link a session. Only the implicit first link from card creation is attribution alone.</summary>
+    /// <summary>Link a session. The creator's MCP link can be attribution alone, even on a second card.</summary>
     Task<BoardSessionRecord?> LinkSessionAsync(string projectPath, string cardId, string sessionId, string? tabId, string selection, string cli, string displayName, string origin, CancellationToken cancellationToken = default, bool creationOnly = false);
-    /// <summary>Count a subsequent write or explicit attachment as work on the creator's existing link.</summary>
+    /// <summary>Record work on the creator's existing link, including an additional card.</summary>
     Task MarkCreatorSessionWorkingAsync(string projectPath, string cardId, string sessionId, CancellationToken cancellationToken = default);
     /// <summary>Confirm an in-flight launch's origin when an early attachment already linked that exact session/card.</summary>
     Task<bool> ConfirmSessionLaunchOriginAsync(string projectPath, string cardId, string sessionId, string origin, CancellationToken cancellationToken = default);

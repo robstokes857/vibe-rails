@@ -1,7 +1,7 @@
 # Web UI Frontend
 
-`board-research.js` supplies the read-only Board disclosure and mounts the saved card's Research section.
-The new-card editor and Board settings share a disclosure. Every eligible card, including an
+`board-research.js` supplies the source disclosure in the new and saved card editors and mounts
+the saved card's Research section. Keep research out of Board settings. Every eligible card, including an
 import, can use uncommitted files, other projects and personal folders. Research skips files
 ignored by Git and protected paths. Keep the disclosure clear about selected text, attachments,
 project and Board context, retention at viberails.ai and who sees synced findings. There is
@@ -11,13 +11,15 @@ The desktop owns the status; the same final Research comment syncs to the hosted
 `board-research-progress.js` renders the badge in the tile's key row and the saved card's
 header extras. Count down locally to the server's `dueUtc` (15 seconds after a saved change
 or the later retry deadline), then wait for an actual `running` state before spinning.
-The normal activity batch discovers new attempts. Between polls only pending tiles refresh
+The normal activity batch discovers new attempts. When a snapshot adds cards after that batch,
+read their progress immediately so the countdown is visible. Between polls only pending tiles refresh
 every two seconds in batches of up to 100. The dialog uses its existing status request.
 Keep the ticking seconds out of the section's live region and the Board snapshot.
 Show **Send now** on hover and keyboard focus during a countdown, and directly on touch
 screens. Pass the original `dueUtc` string unchanged, including fractional seconds. Send the
 saved card only. Tick elapsed time from `startedUtc` and keep focus and the spinner intact
-between updates. The section announces changes to the actual step and source count.
+between updates. The section highlights running research, announces changes to the actual step
+and source count, and confirms completion alongside the automatic findings.
 
 The saved card's Research section offers **Research now** for a first request, **Research
 again** for a refresh and **Retry research** after a final failure (VIBE-439). The status
@@ -26,7 +28,8 @@ response includes `requestToken` only when a fresh round is available. Send it u
 `dueUtc`, including for **Retry now**. The section, badge and More actions menu share a submission guard. Recheck
 status after a request, a saved edit, a research version change or a change in agent
 activity. Preserve drafts and earlier findings through queued, running and failed attempts.
-Keep the source disclosure available beside the action.
+Keep the source disclosure available whenever the Research section is visible, even when
+there is no action to offer.
 
 Research is shown once (VIBE-409), in a section directly under the description. The card response
 carries it as `card.research` (`latest`: the newest version with its author, time, text and

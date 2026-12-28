@@ -1,24 +1,13 @@
 const base = '/api/v1/board';
 const options = signal => ({ signal, showLoading: false, preferErrorResponseMessage: true });
 
-// Keep the disclosure consistent in Board settings and both card editors.
+// Keep the source disclosure consistent in the new and saved card editors.
 const researchSources = 'Research can read uncommitted files, other projects and personal folders for every eligible card, including imports. '
     + 'It skips files ignored by Git and protected paths. '
     + 'Vibe Rails sends selected card details, project and Board context, attachments, related discussion and relevant text files to OpenAI through viberails.ai, which retains these exchanges. '
     + 'Board members can see synced findings.';
 
 export const newCardResearchMarkup = () => `<p class="board-editor-muted">With a linked account, Vibe Rails automatically researches new cards while this desktop is open. ${researchSources}</p>`;
-
-export const researchDisclosureMarkup = () => `<section class="mt-3 mb-3">
-    <h3 class="board-editor-label">Automatic card research</h3>
-    <p class="board-editor-muted" id="board-research-disclosure">While this desktop is open and linked to viberails.ai, Vibe Rails automatically researches new cards. ${researchSources}</p>
-    <details class="board-editor-muted mt-2">
-        <summary>Which cards get researched and when?</summary>
-        <p class="mt-2 mb-2">Research covers new cards you or an agent create here. It also covers cards synced from viberails.ai and items pulled from Jira or Azure DevOps. Your description stays unchanged and findings are not posted to Jira or Azure DevOps.</p>
-        <p class="mb-2">Research starts after 15 seconds without changes once the description has at least 20 characters. Hover over the countdown or focus it to send the saved card now. Research runs again if attachments change or more than half the description changes.</p>
-        <p class="mb-0">If the first attempt fails, research retries once after a minute. Open Research on a saved card to start early, retry a failure or refresh the findings. Once agent work starts, only research already running can finish.</p>
-    </details>
-</section>`;
 
 /**
  * What the Research section draws for a card (VIBE-410). `card.research` holds the newest version of
@@ -47,8 +36,8 @@ export function researchStamp(card) {
 export const researchSectionMarkup = (view = '') => `<section class="board-block board-research" data-card-research data-research-view="${view === 'findings' || view === 'removed' ? view : ''}"${view ? '' : ' hidden'}>
     <h3 class="board-block-label">Research</h3>
     <p class="board-editor-muted" data-research-status role="status" aria-live="polite"></p>
-    <div class="board-research-actions" data-research-actions hidden>
-        <button type="button" class="btn btn-sm btn-secondary" data-research-request></button>
+    <div class="board-research-actions">
+        <button type="button" class="btn btn-sm btn-secondary" data-research-request hidden></button>
         <details class="board-editor-muted">
             <summary>Research uses the saved card. What gets shared?</summary>
             <p class="mt-1 mb-0">A linked viberails.ai account is required. ${researchSources}</p>
@@ -100,11 +89,14 @@ function staleText(reason) {
 }
 
 // `view` is what the section draws under this line (researchView), so the line never contradicts it.
-export function researchStatusText(value, view = '') {
+export function researchStatusText(value, view = '', latest = null) {
     if (value.reason === 'account_required') return 'Link your viberails.ai account to research cards.';
     if (value.state === 'stale') return staleText(value.reason);
     if (value.state === 'queued') return queuedText(value);
     if (value.state === 'running' && value.progress?.startedUtc) return runningText(value.progress);
+    // A newer agent edit can replace a completed attempt's findings without changing the attempt.
+    if (value.state === 'complete' && view === 'findings' && (!latest || latest.author?.kind === 'system'))
+        return 'Research complete. Check these findings against your current working files.';
     return ATTEMPT[value.state] || idleText(value, view);
 }
 
@@ -167,7 +159,6 @@ export function mountCardResearch(app, root, card, { onFindings = null, onProgre
     if (!root || !card?.id) return null;
     const abort = new AbortController();
     const status = root.querySelector('[data-research-status]');
-    const actions = root.querySelector('[data-research-actions]');
     const request = root.querySelector('[data-research-request]');
     // `arriving`: findings were just saved and the owner is reading the card again to draw them. Until it
     // has, the line must not say they are missing from the card.
@@ -188,15 +179,16 @@ export function mountCardResearch(app, root, card, { onFindings = null, onProgre
         const label = action?.label || '';
         onMenuAction?.(sending ? null : action?.menu ?? null);
         root.hidden = hideEmptySection(shown, label);
-        actions.hidden = !label;
+        request.hidden = !label;
         if (!sending && request.textContent !== label) request.textContent = label;
-        const text = researchStatusText(last, shown) + usageText(last);
+        const text = researchStatusText(last, shown, card.research?.latest) + usageText(last);
         if (status.textContent !== text) status.textContent = text;
     }
     function showStatus(value) {
         const saved = lastBrief !== undefined && Boolean(value.brief) && value.brief !== lastBrief;
         lastBrief = value.brief ?? null;
         last = value;
+        root.dataset.researchState = value.state;
         arriving = saved && Boolean(onFindings);
         onProgress?.(value.progress);
         render();
@@ -218,7 +210,8 @@ export function mountCardResearch(app, root, card, { onFindings = null, onProgre
             onProgress?.(null);
             onMenuAction?.(null);
             last = null;
-            actions.hidden = true;
+            delete root.dataset.researchState;
+            request.hidden = true;
             root.hidden = root.dataset.researchOwnerRemoved === 'true';
             status.textContent = 'Could not load research status.';
             timer = setTimeout(refresh, 5000);

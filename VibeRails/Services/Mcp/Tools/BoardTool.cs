@@ -525,7 +525,7 @@ public sealed partial class BoardTool(
                 Points: points is null or 0 ? default : PointsElement(points.Value), Blocked: blocked), cancellationToken, author,
                 desktopAppName: desktopActivity?.IsDesktop == true ? maker.Name ?? "Desktop app" : null);
             await AutoLinkSessionAsync(project, created.Id, cancellationToken, creationOnly: true);
-            await TrackDesktopActivityAsync(server, project, created.Id, author.Label, cancellationToken, declaredName, creationOnly: true);
+            await TrackDesktopActivityAsync(server, project, created.Id, author.Label, cancellationToken, declaredName, BoardDesktopActivityKind.Creation);
             return $"Created {created.Key}: {created.Title}"
                 // Confirms what was recorded to a caller that supplied either; older callers' reply is unchanged.
                 + (created.AgentMade && (agentName is not null || sessionId is not null)
@@ -585,7 +585,7 @@ public sealed partial class BoardTool(
             {
                 var pinnedCard = await service.SetCardPinnedAsync(target.Project, target.CardId!, pinned.Value, cancellationToken);
                 if (pinnedCard is null) return $"FAIL: card not found: {card}";
-                await TrackDesktopActivityAsync(server, target.Project, pinnedCard.Id, author.Label, cancellationToken);
+                await TrackDesktopActivityAsync(server, target.Project, pinnedCard.Id, author.Label, cancellationToken, kind: BoardDesktopActivityKind.EditOrLink);
                 return $"{(pinned.Value ? "Pinned" : "Unpinned")} {pinnedCard.Key}: {pinnedCard.Title}";
             }
             if (clearBaseLlmOptions && baseLlmOptions is not null)
@@ -624,8 +624,7 @@ public sealed partial class BoardTool(
                 return $"FAIL: card not found: {card}";
             if (pinned is not null)
                 updated = await service.SetCardPinnedAsync(target.Project, updated.Id, pinned.Value, cancellationToken) ?? updated;
-            await AutoLinkSessionAsync(target.Project, updated.Id, cancellationToken);
-            await TrackDesktopActivityAsync(server, target.Project, updated.Id, author.Label, cancellationToken);
+            await TrackCardEditAsync(server, target, author, cancellationToken);
             if (descriptionAppend is not null && title is null && priority is null && points is null && tags is null && blocked is null && type is null && flagged is null
                 && assignee is null && baseLlmOptions is null && !clearBaseLlmOptions
                 && workflowMode is null && managerSelection is null && managerBaseLlmOptions is null && !clearManagerBaseLlmOptions && !clearGhost)
@@ -686,10 +685,7 @@ public sealed partial class BoardTool(
             var moved = result.Card;
             var destination = result.LaneEntry.Destination?.ProjectPath ?? target.Project;
             if (SameProject(target.Project, destination))
-            {
-                await AutoLinkSessionAsync(destination, moved.Id, cancellationToken);
-                await TrackDesktopActivityAsync(server, destination, moved.Id, author.Label, cancellationToken);
-            }
+                await TrackCardEditAsync(server, target, author, cancellationToken);
             return $"Moved {moved.Key} to {result.LaneEntry.LaneName} (position {moved.Position}).\n"
                 + MoveDestination(result.LaneEntry, target.Project, moved.DisplayId)
                 + FormatLaneEntry(await NameLaneEntryReportAsync(result.LaneEntry, launches, cancellationToken), moved.Key, preview: false);
@@ -828,8 +824,7 @@ public sealed partial class BoardTool(
             var attachment = await service.AddTextAttachmentAsync(target.Project, target.CardId!, name, text, cancellationToken);
             if (attachment is null)
                 return $"FAIL: card not found: {card}";
-            await AutoLinkSessionAsync(target.Project, target.CardId!, cancellationToken);
-            await TrackDesktopActivityAsync(server, target.Project, target.CardId!, author.Label, cancellationToken);
+            await TrackCardEditAsync(server, target, author, cancellationToken);
             return $"Attached {attachment.Name} ({attachment.Id}, {attachment.Bytes} bytes) to {target.CardKey} as {author.Label}.";
         }
         catch (BoardValidationException ex) { return "FAIL: " + ex.Message; }
@@ -904,12 +899,12 @@ public sealed partial class BoardTool(
         }
     }
 
-    [McpServerTool, Description("Link this session to a card on any local board: the current project's by key, another local project's by its full permanent key or row ID (list_boards, list_board_cards). Use it when one session works in several repositories. After the user explicitly authorizes implementation in a discussion, pass work=true to declare that this same session is now working on this card. Ordinary attachment preserves discussion-only status. In a VibeRails terminal, keep the original default; later link_board_commit calls share with all attached cards of the commit's project. In a desktop MCP client, show desktop activity without creating a terminal session or changing commit links. Desktop callers should pass the card explicitly on later calls. No session-id argument; safe to repeat. Does not move cards, launch another agent or copy earlier commits.")]
+    [McpServerTool, Description("Link this session to a card on any local board. Use a key in the current project or a full permanent key or row ID for another project (list_boards, list_board_cards). Pass work=true when starting authorized implementation, including on a card you created or already attached. In a discussion, wait for explicit user authorization first. Ordinary attachment preserves discussion-only status and lets the creator keep drafting before automatic research. A terminal keeps its original default. Later link_board_commit calls share with attached cards of the commit's project. Desktop apps show activity without creating a terminal session or changing commit links. Desktop callers should pass the card explicitly on later calls. Safe to repeat. Does not move cards, launch another agent or copy earlier commits.")]
     public async Task<string> AttachBoardSession(
         [Description("Card key like VB-12 (or the card id) to attach the current session to. Another project's card needs its full permanent key or row ID.")] string card,
         CancellationToken cancellationToken = default,
         McpServer? server = null,
-        [Description("True only after the user explicitly authorizes implementation in this discussion. Declares work on this card; false only attaches the session.")] bool work = false,
+        [Description("Pass true when starting authorized implementation, even as the creator. Discussions require explicit user authorization. Leave false while drafting.")] bool work = false,
         [Description("Desktop MCP apps: your display name, e.g. ChatGPT. The Board keeps the app name and icon after activity ends. Omit to use the MCP client name.")] string? agentName = null)
     {
         try
@@ -931,7 +926,8 @@ public sealed partial class BoardTool(
             {
                 var declaredName = CleanClientLabel(agentName);
                 if (await ResolveAuthorAsync(server, cancellationToken, declaredName) is not { } author) return UnnamedClientHint;
-                return await desktopActivity.TrackAsync(server, target.Project, target.CardId!, author.Label, cancellationToken, declaredName)
+                return await desktopActivity.TrackAsync(server, target.Project, target.CardId!, author.Label, cancellationToken, declaredName,
+                    work ? BoardDesktopActivityKind.Work : BoardDesktopActivityKind.EditOrLink)
                     ? $"Linked desktop activity to {target.CardKey}. Pass this card explicitly on later calls. "
                         + (desktopActivity.IsAggregate(server)
                             ? "Live activity expires after 90 seconds without a new card update, or when the card closes. "
@@ -982,17 +978,17 @@ public sealed partial class BoardTool(
     }
 
     private async Task TrackDesktopActivityAsync(McpServer? server, string project, string cardId, string label,
-        CancellationToken cancellationToken, string? agentName = null, bool creationOnly = false)
+        CancellationToken cancellationToken, string? agentName = null, BoardDesktopActivityKind kind = BoardDesktopActivityKind.Work)
     {
         try
         {
             if (desktopActivity is not null && SameProject(project, await projects.ResolveAsync(cancellationToken)))
-                await desktopActivity.TrackAsync(server, project, cardId, label, cancellationToken, agentName, creationOnly);
+                await desktopActivity.TrackAsync(server, project, cardId, label, cancellationToken, agentName, kind);
         }
         catch (Exception) { /* Never turn an already-committed Board write into a failure. */ }
     }
 
-    private sealed record CardTarget(string Project, string? CardId, string? CardKey, string? Error);
+    private sealed record CardTarget(string Project, string? CardId, string? CardKey, string? Error, string? CreatorSessionId = null);
 
     /// <summary>Null BoardId = the project's default board (the store resolves it); Name is known only for an explicit or launched board.</summary>
     private sealed record BoardTarget(string Project, string? BoardId, string? BoardName, string? Error);
@@ -1046,11 +1042,11 @@ public sealed partial class BoardTool(
         {
             var explicitCard = await store.FindLocalCardAsync(card, cancellationToken);
             if (explicitCard is not null)
-                return new CardTarget(explicitCard.ProjectPath, explicitCard.Id, explicitCard.Key, null);
+                return new CardTarget(explicitCard.ProjectPath, explicitCard.Id, explicitCard.Key, null, explicitCard.AgentMadeSessionId);
             var found = await service.FindCardAsync(project, card, cancellationToken);
             return found is null
                 ? new CardTarget(project, null, null, $"FAIL: card not found: {card}. Use list_boards and list_board_cards; cards on other projects require a full permanent key or row ID.")
-                : new CardTarget(project, found.Id, found.Key, null);
+                : new CardTarget(project, found.Id, found.Key, null, found.AgentMadeSessionId);
         }
 
         if (projects.CurrentSessionId is { } sessionId)
@@ -1060,10 +1056,20 @@ public sealed partial class BoardTool(
             {
                 var linked = await service.FindCardAsync(link.ProjectPath, link.CardId, cancellationToken);
                 if (linked is not null)
-                    return new CardTarget(link.ProjectPath, linked.Id, linked.Key, null);
+                    return new CardTarget(link.ProjectPath, linked.Id, linked.Key, null, linked.AgentMadeSessionId);
             }
         }
         return new CardTarget(project, null, null, NoCardHint);
+    }
+
+    // A creator can finish a draft with edits, attachments and lane moves. A launch,
+    // explicit work declaration, progress comment or code link still counts as work.
+    private async Task TrackCardEditAsync(McpServer? server, CardTarget target, BoardAuthor author, CancellationToken cancellationToken)
+    {
+        await AutoLinkSessionAsync(target.Project, target.CardId!, cancellationToken,
+            creationOnly: target.CreatorSessionId is { } creator && creator == projects.CurrentSessionId);
+        await TrackDesktopActivityAsync(server, target.Project, target.CardId!, author.Label, cancellationToken,
+            kind: BoardDesktopActivityKind.EditOrLink);
     }
 
     /// <summary>
@@ -1079,18 +1085,20 @@ public sealed partial class BoardTool(
         var sessionId = projects.CurrentSessionId;
         if (sessionId is null)
             return;
-        // A write to another project's card must not redirect this terminal's omitted defaults.
-        if (!SameProject(project, await projects.ResolveAsync(cancellationToken)))
-            return;
         try
         {
             var existing = await store.FindSessionLinkAsync(sessionId, cancellationToken);
             if (existing is not null)
             {
-                if (!creationOnly && existing.CardId == cardId)
+                // The default link may belong to another card. Only mark this exact pair.
+                if (!creationOnly)
                     await store.MarkCreatorSessionWorkingAsync(project, cardId, sessionId, cancellationToken);
                 return;
             }
+            // A write can mark an existing cross-project attachment, but cannot create one
+            // and redirect this terminal's omitted defaults.
+            if (!SameProject(project, await projects.ResolveAsync(cancellationToken)))
+                return;
             var tabId = Environment.GetEnvironmentVariable(LocalToolApiContext.CurrentTabIdVariable);
             var author = await store.FindSessionAuthorAsync(sessionId, cancellationToken);
             await store.LinkSessionAsync(project, cardId, sessionId, string.IsNullOrWhiteSpace(tabId) ? null : tabId.Trim(),

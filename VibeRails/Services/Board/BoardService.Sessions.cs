@@ -30,7 +30,8 @@ public sealed partial class BoardService
         {
             var attached = await LinkSessionAsync(projectPath, card.Id, id, source?.TabId ?? tabId,
                 source?.Selection ?? string.Empty, source?.Cli ?? author?.Cli ?? string.Empty,
-                author?.Label ?? source?.DisplayName ?? "Agent session", origin, cancellationToken);
+                author?.Label ?? source?.DisplayName ?? "Agent session", origin, cancellationToken,
+                creationOnly: !work && card.AgentMade && card.AgentMadeSessionId == id);
             return attached is null ? null : await DeclareWorkAsync(new(id, card.Id, attached.TabId,
                 attached.Selection, attached.Cli, attached.DisplayName, attached.Origin, attached.CreatedAt));
         }
@@ -46,7 +47,7 @@ public sealed partial class BoardService
 
         async Task<DTOs.BoardSessionDto> DeclareWorkAsync(BoardSessionRecord record)
         {
-            if (record.Origin == BoardSessionRecord.McpOrigin)
+            if (work && record.Origin == BoardSessionRecord.McpOrigin)
                 await store.MarkCreatorSessionWorkingAsync(projectPath, card.Id, id, cancellationToken);
             if (work && record.Origin == "chat"
                 && await store.AuthorizeDiscussionWorkAsync(projectPath, card.Id, id, cancellationToken))

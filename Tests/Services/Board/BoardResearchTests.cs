@@ -219,6 +219,19 @@ public sealed partial class BoardResearchTests : IDisposable
     }
 
     [Fact]
+    public async Task ImportedDiscussionDoesNotDeclareLocalWork()
+    {
+        var card = await CardAsync();
+        var stamp = new BoardSyncStamp("remote_comment", 1, DateTime.UtcNow, "Discussion", "{}", card.BoardId);
+        await store.AddSyncedCommentAsync(root, card.Id, BoardAuthor.Agent("Agent", "codex", "remote"),
+            "Remote discussion", BoardCommentKinds.Comment, stamp, Ct);
+        await store.AddCommentAsync(root, card.Id, BoardAuthor.Agent("Jira", null, null), "Imported description overflow", Ct, syncToJira: false);
+        await SettleAsync(card.Id);
+        Assert.Equal([card.Id], await store.GetResearchCandidatesAsync(root, Ct));
+        Assert.NotNull(await store.ClaimResearchAsync(root, card.Id, Ct));
+    }
+
+    [Fact]
     public async Task HostedCreationsRequireThePortableCreationMarker()
     {
         var local = await CardAsync();
@@ -643,17 +656,35 @@ public sealed partial class BoardResearchTests : IDisposable
     }
 
     [Fact]
+    public async Task ReconnectedDesktopAppCanFinishDraftingButCannotUndoWork()
+    {
+        var card = await CardAsync(agent: true);
+        var expires = DateTime.UtcNow.AddMinutes(1);
+        Task<bool> Track(string id, string app, BoardDesktopActivityKind kind) =>
+            store.StartDesktopActivityAsync(root, card.Id, id, app, expires, Ct, kind: kind);
+        Assert.True(await Track("initial", "Editor", BoardDesktopActivityKind.Creation));
+        await store.EndDesktopActivityAsync("initial", card.Id, Ct);
+        Assert.True(await Track("reconnected", "Editor", BoardDesktopActivityKind.EditOrLink));
+        Assert.Equal([card.Id], await store.GetResearchCandidatesAsync(root, Ct));
+        Assert.True(await Track("other", "Other app", BoardDesktopActivityKind.EditOrLink));
+        Assert.True(await Track("again", "Editor", BoardDesktopActivityKind.EditOrLink));
+        Assert.Null(await store.ClaimResearchAsync(root, card.Id, Ct));
+    }
+
+    [Fact]
     public async Task CreatorHeartbeatDoesNotBlockResearchButALaterWriteCannotBeUndoneByALateLease()
     {
         var card = await CardAsync(agent: true);
         var expires = DateTime.UtcNow.AddMinutes(1);
-        Task<bool> Track(bool creationOnly) =>
-            store.StartDesktopActivityAsync(root, card.Id, "app", "Desktop app", expires, Ct, creationOnly: creationOnly);
-        Assert.True(await Track(true));
+        Task<bool> Track(BoardDesktopActivityKind kind) =>
+            store.StartDesktopActivityAsync(root, card.Id, "app", "Desktop app", expires, Ct, kind: kind);
+        Assert.True(await Track(BoardDesktopActivityKind.Creation));
         await store.RenewDesktopActivityAsync("app", expires.AddMinutes(1), Ct);
+        Assert.True(await Track(BoardDesktopActivityKind.EditOrLink));
         Assert.Equal([card.Id], await store.GetResearchCandidatesAsync(root, Ct));
-        Assert.True(await Track(false));
-        Assert.True(await Track(true));
+        Assert.True(await Track(BoardDesktopActivityKind.Work));
+        Assert.True(await Track(BoardDesktopActivityKind.Creation));
+        Assert.True(await Track(BoardDesktopActivityKind.EditOrLink));
         Assert.Equal("skipped", (await store.GetResearchStatusAsync(root, card.Id, Ct))!.State);
         Assert.Null(await store.ClaimResearchAsync(root, card.Id, Ct));
     }
