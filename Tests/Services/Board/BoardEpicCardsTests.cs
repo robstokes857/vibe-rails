@@ -239,6 +239,22 @@ public sealed class BoardEpicCardsTests : IDisposable
     }
 
     [Fact]
+    public async Task ANewListKeepsACardUnderWhicheverOfItsNamesItUses()
+    {
+        var one = await CardAsync("One");
+        foreach (var (from, to) in new[] { (one.DisplayId, one.Key), (one.Key, one.DisplayId) })
+        {
+            var epic = await CardAsync("Epic", description: List($"1. !{from}"));
+            var saved = await service.UpdateEpicAsync(project, epic.Id, new(Items: Items((to, false)), Expected: Items((from, true))), Ct);
+            Assert.Equal($"Goal.\n\n## Cards in this epic\n- !{to} One", saved!.Description);
+            // Both names at once are one card, and adding it again under the other name changes nothing.
+            saved = await service.UpdateEpicAsync(project, epic.Id, new(Items: Items((from, true), (to, false)), Expected: Items((to, false))), Ct);
+            Assert.Equal([(from, true)], saved!.Epic!.Items.Select(item => (item.Key, item.Ordered)));
+            Assert.Equal(saved.Description, (await service.UpdateEpicAsync(project, epic.Id, Adding((to, true)), Ct))!.Description);
+        }
+    }
+
+    [Fact]
     public async Task AHandWrittenListOverTheLimitCanBeShortened()
     {
         var lines = Enumerable.Range(1, BoardEpics.MaxCards + 5).Select(n => $"- !ZZ-{n}").ToArray();
@@ -317,6 +333,30 @@ public sealed class BoardEpicCardsTests : IDisposable
 
         await service.UpdateEpicAsync(project, card.Id, new(Items: [], Expected: Items((target.Key, true))), Ct);
         await SqlAsync(quiet);
+        Assert.True((await store.GetResearchStatusAsync(project, card.Id, Ct))!.Pending);
+        Assert.Contains(card.Id, await store.GetResearchCandidatesAsync(project, Ct));
+        Assert.NotNull(await store.ClaimResearchAsync(project, card.Id, Ct));
+    }
+
+    [Fact]
+    public async Task ResearchCutShortByAnEpicStartsOverWithTheSameText()
+    {
+        const string quiet = "UPDATE BoardCards SET UpdatedUTC = '2026-01-01T00:00:00.0000000Z';";
+        var target = await CardAsync("Listed");
+        var card = await CardAsync("Was an epic", description: "What this card needs, in enough words.");
+        await SqlAsync(quiet);
+        var claim = await store.ClaimResearchAsync(project, card.Id, Ct);
+        Assert.True(await store.IsResearchCurrentAsync(claim!, Ct));
+        await service.UpdateEpicAsync(project, card.Id, Adding((target.Key, true)), Ct);
+        Assert.False(await store.IsResearchCurrentAsync(claim!, Ct));
+        Assert.False(await store.FinishResearchAsync(claim!, "complete", "Findings about the old text.", [], 1, 1, null, Ct));
+
+        await SqlAsync(quiet);
+        Assert.DoesNotContain(card.Id, await store.GetResearchCandidatesAsync(project, Ct));
+        Assert.Equal("off", (await store.GetResearchStatusAsync(project, card.Id, Ct))!.State);
+        await service.UpdateEpicAsync(project, card.Id, new(Items: [], Expected: Items((target.Key, true))), Ct);
+        await SqlAsync(quiet);
+        Assert.Equal(card.Description, await TextAsync(card));
         Assert.True((await store.GetResearchStatusAsync(project, card.Id, Ct))!.Pending);
         Assert.Contains(card.Id, await store.GetResearchCandidatesAsync(project, Ct));
         Assert.NotNull(await store.ClaimResearchAsync(project, card.Id, Ct));

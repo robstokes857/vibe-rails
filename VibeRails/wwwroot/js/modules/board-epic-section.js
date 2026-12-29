@@ -63,15 +63,16 @@ export function moveItem(items, key, step) {
 /**
  * Mounts the section. `save(items, expected)` stores a saved epic's list and resolves to the list the
  * server now has. For a card that isn't saved yet it resolves to null: the list belongs to the draft,
- * and `items` is read when the card is created.
+ * and `items` is read when the card is created. `reload()` resolves to a saved epic's list as it is now.
  */
 export class EpicSection {
-    constructor(host, { items, card, save, openCard, showError, onChange = () => {},
+    constructor(host, { items, card, save, reload = async () => null, openCard, showError, onChange = () => {},
         search = (query, options) => BoardApi.getCardLinkCandidatesAsync(null, query, options) }) {
         this.host = host;
         this.items = items.map(item => ({ ...item }));
         this.card = card;
         this.save = save;
+        this.reload = reload;
         this.openCard = openCard;
         this.showError = showError;
         this.onChange = onChange;
@@ -119,8 +120,18 @@ export class EpicSection {
         if (focused) this.focusGrip(focused);
     }
 
-    async change(items) {
-        if (this.busy || sameItems(wire(items), wire(this.items))) return this.render();
+    change(items) {
+        if (this.busy || sameItems(wire(items), wire(this.items))) {
+            this.render();
+            return Promise.resolve(true);
+        }
+        return this.pending = this.store(items);
+    }
+
+    /** Waits for a change that is still on its way. False when it was refused. */
+    settled() { return this.busy ? this.pending : Promise.resolve(true); }
+
+    async store(items) {
         const before = this.items;
         this.items = items;
         this.render();
@@ -128,15 +139,27 @@ export class EpicSection {
         try {
             this.items = await this.save(wire(items), wire(before)) ?? items;
             this.onChange();
+            return true;
         } catch (error) {
+            // Said even when the dialog is already closed: the person thinks the change was made.
             this.items = before;
-            if (!this.disposed) this.showError(error?.message || 'Could not change the list. Try again.');
+            this.showError(error?.message || 'Could not change the list. Try again.');
+            void this.refresh();
+            return false;
         } finally {
             if (!this.disposed) {
                 this.setBusy(false);
                 this.render();
             }
         }
+    }
+
+    /** After a refusal, shows the list as someone else left it, so trying again can work. */
+    async refresh() {
+        try {
+            const items = await this.reload();
+            if (items && !this.disposed) this.update(items);
+        } catch { /* The dialog's own poll reads it again. */ }
     }
 
     setBusy(busy) {

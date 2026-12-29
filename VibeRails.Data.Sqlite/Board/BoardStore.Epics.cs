@@ -166,13 +166,16 @@ public sealed partial class BoardStore
         // The caller edits the rows it was shown, so that is what its copy is compared with.
         if (edit.Items is not null && !SameList(ShownItems(card.Id, epic.Items, cards).Select(row => row.Item), edit.Expected ?? []))
             throw new BoardConflictException("This epic's list changed while you were editing it. Check it and try again.");
-        var listed = known.Keys.Select(key => cards.GetValueOrDefault(key)?.Id).ToHashSet();
+        // An addition skips a card the list already has, whatever it is called there. A whole new list says
+        // which name it keeps, so only its own rows count.
+        var replaces = edit.Items is not null;
+        var listed = replaces ? [] : known.Keys.Select(key => cards.GetValueOrDefault(key)?.Id).ToHashSet();
         var items = new List<BoardEpicItem>(wanted.Count);
         foreach (var item in wanted)
         {
             var target = cards.GetValueOrDefault(item.Key);
             var isNew = !known.TryGetValue(item.Key, out var written);
-            if (isNew && target is not null && !listed.Add(target.Id)) continue; // Already there under another spelling.
+            if ((isNew || replaces) && target is not null && !listed.Add(target.Id)) continue;
             if (isNew) await RequireListableAsync(connection, transaction, card.Id, item.Key, target, cancellationToken);
             // A description can be shared with other people. Only a card on the same board gets its title
             // written there; one from another board or project is added by its key alone.

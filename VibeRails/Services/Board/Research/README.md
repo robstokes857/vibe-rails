@@ -10,7 +10,8 @@ Members of a synced Board can see the findings.
 Read-only shared copies are excluded.
 
 An epic card is never researched (VIBE-443): it only lists other cards, and research runs on each of
-those. Its status is `off`, and a running attempt ends when its card becomes an epic.
+those. Its status is `off`, and a running attempt ends when its card becomes an epic. If the card stops being one,
+it is due again by the ordinary rules, and an attempt that was cut short starts over.
 
 Jira and Azure DevOps items qualify from the first pull. Findings stay off the tracker.
 The Research comment carries `syncToJira=false`, which both tracker delivery triggers honour,

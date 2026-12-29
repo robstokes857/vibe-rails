@@ -50,7 +50,7 @@ public static partial class BoardEpics
     public static BoardEpicList? Parse(string? description)
     {
         if (string.IsNullOrEmpty(description) || !description.Contains(Heading, StringComparison.OrdinalIgnoreCase)) return null;
-        var lines = description.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+        var lines = Lines(description);
         string? fence = null;
         for (var start = 0; start < lines.Length; start++)
         {
@@ -62,6 +62,8 @@ public static partial class BoardEpics
         }
         return null;
     }
+
+    private static string[] Lines(string text) => text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
 
     /// <summary>True for a line that opens or closes a fenced block, or would; <paramref name="fence"/> becomes the one open after it.</summary>
     private static bool ReadFence(string line, ref string? fence)
@@ -77,7 +79,7 @@ public static partial class BoardEpics
     private static string CloseFence(string text)
     {
         string? fence = null;
-        foreach (var line in text.Split('\n')) ReadFence(line, ref fence);
+        foreach (var line in Lines(text)) ReadFence(line, ref fence);
         return fence is null ? text : text + "\n" + fence;
     }
 
@@ -136,7 +138,7 @@ public static partial class BoardEpics
     // the text on one side of it is unchanged; otherwise it goes to the end.
     private static BoardEpicList Around(string text, BoardEpicList epic)
     {
-        var typed = text.Trim('\n').TrimEnd();
+        var typed = string.Join('\n', Lines(text)).Trim('\n').TrimEnd();
         var before = epic.Before.TrimEnd();
         var after = epic.After.TrimStart('\n').TrimEnd();
         if (after.Length > 0 && (typed == after || typed.EndsWith("\n\n" + after, StringComparison.Ordinal)))

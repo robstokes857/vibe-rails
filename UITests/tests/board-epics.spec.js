@@ -64,9 +64,10 @@ class FakeBoard {
         return { ...item, epic: this.epic(item) || undefined, inEpics: epics.flatMap(epic => this.membership(epic, item.id)) };
     }
 
-    changeList(id, body) {
+    async changeList(id, body) {
         const target = this.find(id);
         this.lists.push(body);
+        await this.hold; // A test keeps the answer back to act while a change is on its way.
         if (this.failing) return { status: 409, json: { error: this.failing } };
         const parsed = this.lib.parseEpic(target.description) || { before: target.description, items: [], after: '' };
         const items = (body.items || [...parsed.items, ...body.add]).map(({ key, ordered }) => ({ key, ordered, label: this.byKey(key)?.title || '' }));
@@ -150,7 +151,7 @@ async function mount(page, { epics = true, shared = false, tab = 'epics', failin
         if (!localStorage.getItem('viberails.board.epics.v1')) localStorage.setItem('viberails.board.epics.v1', JSON.stringify({ tab: saved, closed: [] }));
     }, tab);
     await page.routeWebSocket('**/api/v1/events/ws*', () => {});
-    await page.route('**/api/v1/**', route => route.fulfill(board.answer(route.request())));
+    await page.route('**/api/v1/**', async route => route.fulfill(await board.answer(route.request())));
     page.on('pageerror', error => board.errors.push(error.message));
     await page.goto('/?view=board', { waitUntil: 'domcontentloaded' });
     await expect(page.locator('.board-view')).not.toHaveClass(/is-loading/, { timeout: 15000 });
@@ -433,4 +434,89 @@ test('a poll that changes nothing leaves an epic tile alone', async ({ page }) =
     await poll();
     await expect(tile(page, 165).locator('.board-epic-item[data-state="live"]')).toHaveCount(0);
     expect(await summary(442).evaluate(node => node.kept === true)).toBe(true);
+});
+
+/** Removes a card from epic 165 and keeps the server's answer back until the returned function is called. */
+async function removeWithoutAnAnswer(page, state) {
+    await block(page, 165).getByRole('button', { name: /^Edit/ }).click();
+    let answer;
+    state.hold = new Promise(resolve => { answer = resolve; });
+    await row(page, 171).getByRole('button', { name: /^Take/ }).click();
+    await expect.poll(() => state.lists.length).toBe(1);
+    return answer;
+}
+
+test('Save waits for a list change, and stays open when it is refused', async ({ page }) => {
+    const state = await mount(page);
+    const answer = await removeWithoutAnAnswer(page, state);
+    await save(page).click();
+    await page.waitForTimeout(300);
+    expect(state.saved).toEqual([]);
+    state.failing = 'This epic\'s list changed while you were editing it. Check it and try again.';
+    answer();
+    await expect(page.getByText('This epic\'s list changed while you were editing it.')).toBeVisible();
+    await expect(row(page, 171)).toBeVisible();
+    await expect(page.locator('#board-card-title')).toBeVisible();
+    expect(state.saved).toEqual([]);
+    // The next Save has nothing to wait for.
+    state.failing = null;
+    await save(page).click();
+    await expect(page.locator('#board-card-title')).toHaveCount(0);
+    expect(state.saved.length).toBe(1);
+});
+
+test('Save goes through once the list change is stored', async ({ page }) => {
+    const state = await mount(page);
+    const answer = await removeWithoutAnAnswer(page, state);
+    await save(page).click();
+    answer();
+    await expect(page.locator('#board-card-title')).toHaveCount(0);
+    expect(state.epicOf('card-165')).toBe('#166 #167 #168 #169');
+    expect(state.saved.length).toBe(1);
+});
+
+test('Start work does not start on a list that was refused, and closing the dialog does not hide it', async ({ page }) => {
+    const state = await mount(page);
+    const launches = [];
+    page.on('request', request => { if (request.method() === 'POST' && /launch/.test(request.url())) launches.push(request.url()); });
+    const answer = await removeWithoutAnAnswer(page, state);
+    await page.locator('[data-board-start-work]').click();
+    await page.locator('.modal .btn-close').click();
+    await expect(page.locator('#board-card-title')).toHaveCount(0);
+    state.failing = 'This epic\'s list changed while you were editing it.';
+    answer();
+    await expect(page.getByText(state.failing)).toBeVisible();
+    await page.waitForTimeout(300);
+    expect(launches).toEqual([]);
+    expect(state.saved).toEqual([]);
+});
+
+test('a new epic keeps its ticked cards beside a pasted list, and lists no other epic', async ({ page }) => {
+    const state = await mount(page);
+    await head(page).getByRole('button', { name: 'New epic card' }).click();
+    await tick(page, 208).check();
+    await page.getByRole('button', { name: 'Next: name the epic' }).click();
+    await page.locator('#board-epic-add').fill('source of truth');
+    await page.locator('[data-board-epic-section]').getByRole('button', { name: /^Add VIBE-442/ }).click();
+    await expect(page.getByText('VIBE-442 is an epic. An epic lists ordinary cards.')).toBeVisible();
+    await expect(page.locator('.board-epic-edit-row')).toHaveCount(1);
+    await page.locator('#board-card-title').fill('Pasted');
+    await page.locator('[data-board-composer="description"] [data-board-composer-input]').fill('Goal.\n\n## Cards in this epic\n- !VB-AAAAA-207 C');
+    await save(page).click();
+    await expect.poll(() => state.created.length).toBe(1);
+    expect(state.epicOf('card-443')).toBe('-208 -207');
+    expect(state.created[0].description.match(/## Cards in this epic/g)).toHaveLength(1);
+});
+
+test('the Epics tab shows while a search has text, and the search is back with the lanes', async ({ page }) => {
+    await mount(page, { tab: 'lanes' });
+    const results = page.locator('[data-board-search-results]');
+    await page.locator('[data-board-search]').fill('review');
+    await expect(results.locator('.board-card').first()).toBeVisible();
+    await tab(page, /Epics/).click();
+    await expect(block(page, 165)).toBeVisible();
+    await expect(results).toBeHidden();
+    await tab(page, 'Lanes').click();
+    await expect(results.locator('.board-card').first()).toBeVisible();
+    await expect(page.locator('[data-board-search]')).toHaveValue('review');
 });

@@ -50,6 +50,8 @@ public sealed class BoardEpicsTests
             Assert.Equal(item.GetProperty("written").GetString(), written);
             Assert.Equal([one], BoardEpics.Parse(written)!.Items);
         }
+        foreach (var end in new[] { "\r", "\r\n" }) // Older text can have any line end.
+            Assert.Equal([one], BoardEpics.Parse(BoardEpics.Write(new($"Example:{end}```{end}run();", [one], "")))!.Items);
         Assert.Equal("```js\nrun();", BoardEpics.Write(new("```js\nrun();", [], ""))); // Without a list there is nothing to protect.
     }
 

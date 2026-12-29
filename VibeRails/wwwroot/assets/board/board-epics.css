@@ -57,7 +57,7 @@
 
 /* The Epics tab: one block per epic. */
 .board-epics { display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 3px 0 6px; overflow-y: auto; container: board-epics / inline-size; }
-.board-view.is-searching .board-epics { display: none; }
+.board-view.is-epics .board-search-results { display: none; }
 .board-epic { flex: none; border: 1px solid var(--color-border); border-radius: var(--radius-surface); background: var(--color-bg-surface); }
 .board-epic-head { display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 6px; }
 .board-epic-toggle { display: flex; flex: 1 1 280px; align-items: center; gap: 10px; min-width: 0; min-height: 40px; padding: 4px 8px; border: 0; border-radius: var(--radius-control); background: none; color: var(--color-text); text-align: left; }

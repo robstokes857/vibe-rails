@@ -107,7 +107,8 @@ export class BoardEpicsTab {
         const host = board.query('[data-board-epics]');
         if (!host) return;
         const picking = board.epicPicker.active;
-        const shown = this.tab === 'epics' && !picking && !board.state.filters.q.trim();
+        // The tab hides the filters and a search with them; both are back with the lanes.
+        const shown = this.tab === 'epics' && !picking;
         const epics = [...board.epics.byEpic.values()];
         board.root.classList.toggle('is-epics', shown);
         host.hidden = !shown;

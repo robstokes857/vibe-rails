@@ -44,7 +44,7 @@ import { BoardEpicPicker } from './board-epic-picker.js';
 import { BoardEpicsTab } from './board-epics-tab.js';
 import { EPIC_CHIP, epicMemberHtml, epicTileHtml, indexEpics } from './board-epic-tile.js';
 import { EpicSection, epicMembershipHtml, listedCard } from './board-epic-section.js';
-import { descriptionText, writeEpic } from './board-epics.js';
+import { descriptionText, epicDescription } from './board-epics.js';
 import { BoardPicker, openBoardOrderManager } from './board-picker.js';
 import { boardBrandLogo, boardTracker, cardTracker, trackerLabel } from './board-brand.js';
 import { BoardLaneAgents } from './board-lane-agents.js';
@@ -2244,12 +2244,16 @@ export class BoardController {
             items,
             card: { id: card.id, boardId: card.boardId || this.state.boardId },
             save: async (list, expected) => {
-                if (!card.id) return null;
+                if (!card.id) {
+                    await this.requireOrdinaryCard(section.items.find(item => !expected.some(({ key }) => key === item.key))?.card);
+                    return null;
+                }
                 const saved = await BoardApi.updateEpicAsync(card.id, { items: list, expected });
                 editor._boardCard.epic = saved.epic ?? null;
                 editor._boardCard.description = saved.description;
                 return saved.epic?.items || [];
             },
+            reload: async () => card.id ? (await BoardApi.getBoardCardAsync(card.id)).epic?.items || [] : null,
             openCard: id => void this.openLinkedCard(editor, id),
             showError: message => this.app.showToast('Board', message, 'error'),
             onChange: () => {
@@ -2260,6 +2264,21 @@ export class BoardController {
         });
         this.composerDisposers.push(() => section.dispose());
         return section;
+    }
+
+    /** An epic lists ordinary cards. The server checks a saved epic; a draft's list is checked as it is made. */
+    async requireOrdinaryCard(added) {
+        if (!added) return;
+        const { card } = await BoardApi.getLocalBoardCardAsync(added.id);
+        if (card?.epic) throw new Error(`${cardDisplayId(card)} is an epic. An epic lists ordinary cards.`);
+    }
+
+    /**
+     * Save and Start work wait for a list change that is still on its way. False when it was refused:
+     * the dialog stays open on the list, with the reason on screen.
+     */
+    async epicListSaved(editor) {
+        return await editor._boardEpic.settled() && editor.isConnected !== false;
     }
 
     makeEpic(editor) {
@@ -3338,7 +3357,7 @@ export class BoardController {
     readDescription(editor) {
         const text = editor.querySelector('[data-board-composer="description"] [data-board-composer-input]')?.value ?? '';
         if (!editor._boardEpic) return { description: text };
-        return this.cardIdFromEditor(editor) ? { epicText: text } : { description: writeEpic({ before: text, items: editor._boardEpic.items }) };
+        return this.cardIdFromEditor(editor) ? { epicText: text } : { description: epicDescription(text, editor._boardEpic.items) };
     }
 
     validateCardTitle(editor, payload) {
@@ -3381,6 +3400,7 @@ export class BoardController {
             if (editor.isConnected !== false) return this.saveCard(editor);
             return;
         }
+        if (editor._boardEpic?.busy && !await this.epicListSaved(editor)) return;
         if (editor._boardSaving || editor._boardUploading || editor._boardStarting || editor._boardOrganizing) return;
         const payload = this.readCardForm(editor);
         if (!this.validateCardTitle(editor, payload)) return;
@@ -3636,6 +3656,7 @@ export class BoardController {
             return;
         }
         if (!card?.id) return;
+        if (editor._boardEpic?.busy && !await this.epicListSaved(editor)) return;
         if (this._startingCards.has(card.id)) return;
         if (editor._boardSaving || editor._boardUploading || editor._boardStarting || editor._boardOrganizing) return;
         const workflowMode = editor.querySelector('#board-card-workflow')?.value || card.workflowMode || 'manual';

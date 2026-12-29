@@ -94,6 +94,8 @@ public sealed partial class BoardStore
     /// <summary>A shorter description waits: research needs something to go on.</summary>
     internal const int ResearchMinimumDescription = 20;
     private const int ResearchQueuePage = 10;
+    /// <summary>Why an attempt ended when its card became an epic. It starts over if the card stops being one.</summary>
+    private const string EpicReason = "epic";
     private static readonly TimeSpan ResearchQuiet = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan ResearchRetryDelay = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan ResearchExpiry = TimeSpan.FromMinutes(5);
@@ -144,7 +146,7 @@ public sealed partial class BoardStore
         {ResearchEligibleSql} AND (r.State = 'queued' OR ({ResearchDescribedSql} AND (c.UpdatedUTC <= $quiet OR p.RequestedUTC IS NOT NULL)
             AND NOT {ResearchWorkStartedSql} AND (r.CardId IS NULL OR {ResearchRetrySql}
                 OR (p.RequestedUTC IS NOT NULL AND (r.State NOT IN ({RunningStatesSql}) OR r.StartedUTC <= $expired))
-                OR (r.State = 'stale' AND r.Reason IN ('attachments_changed','project_changed'))
+                OR (r.State = 'stale' AND r.Reason IN ('attachments_changed','project_changed','{EpicReason}'))
                 OR ({ResearchCompareSql}
                     AND (r.State IN ('complete', 'failed', 'stale') OR (r.State IN ({RunningStatesSql}) AND r.StartedUTC <= $expired))))))
         """;
@@ -389,8 +391,7 @@ public sealed partial class BoardStore
     private static BoardResearchStatus? NextResearchAttempt(SqliteDataReader row, string state, DateTime? ended)
     {
         if (state is not ("complete" or "failed" or "stale")) return null;
-        if (state == "stale" && row["Reason"] is string reason && reason is "attachments_changed" or "project_changed")
-            return QueuedResearch(reason, QuietUntil(row));
+        if (StartsOver(state, row["Reason"] as string)) return QueuedResearch(row["Reason"] as string, QuietUntil(row));
         if (row["Basis"] is string basis && BoardResearchChange.IsLarge(basis, (string)row["Description"]))
             return QueuedResearch("changed", QuietUntil(row));
         if (state != "failed" || row["Tries"] is not 1L) return null;
@@ -512,9 +513,13 @@ public sealed partial class BoardStore
         return wrote == 1 ? claim : null;
     }
 
+    // An attempt that ended because of something other than the description gets a new round with the same text.
+    private static bool StartsOver(string? state, string? reason) =>
+        state == "stale" && reason is "attachments_changed" or "project_changed" or EpicReason;
+
     // Sending a scheduled retry early still consumes try 2. Only an idle card can request a new round.
     private static int? ResearchTry(DueResearch due, string description) =>
-        due.State is null or "queued" || (due.State == "stale" && due.Reason is "attachments_changed" or "project_changed")
+        due.State is null or "queued" || StartsOver(due.State, due.Reason)
         || (due.Basis is not null && BoardResearchChange.IsLarge(due.Basis, description)) ? 1
         : due.Retry ? 2 : due.Requested ? 1 : null;
 
@@ -564,6 +569,7 @@ public sealed partial class BoardStore
         SqliteConnection db, SqliteTransaction? tx, BoardResearchClaim claim, CancellationToken ct)
     {
         var card = await ReadCardAsync(db, tx, NormalizeProjectPath(claim.Card.ProjectPath), claim.Card.Id, ct);
+        if (card is not null && BoardEpics.IsEpic(card.Description)) return (EpicReason, null);
         // A typo fix, title edit, comment or lane move keeps the attempt; a large description change ends it.
         if (card is null || BoardResearchChange.IsLarge(claim.Card.Description, card.Description)
             || !await ResearchEligibleAsync(db, tx, card.Id, ct)) return ("card_changed", null);

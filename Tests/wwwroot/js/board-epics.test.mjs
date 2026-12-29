@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { descriptionText, epicItem, epicProgress, epicRows, laneState, parseEpic, writeEpic } from '../../../VibeRails/wwwroot/js/modules/board-epics.js';
+import { descriptionText, epicDescription, epicItem, epicProgress, epicRows, laneState, parseEpic, writeEpic } from '../../../VibeRails/wwwroot/js/modules/board-epics.js';
 import { indexEpics, epicMemberHtml, epicTileHtml } from '../../../VibeRails/wwwroot/js/modules/board-epic-tile.js';
 import { epicsTabHtml } from '../../../VibeRails/wwwroot/js/modules/board-epics-tab.js';
 import { epicMembershipHtml, moveItem } from '../../../VibeRails/wwwroot/js/modules/board-epic-section.js';
@@ -28,6 +28,13 @@ test('a list is never written inside an open code block', () => {
         assert.deepEqual(parseEpic(written).items, items, name);
     }
     assert.equal(writeEpic({ before: '```js\nrun();' }), '```js\nrun();');
+});
+
+test("a list pasted into a new epic's text joins the ticked cards", () => {
+    const ticked = [{ key: 'VB-AAAAA-1', ordered: true, label: 'One' }];
+    const pasted = 'Goal.\n\n## Cards in this epic\n1. !VB-BBBBB-2 Two\n- !VB-AAAAA-1 Again\n\nNotes.';
+    assert.equal(epicDescription(pasted, ticked), 'Goal.\n\n## Cards in this epic\n1. !VB-AAAAA-1 One\n2. !VB-BBBBB-2 Two\n\nNotes.');
+    assert.equal(epicDescription('Goal.', ticked), 'Goal.\n\n## Cards in this epic\n1. !VB-AAAAA-1 One');
 });
 
 test('lane names say where a card stands', () => {

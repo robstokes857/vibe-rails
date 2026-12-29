@@ -67,6 +67,12 @@ export function writeEpic({ before = '', items = [], after = '' }) {
         .filter(Boolean).join('\n\n');
 }
 
+/** A new epic's description: its text around the ticked cards. A list pasted into the text joins them instead of hiding them. */
+export function epicDescription(text, items) {
+    const typed = parseEpic(text) || { before: text, items: [], after: '' };
+    return writeEpic({ ...typed, items: [...items, ...typed.items.filter(item => !items.some(known => known.key === item.key))] });
+}
+
 /** What the card dialog's description field shows: an epic's own text. Its list has a section of its own. */
 export function descriptionText(description) {
     const epic = parseEpic(description);
