@@ -185,12 +185,17 @@ public sealed partial class BoardStore
         await using var cmd = db.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = $"""
-            SELECT 1 FROM BoardCards c JOIN BoardColumns k ON k.Id = c.ColumnId
+            SELECT {EpicTextSql} FROM BoardCards c JOIN BoardColumns k ON k.Id = c.ColumnId
             WHERE c.Id = $id AND {ResearchSourceSql};
             """;
         cmd.Parameters.AddWithValue("$id", cardId);
-        return await cmd.ExecuteScalarAsync(ct) is not null;
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) && !IsEpicText(reader, 0);
     }
+
+    // An epic card only lists other cards, and research runs on each of those (VIBE-443). SQL finds the
+    // descriptions worth parsing; the parser decides, so a list quoted in a code block is not one.
+    private static bool IsEpicText(SqliteDataReader row, int column) => !row.IsDBNull(column) && BoardEpics.IsEpic(row.GetString(column));
 
     /// <inheritdoc />
     public async Task<BoardResearchStatus?> GetResearchStatusAsync(string projectPath, string cardId, CancellationToken ct = default)
@@ -283,6 +288,7 @@ public sealed partial class BoardStore
     private static async Task<BoardResearchStatus> ReadResearchDetailAsync(SqliteConnection db, SqliteTransaction? tx,
         BoardCardRecord card, CancellationToken ct)
     {
+        if (BoardEpics.IsEpic(card.Description)) return new("off");
         await using var cmd = db.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = $"""
@@ -399,7 +405,7 @@ public sealed partial class BoardStore
     {
         await using var cmd = db.CreateCommand();
         cmd.CommandText = $"""
-            SELECT {ResearchStatusColumns}, c.Id
+            SELECT {ResearchStatusColumns}, c.Id, {EpicTextSql} AS EpicText
             FROM BoardCards c JOIN BoardColumns k ON k.Id = c.ColumnId AND k.ProjectPath = c.ProjectPath
             LEFT JOIN BoardResearchRuns r ON r.CardId = c.Id
             {ResearchProgressJoin}
@@ -412,7 +418,7 @@ public sealed partial class BoardStore
         var result = new Dictionary<string, BoardResearchProgress>();
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
-            if (ReadResearchStatus(reader, eligible: true).Progress is { } progress)
+            if (!IsEpicText(reader, reader.GetOrdinal("EpicText")) && ReadResearchStatus(reader, eligible: true).Progress is { } progress)
                 result.Add((string)reader["Id"], progress);
         return result;
     }
@@ -486,6 +492,12 @@ public sealed partial class BoardStore
         if (card is null) return null;
         await ReconcileResearchAsync(db, tx, projectPath, card.Id, ct);
         var due = await ReadDueResearchAsync(db, tx, card.Id, ct);
+        if (due is not null && BoardEpics.IsEpic(card.Description))
+        {
+            await RetireEpicResearchAsync(db, tx, card.Id, ct);
+            await tx.CommitAsync(ct);
+            return null;
+        }
         var tries = due is null ? null : ResearchTry(due, card.Description);
         if (due is null || tries is null)
         {
@@ -537,6 +549,14 @@ public sealed partial class BoardStore
     private static Task<int> RecordSmallChangeAsync(SqliteConnection db, SqliteTransaction tx, string cardId, DueResearch due, CancellationToken ct) =>
         ResearchExecuteAsync(db, tx, "UPDATE BoardResearchRuns SET CheckedUTC = $checked WHERE CardId = $id AND RunId = $run;",
             ct, ("$checked", due.CardUpdated), ("$id", cardId), ("$run", due.RunId));
+
+    // Without this an epic would stay due forever and hold one of the queue's ten places.
+    private static Task<int> RetireEpicResearchAsync(SqliteConnection db, SqliteTransaction tx, string cardId, CancellationToken ct) =>
+        ResearchExecuteAsync(db, tx, """
+            INSERT INTO BoardResearchRuns (CardId, RunId, State, Snapshot, StartedUTC, Reason, EndedUTC)
+            VALUES ($id, $run, 'cancelled', '', $now, 'epic', $now)
+            ON CONFLICT(CardId) DO UPDATE SET RunId = excluded.RunId, State = excluded.State, Reason = excluded.Reason, EndedUTC = excluded.EndedUTC;
+            """, ct, ("$id", cardId), ("$run", NewId("research")), ("$now", ToDb(DateTime.UtcNow)));
 
     // Conditional on the row the claim transaction judged, so two roots never claim the same attempt.
     private static Task<int> WriteResearchClaimAsync(SqliteConnection db, SqliteTransaction tx, BoardResearchClaim claim, int tries,

@@ -47,7 +47,11 @@ public sealed record BoardLaneEntryReport(
     bool EnteredLane,
     bool SkippedByCaller,
     IReadOnlyList<BoardLaneAutomationInfo> Automations,
-    DateTime AtUtc, BoardMoveLane? Destination = null);
+    DateTime AtUtc, BoardMoveLane? Destination = null)
+{
+    /// <summary>The lane has Automations for this card type, but the card is an epic, which runs none (VIBE-443).</summary>
+    public bool SkippedForEpic { get; init; }
+}
 
 public sealed record BoardCardMoveResult(BoardCardResponse Card, BoardLaneEntryReport LaneEntry);
 
@@ -110,6 +114,8 @@ public sealed partial class BoardService
         var automations = entering
             ? await DescribeLaneAutomationsAsync(store, moved.ProjectPath, column.Id, cancellationToken, moved.Type)
             : [];
+        var forEpic = automations.Count > 0 && BoardEpics.IsEpic(moved.Description);
+        if (forEpic) automations = [];
         if (entering && move.SkipLaneAutomations && automations.Count > 0 && move.Author is not null)
         {
             // The skip leaves no pending row behind, so the card itself must say why no run
@@ -121,7 +127,7 @@ public sealed partial class BoardService
         var card = await GetCardAsync(moved.ProjectPath, moved.Id, cancellationToken);
         return card is null
             ? null
-            : new BoardCardMoveResult(card, new BoardLaneEntryReport(column.Name, entering, move.SkipLaneAutomations, automations, moved.UpdatedUtc, column.Target));
+            : new BoardCardMoveResult(card, new BoardLaneEntryReport(column.Name, entering, move.SkipLaneAutomations, automations, moved.UpdatedUtc, column.Target) { SkippedForEpic = forEpic });
     }
 
     public async Task<BoardLaneEntryReport?> PreviewMoveAsync(
@@ -135,7 +141,8 @@ public sealed partial class BoardService
         var automations = entering
             ? await DescribeLaneAutomationsAsync(store, column.Project, column.Id, cancellationToken, existing.Type)
             : [];
-        return new BoardLaneEntryReport(column.Name, entering, skipLaneAutomations, automations, DateTime.UtcNow, column.Target);
+        var forEpic = automations.Count > 0 && BoardEpics.IsEpic(existing.Description);
+        return new BoardLaneEntryReport(column.Name, entering, skipLaneAutomations, forEpic ? [] : automations, DateTime.UtcNow, column.Target) { SkippedForEpic = forEpic };
     }
 
     public Task<IReadOnlyList<BoardLaneAutomationInfo>> GetLaneAutomationsAsync(string projectPath, string columnId, CancellationToken cancellationToken = default) =>

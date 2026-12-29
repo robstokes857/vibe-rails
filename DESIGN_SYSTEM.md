@@ -91,6 +91,38 @@ Offline spelling marks words in the field and opens its suggestions from a click
 on a marked word, or Alt+Down. It has no button and reserves no row; its status line appears only
 while it has something to say.
 
+## Epic cards
+
+An epic card is one big piece of work made of other cards (VIBE-443). It is a normal card with a list,
+so it uses the Board's own tile, dialog and colors. Say **epic card** in sentences and on the button
+that makes one, **Epics** on the tab and **Epic** on the chip. Never call it a group, a stack or a parent.
+
+- **Where it is.** **Lanes** and **Epics** are in-page tabs at the start of the filter row, and they add
+  no height to the toolbar at any width. The Epics tab hides the filters, which never apply to it. **New
+  epic card** sits beside **Create card**; at 1100px and below it shows on the Epics tab only.
+- **Every card stays in its lane.** Being in an epic never hides a card, and there is no switch for it. A
+  listed card's tile gets one accent-colored line above its title with the epic's name and, when it has
+  to wait, "after VIBE-12" in the warning color.
+- **An epic's tile** shows a teal Epic chip in place of the type, a segmented progress bar with
+  "2 of 5 done", and its cards as rows in place of the excerpt. More than eight cards fold the finished
+  ones into one line, then show eight and a count. Two thin outlines below the tile read as cards behind it.
+- **Rows** read the same on the tile, the tab and in the dialog: the number in the order, or a bullet for
+  any time; a dot in the lane's color; the title; the lane. Finished and waiting cards are muted, a card
+  with an agent has the green dot, and "after 2" is a note, never a lock: the card can still be started
+  from its own tile.
+- **Ticking cards** happens only inside **New epic card** and **Add cards**. The Board has no general
+  select mode and no bulk delete. A bar above the lanes names the job, lists the ticks as removable
+  chips, offers **Keep the order I tick them in** and ends with one primary button. Every tile shows a
+  labelled tick box, or why it has none ("In VIBE-165", "This is an epic"). Ticks survive a search and a filter.
+- **The dialog** puts **Cards in this epic** under the description: one list in order, one for any time.
+  Rows move by their handle, by drag or with the up and down arrow keys. A saved epic's list saves at
+  once, like Linked cards; its text waits for Save. The Type field is hidden.
+
+On viberails.ai epics are read-only, for the owner too: the desktop owns the list. The hosted Board draws
+the same chip, rows, progress and line on a listed card. Its **Lanes** and **Epics** tabs sit beside the
+Board's name, only on a Board that has epics, and the Epics tab hides the search and filters. A card from
+another Board shows what the epic's description says about it and "Not on this board".
+
 ## Board search
 
 Use the Board's card tiles in a responsive grid, including their badges, provider marks,

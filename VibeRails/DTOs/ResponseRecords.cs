@@ -438,7 +438,21 @@ namespace VibeRails.DTOs
         public long? RemainingPoints { get; init; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public int? FlaggedCount { get; init; }
+        /// <summary>Every epic card on the board (VIBE-443), with the first page only and whatever the filters are.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyList<BoardEpicDto>? Epics { get; init; }
     }
+    /// <summary>A card as an epic shows it. Live means an agent in this project is on it now.</summary>
+    public record BoardEpicCardDto(string Id, string Key, string DisplayId, string Title, string BoardId, string BoardName,
+        string ColumnId, string LaneName, string LaneColor, bool Blocked, bool Flagged, bool IsCurrentProject, bool Live);
+    /// <summary>One line of an epic's list. Card is null when no live card has that key.</summary>
+    public record BoardEpicItemDto(string Key, bool Ordered, string Label, BoardEpicCardDto? Card);
+    public record BoardEpicDto(BoardEpicCardDto Card, IReadOnlyList<BoardEpicItemDto> Items);
+    /// <summary>A card's place in an epic: its number out of the ordered cards (null for any time), the card it waits for and the one waiting for it.</summary>
+    public record BoardEpicMembershipDto(BoardEpicCardDto Epic, int? Number, int OrderedCount, BoardEpicCardDto? WaitsFor, BoardEpicCardDto? Next);
+    public record BoardEpicItemRequest(string? Key = null, bool Ordered = false);
+    /// <summary>Add puts cards at the end of an epic's list. Items replaces the list, and only while it still reads as Expected.</summary>
+    public record UpdateBoardEpicRequest(List<BoardEpicItemRequest>? Add = null, List<BoardEpicItemRequest>? Items = null, List<BoardEpicItemRequest>? Expected = null);
     public record BoardLinkedCardDto(string Id, string Key, string Title, string BoardId, string BoardName, string ColumnId, string ColumnName, string? DisplayId = null, string? ProjectPath = null, bool IsCurrentProject = true);
     public record BoardCardLinkCandidatesResponse(List<BoardLinkedCardDto> Cards);
     /// <summary>Repo-relative paths (forward slashes) for the composer's `@path` typeahead; <c>Truncated</c> when more matched than the cap.</summary>
@@ -512,6 +526,11 @@ namespace VibeRails.DTOs
         public bool Pinned { get; init; }
         /// <summary>The newest lane-step skip an agent made that a person has not dismissed (VIBE-338).</summary>
         public BoardAgentSkipDto? AgentSkip { get; init; }
+        /// <summary>The cards an epic card lists (VIBE-443), or null for an ordinary card.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public BoardEpicDto? Epic { get; init; }
+        /// <summary>The epics that list this card, and its place in each.</summary>
+        public IReadOnlyList<BoardEpicMembershipDto> InEpics { get; init; } = [];
     }
     public record BoardJiraDeliveryDto(string SourceId, string Kind, string Status, string? Message);
     /// <summary>An agent's open lane-step skip: the step, its reason, who and when, and how many are open.</summary>
@@ -551,7 +570,10 @@ namespace VibeRails.DTOs
         string? WorkflowMode = null, string? ManagerSelection = null, BaseLlmOptions? ManagerBaseLlmOptions = null,
         bool ClearManagerBaseLlmOptions = false,
         // Removes the post-processing ghost (VIBE-185). Nothing sets one through this request.
-        bool ClearGhost = false);
+        bool ClearGhost = false,
+        // The text around an epic card's list (VIBE-443). The list stays as it is on the server, so
+        // this never undoes a change to it. Not together with Description or DescriptionAppend.
+        string? EpicText = null);
 
     // SkipAutomations (VB-34): move without recording a lane entry for the destination lane's
     // Automations. Per request, never sticky; the skip is recorded as a comment by the user.
@@ -2405,6 +2427,8 @@ namespace VibeRails.DTOs
     [JsonSerializable(typeof(SkipBoardCardAutomationRequest))]
     [JsonSerializable(typeof(BoardCardActivityListResponse))]
     [JsonSerializable(typeof(BoardCardLanePage))]
+    [JsonSerializable(typeof(BoardEpicDto))]
+    [JsonSerializable(typeof(UpdateBoardEpicRequest))]
     [JsonSerializable(typeof(BoardCardResponse))]
     [JsonSerializable(typeof(BoardSearchResponse))]
     [JsonSerializable(typeof(LocalBoardCardResponse))]

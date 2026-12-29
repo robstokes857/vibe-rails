@@ -84,7 +84,7 @@ export class CardSearchPicker {
             this.results.innerHTML = cards.map(card => `<div class="board-side-row">
                 <button type="button" class="board-side-main" data-board-link-card="${escapeHtml(card.id)}"
                     title="${escapeHtml(cardLabel(card))}" aria-label="${escapeHtml(this.action)} ${escapeHtml(cardLabel(card))}">
-                    <i class="fa-solid fa-${this.action === 'Link' ? 'plus' : 'filter'} board-side-icon" aria-hidden="true"></i>${cardPickerText(card, this.currentBoardId)}
+                    <i class="fa-solid fa-${['Link', 'Add'].includes(this.action) ? 'plus' : 'filter'} board-side-icon" aria-hidden="true"></i>${cardPickerText(card, this.currentBoardId)}
                 </button>
             </div>`).join('');
             this.status.textContent = cards.length

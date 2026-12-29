@@ -1,0 +1,160 @@
+/* Epic cards (VIBE-443, DESIGN_SYSTEM.md "Epic cards"): the list on a tile, the Epics tab, ticking cards
+   in the lanes, and the list inside the card dialog. */
+
+/* One listed card, wherever it shows: its mark, its lane's dot, its title and where it stands. */
+.board-epic-mark { color: var(--color-text-muted); font-family: var(--font-mono); font-size: 0.72rem; text-align: center; }
+.board-epic-dot { width: 9px; height: 9px; border: 2px solid var(--dot, var(--color-secondary)); border-radius: 50%; }
+.board-epic-text { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
+.board-epic-item[data-state="done"] .board-epic-dot { border-color: var(--color-success); background: var(--color-success); }
+.board-epic-item[data-state="live"] .board-epic-dot { border-color: #22c55e; background: #22c55e; box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.25); }
+.board-epic-item[data-state="waiting"] .board-epic-dot { border-style: dotted; border-color: var(--color-secondary); }
+.board-epic-item:is([data-state="done"], [data-state="waiting"], [data-state="dropped"], [data-state="missing"]) .board-epic-text { color: var(--color-text-muted); }
+.board-epic-item:is([data-state="dropped"], [data-state="missing"]) .board-epic-text { text-decoration: line-through; }
+.board-epic-bar { display: flex; flex: 1; gap: 3px; min-width: 0; }
+.board-epic-bar i { flex: 1; height: 5px; border-radius: 3px; background: var(--color-border); }
+.board-epic-bar i[data-state="done"] { background: var(--color-success); }
+.board-epic-bar i[data-state="live"] { background: var(--color-primary); }
+
+/* An epic's tile, with the outline of a second and third card behind it. */
+.board-view .board-lane-list:has(> .board-card.is-epic) { padding-inline: 0.25rem; }
+.board-view .board-card.is-epic { position: relative; overflow: visible; margin-bottom: 11px; }
+.board-view .board-card.is-epic::before,
+.board-view .board-card.is-epic::after {
+    position: absolute; top: calc(100% + 1px); right: 7px; left: 7px; height: 5px; border: 1px solid var(--color-border);
+    border-top: 0; border-radius: 0 0 10px 10px; background: var(--color-bg-surface-hover); content: ''; pointer-events: none;
+}
+.board-view .board-card.is-epic::after { top: calc(100% + 6px); right: 15px; left: 15px; height: 4px; background: var(--color-bg-surface); }
+.board-view .board-card.is-epic .board-card-rail { border-radius: var(--radius-surface) 0 0 var(--radius-surface); }
+.board-view .board-type-chip[data-type="epic"] { border-color: #17564f; background: #102f2c; color: #5eead4; }
+.board-epic-summary { margin: 0.1rem 0 0.55rem; }
+.board-epic-count { display: flex; align-items: center; gap: var(--space-2); margin-bottom: 0.35rem; color: var(--color-text-muted); font-size: 0.74rem; white-space: nowrap; }
+.board-epic-items { margin: 0 -0.35rem; padding: 0; list-style: none; }
+.board-epic-items button {
+    display: grid; grid-template-columns: 0.8rem 9px minmax(0, 1fr) auto; align-items: center; gap: 0.4rem; width: 100%; min-height: 26px;
+    padding: 0.15rem 0.35rem; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--color-text);
+    font: inherit; font-size: 0.76rem; line-height: 1.25; text-align: left; cursor: pointer;
+}
+.board-epic-items button:not(:disabled):hover { background: var(--menu-item-hover); }
+.board-epic-items button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.board-epic-where { overflow: hidden; max-width: 8.5rem; color: var(--color-text-muted); font-size: 0.7rem; text-overflow: ellipsis; white-space: nowrap; }
+.board-epic-item[data-state="waiting"] .board-epic-where { color: var(--color-warning); }
+.board-epic-rest { padding: 0.1rem 0.35rem 0.1rem 1.55rem; color: var(--color-text-muted); font-size: 0.72rem; }
+.board-epic-rest i { color: var(--color-success); }
+
+/* The one line on a card that is in an epic. */
+.board-epic-member { display: flex; align-items: center; gap: 0.35rem; min-width: 0; margin-bottom: 0.35rem; color: var(--color-accent); font-size: 0.72rem; }
+.board-epic-member-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-epic-wait { flex: none; margin-left: auto; color: var(--color-warning); }
+
+/* Lanes | Epics: in-page tabs, sentence case with a 2px teal underline. */
+.board-tabs { display: flex; flex: none; gap: 4px; }
+.board-tabs [role="tab"] { display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--color-text-muted); font: 600 15px/1 var(--font-sans); }
+.board-tabs [role="tab"]:hover { color: var(--color-text); }
+.board-tabs [role="tab"][aria-selected="true"] { border-bottom-color: var(--color-accent); color: var(--color-text); }
+.board-tabs [role="tab"]:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.board-tabs[hidden], .board-epics[hidden], .board-canvas[hidden], .board-epic-pick[hidden], .board-epic-pick [hidden] { display: none !important; }
+.board-view.is-epics .board-toolbar > :not(.board-tabs) { display: none; }
+
+/* The Epics tab: one block per epic. */
+.board-epics { display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 3px 0 6px; overflow-y: auto; container: board-epics / inline-size; }
+.board-view.is-searching .board-epics { display: none; }
+.board-epic { flex: none; border: 1px solid var(--color-border); border-radius: var(--radius-surface); background: var(--color-bg-surface); }
+.board-epic-head { display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 6px; }
+.board-epic-toggle { display: flex; flex: 1 1 280px; align-items: center; gap: 10px; min-width: 0; min-height: 40px; padding: 4px 8px; border: 0; border-radius: var(--radius-control); background: none; color: var(--color-text); text-align: left; }
+.board-epic-toggle:hover { background: var(--color-bg-surface-hover); }
+.board-epic-toggle > i { flex: none; width: 12px; color: var(--color-text-muted); font-size: 0.75rem; transition: rotate 0.15s; }
+.board-epic-toggle[aria-expanded="true"] > i { rotate: 90deg; }
+.board-epic-name { overflow: hidden; font: 600 15px/1.35 var(--font-display); text-overflow: ellipsis; white-space: nowrap; }
+.board-epic-toggle .board-key { flex: none; }
+.board-epic-chips { display: flex; flex: none; gap: 6px; }
+.board-epic-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; background: #1b2430; color: #cbd5e1; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.board-epic-chip:is([data-tone="live"], [data-tone="done"]) { background: #102c25; color: #6ee7b7; }
+.board-epic-chip[data-tone="blocked"] { background: #341c26; color: #fca5a5; }
+.board-epic-chip[data-tone="flagged"] { background: #3a1f10; color: #fdba74; }
+.board-epic-progress { display: flex; flex: 0 0 210px; align-items: center; gap: 10px; color: var(--color-text-muted); font-size: 13px; white-space: nowrap; }
+.board-epic-rows { margin: 0; padding: 0 10px 8px; border-top: 1px solid var(--color-border); list-style: none; }
+.board-epic-row { display: grid; grid-template-columns: 1.4rem 9px 5.6rem minmax(0, 1fr) minmax(0, 11rem) 8.4rem; align-items: center; gap: 10px; min-height: 42px; padding: 3px 0 3px 12px; font-size: 14px; }
+.board-epic-row + .board-epic-row { border-top: 1px solid color-mix(in srgb, var(--color-border) 55%, transparent); }
+.board-epic-item button.board-epic-text { min-height: 32px; padding: 0; border: 0; background: none; color: var(--color-text); font: inherit; text-align: left; }
+.board-epic-item button.board-epic-text:not(:disabled):hover { text-decoration: underline; text-underline-offset: 3px; }
+.board-epic-lane { overflow: hidden; color: var(--color-text-muted); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.board-epic-lane b { color: var(--color-warning); font-weight: 500; }
+.board-epic-action { display: flex; justify-content: flex-end; }
+.board-epic-action .btn { padding: 3px 8px; white-space: nowrap; }
+.board-epic-note { padding-right: 8px; font-size: 13px; font-weight: 600; }
+.board-epic-note[data-tone="waiting"] { color: var(--color-warning); font-weight: 500; }
+.board-epic-note[data-tone="blocked"] { color: #fca5a5; }
+.board-epic-finished summary { padding: 8px 12px; color: var(--color-text-muted); font-size: 14px; font-weight: 600; cursor: pointer; }
+.board-epic-finished .board-epic + .board-epic { margin-top: 10px; }
+.board-epic-empty { display: grid; justify-items: center; gap: 10px; padding: 56px 20px; border: 1px dashed var(--control-border); border-radius: var(--radius-surface); text-align: center; }
+.board-epic-empty h2 { margin: 0; font: 600 20px/1.2 var(--font-display); }
+.board-epic-empty p { max-width: 46ch; margin: 0; color: var(--color-text-muted); }
+@container board-epics (max-width: 820px) {
+    .board-epic-head { flex-wrap: wrap; gap: 4px 10px; }
+    .board-epic-toggle { flex-basis: 100%; flex-wrap: wrap; gap: 0 10px; }
+    .board-epic-name { flex: 1 1 calc(100% - 30px); white-space: normal; overflow-wrap: anywhere; }
+    .board-epic-toggle .board-key { margin-left: 22px; }
+    .board-epic-chips { flex-wrap: wrap; margin-left: 8px; }
+    .board-epic-progress { flex: 1 1 150px; margin-left: 8px; }
+    .board-epic-row { grid-template-columns: 1.2rem 9px minmax(0, 1fr) auto; gap: 0 10px; padding: 7px 0 7px 6px; }
+    .board-epic-row .board-key { display: none; }
+    .board-epic-lane { grid-area: 2 / 3; }
+    .board-epic-action { grid-area: 1 / 4 / 3 / 5; }
+}
+
+/* Ticking cards for an epic: the bar above the lanes, and a tick box on every tile. */
+.board-epic-pick { padding: 8px 12px; border: 1px solid var(--control-border); border-radius: var(--radius-control); background: var(--color-bg-surface); }
+.board-epic-pick-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.board-epic-pick-bar strong { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.board-epic-pick-bar label { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; font-size: 14px; cursor: pointer; }
+.board-epic-pick-bar label input, .board-card-select input { width: 17px; height: 17px; accent-color: var(--color-accent); }
+.board-epic-pick-status { color: var(--color-text-muted); font-size: 14px; }
+.board-epic-pick ul { display: flex; flex-wrap: wrap; gap: 6px; max-height: 92px; margin: 6px 0 0; padding: 0; overflow-y: auto; list-style: none; }
+.board-epic-pick li { display: flex; align-items: center; gap: 6px; max-width: 320px; padding-left: 10px; border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-bg-elevated); font-size: 13px; }
+.board-epic-pick li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-epic-pick li b { color: #5eead4; font-family: var(--font-mono); }
+.board-view .board-card-select { display: flex; align-items: center; gap: var(--space-2); min-height: 44px; color: var(--color-text); font-size: 14px; cursor: pointer; }
+.board-card-select.is-taken { color: var(--color-text-muted); cursor: default; }
+.board-card-select[data-order]:not([data-order=""])::after { display: grid; min-width: 24px; height: 24px; margin-left: auto; border-radius: 999px; background: var(--color-accent); color: #04211e; font: 700 13px/1 var(--font-mono); content: attr(data-order); place-items: center; }
+.board-view.is-picking .board-card { cursor: default; }
+.board-view.is-picking .board-card [data-board-action] { display: none; }
+.board-view.is-picking .board-epic-items button { pointer-events: none; }
+.board-view.is-picking .board-card.is-selected { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+
+/* The list inside the card dialog. */
+.board-epic-edit { container: board-epic-edit / inline-size; }
+.board-epic-zone-head { display: flex; align-items: center; justify-content: space-between; min-height: 32px; margin-top: 6px; font-size: 13px; font-weight: 600; }
+.board-epic-zone { margin: 0; padding: 0; list-style: none; }
+.board-epic-zone:empty { padding: 10px; border: 1px dashed var(--control-border); border-radius: var(--radius-control); color: var(--color-text-muted); font-size: 13px; text-align: center; }
+.board-epic-zone:empty::before { content: attr(data-empty); }
+.board-epic-edit-row { display: grid; grid-template-columns: 30px 18px 9px 5.4rem minmax(0, 1fr) auto 30px; align-items: center; gap: 8px; min-height: 38px; border-bottom: 1px solid color-mix(in srgb, var(--color-border) 55%, transparent); font-size: 14px; }
+.board-epic-edit-row.sortable-ghost { opacity: 0.4; }
+.board-epic-edit-row .board-icon-btn { display: grid; width: 30px; height: 30px; padding: 0; border: 0; border-radius: var(--radius-control); background: none; color: var(--color-text-muted); place-items: center; }
+.board-epic-edit-row .board-icon-btn:hover { background: var(--menu-item-hover); color: var(--color-text); }
+.board-epic-edit-row :is(.board-icon-btn, .board-epic-text):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.board-epic-edit-row .board-key { overflow: hidden; color: var(--color-text-muted); font-family: var(--font-mono); font-size: 0.75rem; text-overflow: ellipsis; white-space: nowrap; }
+.board-epic-edit-row .board-epic-grip { cursor: grab; }
+.board-epic-edit .form-control { margin-top: 10px; }
+.board-epic-results { max-height: 220px; overflow-y: auto; }
+[data-board-epic-section].is-saving .board-epic-zone { opacity: 0.6; }
+@container board-epic-edit (max-width: 560px) {
+    .board-epic-edit-row { grid-template-columns: 30px 18px 9px minmax(0, 1fr) 30px; gap: 0 8px; padding-block: 5px; }
+    .board-epic-edit-row .board-key { display: none; }
+    .board-epic-edit-row .board-epic-lane { grid-area: 2 / 4; }
+    .board-epic-edit-row > .board-icon-btn:last-child { grid-area: 1 / 5 / 3 / 6; }
+}
+
+/* Narrow windows: the tabs and New epic card add no height to the toolbar. */
+@media (max-width: 1400px) {
+    .board-tabs { gap: 0; }
+    .board-tabs [role="tab"] { min-height: 36px; padding: 0 9px; font-size: 14px; }
+    .board-view .board-toolbar .board-search { flex: 1 1 140px; min-width: 140px; }
+    .board-view .board-toolbar select.board-control { flex: 0 1 auto; min-width: 92px; max-width: 128px; text-overflow: ellipsis; }
+}
+@media (max-width: 1100px) { .board-view:not(.is-epics) .board-head [data-epic-new] { display: none; } }
+@media (max-width: 640px) { .board-view.is-epics .board-head [data-board-action="new-card"] { display: none; } }
+@media (pointer: coarse) {
+    .board-epic-items button, .board-epic-edit-row { min-height: 44px; }
+    .board-epic-toggle, .board-epic-row, .board-tabs [role="tab"] { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) { .board-epic-toggle > i { transition: none; } }

@@ -1,0 +1,360 @@
+{
+  "note": "Read by BoardEpicsTests.cs and board-epics.test.mjs: BoardEpics.cs and board-epics.js must agree on every case.",
+  "lists": [
+    {
+      "name": "ordered and any-time cards around the card's own text",
+      "description": "Build in order.\n\n## Cards in this epic\n1. !VB-5WKO4-238 ADO board A\n2. !VB-YFWD7-239 ADO board B\n- !VB-YA46Y-243 Badges\n\n## Notes\nKeep it small.",
+      "before": "Build in order.\n",
+      "items": [
+        [
+          "VB-5WKO4-238",
+          true,
+          "ADO board A"
+        ],
+        [
+          "VB-YFWD7-239",
+          true,
+          "ADO board B"
+        ],
+        [
+          "VB-YA46Y-243",
+          false,
+          "Badges"
+        ]
+      ],
+      "after": "\n## Notes\nKeep it small.",
+      "written": "Build in order.\n\n## Cards in this epic\n1. !VB-5WKO4-238 ADO board A\n2. !VB-YFWD7-239 ADO board B\n- !VB-YA46Y-243 Badges\n\n## Notes\nKeep it small."
+    },
+    {
+      "name": "numbers are rewritten in order and any-time cards go last",
+      "description": "## Cards in this epic\n- !VB-AAAAA-1\n7) !VB-BBBBB-2 Second\n\n3. !VB-CCCCC-3 Third",
+      "before": "",
+      "items": [
+        [
+          "VB-AAAAA-1",
+          false,
+          ""
+        ],
+        [
+          "VB-BBBBB-2",
+          true,
+          "Second"
+        ],
+        [
+          "VB-CCCCC-3",
+          true,
+          "Third"
+        ]
+      ],
+      "after": "",
+      "written": "## Cards in this epic\n1. !VB-BBBBB-2 Second\n2. !VB-CCCCC-3 Third\n- !VB-AAAAA-1"
+    },
+    {
+      "name": "heading level, case, indent, missing ! and Windows line ends",
+      "description": "Goal\r\n\r\n  #### CARDS IN THIS EPIC ##\r\n\r\n  * vb-abcdefghij-12 Lower case\r\n  + VIBE-9 A display ID\r\n",
+      "before": "Goal\n",
+      "items": [
+        [
+          "VB-ABCDEFGHIJ-12",
+          false,
+          "Lower case"
+        ],
+        [
+          "VIBE-9",
+          false,
+          "A display ID"
+        ]
+      ],
+      "after": "",
+      "written": "Goal\n\n## Cards in this epic\n- !VB-ABCDEFGHIJ-12 Lower case\n- !VIBE-9 A display ID"
+    },
+    {
+      "name": "a card listed twice counts once",
+      "description": "## Cards in this epic\n1. !VB-AAAAA-1 One\n2. !vb-aaaaa-1 Again\n3. !VB-BBBBB-2",
+      "before": "",
+      "items": [
+        [
+          "VB-AAAAA-1",
+          true,
+          "One"
+        ],
+        [
+          "VB-BBBBB-2",
+          true,
+          ""
+        ]
+      ],
+      "after": "",
+      "written": "## Cards in this epic\n1. !VB-AAAAA-1 One\n2. !VB-BBBBB-2"
+    },
+    {
+      "name": "text straight after the list stays after it",
+      "description": "## Cards in this epic\n1. !VB-AAAAA-1 One\nThen ship it.\n- !VB-BBBBB-2 Not part of the list",
+      "before": "",
+      "items": [
+        [
+          "VB-AAAAA-1",
+          true,
+          "One"
+        ]
+      ],
+      "after": "Then ship it.\n- !VB-BBBBB-2 Not part of the list",
+      "written": "## Cards in this epic\n1. !VB-AAAAA-1 One\n\nThen ship it.\n- !VB-BBBBB-2 Not part of the list"
+    },
+    {
+      "name": "an example in a code block is not a list, the real one below it is",
+      "description": "```\n## Cards in this epic\n1. !VB-AAAAA-1\n```\n\n## Cards in this epic\n- !VB-BBBBB-2 Real",
+      "before": "```\n## Cards in this epic\n1. !VB-AAAAA-1\n```\n",
+      "items": [
+        [
+          "VB-BBBBB-2",
+          false,
+          "Real"
+        ]
+      ],
+      "after": "",
+      "written": "```\n## Cards in this epic\n1. !VB-AAAAA-1\n```\n\n## Cards in this epic\n- !VB-BBBBB-2 Real"
+    },
+    {
+      "name": "an empty heading is skipped for the one with cards",
+      "description": "## Cards in this epic\nNone yet.\n\n### Cards in this epic\n- !VB-BBBBB-2",
+      "before": "## Cards in this epic\nNone yet.\n",
+      "items": [
+        [
+          "VB-BBBBB-2",
+          false,
+          ""
+        ]
+      ],
+      "after": "",
+      "written": "## Cards in this epic\nNone yet.\n\n## Cards in this epic\n- !VB-BBBBB-2"
+    },
+    {
+      "name": "only an example in a code block",
+      "description": "Format:\n\n~~~~\n## Cards in this epic\n1. !VB-AAAAA-1\n~~~\nstill inside\n~~~~",
+      "before": null
+    },
+    {
+      "name": "an unclosed code block hides the rest",
+      "description": "```\n## Cards in this epic\n1. !VB-AAAAA-1",
+      "before": null
+    },
+    {
+      "name": "the words in a sentence",
+      "description": "See the cards in this epic.\n1. !VB-AAAAA-1",
+      "before": null
+    },
+    {
+      "name": "a heading with more words",
+      "description": "## Cards in this epic so far\n1. !VB-AAAAA-1",
+      "before": null
+    },
+    {
+      "name": "a heading without cards",
+      "description": "## Cards in this epic\n\nNothing yet.",
+      "before": null
+    },
+    {
+      "name": "a list item that is not a card",
+      "description": "## Cards in this epic\n1. Write the docs\n2. !VB-AAAAA-1",
+      "before": null
+    },
+    {
+      "name": "a key with something stuck to it",
+      "description": "## Cards in this epic\n1. !VB-AAAAA-1x",
+      "before": null
+    },
+    {
+      "name": "no text",
+      "description": "",
+      "before": null
+    }
+  ],
+  "lanes": [
+    [
+      "BACKLOG",
+      "open"
+    ],
+    [
+      "In Progress",
+      "open"
+    ],
+    [
+      "Review",
+      "open"
+    ],
+    [
+      "Done",
+      "done"
+    ],
+    [
+      "Shipped",
+      "done"
+    ],
+    [
+      "Completed work",
+      "done"
+    ],
+    [
+      "Not Doing",
+      "dropped"
+    ],
+    [
+      "Won't do",
+      "dropped"
+    ],
+    [
+      "WONT-FIX",
+      "dropped"
+    ],
+    [
+      "Cancelled",
+      "dropped"
+    ],
+    [
+      "Obsolete",
+      "dropped"
+    ],
+    [
+      "",
+      "open"
+    ]
+  ],
+  "progress": [
+    {
+      "name": "each numbered card waits for the nearest unfinished one before it",
+      "rows": [
+        [
+          true,
+          "Done"
+        ],
+        [
+          true,
+          "In Progress"
+        ],
+        [
+          true,
+          "Ready"
+        ],
+        [
+          true,
+          "Ready"
+        ],
+        [
+          false,
+          "BACKLOG"
+        ]
+      ],
+      "expect": [
+        [
+          1,
+          "done",
+          null
+        ],
+        [
+          2,
+          "open",
+          null
+        ],
+        [
+          3,
+          "open",
+          2
+        ],
+        [
+          4,
+          "open",
+          3
+        ],
+        [
+          null,
+          "open",
+          null
+        ]
+      ],
+      "done": 1,
+      "total": 5
+    },
+    {
+      "name": "dropped and deleted cards hold nobody up and don't count",
+      "rows": [
+        [
+          true,
+          "Not Doing"
+        ],
+        [
+          true,
+          null
+        ],
+        [
+          true,
+          "Ready"
+        ],
+        [
+          true,
+          "Review"
+        ]
+      ],
+      "expect": [
+        [
+          1,
+          "dropped",
+          null
+        ],
+        [
+          2,
+          "missing",
+          null
+        ],
+        [
+          3,
+          "open",
+          null
+        ],
+        [
+          4,
+          "open",
+          3
+        ]
+      ],
+      "done": 0,
+      "total": 2
+    },
+    {
+      "name": "a later finished card doesn't free the ones before it",
+      "rows": [
+        [
+          true,
+          "Ready"
+        ],
+        [
+          true,
+          "Done"
+        ],
+        [
+          true,
+          "Ready"
+        ]
+      ],
+      "expect": [
+        [
+          1,
+          "open",
+          null
+        ],
+        [
+          2,
+          "done",
+          null
+        ],
+        [
+          3,
+          "open",
+          1
+        ]
+      ],
+      "done": 1,
+      "total": 3
+    }
+  ]
+}

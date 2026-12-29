@@ -38,7 +38,7 @@ public sealed partial class BoardStore
             command.CommandText = $"""
                 SELECT c.Id, c.ProjectPath, {CardKeySql}, c.Type, k.BoardId, b.Name, c.ColumnId, k.Name, c.UpdatedUTC,
                        (SELECT COUNT(*) FROM {AllSessionsSql} s WHERE s.CardId = c.Id),
-                       (SELECT COUNT(*) FROM BoardCodeLinks l WHERE l.CardId = c.Id)
+                       (SELECT COUNT(*) FROM BoardCodeLinks l WHERE l.CardId = c.Id), {EpicTextSql}
                 FROM BoardCards c
                 {CardPrefixJoinSql}
                 JOIN BoardColumns k ON k.Id = c.ColumnId
@@ -66,7 +66,7 @@ public sealed partial class BoardStore
                     UpdatedUtc: ParseDb(reader.GetString(8)),
                     SessionCount: reader.GetInt32(9),
                     CodeLinkCount: reader.GetInt32(10),
-                    CommitShas: []));
+                    CommitShas: []) { IsEpic = !reader.IsDBNull(11) && BoardEpics.IsEpic(reader.GetString(11)) });
             }
         }
 
@@ -151,7 +151,7 @@ public sealed partial class BoardStore
         var sessions = await ReadSessionsAsync(connection, card.Id, cancellationToken, transaction: transaction);
         var snapshot = new BoardPostProcessingCandidate(card.Id, card.ProjectPath, card.Key, card.Type,
             card.BoardId, board.Name, card.ColumnId, lane.Name, card.UpdatedUtc, sessions.Count, links.Count,
-            commits.Select(c => c.Sha).ToArray()) { CodeLinks = links };
+            commits.Select(c => c.Sha).ToArray()) { CodeLinks = links, IsEpic = BoardEpics.IsEpic(card.Description) };
         return new(snapshot, card.GhostReason, lanes.Count > 1 && lanes[^1].Id == card.ColumnId);
     }
 

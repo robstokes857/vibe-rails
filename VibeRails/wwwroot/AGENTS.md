@@ -728,22 +728,32 @@ A paid action inside it that the hosted server refuses opens the prompt through 
 
 ## Board
 
-**Multi-select deletion (VIBE-283).** `board-card-selection.js` owns the lane board's
-Select cards mode, native labelled checkboxes, count, exact selected-card list and
-Delete selected action. Only explicitly checked loaded cards enter selection; loading
-another page never selects it. Board/filter changes and unload clear selection and
-invalidate pending batches. Search spans projects, so selection is available only in
-the current local board's lanes; shared boards remain read-only. Collapsing a lane or
-refreshing pages retains explicit selections, names any outside the visible lanes and
-opens their review list. The count and list, not server result totals, define the batch.
-Single and multiple deletes use `cardDeletionConfirmation` and the same authenticated
-DELETE route. Lock from confirmation through completion; send bounded sequential
-requests, retain per-card failures for retry and refresh counts/lanes. Never retry
-successful IDs. Navigation stops unsent requests; it cannot undo an in-flight deletion.
-The shared confirmation explicitly describes permanent deletion of discussion, attachments
-and saved commit data, and retention of session recordings (VIBE-282).
-Coverage: `board-card-selection.test.mjs`, `board-card-selection.spec.js`, and
-`BoardRoutesTests.Deletion.cs`; browser tests use only synthetic API fixtures.
+**Epic cards (VIBE-443).** An epic is a card whose description holds a `## Cards in this epic` list;
+the rules, and what the server does with it, are in the
+[Board guide](../Services/Board/AGENTS.md#epic-cards-vibe-443). `board-epics.js` parses and writes that
+text and works out who waits for whom. It mirrors `BoardEpics.cs`: change both, and the shared cases in
+`Tests/Fixtures/board-epic-lists.json`, together. The first page of the Board carries `epics`, every epic
+with its cards whatever the filters are; tile excerpts never contain the list. `indexEpics`
+(`board-epic-tile.js`) lays the loaded cards over it, because their agents are polled, and
+`refreshEpics` repaints only epic rows when an agent starts or stops. `board-epics-tab.js` owns
+Lanes | Epics; the tab and folded epics are a browser preference (`viberails.board.epics.v1`).
+
+`board-epic-picker.js` owns ticking cards. Only New epic card and Add cards start it. While it is active
+a tile, including a search result, is only its tick box. Ticks survive search, filters, hidden lanes and
+closing the naming dialog; a board switch or leaving the page ends it. A card that is an epic, or is in
+one on this board, can't be ticked.
+
+`board-epic-section.js` is the dialog's list. A saved epic's changes go through `PUT …/cards/{card}/epic`
+at once, with the list the dialog last saw as `expected`, so a change made elsewhere is refused instead
+of overwritten. **The description field holds only the text around the list and saves as `epicText`,
+never `description`**: use `readDescription(editor)` and `descriptionText(card.description)`, or a save
+would drop or restore somebody's list change. More actions > **Make this an epic card** mounts the same
+section on an ordinary card.
+
+The Board has no general select mode. Deleting several cards at once (VIBE-283) was removed with it
+(owner decision, VIBE-443); a card is deleted from its dialog, with `cardDeletionConfirmation`.
+Coverage: `board-epics.test.mjs`, `UITests/tests/board-epics.spec.js`, `BoardEpicsTests.cs` and
+`BoardEpicCardsTests.cs`.
 
 Retained shared-board copies are read-only. The board disables dragging, creation and work
 launches; its card viewer disables editing while preserving history/session/attachment reads.

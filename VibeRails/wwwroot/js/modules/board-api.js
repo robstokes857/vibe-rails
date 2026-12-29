@@ -344,6 +344,11 @@ async function createBoardCardAsync(payload) {
     return call('/cards', 'POST', payload);
 }
 
+/** An epic's list only: `{ add }` puts cards at the end, `{ items, expected }` replaces the list the caller last saw. */
+async function updateEpicAsync(cardId, change) {
+    return call(`/cards/${enc(cardId)}/epic`, 'PUT', change);
+}
+
 async function updateBoardCardAsync(cardId, patch) {
     return call(`/cards/${enc(cardId)}`, 'PUT', patch);
 }
@@ -588,6 +593,7 @@ export const BoardApi = {
     unlinkLocalCardAsync,
     createBoardCardAsync,
     updateBoardCardAsync,
+    updateEpicAsync,
     deleteBoardCardAsync,
     moveBoardCardAsync,
     getMoveDestinationsAsync,

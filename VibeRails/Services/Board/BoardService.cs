@@ -512,7 +512,7 @@ public sealed partial class BoardService(
             WorkflowMode: request.WorkflowMode is null ? null : workflowMode,
             ManagerSelection: managerSelection, ClearManagerSelection: clearManager,
             ManagerBaseLlmOptions: managerOptions, ClearManagerBaseLlmOptions: clearManagerOptions,
-            ClearGhost: request.ClearGhost);
+            ClearGhost: request.ClearGhost) { EpicText = request.EpicText is null ? null : NormalizeDescription(request.EpicText) };
         var updated = await store.UpdateCardAsync(projectPath, existing.Id, patch, cancellationToken, author);
         if (updated is null) return null;
         var detail = await store.GetCardDetailAsync(projectPath, updated.Id, cancellationToken);
@@ -793,6 +793,7 @@ public sealed partial class BoardService(
         var jiraUrl = summary.JiraIssueKey is null ? null : await GetJiraIssueUrlAsync(detail.Card.ProjectPath, detail.Card.Id, cancellationToken);
         IReadOnlyList<BoardJiraDeliveryDto> jiraDeliveries = summary.JiraIssueKey is null ? [] : (await store.GetJiraDeliveriesAsync(detail.Card.ProjectPath, detail.Card.Id, cancellationToken))
             .Select(d => new BoardJiraDeliveryDto(d.SourceId, d.Kind, d.Status, d.Message)).ToList();
+        var epicCards = await GetLiveEpicCardsAsync(detail.Card.ProjectPath, detail.Epic is null ? detail.InEpics : [detail.Epic, .. detail.InEpics], cancellationToken);
         return new BoardCardResponse(
             summary.Id, summary.Key, summary.ColumnId, summary.Position, summary.Title, summary.Description,
             summary.Assignee, summary.Priority, summary.Points, summary.Tags, summary.Blocked, summary.CommentCount,
@@ -834,6 +835,8 @@ public sealed partial class BoardService(
             LinkedCards = detail.LinkedCards.Select(card => ToDto(card, detail.Card.ProjectPath)).ToList(),
             PreviousWork = BoardHandoffService.WithFileStatus(detail.PreviousWork, detail.Card.ProjectPath),
             Research = ToResearchDto(detail.Research),
+            Epic = detail.Epic is null ? null : ToDto(detail.Epic, detail.Card.ProjectPath, epicCards),
+            InEpics = ToMemberships(detail, epicCards),
             FileCandidates = detail.PreviousWork is null && detail.Commits.Count > 0
                 ? await store.GetHandoffCandidatesAsync(detail.Card.ProjectPath, detail.Card.Id, cancellationToken) : []
         };

@@ -112,6 +112,10 @@ public sealed record BoardCardDetailRecord(
     public IReadOnlyList<BoardCodeLink> CodeLinks { get; init; } = [];
     public IReadOnlyList<BoardLinkedCardRecord> LinkedCards { get; init; } = [];
     public BoardHandoff? PreviousWork { get; init; }
+    /// <summary>What the card's own list resolves to when it is an epic card (VIBE-443), else null.</summary>
+    public BoardEpicRecord? Epic { get; init; }
+    /// <summary>The epic cards that list this card, on any local board.</summary>
+    public IReadOnlyList<BoardEpicRecord> InEpics { get; init; } = [];
     /// <summary>The newest research version and the number of versions (VIBE-410); the history is read on demand.</summary>
     public BoardResearchHistory Research { get; init; } = BoardResearchHistory.Empty;
 }
@@ -294,7 +298,13 @@ public sealed record BoardCardPatch(
     bool ClearManagerSelection = false,
     BaseLlmOptions? ManagerBaseLlmOptions = null,
     bool ClearManagerBaseLlmOptions = false,
-    bool ClearGhost = false);
+    bool ClearGhost = false)
+{
+    /// <summary>New text around an epic card's list, which stays as it is (VIBE-443). Not with Description or DescriptionAppend.</summary>
+    public string? EpicText { get; init; }
+    /// <summary>A change to an epic card's list, which leaves the rest of its description alone.</summary>
+    public BoardEpicEdit? Epic { get; init; }
+}
 
 /// <summary>Stable card workflow values; manager settings remain independent of the worker assignment.</summary>
 public static class BoardWorkflowModes

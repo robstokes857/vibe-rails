@@ -62,6 +62,14 @@ uses the same cadence while waiting for a report. Launch success is not completi
 check status before retrying an uncertain launch. Never change a live TUI's settings by typing.
 Keep both tools in the exact Board grant list and both transports' shared registration.
 
+## Epic cards
+
+Epics need no tool of their own (VIBE-443). `create_board_card` tells agents the list format, and
+`update_board_card` changes it with the description. `get_board_card` shows an epic's cards with their
+lanes, and on a listed card which epic it is in, its number and the card it waits for. Moving an epic
+into a lane reports that its Automations don't run. Contract:
+[Epic cards](../Board/AGENTS.md#epic-cards-vibe-443).
+
 ## Desktop client activity
 
 `DesktopMcpActivityTracker` marks successful same-project card writes (including moves,

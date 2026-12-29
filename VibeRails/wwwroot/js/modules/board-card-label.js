@@ -14,6 +14,16 @@ export function cardLabel(card, title = card?.title) {
     return id && text ? `${id} · ${text}` : id || text;
 }
 
+/** The confirmation for deleting a card for good. Keep it in step with the store's permanent-delete contract. */
+export function cardDeletionConfirmation(card) {
+    return {
+        title: 'Delete card?',
+        message: `Permanently delete ${cardLabel(card) || 'this card'} and its discussion, attachments, and saved commit data? Session recordings are kept. This cannot be undone.`,
+        confirmLabel: 'Delete card',
+        danger: true
+    };
+}
+
 /** The human shorthand of a stored key omits its random middle part (VB-ABC12-64 → VB-64). */
 export function shortCardKey(key) {
     const value = key || '';

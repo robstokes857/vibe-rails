@@ -22,6 +22,8 @@ public sealed record BoardPostProcessingCandidate(
     IReadOnlyList<string> CommitShas)
 {
     public IReadOnlyList<BoardCodeLink> CodeLinks { get; init; } = [];
+    /// <summary>An epic card (VIBE-443): it lists the cards that have the code and has none of its own.</summary>
+    public bool IsEpic { get; init; }
 }
 
 /// <summary>A coherent snapshot for a targeted check, independent of the run-once queue.</summary>

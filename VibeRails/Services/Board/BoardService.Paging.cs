@@ -41,7 +41,8 @@ public sealed partial class BoardService
             FilteredCount = page.FilteredCount,
             BlockedCount = page.BlockedCount,
             RemainingPoints = page.RemainingPoints,
-            FlaggedCount = page.FlaggedCount
+            FlaggedCount = page.FlaggedCount,
+            Epics = await ToEpicDtosAsync(projectPath, page.Epics, cancellationToken)
         };
     }
 }

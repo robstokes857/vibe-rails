@@ -72,27 +72,38 @@ public sealed class BoardLaunchWorkflow(IBoardStore board, ILaunchStore runs, La
             if (entries.Any(previous => previous.Current && previous.CardId == entry.CardId && previous.Position < entry.Position && !ReleasesNext(previous))) continue;
             var card = await board.FindCardAsync(entry.ProjectPath, entry.CardId, ct);
             if (card is null || card.ColumnId != entry.ColumnId) continue;
-            try
-            {
-                LaunchPreset? preset = entry.DefinitionType == "preset" ? await runs.GetPresetAsync(entry.DefinitionId, ct) : null;
-                var levels = await ContextLevels.ResolveForCardAsync(board, entry.ProjectPath, entry.BoardId, card.Type,
-                    ContextLevels.NudgeEnabled(Config.LoadFresh(), false), ct);
-                var prompt = preset is null ? null : BoardPromptComposer.ComposeAutomationPrompt(new(card.Key, preset.InitialPrompt,
-                    entry.Gate == "review" ? "code_review" : preset.Purpose, card.WorkflowMode == "agent", ContextLevels.Format(levels),
-                    await ResearchAsync(entry.ProjectPath, card, ct)));
-                var run = await launches.EnqueueAsync(entry.DefinitionType, entry.DefinitionId,
-                    new(entry.ProjectPath, entry.ProjectPath, "board-lane", "board-lane:" + entry.Id,
-                        BoardId: entry.BoardId, CardId: entry.CardId, LaneEntryId: entry.Id, AuthorizeBoardTools: true,
-                        ContextIncluded: true, ComposedPrompt: prompt, SessionOrigin: entry.Gate == "review" ? "lane_review" : "automation",
-                        Selection: preset is null ? null : $"preset:{preset.Id}:{LlmParser.ToWireName(preset.Cli).ToLowerInvariant()}"), ct, preset?.Revision);
-                // A crash here is recovered by the same occurrence key on the next tick.
-                await board.AcknowledgeLaunchEventAsync(entry.Id, run.Id, ct);
-            }
-            catch (Exception ex) when (ex is LaunchValidationException or LaunchConflictException or Jobs.AutomationScriptValidationException)
+            try { await StartEntryAsync(entry, card, ct); }
+            catch (Exception ex) when (ex is LaunchValidationException or LaunchConflictException or Jobs.AutomationScriptValidationException or BoardValidationException)
             {
                 Serilog.Log.Warning("[Launches] Lane entry {Entry} is ineligible: {Reason}", entry.Id, ex.Message);
             }
         }
+    }
+
+    /// <summary>Queues a due lane entry's run, or skips it for an epic card.</summary>
+    private async Task StartEntryAsync(BoardLaunchEvent entry, BoardCardRecord card, CancellationToken ct)
+    {
+        if (BoardEpics.IsEpic(card.Description))
+        {
+            // The store skips these on entry. This covers a move by an older version, and a card
+            // that became an epic while its entry was waiting (VIBE-443).
+            await board.ReportLaunchEventAsync(entry.ProjectPath, entry.CardId, entry.Id, "skipped",
+                BoardEpics.AutomationSkipSummary, null, null, userSkip: true, ct: ct);
+            return;
+        }
+        LaunchPreset? preset = entry.DefinitionType == "preset" ? await runs.GetPresetAsync(entry.DefinitionId, ct) : null;
+        var levels = await ContextLevels.ResolveForCardAsync(board, entry.ProjectPath, entry.BoardId, card.Type,
+            ContextLevels.NudgeEnabled(Config.LoadFresh(), false), ct);
+        var prompt = preset is null ? null : BoardPromptComposer.ComposeAutomationPrompt(new(card.Key, preset.InitialPrompt,
+            entry.Gate == "review" ? "code_review" : preset.Purpose, card.WorkflowMode == "agent", ContextLevels.Format(levels),
+            await ResearchAsync(entry.ProjectPath, card, ct)));
+        var run = await launches.EnqueueAsync(entry.DefinitionType, entry.DefinitionId,
+            new(entry.ProjectPath, entry.ProjectPath, "board-lane", "board-lane:" + entry.Id,
+                BoardId: entry.BoardId, CardId: entry.CardId, LaneEntryId: entry.Id, AuthorizeBoardTools: true,
+                ContextIncluded: true, ComposedPrompt: prompt, SessionOrigin: entry.Gate == "review" ? "lane_review" : "automation",
+                Selection: preset is null ? null : $"preset:{preset.Id}:{LlmParser.ToWireName(preset.Cli).ToLowerInvariant()}"), ct, preset?.Revision);
+        // A crash here is recovered by the same occurrence key on the next tick.
+        await board.AcknowledgeLaunchEventAsync(entry.Id, run.Id, ct);
     }
 
     /// <summary>

@@ -40,7 +40,11 @@ import { escapeHtml, cssHexColor, confirmDialog, parseLlmSelection, getCliBrand,
 import { mountLlmPicker, setLlmPickerValue, getEnabledLlmItems, getAllLlmItems } from './pickers/llm-picker.js';
 import { launchKind } from './launch-kind.js';
 import { BoardApi } from './board-api.js';
-import { BoardCardSelection, cardDeletionConfirmation } from './board-card-selection.js';
+import { BoardEpicPicker } from './board-epic-picker.js';
+import { BoardEpicsTab } from './board-epics-tab.js';
+import { EPIC_CHIP, epicMemberHtml, epicTileHtml, indexEpics } from './board-epic-tile.js';
+import { EpicSection, epicMembershipHtml, listedCard } from './board-epic-section.js';
+import { descriptionText, writeEpic } from './board-epics.js';
 import { BoardPicker, openBoardOrderManager } from './board-picker.js';
 import { boardBrandLogo, boardTracker, cardTracker, trackerLabel } from './board-brand.js';
 import { BoardLaneAgents } from './board-lane-agents.js';
@@ -64,7 +68,7 @@ import { contextSectionMarkup, bindCardContext } from './board-card-context.js';
 import { newCardResearchMarkup, researchSectionMarkup, mountCardResearch, researchView, researchStamp, sendResearchNow } from './board-research.js';
 import { mountResearchBadge, ResearchTiles } from './board-research-progress.js';
 import { ResearchSection } from './board-research-view.js';
-import { cardDisplayId, cardLabel } from './board-card-label.js';
+import { cardDeletionConfirmation, cardDisplayId, cardLabel } from './board-card-label.js';
 import { agentMadeSummary, bindAgentProvenance } from './board-agent-provenance.js';
 import { cardProvenanceHtml, ghostKeyHtml, ghostSettingHtml, ghostSummary, readGhostField } from './board-ghost.js';
 import { cardHeaderSlot, mountCardHeader } from './board-card-header.js';
@@ -132,7 +136,25 @@ function parseCardTags(text) {
 
 function cardActivitySnapshot(card) {
     return JSON.stringify([card?.comments, card?.notes, card?.sessions, card?.attachments, card?.commits, card?.codeLinks, card?.ghostReason,
-        researchStamp(card)]);
+        researchStamp(card), card?.epic, card?.inEpics]);
+}
+
+// What the activity poll keeps current on a loaded card between snapshots.
+const CARD_ACTIVITY_FIELDS = ['activeSessionId', 'activeTabId', 'hasActiveAutomation', 'hasWaitingAutomation', 'hasActiveDesktopAgent', 'desktopAppName'];
+
+/** What the card dialog says and starts from, for an epic (saved, or a draft with ticked cards) or an ordinary card. */
+function cardFormCopy(card, epicItems) {
+    const isEpic = Boolean(card?.epic || epicItems);
+    return {
+        heading: card ? cardLabel(card) : isEpic ? 'New epic card' : 'Create card',
+        titleHint: isEpic ? 'What are these cards for?' : 'What needs to happen',
+        textHint: isEpic ? 'The goal, and anything every card should follow.' : 'Context, repro steps, links. Use Code for a snippet.',
+        text: descriptionText(card?.description),
+        type: card?.type || (isEpic ? 'feature' : 'task'),
+        typeHidden: isEpic ? ' hidden' : '',
+        // An epic is never researched; what its card already has still shows.
+        research: card ? researchSectionMarkup(researchView(card)) : isEpic ? '' : newCardResearchMarkup()
+    };
 }
 
 // Outbound activity to the card's tracker. Older responses carry only the Jira list.
@@ -173,7 +195,10 @@ export class BoardController {
         this._activityGeneration = 0;
         this.researchTiles = new ResearchTiles();
         this._startingCards = new Map();
-        this.cardSelection = new BoardCardSelection(this);
+        // Epic cards (VIBE-443): what each lists, the Epics tab, and ticking cards for one.
+        this.epics = indexEpics([], [], []);
+        this.epicsTab = new BoardEpicsTab(this);
+        this.epicPicker = new BoardEpicPicker(this);
         this.collapsedLaneIds = this.readCollapsedLaneIds();
         this._laneScrollTops = new Map();
         BoardApi.attach(app);
@@ -260,7 +285,7 @@ export class BoardController {
     }
 
     unload() {
-        this.cardSelection.reset();
+        this.epicPicker.reset();
         this.boardPicker?.dispose();
         this.boardPicker = null;
         this.boardOrderDispose?.();
@@ -435,6 +460,23 @@ export class BoardController {
         }
     }
 
+    /** Patches one tile's agent and Automation marks, so a poll never repaints a lane for them. */
+    updateTileActivity(tile, card, appNameChanged) {
+        tile.classList.toggle('is-live', Boolean(card.activeTabId || card.hasActiveDesktopAgent));
+        tile.classList.toggle('is-desktop-live', Boolean(card.hasActiveDesktopAgent && !card.activeTabId));
+        const aside = tile.querySelector('.board-card-aside');
+        aside?.querySelector('.board-automation-running')?.remove();
+        tile.querySelector('.board-automation-waiting')?.remove();
+        if (card.hasWaitingAutomation) tile.querySelector('.board-card-title')?.insertAdjacentHTML('afterend', this.waitingAutomationIndicator());
+        aside?.querySelector('.board-live-dot')?.remove();
+        aside?.querySelector('.board-desktop-active')?.remove();
+        if (card.hasActiveAutomation) aside?.insertAdjacentHTML('afterbegin', this.automationIndicator());
+        if (card.activeTabId) aside?.insertAdjacentHTML('beforeend', '<span class="board-live-dot" title="A terminal session is working this card" aria-label="Session open"></span>');
+        aside?.insertAdjacentHTML('beforeend', this.desktopAgentIndicator(card));
+        if (appNameChanged && !card.assignee) this.updateAssigneeChip(tile, card);
+        this.updateStartWorkButton(tile, card);
+    }
+
     // Full polls include the editor even if its tile isn't loaded. The faster research poll
     // follows pending or newly discovered tiles. Neither reads unloaded history.
     async readActivityBatches(activityCards, { boardId, cardId, researchOnly, current, signal }) {
@@ -526,36 +568,18 @@ export class BoardController {
             for (const tile of root?.querySelectorAll('[data-card-id]') || []) {
                 (tile.dataset.boardSearchCard ? searchTiles : laneTiles).set(tile.dataset.cardId, tile);
             }
+            let agentsChanged = false;
             for (const card of onBoard ? activityCards : []) {
                 const fresh = byId.get(card.id);
                 if (!fresh) continue;
-                const appNameChanged = card.desktopAppName !== fresh.desktopAppName;
-                const changed = card.activeSessionId !== fresh.activeSessionId || card.activeTabId !== fresh.activeTabId || card.hasActiveAutomation !== fresh.hasActiveAutomation
-                    || card.hasWaitingAutomation !== fresh.hasWaitingAutomation
-                    || card.hasActiveDesktopAgent !== fresh.hasActiveDesktopAgent || appNameChanged;
-                card.activeSessionId = fresh.activeSessionId;
-                card.activeTabId = fresh.activeTabId;
-                card.hasActiveAutomation = fresh.hasActiveAutomation;
-                card.hasWaitingAutomation = fresh.hasWaitingAutomation;
-                card.hasActiveDesktopAgent = fresh.hasActiveDesktopAgent;
-                card.desktopAppName = fresh.desktopAppName;
-                if (!changed) continue;
+                const changed = CARD_ACTIVITY_FIELDS.filter(field => card[field] !== fresh[field]);
+                if (!changed.length) continue;
+                for (const field of changed) card[field] = fresh[field];
+                agentsChanged = true;
                 const tile = (searchCards.includes(card) ? searchTiles : laneTiles).get(card.id);
-                if (!tile) continue;
-                tile.classList.toggle('is-live', Boolean(card.activeTabId || card.hasActiveDesktopAgent));
-                tile.classList.toggle('is-desktop-live', Boolean(card.hasActiveDesktopAgent && !card.activeTabId));
-                const aside = tile.querySelector('.board-card-aside');
-                aside?.querySelector('.board-automation-running')?.remove();
-                tile.querySelector('.board-automation-waiting')?.remove();
-                if (card.hasWaitingAutomation) tile.querySelector('.board-card-title')?.insertAdjacentHTML('afterend', this.waitingAutomationIndicator());
-                aside?.querySelector('.board-live-dot')?.remove();
-                aside?.querySelector('.board-desktop-active')?.remove();
-                if (card.hasActiveAutomation) aside?.insertAdjacentHTML('afterbegin', this.automationIndicator());
-                if (card.activeTabId) aside?.insertAdjacentHTML('beforeend', '<span class="board-live-dot" title="A terminal session is working this card" aria-label="Session open"></span>');
-                aside?.insertAdjacentHTML('beforeend', this.desktopAgentIndicator(card));
-                if (appNameChanged && !card.assignee) this.updateAssigneeChip(tile, card);
-                this.updateStartWorkButton(tile, card);
+                if (tile) this.updateTileActivity(tile, card, changed.includes('desktopAppName'));
             }
+            if (agentsChanged) this.refreshEpics();
             // Update only the rails and live controls. Never replace the user's draft fields.
             if (detail && editor.isConnected && editor === document.querySelector('[data-board-card-editor]') && editor.dataset.cardId === cardId
                 && !editor._boardUploading && !editor._boardSaving && !editor._boardCodeLinkBusy
@@ -574,7 +598,7 @@ export class BoardController {
                     activeTabId: detail.activeTabId, hasActiveAutomation: detail.hasActiveAutomation,
                     hasActiveDesktopAgent: detail.hasActiveDesktopAgent, desktopAppName: detail.desktopAppName,
                     comments: detail.comments, notes: detail.notes, attachments: detail.attachments, commits: detail.commits, codeLinks: detail.codeLinks,
-                    research: detail.research,
+                    research: detail.research, epic: detail.epic ?? null, inEpics: detail.inEpics || [],
                     jiraDeliveries: detail.jiraDeliveries, jiraIssueUrl: detail.jiraIssueUrl,
                     remoteDeliveries: detail.remoteDeliveries, remoteIssueUrl: detail.remoteIssueUrl, agentSkip: detail.agentSkip });
                 if (changed) this.renderSessionsPanel(editor, card);
@@ -583,6 +607,8 @@ export class BoardController {
                 if (commitsChanged) this.renderCommitsPanel(editor, card);
                 if (codeLinksChanged) renderCodeLinks(editor, card);
                 if (card.ghostReason !== detail.ghostReason) this.updateGhostState(editor, detail);
+                editor._boardEpic?.update(detail.epic?.items || []);
+                this.renderEpicMembership(editor, detail);
                 if (discussionChanged) {
                     this.renderCardDiscussion(editor, card);
                 }
@@ -606,6 +632,12 @@ export class BoardController {
                 }
             }
         }
+    }
+
+    renderEpicMembership(editor, card) {
+        const host = editor.querySelector('[data-board-in-epics]');
+        const html = epicMembershipHtml(card);
+        if (host && editor._boardInEpicsHtml !== html) host.innerHTML = editor._boardInEpicsHtml = html;
     }
 
     // Refreshes the editor's run and review rails. With `unchanged`, the card's activity from a round
@@ -778,7 +810,7 @@ export class BoardController {
 
     async switchBoard(boardId) {
         if (!boardId || boardId === this.state.boardId) return;
-        this.cardSelection?.reset();
+        this.epicPicker.reset();
         this.state.boardId = boardId;
         this.persistBoardSelection();
         await this.refresh();
@@ -969,15 +1001,13 @@ export class BoardController {
                     void this.refreshSessionActivity();
             },
             renderCard: (card, query) => this.renderCard(card, { query }),
-            openCard: card => card.isCurrentProject === true
+            // While cards are being ticked for an epic, a result is only its tick box.
+            openCard: card => this.epicPicker.active ? null : card.isCurrentProject === true
                 ? this.openCardEditor(card.id) : this.openLocalCard(card.id)
         });
         this.root.addEventListener('click', event => this.onClick(event));
         this.root.addEventListener('keydown', event => this.onKeydown(event));
-        this.root.addEventListener('change', event => {
-            if (event.target.matches('[data-board-card-select]'))
-                this.cardSelection.toggle(event.target.dataset.boardCardSelect, event.target.checked);
-        });
+        this.root.addEventListener('change', event => this.epicPicker.handleChange(event));
 
         const search = this.query('[data-board-search]');
         search?.addEventListener('input', () => {
@@ -1115,7 +1145,7 @@ export class BoardController {
 
         const clear = this.query('[data-board-clear-filters]');
         if (clear) clear.hidden = !this.hasActiveFilters();
-        this.cardSelection?.render();
+        this.epicPicker.render();
     }
 
     // info comes from assigneeInfo()/authorInfo(). A CLI brand mark when there is
@@ -1198,6 +1228,8 @@ export class BoardController {
         const live = card.activeTabId
             ? `<span class="board-live-dot" title="A terminal session is working this card" aria-label="Session open"></span>`
             : '';
+        const epic = this.epics.byEpic.get(card.id);
+        const member = search ? null : this.epics.byMember.get(card.id);
         const excerpt = search
             ? highlightSearchText(card.snippet, search.query, 28)
             : escapeHtml(toPlainPreview(card.description || '', 110));
@@ -1227,9 +1259,9 @@ export class BoardController {
                 aria-haspopup="dialog" aria-expanded="false"
                 title="${escapeHtml(face.title)}" aria-label="${escapeHtml(face.accessibleName)}"
                 >${face.content}</button>`;
-        const label = escapeHtml(`${displayId}: ${card.title}${card.agentMade ? ` — ${agentMadeSummary(card)}` : ''}${card.flagged ? ' — Needs your attention' : ''}${ghost ? ` — ${ghost}` : ''}`);
+        const label = escapeHtml(`${displayId}: ${card.title}${card.agentMade ? ` — ${agentMadeSummary(card)}` : ''}${card.flagged ? ' — Needs your attention' : ''}${epic ? ` — Epic, ${epic.progress.done} of ${epic.progress.total} done` : ''}${ghost ? ` — ${ghost}` : ''}`);
         const cardAttributes = search ? `data-board-search-card="${escapeHtml(card.id)}"`
-            : `${this.cardSelection?.active ? 'role="group"' : 'tabindex="0" role="button"'} aria-label="${label}"`;
+            : `${this.epicPicker.active ? 'role="group"' : 'tabindex="0" role="button"'} aria-label="${label}"`;
         const title = search ? `<button type="button" class="board-search-open" title="${escapeHtml(card.title)}"
                 aria-label="${label}" aria-haspopup="dialog">${text(card.title)}</button>` : text(card.title);
         const pin = `<button type="button" class="board-icon-btn board-card-pin${card.pinned ? ' is-pinned' : ''}" data-board-action="toggle-pin" ${readOnly ? 'disabled' : ''}
@@ -1240,11 +1272,11 @@ export class BoardController {
 
         // is-live paints the marching "an agent is on this" border (see the template CSS).
         return `
-            <article class="board-card${card.flagged ? ' is-flagged' : ''}${card.blocked ? ' is-blocked' : ''}${card.activeTabId || card.hasActiveDesktopAgent ? ' is-live' : ''}${card.hasActiveDesktopAgent && !card.activeTabId ? ' is-desktop-live' : ''}" data-card-id="${escapeHtml(card.id)}" ${cardAttributes}>
+            <article class="board-card${epic && !search ? ' is-epic' : ''}${card.flagged ? ' is-flagged' : ''}${card.blocked ? ' is-blocked' : ''}${card.activeTabId || card.hasActiveDesktopAgent ? ' is-live' : ''}${card.hasActiveDesktopAgent && !card.activeTabId ? ' is-desktop-live' : ''}" data-card-id="${escapeHtml(card.id)}" ${cardAttributes}>
                 <span class="board-card-rail" data-priority="${escapeHtml(card.priority)}"
                     title="${escapeHtml(card.priority)} priority"></span>
                 <div class="board-card-body">
-                    ${search ? '' : this.cardSelection?.cardControl(card) || ''}
+                    ${this.epicPicker.cardControl(card)}
                     <div class="board-card-top">
                         <span class="board-key${ghost ? ' has-ghost' : ''}"${ghost ? ` title="${escapeHtml(ghost)}"` : ''}>${ghostKeyHtml(`${card.flagged ? '<i class="fa-solid fa-flag board-attention-flag" title="Needs your attention" aria-hidden="true"></i> ' : ''}${card.agentMade ? `<i class="fa-solid fa-robot board-agent-mark" title="${escapeHtml(agentMadeSummary(card))}" aria-label="${escapeHtml(agentMadeSummary(card))}"></i> ` : ''}${text(displayId)}`, card)}</span>
                         <span class="board-research-slot">${readOnly ? '' : this.researchTiles.html(card.id)}</span>
@@ -1252,14 +1284,15 @@ export class BoardController {
                     </div>
                     ${search ? searchCardLocationHtml(card) : ''}
                     ${cardTracker(card) ? `<div class="board-card-origin">${this.remoteBadge(card)}</div>` : ''}
+                    ${member ? epicMemberHtml(member) : ''}
                     <h3 class="board-card-title">${title}</h3>
                     ${card.hasWaitingAutomation ? this.waitingAutomationIndicator() : ''}
                     ${this.agentSkipIndicator(card.agentSkip)}
-                    ${excerpt ? `<p class="board-card-excerpt">${excerpt}</p>` : ''}
+                    ${epic && !search ? epicTileHtml(epic) : excerpt ? `<p class="board-card-excerpt">${excerpt}</p>` : ''}
                     <div class="board-card-meta">
                         <span class="board-card-badges">
-                            <span class="board-type-chip" data-type="${escapeHtml(type.value)}"
-                                title="${escapeHtml(type.label)}">${escapeHtml(type.label)}</span>
+                            ${epic ? EPIC_CHIP : `<span class="board-type-chip" data-type="${escapeHtml(type.value)}"
+                                title="${escapeHtml(type.label)}">${escapeHtml(type.label)}</span>`}
                             ${card.workflowMode === 'agent' ? '<span class="board-workflow-chip" title="A manager coordinates this card through the pipeline"><i class="fa-solid fa-diagram-project" aria-hidden="true"></i> Agent</span>' : ''}
                             <span class="board-priority-chip" data-priority="${escapeHtml(card.priority)}">${escapeHtml(card.priority)}</span>
                         </span>
@@ -1295,6 +1328,7 @@ export class BoardController {
             return;
         }
         const scroll = this.captureScroll();
+        this.indexEpics();
         const selectionFocus = globalThis.document?.activeElement?.dataset?.boardCardSelect;
         const visible = this.filteredCards();
 
@@ -1354,7 +1388,8 @@ export class BoardController {
 
         const host = this.query('[data-board-lanes]');
         if (host) host.innerHTML = html;
-        this.cardSelection?.render();
+        this.epicPicker.render();
+        this.epicsTab.render();
         if (host) {
             this.laneAgents.mount(host);
             this.laneAgents.updateActivity(this._activeAutomationColumnIds);
@@ -1380,10 +1415,6 @@ export class BoardController {
     }
 
     filtersChanged(debounce = false) {
-        const wasSelecting = this.cardSelection?.active;
-        if (this.cardSelection) {
-            this.cardSelection.reset(this.cardSelection.selected.size ? 'Selection cleared because the filters changed.' : '');
-        }
         this.boardSearch?.setQuery(this.state.filters.q);
         this._boardPollAbort?.abort();
         clearTimeout(this._filterTimer);
@@ -1391,8 +1422,8 @@ export class BoardController {
         this._refreshGeneration += 1;
         this._refreshAbort?.abort();
         this.cancelPageRequests();
-        if (wasSelecting) this.renderLanes();
-        else this.cardSelection?.render();
+        // Ticks for an epic stay: finding its cards takes more than one search.
+        this.epicsTab.render();
         if (debounce) this._filterTimer = setTimeout(() => void this.refresh(), 200);
         else void this.refresh();
     }
@@ -1464,7 +1495,7 @@ export class BoardController {
         } else more?.remove();
         const total = lane.totalCount ?? this.state.cards.filter(card => card.columnId === columnId).length;
         for (const count of list.closest('.board-lane')?.querySelectorAll('.board-card-count') || []) count.textContent = String(total);
-        this.cardSelection?.render();
+        this.epicPicker.render();
         const host = this.query('[data-board-lanes]');
         if (host) this.cardAssign.mount(host, this.state.cards);
         return true;
@@ -1530,7 +1561,7 @@ export class BoardController {
 
     bindDragAndDrop() {
         this.destroySortables();
-        if (this.cardSelection?.active) return;
+        if (this.epicPicker?.active) return;
         if (this.currentBoard()?.shared) return;
         if (typeof window.Sortable === 'undefined') return;
         const animation = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 160;
@@ -1653,7 +1684,7 @@ export class BoardController {
             ]);
             if (!isCurrent()) return;
             this.state.boards = boards;
-            if (this.state.boardId !== boardId) this.cardSelection?.reset();
+            if (this.state.boardId !== boardId) this.epicPicker.reset();
             this.state.boardId = boardId;
             this.state.columns = columns;
             this.state.cards = page.cards || [];
@@ -1675,12 +1706,47 @@ export class BoardController {
     // Events
     // ============================================
 
+    /** Epics as the lanes show them now. The server's lists come with the first page of the Board. */
+    indexEpics() {
+        this.epics = indexEpics(this.cardPage?.epics, this.state.cards, this.state.columns);
+    }
+
+    // An agent started or stopped on a listed card: its epic's rows follow, without repainting the lanes.
+    refreshEpics() {
+        if (!this.epics.byEpic.size) return;
+        this.indexEpics();
+        this.epicsTab.render();
+        for (const summary of this.queryAll('[data-epic-summary]')) {
+            const epic = this.epics.byEpic.get(summary.dataset.epicSummary);
+            const html = epic ? epicTileHtml(epic) : '';
+            if (html && summary.outerHTML !== html) summary.outerHTML = html;
+        }
+    }
+
+    /** Ticking cards comes first: while it runs, a tile is only its tick box. */
+    handleEpicClick(event) {
+        return this.epicPicker.handleClick(event) || this.epicsTab.handleClick(event);
+    }
+
+    /** Opens a card an epic lists, which can belong to another local project. */
+    openEpicCard(cardId) {
+        const loaded = this.state.cards.some(card => card.id === cardId);
+        return loaded ? this.openCardEditor(cardId) : this.openLocalCard(cardId);
+    }
+
+    /** A loaded card or search result as an epic lists it, before the server has seen the list. */
+    epicCardFor(card) {
+        const column = this.columnById(card.columnId);
+        return listedCard({ ...card, laneName: column?.name ?? card.columnName, laneColor: column?.color,
+            boardName: card.boardName ?? this.boardById(card.boardId)?.name, live: card.activeTabId || card.hasActiveDesktopAgent });
+    }
+
     cardForTile(cardId) {
         return this.boardSearch?.cards?.find(card => card.id === cardId) || this.state.cards.find(card => card.id === cardId);
     }
 
     onClick(event) {
-        if (this.cardSelection?.handleClick(event)) return;
+        if (this.handleEpicClick(event)) return;
         const trigger = event.target.closest('[data-board-action]');
         const action = trigger?.dataset.boardAction;
         const cardEl = event.target.closest('.board-card');
@@ -1765,6 +1831,7 @@ export class BoardController {
     }
 
     onKeydown(event) {
+        if (this.epicsTab.handleKeydown(event) || this.epicPicker.active) return;
         if ((event.key === 'Enter' || event.key === ' ') && event.target.classList?.contains('board-card')
             && event.target.dataset.cardId && !event.target.dataset.boardSearchCard) {
             event.preventDefault();
@@ -1837,7 +1904,7 @@ export class BoardController {
         }
     }
 
-    async openCardEditor(cardId, { overlay = false, cloneFrom = null } = {}) {
+    async openCardEditor(cardId, { overlay = false, cloneFrom = null, epicItems = null } = {}) {
         const generation = ++this._openCardGeneration;
         this._openCardAbort?.abort();
         const abort = new AbortController();
@@ -1878,27 +1945,29 @@ export class BoardController {
         const outsideBoard = this.app.currentView !== 'board';
         // cloneTemplate hoists the shared styles once; the Board page itself is not mounted.
         if (outsideBoard) this.app.cloneTemplate('board-template');
+        const copy = cardFormCopy(card, epicItems);
 
-        this.app.showModal(card ? cardLabel(card) : 'Create card', `
+        this.app.showModal(copy.heading, `
             <div class="board-card-editor" data-board-card-editor data-card-id="${escapeHtml(card?.id || '')}">
                 ${cardEditorLayout({
                     main: `
                     ${this.remoteBadge(card)}
                     ${card && card.boardId !== this.state.boardId ? `<div class="alert alert-info" role="note">This card is on another board: <strong>${escapeHtml(this.boardById(card.boardId)?.name || '')}</strong>. Changes are saved to that board.</div>` : ''}
                     <input type="text" class="form-control board-editor-title" id="board-card-title"
-                        placeholder="What needs to happen" value="${escapeHtml(card?.title || '')}"
+                        placeholder="${copy.titleHint}" value="${escapeHtml(card?.title || '')}"
                         aria-label="Card title" spellcheck="true">
 
                     <section class="board-block">
                         <h3 class="board-block-label">Description</h3>
                         ${this.composerMarkup({
                             name: 'description',
-                            value: card?.description || '',
-                            placeholder: 'Context, repro steps, links. Use Code for a snippet.',
+                            value: copy.text,
+                            placeholder: copy.textHint,
                             variables: true
                         })}
                     </section>
-                    ${card ? researchSectionMarkup(researchView(card)) : newCardResearchMarkup()}
+                    <div data-board-epic-section></div>
+                    ${copy.research}
 
 `,
                     attachments: attachmentSection(card?.attachments?.length || 0),
@@ -1927,11 +1996,11 @@ export class BoardController {
                     sidebar: `
                     ${cardProvenanceHtml(card)}
                     <div class="board-side-fields">
-                        <div>
+                        <div data-board-type-field${copy.typeHidden}>
                             <label class="board-editor-label" for="board-card-type">Type</label>
                             <select class="form-select form-select-sm" id="board-card-type">
                                 ${CARD_TYPES.map(type => `
-                                    <option value="${type.value}"${type.value === (card?.type || 'task') ? ' selected' : ''}>${escapeHtml(type.label)}</option>
+                                    <option value="${type.value}"${type.value === copy.type ? ' selected' : ''}>${escapeHtml(type.label)}</option>
                                 `).join('')}
                             </select>
                         </div>
@@ -1991,6 +2060,7 @@ export class BoardController {
                         <div data-board-worker-launch-options data-board-launch-options></div>
                     </div>
 
+                    <div data-board-in-epics>${epicMembershipHtml(card)}</div>
                     ${renderCardLinksSection(card)}
 
                     ${card ? `<section class="board-side-section board-discussion" aria-labelledby="board-discussion-title">
@@ -2135,7 +2205,7 @@ export class BoardController {
                 columnName: draftColumns.find(column => column.id === cloneFrom.columnId)?.name || ''
             }]
         } : null;
-        this.bindCardEditor(editor, card || draft);
+        this.bindCardEditor(editor, card || draft, epicItems);
         if (outsideBoard && card) this.addOpenOnBoardLink(editor);
         if (outsideBoard) this.bindSessionActivity();
     }
@@ -2148,8 +2218,58 @@ export class BoardController {
         return mountCardHeader(editor.closest('.modal-content')?.querySelector('.modal-header'), card, {
             getCard: () => editor._boardCard || card,
             onClone: cloneable ? () => void this.cloneCard(editor) : null,
-            onResearch: shared ? null : () => void editor._boardResearch?.sendNow()
+            onResearch: shared ? null : () => void editor._boardResearch?.sendNow(),
+            onMakeEpic: shared || card.epic ? null : () => this.makeEpic(editor)
         });
+    }
+
+    /** The epic a card is in opens from the rail; a card that is one shows its list. */
+    bindEpics(editor, items) {
+        editor.querySelector('[data-board-in-epics]')?.addEventListener('click', event => {
+            const epicId = event.target.closest('[data-epic-open-card]')?.dataset.epicOpenCard;
+            if (epicId) void this.openLinkedCard(editor, epicId);
+        });
+        if (items) this.mountEpicSection(editor, items);
+    }
+
+    /**
+     * The dialog's epic section (VIBE-443). From here the description field holds only the epic's own
+     * text and saves as `epicText`, which the server puts around the list it has at that moment.
+     */
+    mountEpicSection(editor, items) {
+        const card = editor._boardCard;
+        const section = editor._boardEpic = new EpicSection(editor.querySelector('[data-board-epic-section]'), {
+            items,
+            card: { id: card.id, boardId: card.boardId || this.state.boardId },
+            save: async (list, expected) => {
+                if (!card.id) return null;
+                const saved = await BoardApi.updateEpicAsync(card.id, { items: list, expected });
+                editor._boardCard.epic = saved.epic ?? null;
+                editor._boardCard.description = saved.description;
+                return saved.epic?.items || [];
+            },
+            openCard: id => void this.openLinkedCard(editor, id),
+            showError: message => this.app.showToast('Board', message, 'error'),
+            onChange: () => {
+                editor._boardContext?.refresh();
+                if (!card.id) editor._boardHasEdits = true;
+                else if (this.root?.isConnected) void this.refreshBoardSnapshot();
+            }
+        });
+        this.composerDisposers.push(() => section.dispose());
+        return section;
+    }
+
+    makeEpic(editor) {
+        if (editor._boardEpic) return;
+        this.mountEpicSection(editor, []);
+        // The same text, under the name an epic saves it as.
+        const baseline = editor._boardFormBaseline;
+        if (baseline) {
+            baseline.epicText = baseline.description;
+            delete baseline.description;
+        }
+        editor.querySelector('#board-epic-add')?.focus();
     }
 
     // Opened over another view, the card offers a way to its Board beside the header's other tools.
@@ -2203,9 +2323,10 @@ export class BoardController {
             || editor._boardCard?.pendingAttachments?.length);
     }
 
-    bindCardEditor(editor, card) {
+    bindCardEditor(editor, card, epicItems = null) {
         card = card || { id: null, attachments: [], pendingAttachments: [] };
         editor._boardCard = card;
+        this.bindEpics(editor, card.epic?.items || epicItems);
         editor.addEventListener('click', event => {
             const target = event.target.closest('[data-board-ref-session], [data-board-ref-commit], [data-board-ref-card], [data-board-ref-check], [data-board-image]');
             if (!target) return;
@@ -2443,7 +2564,7 @@ export class BoardController {
     lockSharedCardEditor(editor) {
         const readActions = '[data-board-open-session], [data-board-open-diff], [data-board-view-attachment], '
             + '[data-board-comment-jump], [data-board-ref-session], [data-board-ref-commit], [data-board-ref-card], [data-board-ref-check], '
-            + '[data-board-image], [data-board-open-linked-card], [data-board-comment-more], '
+            + '[data-board-image], [data-board-open-linked-card], [data-epic-open-card], [data-board-comment-more], '
             + '[data-review-view], [data-review-compare], [data-review-refresh], [data-review-more], [data-board-copy-permanent-id], [data-board-copy-display-id]';
         const lock = () => {
             editor.querySelectorAll('input, textarea, select').forEach(control => {
@@ -2492,7 +2613,7 @@ export class BoardController {
             const description = editor.querySelector('[data-board-composer="description"] [data-board-composer-input]')?.value;
             const assignee = editor.querySelector('#board-card-assignee')?.value;
             const changed = editor._boardHasEdits || comment
-                || description !== (editor._boardCard?.description || '')
+                || description !== descriptionText(editor._boardCard?.description)
                 || assignee !== (editor._boardCard?.assignee || '');
             if (changed && !await confirmDialog({
                 title: 'Open linked card',
@@ -3190,7 +3311,7 @@ export class BoardController {
         return {
             ...(this.cardIdFromEditor(editor) ? {} : { linkedCardIds: (editor._boardCard?.linkedCards || []).map(card => card.id) }),
             title: value('#board-card-title').trim(),
-            description: value('[data-board-composer="description"] [data-board-composer-input]'),
+            ...this.readDescription(editor),
             columnId: value('#board-card-lane'),
             type: value('#board-card-type'),
             // Agents set these over MCP; a person sets them here. An untouched value equals its
@@ -3209,6 +3330,13 @@ export class BoardController {
             flagged: Boolean(editor.querySelector('[data-board-flagged]')?.checked),
             ...readGhostField(editor)
         };
+    }
+
+    /** The description field. A saved epic sends its text alone, so a save never undoes a change to its list. */
+    readDescription(editor) {
+        const text = editor.querySelector('[data-board-composer="description"] [data-board-composer-input]')?.value ?? '';
+        if (!editor._boardEpic) return { description: text };
+        return this.cardIdFromEditor(editor) ? { epicText: text } : { description: writeEpic({ before: text, items: editor._boardEpic.items }) };
     }
 
     validateCardTitle(editor, payload) {
@@ -3265,6 +3393,7 @@ export class BoardController {
             } else {
                 saved = await BoardApi.createBoardCardAsync(payload);
                 editor.dataset.cardId = saved.id;
+                this.epicPicker.created(editor._boardEpic);
                 if (editor._boardCard) Object.assign(editor._boardCard, saved);
                 this.app.showToast('Board', `Created ${cardDisplayId(saved)}.`, 'success');
             }
@@ -3275,8 +3404,9 @@ export class BoardController {
                 const description = editor.querySelector('[data-board-composer="description"] [data-board-composer-input]');
                 if (uploaded.id && description.value.includes(`attachment:${uploaded.id}`)) {
                     description.value = description.value.replaceAll(`attachment:${uploaded.id}`, `attachment:${attachment.id}`);
-                    await BoardApi.updateBoardCardAsync(saved.id, { description: description.value });
-                    editor._boardFormBaseline.description = description.value;
+                    const text = this.readDescription(editor);
+                    await BoardApi.updateBoardCardAsync(saved.id, text);
+                    Object.assign(editor._boardFormBaseline, text);
                 }
                 editor._boardCard.attachments ||= [];
                 editor._boardCard.attachments.push(attachment);
@@ -3595,7 +3725,7 @@ export class BoardController {
         editor._deletingCard = true;
         const card = this.state.cards.find(c => c.id === cardId);
         try {
-            if (!await confirmDialog(cardDeletionConfirmation([card])) || !editor.isConnected) return;
+            if (!await confirmDialog(cardDeletionConfirmation(card)) || !editor.isConnected) return;
             await BoardApi.deleteBoardCardAsync(cardId);
             this.app.closeModal();
             this.app.showToast('Board', 'Card deleted.', 'success');

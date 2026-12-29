@@ -31,7 +31,14 @@ public sealed record BoardCardPage(
     int FilteredCount,
     int BlockedCount,
     long RemainingPoints,
-    int FlaggedCount = 0);
+    int FlaggedCount = 0)
+{
+    /// <summary>
+    /// Every epic on the board with its listed cards (VIBE-443), whatever the filters are. Read with
+    /// the first page only; a lane's further pages leave it null.
+    /// </summary>
+    public IReadOnlyList<BoardEpicRecord>? Epics { get; init; }
+}
 
 public partial interface IBoardStore
 {

@@ -396,6 +396,7 @@ MCP Explorer assets, including compressed copies left behind by in-place upgrade
 | DELETE | `/api/v1/board/cards/{card}` | [BoardRoutes.cs](VibeRails/Routes/BoardRoutes.cs) |
 | GET | `/api/v1/board/cards/{card}` | [BoardRoutes.cs](VibeRails/Routes/BoardRoutes.cs) |
 | PUT | `/api/v1/board/cards/{card}` | [BoardRoutes.cs](VibeRails/Routes/BoardRoutes.cs) |
+| PUT | `/api/v1/board/cards/{card}/epic` | [BoardRoutes.cs](VibeRails/Routes/BoardRoutes.cs); changes only the card's epic list |
 | POST | `/api/v1/board/cards/{card}/ghost/recheck` | [BoardRoutes.cs](VibeRails/Routes/BoardRoutes.cs) |
 | POST | `/api/v1/board/cards/{card}/attachments` | [BoardRoutes.cs](VibeRails/Routes/BoardRoutes.cs) |
 | DELETE | `/api/v1/board/cards/{card}/attachments/{attachmentId}` | [BoardRoutes.cs](VibeRails/Routes/BoardRoutes.cs) |

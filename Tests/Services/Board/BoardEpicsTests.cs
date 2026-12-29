@@ -1,0 +1,86 @@
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using VibeRails.Services.Board;
+using Xunit;
+
+namespace Tests.Services.Board;
+
+/// <summary>The epic list format (VIBE-443). The cases are shared with board-epics.test.mjs, so the two readers can't drift apart.</summary>
+public sealed class BoardEpicsTests
+{
+    private static readonly JsonElement Fixture = Load();
+
+    private static JsonElement Load([CallerFilePath] string source = "") => JsonDocument.Parse(File.ReadAllText(
+        Path.Combine(Path.GetDirectoryName(source)!, "..", "..", "Fixtures", "board-epic-lists.json"))).RootElement;
+
+    private static IEnumerable<TheoryDataRow<string>> Names(string group) =>
+        Fixture.GetProperty(group).EnumerateArray().Select(item => new TheoryDataRow<string>(item.GetProperty("name").GetString()!));
+    public static IEnumerable<TheoryDataRow<string>> Lists => Names("lists");
+    public static IEnumerable<TheoryDataRow<string>> Progress => Names("progress");
+    private static JsonElement Case(string group, string name) =>
+        Fixture.GetProperty(group).EnumerateArray().Single(item => item.GetProperty("name").GetString() == name);
+
+    [Theory]
+    [MemberData(nameof(Lists))]
+    public void ReadsAndWritesEachSharedCase(string name)
+    {
+        var item = Case("lists", name);
+        var epic = BoardEpics.Parse(item.GetProperty("description").GetString());
+        if (item.GetProperty("before").ValueKind == JsonValueKind.Null)
+        {
+            Assert.Null(epic);
+            return;
+        }
+        Assert.NotNull(epic);
+        Assert.Equal(item.GetProperty("before").GetString(), epic.Before);
+        Assert.Equal(item.GetProperty("after").GetString(), epic.After);
+        Assert.Equal(item.GetProperty("items").EnumerateArray().Select(row => new BoardEpicItem(row[0].GetString()!, row[1].GetBoolean(), row[2].GetString()!)), epic.Items);
+        var written = BoardEpics.Write(epic);
+        Assert.Equal(item.GetProperty("written").GetString(), written);
+        Assert.Equal(written, BoardEpics.Write(BoardEpics.Parse(written)!)); // Writing is stable.
+    }
+
+    [Fact]
+    public void LaneNamesSayWhereACardStands()
+    {
+        foreach (var lane in Fixture.GetProperty("lanes").EnumerateArray())
+            Assert.Equal(lane[1].GetString(), State(BoardEpicProgress.Rows([Row("VB-1", true, lane[0].GetString())])[0].State));
+    }
+
+    [Theory]
+    [MemberData(nameof(Progress))]
+    public void ProgressFollowsTheLanes(string name)
+    {
+        var item = Case("progress", name);
+        var rows = BoardEpicProgress.Rows(item.GetProperty("rows").EnumerateArray()
+            .Select((row, index) => Row($"VB-{index + 1}", row[0].GetBoolean(), row[1].GetString())).ToList());
+        Assert.Equal(item.GetProperty("expect").EnumerateArray().Select(row => (Number(row[0]), row[1].GetString(), Number(row[2]))),
+            rows.Select(row => (row.Number, (string?)State(row.State), row.WaitsFor?.Number)));
+        Assert.Equal((item.GetProperty("done").GetInt32(), item.GetProperty("total").GetInt32()), BoardEpicProgress.Count(rows));
+    }
+
+    [Fact]
+    public void NewTextKeepsTheListAndAPastedListJoinsIt()
+    {
+        const string description = "Old goal.\n\n## Cards in this epic\n1. !VB-AAAAA-1 One\n\nOld note.";
+        Assert.Equal("Old goal.\n\nOld note.", BoardEpics.TextOf(BoardEpics.Parse(description)!));
+        Assert.Equal("New goal.\n\n## Cards in this epic\n1. !VB-AAAAA-1 One", BoardEpics.WithText(description, "New goal."));
+        Assert.Equal("## Cards in this epic\n1. !VB-AAAAA-1 One", BoardEpics.WithText(description, ""));
+        Assert.Equal("Goal.\n\n## Cards in this epic\n1. !VB-AAAAA-1 One\n2. !VB-BBBBB-2 Two",
+            BoardEpics.WithText(description, "Goal.\n\n## Cards in this epic\n1. !VB-AAAAA-1 Renamed\n2. !VB-BBBBB-2 Two"));
+        Assert.Equal("Just text.", BoardEpics.WithText("No list any more.", "Just text."));
+    }
+
+    [Fact]
+    public void ATitleBecomesOneShortLine()
+    {
+        Assert.Equal("Two lines and a tab", BoardEpics.LabelFor(" Two\nlines  and\ta tab "));
+        Assert.Equal(BoardEpics.MaxLabelChars, BoardEpics.LabelFor(new string('x', 500)).Length);
+        Assert.False(char.IsHighSurrogate(BoardEpics.LabelFor(new string('x', BoardEpics.MaxLabelChars - 1) + "😀")[^1]));
+    }
+
+    private static int? Number(JsonElement value) => value.ValueKind == JsonValueKind.Null ? null : value.GetInt32();
+    private static string State(BoardEpicItemState state) => state.ToString().ToLowerInvariant();
+    private static BoardEpicItemRecord Row(string key, bool ordered, string? lane) => new(new(key, ordered), lane is null ? null
+        : new("card_" + key, "C:/project", key, key, "Title " + key, "board", "Board", "lane", lane, "#64748b", false, false));
+}

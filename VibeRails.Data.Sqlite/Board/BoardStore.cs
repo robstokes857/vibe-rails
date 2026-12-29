@@ -516,6 +516,8 @@ public sealed partial class BoardStore : IBoardStore
             CodeLinks = await ReadCodeLinksAsync(connection, null, card.Id, cancellationToken),
             LinkedCards = await ReadLinkedCardsAsync(connection, project, card.Id, cancellationToken, includeOtherProjects: true),
             PreviousWork = await ReadHandoffAsync(connection, card.Id, cancellationToken),
+            Epic = await ReadEpicAsync(connection, null, card, cancellationToken),
+            InEpics = await ReadEpicsListingAsync(connection, card, cancellationToken),
             Research = await ReadResearchHistoryAsync(connection, null, card.Id, 1, cancellationToken)
         };
     }
@@ -669,6 +671,7 @@ public sealed partial class BoardStore : IBoardStore
             maker.Parameters.AddWithValue("$now", ToDb(now));
             await maker.ExecuteNonQueryAsync(cancellationToken);
         }
+        await SkipEpicLaneEntryAsync(connection, transaction, id, card.Description, cancellationToken);
         await PromoteCardAsync(connection, transaction, id, cancellationToken, isNewCard: true);
         await WriteBaseLlmOptionsAsync(connection, transaction, id, card.BaseLlmOptions, cancellationToken);
 
@@ -737,19 +740,7 @@ public sealed partial class BoardStore : IBoardStore
             fromLaneName = (await ReadColumnAsync(connection, transaction, project, existing.ColumnId, cancellationToken))?.Name;
         }
 
-        // Append reads the current text while holding the same write transaction as the update.
-        // Replacements deliberately accept the last write; neither operation retains old states.
-        var description = patch.Description ?? existing.Description;
-        if (patch.DescriptionAppend is not null)
-        {
-            if (patch.Description is not null)
-                throw new BoardValidationException("Pass either description or descriptionAppend, not both.");
-            description = existing.Description.Length == 0 ? patch.DescriptionAppend
-                : existing.Description + "\n\n" + patch.DescriptionAppend;
-        }
-        if (description.Length > BoardCardLimits.MaxDescriptionLength)
-            throw new BoardValidationException($"Description is too long (max {BoardCardLimits.MaxDescriptionLength} characters).");
-
+        var description = await NextDescriptionAsync(connection, transaction, existing, patch, cancellationToken);
         var displayId = patch.DisplayId is null ? existing.DisplayId
             : await ResolveDisplayIdAsync(connection, transaction, project, boardId, existing.Id, patch.DisplayId, stamp is not null,
                 ParseKeyNumber(existing.Key), cancellationToken);
@@ -817,6 +808,7 @@ public sealed partial class BoardStore : IBoardStore
             await WriteBaseLlmOptionsAsync(connection, transaction, updated.Id, updated.BaseLlmOptions, cancellationToken);
         if (moving)
         {
+            await SkipEpicLaneEntryAsync(connection, transaction, updated.Id, updated.Description, cancellationToken);
             await RenumberColumnAsync(connection, transaction, existing.ColumnId, cancellationToken);
             // A lane chosen in the editor is an explicit move, including for a pinned card.
             var destination = await ReadColumnCardIdsAsync(connection, transaction, updated.ColumnId, cancellationToken);
@@ -842,6 +834,26 @@ public sealed partial class BoardStore : IBoardStore
         if (stamp is not null) await ReconcileSyncedDisplayIdAsync(connection, transaction, updated, patch.DisplayId, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return updated;
+    }
+
+    /// <summary>
+    /// The description a patch leaves. An append, an epic's text and an epic's list are applied to the
+    /// text as it is inside the caller's write transaction; a replacement deliberately accepts the last write.
+    /// </summary>
+    private static async Task<string> NextDescriptionAsync(SqliteConnection connection, SqliteTransaction transaction,
+        BoardCardRecord existing, BoardCardPatch patch, CancellationToken cancellationToken)
+    {
+        var changes = new object?[] { patch.Description, patch.DescriptionAppend, patch.EpicText, patch.Epic }.Count(change => change is not null);
+        if (changes > 1) throw new BoardValidationException("Pass either description or descriptionAppend, or change an epic's text or list on its own.");
+        var description = patch.Description ?? existing.Description;
+        if (patch.DescriptionAppend is { } addition)
+            description = description.Length == 0 ? addition : description + "\n\n" + addition;
+        else if (patch.EpicText is { } text)
+            description = BoardEpics.WithText(description, text);
+        else if (patch.Epic is { } edit)
+            description = await ApplyEpicEditAsync(connection, transaction, existing, edit, cancellationToken);
+        return description.Length <= BoardCardLimits.MaxDescriptionLength ? description
+            : throw new BoardValidationException($"Description is too long (max {BoardCardLimits.MaxDescriptionLength} characters).");
     }
 
     // Remote history retains its existing soft-delete/restore protocol. Local confirmed deletion
@@ -950,37 +962,49 @@ public sealed partial class BoardStore : IBoardStore
         // A reorder within the lane is not history; only a lane change is logged.
         if (!sameColumn && await ReadColumnAsync(connection, transaction, project, existing.ColumnId, cancellationToken) is { } source)
             await LogCardMovedAsync(connection, transaction, existing.Id, source, column, author ?? BoardAuthor.User(), nowUtc, cancellationToken);
-        if (skipLaneAutomations && !sameColumn)
-        {
-            await using var skipNew = connection.CreateCommand();
-            skipNew.Transaction = transaction;
-            skipNew.CommandText = "UPDATE BoardLaunchEvents SET SkipRequested=1,Verdict='skipped',Summary='Skipped on lane entry' WHERE CardId=$card AND Current=1;";
-            skipNew.Parameters.AddWithValue("$card", cardId);
-            await skipNew.ExecuteNonQueryAsync(cancellationToken);
-
-            // The lane-entry triggers above have just replaced this card's pending entries with
-            // the destination lane's. Removing them here, in the same transaction, is the
-            // caller's explicit "move without firing" (VB-34); the settings and the move are
-            // untouched, and a later entry into the lane records fresh entries as usual.
-            await using var skip = connection.CreateCommand();
-            skip.Transaction = transaction;
-            skip.CommandText = """
-                INSERT INTO BoardLaneAutomationDispatch (EventKey, JobId, CardId, ColumnId, DueUnixMs, Status, Reason)
-                SELECT EventKey, JobId, CardId, ColumnId, DueUnixMs, 'Skipped', 'Lane Automations skipped at the caller''s request.'
-                FROM BoardPendingAutomations WHERE CardId = $id
-                UNION ALL
-                SELECT EventKey, JobId, CardId, ColumnId, DueUnixMs, 'Skipped', 'Lane Automations skipped at the caller''s request.'
-                FROM BoardPendingAdditionalAutomations WHERE CardId = $id;
-                DELETE FROM BoardPendingAutomations WHERE CardId = $id;
-                DELETE FROM BoardPendingAdditionalAutomations WHERE CardId = $id;
-                """;
-            skip.Parameters.AddWithValue("$id", existing.Id);
-            await skip.ExecuteNonQueryAsync(cancellationToken);
-        }
+        if (!sameColumn) await SettleLaneEntryAsync(connection, transaction, existing, skipLaneAutomations, cancellationToken);
         await WriteCardPositionsAsync(connection, transaction, targetIds, cancellationToken);
         if (!sameColumn)
             await WriteCardPositionsAsync(connection, transaction, sourceIds, cancellationToken);
         return await ReadCardAsync(connection, transaction, destination, existing.Id, cancellationToken);
+    }
+
+    /// <summary>
+    /// The lane-entry triggers have just queued the new lane's Automations for this card. A caller's
+    /// skip and an epic card (VIBE-443) take them out again in the same transaction.
+    /// </summary>
+    private static async Task SettleLaneEntryAsync(SqliteConnection connection, SqliteTransaction transaction,
+        BoardCardRecord card, bool skipLaneAutomations, CancellationToken cancellationToken)
+    {
+        if (!skipLaneAutomations)
+        {
+            await SkipEpicLaneEntryAsync(connection, transaction, card.Id, card.Description, cancellationToken);
+            return;
+        }
+        await using var skipNew = connection.CreateCommand();
+        skipNew.Transaction = transaction;
+        skipNew.CommandText = "UPDATE BoardLaunchEvents SET SkipRequested=1,Verdict='skipped',Summary='Skipped on lane entry' WHERE CardId=$card AND Current=1;";
+        skipNew.Parameters.AddWithValue("$card", card.Id);
+        await skipNew.ExecuteNonQueryAsync(cancellationToken);
+
+        // The lane-entry triggers above have just replaced this card's pending entries with
+        // the destination lane's. Removing them here, in the same transaction, is the
+        // caller's explicit "move without firing" (VB-34); the settings and the move are
+        // untouched, and a later entry into the lane records fresh entries as usual.
+        await using var skip = connection.CreateCommand();
+        skip.Transaction = transaction;
+        skip.CommandText = """
+            INSERT INTO BoardLaneAutomationDispatch (EventKey, JobId, CardId, ColumnId, DueUnixMs, Status, Reason)
+            SELECT EventKey, JobId, CardId, ColumnId, DueUnixMs, 'Skipped', 'Lane Automations skipped at the caller''s request.'
+            FROM BoardPendingAutomations WHERE CardId = $id
+            UNION ALL
+            SELECT EventKey, JobId, CardId, ColumnId, DueUnixMs, 'Skipped', 'Lane Automations skipped at the caller''s request.'
+            FROM BoardPendingAdditionalAutomations WHERE CardId = $id;
+            DELETE FROM BoardPendingAutomations WHERE CardId = $id;
+            DELETE FROM BoardPendingAdditionalAutomations WHERE CardId = $id;
+            """;
+        skip.Parameters.AddWithValue("$id", card.Id);
+        await skip.ExecuteNonQueryAsync(cancellationToken);
     }
 
     // ------------------------------------------------------------------ comments

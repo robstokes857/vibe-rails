@@ -9,6 +9,9 @@ can use working files, other projects and personal folders when the relay suppor
 Members of a synced Board can see the findings.
 Read-only shared copies are excluded.
 
+An epic card is never researched (VIBE-443): it only lists other cards, and research runs on each of
+those. Its status is `off`, and a running attempt ends when its card becomes an epic.
+
 Jira and Azure DevOps items qualify from the first pull. Findings stay off the tracker.
 The Research comment carries `syncToJira=false`, which both tracker delivery triggers honour,
 and research versions use `change` rows that neither queues. Hosted browser and MCP cards qualify

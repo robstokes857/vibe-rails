@@ -70,7 +70,7 @@ public sealed class GhostCardPostProcessorTests : IDisposable
     [InlineData("Archive", false)]
     [InlineData("", false)]
     public void RecognisesLanesThatMeanNotDone(string name, bool notDoing) =>
-        Assert.Equal(notDoing, GhostCardPostProcessor.IsNotDoing(name));
+        Assert.Equal(notDoing, BoardLaneNames.IsNotDoing(name));
 
     [Fact]
     public async Task AncestorsOfTheLocalDefaultBranchHaveLanded()

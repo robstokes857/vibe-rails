@@ -180,17 +180,17 @@ test('card research from More actions starts and retries the saved card without 
     const commands = page.getByRole('group', { name: 'More actions', exact: true });
     const sectionButton = page.locator('[data-research-request]');
     await more.click();
-    await expect(commands.getByRole('button')).toHaveText(['Clone card', 'Research']);
+    await expect(commands.getByRole('button')).toHaveText(['Clone card', 'Make this an epic card', 'Research']);
     await commands.screenshot({ path: info.outputPath('research-menu.png') });
     await commands.getByRole('button', { name: 'Research', exact: true }).press('Enter');
     await expect(more).toHaveAttribute('aria-expanded', 'false');
     await expect(more).toBeFocused();
     await expect(sectionButton).toBeDisabled();
     await more.click();
-    await expect(commands.getByRole('button')).toHaveText(['Clone card']);
+    await expect(commands.getByRole('button')).toHaveText(['Clone card', 'Make this an epic card']);
     release();
     await expect(page.locator('[data-research-status]')).toContainText('Research is queued');
-    await expect(commands.getByRole('button')).toHaveText(['Clone card']);
+    await expect(commands.getByRole('button')).toHaveText(['Clone card', 'Make this an epic card']);
 
     // The menu is still open when the worker reports a final failure.
     saved.researchProgress = { state: 'failed' };
@@ -199,11 +199,11 @@ test('card research from More actions starts and retries the saved card without 
     await expect(more).toHaveAttribute('aria-expanded', 'false');
     await expect(page.locator('[data-research-status]')).toHaveText('Researching…');
     await more.click();
-    await expect(commands.getByRole('button')).toHaveText(['Clone card']);
+    await expect(commands.getByRole('button')).toHaveText(['Clone card', 'Make this an epic card']);
     saved.researchProgress = { state: 'failed' };
     status = { state: 'failed', progress: saved.researchProgress }; // No longer eligible.
     await expect(page.locator('[data-research-status]')).toContainText('Research did not finish');
-    await expect(commands.getByRole('button')).toHaveText(['Clone card']);
+    await expect(commands.getByRole('button')).toHaveText(['Clone card', 'Make this an epic card']);
     await expect(draft).toHaveValue('Owner draft stays here');
     expect(posts).toEqual([['POST', 'first +/?', null], ['POST', 'retry', null]]);
     expect(requests.filter(r => r.path === '/api/v1/board/cards/card_test' && r.method !== 'GET')).toEqual([]);
@@ -231,10 +231,11 @@ test('card research from More actions on a tracker card expedites the scheduled 
     const more = page.getByRole('button', { name: 'More actions', exact: true });
     await more.click();
     const commands = page.getByRole('group', { name: 'More actions', exact: true });
-    await expect(commands.getByRole('button')).toHaveText(['Retry research']);
-    await commands.getByRole('button').click();
+    await expect(commands.getByRole('button')).toHaveText(['Make this an epic card', 'Retry research']);
+    await commands.getByRole('button', { name: 'Retry research' }).click();
     await expect(page.locator('[data-research-status]')).toContainText('Research is queued');
-    await expect(more).toBeHidden();
+    await more.click();
+    await expect(commands.getByRole('button')).toHaveText(['Make this an epic card']);
     expect(posts).toEqual([['/api/v1/board/cards/card_test/research/send-now', dueUtc]]);
 });
 
@@ -293,7 +294,7 @@ test('card research refresh keeps findings and history through failure, then ret
     // Agent activity can remove the action even when the last attempt and its badge never change.
     await expect(section.getByRole('button', { name: 'Research again' })).toBeVisible();
     await page.getByRole('button', { name: 'More actions', exact: true }).click();
-    await expect(page.getByRole('group', { name: 'More actions' }).getByRole('button')).toHaveText(['Clone card']);
+    await expect(page.getByRole('group', { name: 'More actions' }).getByRole('button')).toHaveText(['Clone card', 'Make this an epic card']);
     await page.keyboard.press('Escape');
     saved.sessions = [{ id: 'work', displayName: 'Started work', cli: 'codex', active: false }];
     status.requestToken = null;
@@ -6021,7 +6022,7 @@ test('lane steps save independent card types and restore the last selection afte
     await check.locator('summary').click();
     await expect(spike).not.toBeChecked();
     state.conflict = true;
-    await spike.check();
+    await spike.click(); // Not check(): the conflict puts the box back, sometimes before check() looks at it.
     await expect(panel.locator('[data-lane-error]')).toContainText('Lane changed elsewhere');
     await expect(spike).not.toBeChecked();
     await expect(check.locator('summary')).toContainText('4 of 5');
@@ -6296,7 +6297,7 @@ for (const width of [1440, 390]) {
         await expect(editor.getByRole('button', { name: 'Clone card', exact: true })).toHaveCount(0);
         await more.click();
         const commands = header.getByRole('group', { name: 'More actions', exact: true });
-        await expect(commands.getByRole('button')).toHaveText(['Clone card']);
+        await expect(commands.getByRole('button')).toHaveText(['Clone card', 'Make this an epic card']);
         const menu = await commands.boundingBox();
         expect(menu.x).toBeGreaterThanOrEqual(0);
         expect(menu.x + menu.width).toBeLessThanOrEqual(width);

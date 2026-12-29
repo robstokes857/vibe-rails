@@ -8,6 +8,13 @@ server sequence and the local outbox order independently. The compact receipts p
 in pull deduplication, acknowledgement checks, account changes and recovery. Never prune
 research, discussion, unsent entries or deletion markers to satisfy a display limit.
 
+Epic cards (VIBE-443, `BoardStore.Epics.cs`) add no schema. An epic's list is text in `BoardCards.Description`;
+reads find candidates with `LIKE` (about 4 ms over 860 real cards), parse them with `BoardEpics` and resolve
+the listed keys in one query. The first page of `GetCardsPageAsync` carries every epic on the board from
+the same read snapshot. List and text edits go through `UpdateCardCoreAsync`, so history, sync and
+backup see an ordinary description change. An epic due for research is retired as `cancelled`/`epic`, or
+it would stay due and hold one of the queue's ten places.
+
 Research versions (VIBE-410, `BoardStore.ResearchVersions.cs`) add no schema. A version is a
 BoardComments row: the Research comment automatic research writes (`Kind='comment'`, system author
 `Card research`), or a `change` row whose `Changes` has `research.to` (`text`, `summary`; a null

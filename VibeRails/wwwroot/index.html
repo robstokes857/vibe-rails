@@ -47,7 +47,7 @@
         appStyleLink.rel = 'stylesheet';
         appStyleLink.href = window.__viberails_asset_url__('style.css');
         document.head.appendChild(appStyleLink);
-        for (const path of ['js/modules/code-report/vendor/quality/quality-report.css', 'js/modules/code-report/styles.css', 'assets/board/board-lane-agents.css', 'assets/board/board-card-assign.css', 'assets/board/board-card-selection.css', 'assets/board/board-check-report.css']) {
+        for (const path of ['js/modules/code-report/vendor/quality/quality-report.css', 'js/modules/code-report/styles.css', 'assets/board/board-lane-agents.css', 'assets/board/board-card-assign.css', 'assets/board/board-epics.css', 'assets/board/board-check-report.css']) {
             const link = document.createElement('link');
             link.rel = 'stylesheet';
             link.href = window.__viberails_asset_url__(path);
@@ -5664,6 +5664,10 @@
                     <div class="board-stats" data-board-stats></div>
                     <div class="board-head-actions">
                         <div class="board-ai-manager" data-board-ai-manager aria-live="polite" hidden></div>
+                        <button type="button" class="btn btn-sm btn-outline-primary text-nowrap" data-epic-new>
+                            <i class="fa-solid fa-plus" aria-hidden="true"></i>
+                            <span>New epic card</span>
+                        </button>
                         <button type="button" class="btn btn-sm btn-outline-primary text-nowrap" data-board-action="new-card">
                             <i class="fa-solid fa-plus" aria-hidden="true"></i>
                             <span>Create card</span>
@@ -5673,19 +5677,22 @@
 
                 <p class="board-shared-notice" data-board-shared-notice role="status" hidden></p>
 
-                <section class="board-selection" data-board-selection aria-label="Card selection" hidden>
-                    <p data-board-selection-status role="status" aria-live="polite"></p>
-                    <div data-board-selection-controls>
-                        <p class="board-selection-help">Check individual cards to select them. Loading more cards does not select them. Changing boards or filters clears selection.</p>
-                        <div class="board-selection-actions">
-                            <button type="button" class="btn btn-sm btn-outline-secondary" data-board-selection-action="cancel">Cancel selection</button>
-                            <button type="button" class="btn btn-sm btn-outline-danger" data-board-selection-action="delete" disabled>Delete selected</button>
-                        </div>
+                <section class="board-epic-pick" data-board-epic-pick aria-label="Cards for an epic" hidden>
+                    <div class="board-epic-pick-bar">
+                        <strong data-epic-pick-title></strong>
+                        <span class="board-epic-pick-status" data-epic-pick-status role="status" aria-live="polite"></span>
+                        <label><input type="checkbox" data-epic-pick-ordered> Keep the order I tick them in</label>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" data-epic-pick="cancel">Cancel</button>
+                        <button type="button" class="btn btn-sm btn-primary" data-epic-pick="finish" disabled>Next: name the epic</button>
                     </div>
-                    <details data-board-selection-list hidden><summary>Review selected cards</summary><ul></ul></details>
+                    <ul data-epic-pick-list aria-label="Ticked cards" hidden></ul>
                 </section>
 
-                <div class="board-toolbar" role="group" aria-label="Filter and select cards">
+                <div class="board-toolbar" role="group" aria-label="Board view and filters">
+                    <div class="board-tabs" role="tablist" aria-label="Board view" data-board-tabs>
+                        <button type="button" role="tab" id="board-tab-lanes" data-board-tab="lanes" aria-controls="board-lanes-panel" aria-selected="true">Lanes</button>
+                        <button type="button" role="tab" id="board-tab-epics" data-board-tab="epics" aria-controls="board-epics-panel" aria-selected="false" tabindex="-1">Epics <span class="board-card-count" data-board-epic-total>0</span></button>
+                    </div>
                     <div class="board-search">
                         <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
                         <input type="search" class="board-control board-search-input" data-board-search
@@ -5725,7 +5732,6 @@
                         <i class="fa-solid fa-xmark" aria-hidden="true"></i>
                         <span>Clear</span>
                     </button>
-                    <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap" data-board-selection-action="start">Select cards</button>
                 </div>
             </div>
 
@@ -5733,7 +5739,8 @@
                 <p class="board-search-status" data-board-search-status role="status"></p>
                 <div class="board-search-grid" data-board-search-list></div>
             </section>
-            <div class="board-canvas" data-board-canvas>
+            <div class="board-epics" id="board-epics-panel" role="tabpanel" aria-labelledby="board-tab-epics" data-board-epics hidden></div>
+            <div class="board-canvas" id="board-lanes-panel" role="tabpanel" aria-labelledby="board-tab-lanes" data-board-canvas>
                 <div class="board-lanes" data-board-lanes></div>
                 <button type="button" class="board-add-lane" data-board-action="add-lane" title="Create lane">
                     <i class="fa-solid fa-plus" aria-hidden="true"></i>

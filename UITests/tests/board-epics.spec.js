@@ -1,0 +1,405 @@
+const { test, expect } = require('@playwright/test');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
+
+// Epic cards (VIBE-443) on the real Board page with a synthetic API. The stand-in server reads and writes
+// lists with the page's own parser, which BoardEpicsTests.cs holds to the same cases as the real one.
+const LANES = [['backlog', 'Backlog', '#64748b'], ['ready', 'Ready', '#3b82f6'], ['progress', 'In Progress', '#8b5cf6'], ['review', 'Review', '#06b6d4'], ['done', 'Done', '#10b981']]
+    .map(([id, name, color], position) => ({ id, name, color, position }));
+const card = (n, columnId, title, more = {}) => ({ id: `card-${n}`, key: `VB-AAAAA-${n}`, displayId: `VIBE-${n}`, boardId: 'main', isCurrentProject: true, title,
+    description: 'What this card needs.', columnId, position: 0, type: 'task', priority: 'medium', tags: [], assignee: 'base:claude', commentCount: 0,
+    comments: [], commits: [], sessions: [], attachments: [], linkedCards: [], ...more });
+const list = (...lines) => `Build in order.\n\n## Cards in this epic\n${lines.join('\n')}`;
+const FOREIGN = { id: 'front-110', key: 'VRF-BBBBB-110', displayId: 'FRNT-108', title: 'Hosted board: owner writes only', boardId: 'front', boardName: 'Front-end',
+    columnId: 'x', laneName: 'Review', laneColor: '#06b6d4', blocked: false, flagged: false, isCurrentProject: false, live: false };
+const EPICS = [
+    card(165, 'progress', 'Azure DevOps board: pull work items into a dedicated board', { type: 'feature', description:
+        list('1. !VB-AAAAA-166 A', '2. !VB-AAAAA-167 B', '3. !VB-AAAAA-168 C', '4. !VB-AAAAA-169 D', '- !VB-AAAAA-171 Badges') }),
+    card(442, 'ready', 'Make the local board the source of truth', { type: 'feature', assignee: '', description: list('1. !VRF-BBBBB-110', '2. !VB-AAAAA-235 Desktop', '- !VB-AAAAA-236 Tracker') })];
+const CARDS = [
+    card(167, 'progress', 'ADO board B: client, pull service and scheduler', { activeTabId: 'tab', activeSessionId: 'session' }),
+    card(168, 'ready', 'ADO board C: comment and session delivery'), card(169, 'ready', 'ADO board D: settings panel, badges and docs'),
+    card(207, 'ready', 'Review requests C: send requests and sessions'), card(208, 'ready', 'Review requests D: reviewer desktop list'),
+    card(209, 'ready', 'Review requests E: Request review from a card'), card(235, 'ready', 'Desktop: stop collaborator writes'),
+    card(236, 'ready', 'Tracker pulls only create cards', { blocked: true }), card(171, 'backlog', 'Tracker badges: link the issue', { type: 'bug' }),
+    card(396, 'backlog', 'Add Homebrew installation through a tap', { type: 'feature' }), card(441, 'review', 'Have agents move review-ready work', { type: 'bug' }),
+    card(166, 'done', 'ADO board A: shared tracker helpers'), card(164, 'done', 'Performance and memory review')];
+const laneOf = item => LANES.find(lane => lane.id === item.columnId);
+
+/** The Board's server, in memory: just the routes this page uses, with lists kept in the descriptions. */
+class FakeBoard {
+    constructor(lib, { epics, shared, failing }) {
+        Object.assign(this, { lib, shared, failing, created: [], lists: [], saved: [], errors: [], next: 443 });
+        this.cards = structuredClone([...(epics ? EPICS : []), ...CARDS]).map((item, position) => ({ ...item, position }));
+    }
+
+    find(id) { return this.cards.find(item => item.id === id); }
+    /** "#168 -171": the numbers an epic lists, "#" in order and "-" any time. */
+    epicOf(id) { return this.lib.parseEpic(this.find(id).description)?.items.map(entry => `${entry.ordered ? '#' : '-'}${entry.key.split('-').at(-1)}`).join(' '); }
+
+    listed(item) {
+        const lane = laneOf(item);
+        return { id: item.id, key: item.key, displayId: item.displayId, title: item.title, boardId: 'main', boardName: 'VibeRails', columnId: lane.id, laneName: lane.name,
+            laneColor: lane.color, blocked: Boolean(item.blocked), flagged: Boolean(item.flagged), isCurrentProject: true, live: Boolean(item.activeTabId) };
+    }
+
+    byKey(key) {
+        const item = this.cards.find(entry => entry.key === key);
+        return item ? this.listed(item) : key === FOREIGN.key ? FOREIGN : null;
+    }
+
+    epic(item) {
+        const parsed = this.lib.parseEpic(item.description);
+        return parsed && { card: this.listed(item), items: parsed.items.map(entry => ({ ...entry, card: this.byKey(entry.key) })) };
+    }
+
+    membership(epic, id) {
+        const rows = this.lib.epicRows(epic.items), row = rows.find(entry => entry.card?.id === id);
+        return row ? [{ epic: epic.card, number: row.number, orderedCount: rows.filter(entry => entry.number).length, waitsFor: row.waitsFor?.card || null,
+            next: rows.find(entry => entry.waitsFor === row)?.card || null }] : [];
+    }
+
+    detail(item) {
+        const epics = this.cards.map(other => this.epic(other)).filter(Boolean);
+        return { ...item, epic: this.epic(item) || undefined, inEpics: epics.flatMap(epic => this.membership(epic, item.id)) };
+    }
+
+    changeList(id, body) {
+        const target = this.find(id);
+        this.lists.push(body);
+        if (this.failing) return { status: 409, json: { error: this.failing } };
+        const parsed = this.lib.parseEpic(target.description) || { before: target.description, items: [], after: '' };
+        const items = (body.items || [...parsed.items, ...body.add]).map(({ key, ordered }) => ({ key, ordered, label: this.byKey(key)?.title || '' }));
+        target.description = this.lib.writeEpic({ ...parsed, items });
+        return { json: this.detail(target) };
+    }
+
+    create(body) {
+        const saved = card(this.next++, body.columnId || 'ready', body.title, { ...body, columnId: body.columnId || 'ready' });
+        this.created.push(body);
+        this.cards.unshift(saved);
+        return { json: this.detail(saved) };
+    }
+
+    update(id, body) {
+        const { epicText, ...fields } = body, target = this.find(id);
+        this.saved.push(body);
+        Object.assign(target, fields);
+        if (epicText !== undefined) target.description = this.lib.writeEpic({ before: epicText, items: this.lib.parseEpic(target.description)?.items || [] });
+        return { json: this.detail(target) };
+    }
+
+    // A tile's excerpt never holds the list, so the page must take it from `epics`.
+    tile(item) { return { ...item, description: item.description.slice(0, 15) }; }
+
+    page(query) {
+        const match = this.cards.filter(item => !query.get('type') || item.type === query.get('type'));
+        const lanes = LANES.map(lane => {
+            const count = match.filter(item => item.columnId === lane.id).length;
+            return { columnId: lane.id, totalCount: this.cards.filter(item => item.columnId === lane.id).length, filteredCount: count, nextOffset: count, hasMore: false, continuationToken: 'x' };
+        });
+        return { json: { cards: match.map(item => this.tile(item)), epics: this.cards.map(item => this.epic(item)).filter(Boolean), lanes,
+            totalCount: this.cards.length, filteredCount: match.length, flaggedCount: 0, blockedCount: 1, assignees: [] } };
+    }
+
+    search(query) {
+        const hits = this.cards.filter(item => item.title.toLowerCase().includes(query.get('q').toLowerCase()));
+        return { json: { cards: hits.map(item => ({ ...this.tile(item), projectPath: 'C:/fixture', boardName: 'VibeRails', columnName: laneOf(item).name, snippet: '' })),
+            tiles: hits.map(item => ({ card: this.tile(item), isCurrentProject: true })) } };
+    }
+
+    activity({ cardIds }) {
+        const cards = this.cards.filter(item => cardIds.includes(item.id)).map(({ id, activeTabId = null, activeSessionId = null }) =>
+            ({ id, activeTabId, activeSessionId, hasActiveAutomation: false, hasWaitingAutomation: false, hasActiveDesktopAgent: false }));
+        return { json: { cards, activeAutomationColumnIds: [], changeToken: 'same' } };
+    }
+
+    local(id) { return { json: { card: this.detail(this.find(id)), isCurrentProject: true, boardName: 'VibeRails', columns: LANES } }; }
+
+    /** Routes in match order; `id` is the first group and `body` the request's JSON. */
+    routes() {
+        return [
+            ['PUT', /^\/cards\/([^/]+)\/epic$/, (id, body) => this.changeList(id, body)],
+            ['POST', /^\/cards$/, (id, body) => this.create(body)],
+            ['GET', /^\/cards$/, (id, body, query) => this.page(query)],
+            ['POST', /^\/cards\/activity$/, (id, body) => this.activity(body)],
+            ['GET', /^\/cards\/(?:search|link-candidates)$/, (id, body, query) => this.search(query)],
+            ['GET', /^\/local-cards\/([^/]+)$/, id => this.local(id)],
+            ['PUT', /^\/cards\/([^/]+)$/, (id, body) => this.update(id, body)],
+            ['GET', /^\/cards\/([^/]+)$/, id => ({ json: this.find(id) ? this.detail(this.find(id)) : {} })],
+            ['GET', /^\/columns$/, () => ({ json: { columns: LANES } })],
+            ['GET', /^\/boards$/, () => ({ json: { boards: [{ id: 'main', name: 'VibeRails', position: 0, shared: this.shared, columns: LANES }] } })]
+        ];
+    }
+
+    answer(request) {
+        const url = new URL(request.url());
+        if (url.pathname === '/api/v1/context') return { json: { isInGit: true, rootPath: 'C:/fixture' } };
+        const path = url.pathname.replace('/api/v1/board', '');
+        const [, pattern, run] = this.routes().find(([method, route]) => method === request.method() && route.test(path)) || [];
+        return run ? run(path.match(pattern)[1], request.postData() ? request.postDataJSON() : null, url.searchParams) : { json: {} };
+    }
+}
+
+async function mount(page, { epics = true, shared = false, tab = 'epics', failing = null } = {}) {
+    // The page's modules have no package.json, so Node can't import the file itself.
+    const source = readFileSync(path.resolve(__dirname, '../../VibeRails/wwwroot/js/modules/board-epics.js'), 'utf8');
+    const board = new FakeBoard(await import(`data:text/javascript,${encodeURIComponent(source)}`), { epics, shared, failing });
+    await page.addInitScript(saved => {
+        sessionStorage.setItem('viberails_tab', 'board-fixture');
+        if (!localStorage.getItem('viberails.board.epics.v1')) localStorage.setItem('viberails.board.epics.v1', JSON.stringify({ tab: saved, closed: [] }));
+    }, tab);
+    await page.routeWebSocket('**/api/v1/events/ws*', () => {});
+    await page.route('**/api/v1/**', route => route.fulfill(board.answer(route.request())));
+    page.on('pageerror', error => board.errors.push(error.message));
+    await page.goto('/?view=board', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.board-view')).not.toHaveClass(/is-loading/, { timeout: 15000 });
+    await expect(page.locator('.board-lane')).toHaveCount(5);
+    await page.addStyleTag({ content: '[class*="setup"], [id*="setup"] { display: none !important; }' });
+    return board;
+}
+
+const tab = (page, name) => page.getByRole('tab', { name });
+const tick = (page, n) => page.locator(`[data-board-lanes] [data-board-card-select="card-${n}"]`);
+const tile = (page, n) => page.locator(`[data-board-lanes] [data-card-id="card-${n}"]`);
+const block = (page, n) => page.locator(`[data-epic-block="card-${n}"]`);
+const head = page => page.locator('.board-head');
+const row = (page, n) => page.locator(`[data-epic-key="VB-AAAAA-${n}"]`);
+const save = page => page.locator('[data-board-save-card]');
+const fits = page => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+
+test('the Epics tab lists every epic, folds each one and is remembered', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1640, height: 930 });
+    const state = await mount(page, { tab: 'lanes' });
+    await expect(page.locator('[data-board-epics]')).toBeHidden();
+    await tab(page, /Epics/).focus();
+    await tab(page, 'Lanes').focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(tab(page, /Epics\s*2/)).toBeFocused();
+    await expect(page.locator('[data-board-canvas]')).toBeHidden();
+    await expect(block(page, 165)).toContainText('1 of 5 done');
+    await expect(block(page, 165)).toContainText('after 2');
+    await expect(block(page, 165)).toContainText('1 working');
+    await expect(block(page, 165).getByRole('button', { name: 'Go to agent on VIBE-167' })).toBeVisible();
+    await expect(block(page, 165).getByRole('button', { name: 'Start work on VIBE-171' })).toBeVisible();
+    await expect(block(page, 442)).toContainText('Front-end · Review');
+    await expect(block(page, 442)).toContainText('1 blocked');
+    await page.screenshot({ path: testInfo.outputPath('epics-tab.png') });
+    await page.locator('[data-epic-toggle="card-165"]').press('Enter');
+    await expect(page.locator('#board-epic-card-165')).toBeHidden();
+    await expect(page.locator('[data-epic-toggle="card-165"]')).toBeFocused();
+    await page.goto('/?view=board', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('#board-epic-card-442')).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('#board-epic-card-165')).toBeHidden();
+    // A filter narrows the lanes; it never hides an epic or changes its count.
+    await tab(page, 'Lanes').click();
+    await page.locator('[data-board-filter-type]').selectOption('bug');
+    await expect(tile(page, 171)).toBeVisible();
+    await expect(tile(page, 168)).toHaveCount(0);
+    await tab(page, /Epics/).click();
+    await expect(block(page, 165)).toContainText('1 of 5 done');
+    expect(state.errors).toEqual([]);
+});
+
+test('listed cards keep their tiles, and nothing on the Board selects or bulk-deletes cards', async ({ page }) => {
+    await page.setViewportSize({ width: 1640, height: 930 });
+    const state = await mount(page, { tab: 'lanes' });
+    await expect(page.locator('[data-board-lanes] .board-card')).toHaveCount(state.cards.length);
+    await expect(page.getByRole('button', { name: /Select cards|Delete selected/ })).toHaveCount(0);
+    await expect(tile(page, 165).locator('.board-type-chip')).toHaveText('Epic');
+    await expect(tile(page, 165)).toContainText('1 of 5 done');
+    await expect(tile(page, 168).locator('.board-epic-member')).toContainText('after VIBE-167');
+    await expect(tile(page, 207).locator('.board-epic-member')).toHaveCount(0);
+    // The epic's rows open the card they name, not the epic behind them.
+    await tile(page, 165).getByRole('button', { name: /^VIBE-168:/ }).click();
+    await expect(page.locator('#board-card-title')).toHaveValue('ADO board C: comment and session delivery');
+    await expect(page.locator('[data-board-in-epics]')).toContainText('Card 3 of 4 in order. Waits for VIBE-167, In Progress.');
+    await page.locator('[data-board-in-epics]').getByRole('button').click();
+    await expect(page.locator('#board-card-title')).toHaveValue(/^Azure DevOps board/);
+    expect(state.errors).toEqual([]);
+});
+
+test('New epic card: tick across lanes and a search, keep the order, name it, and it is there', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1640, height: 930 });
+    const state = await mount(page);
+    await head(page).getByRole('button', { name: 'New epic card' }).click();
+    await expect(page.locator('[data-board-canvas]')).toBeVisible();
+    await expect(head(page).getByRole('button', { name: 'New epic card' })).toBeDisabled(); // Pressing it again would lose the ticks.
+    await expect(tick(page, 168)).toHaveCount(0);
+    await expect(tile(page, 168).locator('.is-taken')).toHaveText('In VIBE-165');
+    await expect(tile(page, 165).locator('.is-taken')).toHaveText('This is an epic');
+    await page.getByLabel('Keep the order I tick them in').check();
+    await tick(page, 208).check();
+    await tick(page, 441).check();
+    await tile(page, 441).locator('.board-card-title').click(); // A tile is only its tick box now.
+    await expect(page.locator('#board-card-title')).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath('picking.png') });
+    await page.locator('[data-board-search]').fill('Homebrew');
+    await page.locator('[data-board-search-results] [data-board-card-select="card-396"]').check();
+    await expect(page.locator('#board-card-title')).toHaveCount(0);
+    await page.locator('[data-board-search]').fill('');
+    await page.locator('[data-board-filter-type]').selectOption('bug');
+    await expect(page.locator('.board-view')).not.toHaveClass(/is-loading/);
+    await expect(page.locator('[data-epic-pick-status]')).toHaveText('3 ticked');
+    await expect(tile(page, 441).locator('.board-card-select')).toHaveAttribute('data-order', '2');
+    await page.getByRole('button', { name: 'Next: name the epic' }).click();
+    await expect(page.locator('.modal-title')).toHaveText('New epic card');
+    await expect(page.locator('#board-card-type')).toBeHidden();
+    await page.screenshot({ path: testInfo.outputPath('new-epic.png') });
+    // Closing the dialog comes back to the ticks.
+    await page.locator('.modal .btn-close').click();
+    const leave = page.getByRole('alertdialog').getByRole('button', { name: /Discard|Leave|Close/ });
+    if (await leave.count()) await leave.first().click();
+    await expect(page.locator('#board-card-title')).toHaveCount(0);
+    await expect(page.locator('[data-epic-pick-list] li')).toHaveCount(3);
+    await page.getByRole('button', { name: 'Next: name the epic' }).click();
+    await row(page, 396).getByRole('button', { name: /^Move/ }).press('ArrowUp');
+    await page.locator('#board-card-title').fill('Release week');
+    await page.locator('[data-board-composer="description"] [data-board-composer-input]').fill('Ship it.');
+    await save(page).click();
+    await expect.poll(() => state.created.length).toBe(1);
+    expect(state.created[0].type).toBe('feature');
+    expect(state.created[0].description).toBe('Ship it.\n\n## Cards in this epic\n1. !VB-AAAAA-208 Review requests D: reviewer desktop list\n2. !VB-AAAAA-396 Add Homebrew installation through a tap\n3. !VB-AAAAA-441 Have agents move review-ready work');
+    await expect(page.locator('[data-board-epic-pick]')).toBeHidden();
+    await expect(block(page, 443)).toContainText('0 of 3 done');
+    expect(state.errors).toEqual([]);
+});
+
+test('Add cards sends only the ticks, and a refused request keeps them', async ({ page }) => {
+    const state = await mount(page, { failing: 'The Board is busy.' });
+    await page.locator('[data-epic-add="card-442"]').click();
+    await expect(page.locator('[data-epic-pick-title]')).toHaveText('Tick the cards to add to Make the local board the source of truth');
+    await tick(page, 207).check();
+    await tick(page, 209).check();
+    await page.getByRole('button', { name: 'Add 2 cards' }).click();
+    await expect(page.getByText('The Board is busy.')).toBeVisible();
+    await expect(tick(page, 209)).toBeChecked();
+    state.failing = null;
+    await page.getByRole('button', { name: 'Add 2 cards' }).click();
+    await expect(block(page, 442)).toContainText('0 of 5 done');
+    expect(state.lists.at(-1)).toEqual({ add: [{ key: 'VB-AAAAA-207', ordered: false }, { key: 'VB-AAAAA-209', ordered: false }] });
+    await page.locator('[data-epic-add="card-442"]').click();
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(page.locator('[data-epic-add="card-442"]')).toBeFocused();
+    expect(state.errors).toEqual([]);
+});
+
+test('the card dialog orders, adds and removes cards at once, and saves the text apart from the list', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    const state = await mount(page);
+    await block(page, 165).getByRole('button', { name: /^Edit/ }).click();
+    const text = page.locator('[data-board-composer="description"] [data-board-composer-input]');
+    await expect(text).toHaveValue('Build in order.');
+    await expect(page.locator('#board-card-type')).toBeHidden();
+    await expect(page.locator('[data-epic-count]')).toHaveText('1 of 5 done');
+    await page.screenshot({ path: testInfo.outputPath('epic-dialog.png') });
+
+    const grip = row(page, 169).getByRole('button', { name: /^Move/ });
+    await grip.press('ArrowUp');
+    await expect.poll(() => state.epicOf('card-165')).toBe('#166 #167 #169 #168 -171');
+    await expect(grip).toBeFocused();
+    expect(state.lists[0].expected.map(item => item.key.split('-').at(-1))).toEqual(['166', '167', '168', '169', '171']);
+    await row(page, 166).getByRole('button', { name: /^Take/ }).click();
+    await expect.poll(() => state.epicOf('card-165')).toBe('#167 #169 #168 -171');
+    await page.getByRole('button', { name: 'Put all in order' }).click();
+    await expect.poll(() => state.epicOf('card-165')).toBe('#167 #169 #168 #171');
+    await page.locator('#board-epic-add').fill('homebrew');
+    await page.locator('[data-board-epic-section]').getByRole('button', { name: /^Add VIBE-396/ }).click();
+    await expect.poll(() => state.epicOf('card-165')).toBe('#167 #169 #168 #171 #396');
+    await expect(page.locator('#board-epic-add')).toBeFocused();
+
+    // Drag by the handle, from the order to Any time.
+    await page.locator('#board-epic-add').scrollIntoViewIfNeeded(); // Both lists above it are on screen.
+    const from = await row(page, 167).getByRole('button', { name: /^Move/ }).boundingBox(), to = await page.locator('[data-epic-zone="any"]').boundingBox();
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(from.x + from.width / 2, from.y + 40, { steps: 4 });
+    // Rows slide aside for 130 ms and ignore the pointer meanwhile, so keep moving until this one lands.
+    await expect.poll(async () => {
+        await page.mouse.move(to.x + 40 + Math.random() * 20, to.y + to.height / 2, { steps: 3 });
+        return page.locator('[data-epic-zone="any"] [data-epic-key="VB-AAAAA-167"]').count();
+    }).toBe(1);
+    await page.mouse.up();
+    await expect.poll(() => state.epicOf('card-165')).toBe('#169 #168 #171 #396 -167');
+
+    // A list someone else changed is refused, said out loud, and put back.
+    state.failing = 'This epic\'s list changed while you were editing it. Check it and try again.';
+    await row(page, 396).getByRole('button', { name: /^Take/ }).click();
+    await expect(page.getByText('This epic\'s list changed while you were editing it.')).toBeVisible();
+    await expect(row(page, 396)).toBeVisible();
+    state.failing = null;
+
+    await text.fill('A better goal.');
+    await save(page).click();
+    await expect.poll(() => state.saved.length).toBe(1);
+    expect(state.saved[0]).toEqual({ epicText: 'A better goal.' });
+    expect(state.epicOf('card-165')).toBe('#169 #168 #171 #396 -167');
+    expect(state.errors).toEqual([]);
+});
+
+test('an ordinary card becomes an epic from More actions, and back when its list is empty', async ({ page }) => {
+    const state = await mount(page, { tab: 'lanes' });
+    await tile(page, 207).locator('.board-card-title').click();
+    await expect(page.locator('.board-epic-edit')).toHaveCount(0);
+    await page.getByRole('button', { name: 'More actions' }).click();
+    await page.getByRole('button', { name: 'Make this an epic card' }).click();
+    await expect(page.locator('#board-epic-add')).toBeFocused();
+    await page.keyboard.type('homebrew');
+    await page.locator('[data-board-epic-section]').getByRole('button', { name: /^Add VIBE-396/ }).click();
+    await expect.poll(() => state.epicOf('card-207')).toBe('-396');
+    expect(state.find('card-207').description).toMatch(/^What this card needs\.\n\n## Cards in this epic\n/);
+    await expect(tile(page, 207).locator('.board-type-chip')).toHaveText('Epic');
+    await row(page, 396).getByRole('button', { name: /^Take/ }).click();
+    await expect.poll(() => state.find('card-207').description).toBe('What this card needs.');
+    // Nothing else changed, so closing asks nothing and saves nothing.
+    await page.locator('.modal .btn-close').click();
+    await expect(page.locator('#board-card-title')).toHaveCount(0);
+    expect(state.saved).toEqual([]);
+    expect(state.errors).toEqual([]);
+});
+
+test('an agent starting or stopping moves the epic without repainting the lanes', async ({ page }) => {
+    const state = await mount(page, { tab: 'lanes' });
+    const poll = () => page.evaluate(() => window.app.boardController.refreshSessionActivity());
+    await tile(page, 208).evaluate(node => { node.dataset.kept = 'yes'; });
+    await expect(tile(page, 165).locator('.board-epic-item[data-state="live"]')).toHaveCount(1);
+    Object.assign(state.find('card-167'), { activeTabId: null, activeSessionId: null });
+    await poll();
+    await expect(tile(page, 165).locator('.board-epic-item[data-state="live"]')).toHaveCount(0);
+    await tab(page, /Epics/).click();
+    await expect(block(page, 165)).not.toContainText('working');
+    await expect(tile(page, 208)).toHaveAttribute('data-kept', 'yes');
+});
+
+test('a shared board shows its epics and offers no changes', async ({ page }) => {
+    const state = await mount(page, { shared: true });
+    await expect(block(page, 165)).toContainText('1 of 5 done');
+    await expect(head(page).getByRole('button', { name: 'New epic card' })).toBeDisabled();
+    await expect(page.locator('[data-epic-add], [data-epic-start]')).toHaveCount(0);
+    await block(page, 165).getByRole('button', { name: /^Open/ }).click();
+    await expect(page.locator('.board-epic-edit-row')).toHaveCount(5);
+    await expect(page.locator('[data-epic-grip]').first()).toBeHidden();
+    await expect(page.locator('#board-epic-add')).toBeDisabled();
+    expect(state.errors).toEqual([]);
+});
+
+test('no epics yet, and every width from a phone up', async ({ page }, testInfo) => {
+    await mount(page, { epics: false });
+    await expect(page.locator('.board-epic-empty')).toContainText('No epics yet');
+    await page.locator('.board-epic-empty').getByRole('button', { name: 'New epic card' }).click();
+    await expect(page.locator('[data-board-epic-pick]')).toBeVisible();
+    for (const width of [320, 390, 768, 1024, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        expect(await fits(page), `picking at ${width}`).toBeTruthy();
+        await expect(page.getByRole('button', { name: 'Next: name the epic' })).toBeInViewport();
+    }
+    const full = await page.context().newPage();
+    const state = await mount(full);
+    for (const width of [320, 390, 768, 1024, 1440]) {
+        await full.setViewportSize({ width, height: 900 });
+        expect(await fits(full), `Epics tab at ${width}`).toBeTruthy();
+        await expect(head(full).getByRole('button', { name: 'New epic card' })).toBeInViewport();
+        if (width === 390) await full.screenshot({ path: testInfo.outputPath('epics-phone.png') });
+    }
+    expect(state.errors).toEqual([]);
+});

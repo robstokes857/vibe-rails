@@ -186,6 +186,9 @@ public static class BoardPromptComposer
         /// <summary>The card's research as it stands (VIBE-410); null when it has none or it was removed.</summary>
         CardResearch? Research = null)
     {
+        /// <summary>The cards an epic card lists and their lanes (VIBE-443); null for an ordinary card.</summary>
+        public BoardEpicRecord? Epic { get; init; }
+
         public static readonly LaunchContext Empty = new([], [], []);
 
         /// <summary>Every level this card's agent receives, broadest first.</summary>
@@ -357,8 +360,10 @@ public static class BoardPromptComposer
                 builder.Append(", +").Append(referencedFiles.Count - MaxReferencedFiles).Append(" more");
             builder.Append('\n');
         }
-        var descriptionCap = DescriptionBudget(environmentPrompt, userContext.Length);
-        var description = SanitizeCapped(card.Description, descriptionCap, out var descriptionTruncated);
+        // An epic's list has its own block, so a long description can't push it past the inline cap.
+        var epicList = Sanitize(BoardEpicText.ForPrompt(context.Epic), BoardEpicText.MaxPromptChars + 100);
+        var descriptionCap = DescriptionBudget(environmentPrompt, userContext.Length + epicList.Length);
+        var description = SanitizeCapped(InlineDescription(card), descriptionCap, out var descriptionTruncated);
         if (description.Length > 0)
         {
             builder.Append(description);
@@ -366,6 +371,7 @@ public static class BoardPromptComposer
                 builder.Append("\n[description truncated — read the full card with get_board_card]");
             builder.Append('\n');
         }
+        if (epicList.Length > 0) builder.Append(epicList).Append('\n');
         builder.Append("Card activity before this session: ");
         if (context.Activity is { } activity)
             builder.Append(activity.Comments).Append(" comments · ")
@@ -401,6 +407,9 @@ public static class BoardPromptComposer
             builder.Append("Start from the card text above. Call get_board_card ").Append(key)
                 .Append(" before project work only if the description is truncated, the activity line is unknown, or any activity count is greater than zero. ")
                 .Append("Read that activity and resume from the latest state; otherwise begin with the repository instructions and task.\n\n");
+
+        if (context.Epic is not null && isManager) builder.Append(BoardEpicText.ManagerGuidance);
+        else if (context.Epic is not null && !isManagedWorker && intent == "work") builder.Append(BoardEpicText.WorkGuidance);
 
         if (isManager)
         {
@@ -607,6 +616,10 @@ public static class BoardPromptComposer
     internal static int DescriptionBudget(string? environmentPrompt, int userContextLength = 0) =>
         Math.Clamp(PromptBudget - (environmentPrompt?.Trim().Length ?? 0) - userContextLength, MinDescriptionChars, MaxDescriptionChars);
 
+    /// <summary>The description a prompt carries: an epic card's own text, whose list travels separately.</summary>
+    private static string InlineDescription(BoardCardRecord card) =>
+        BoardEpics.Parse(card.Description) is { } epic ? BoardEpics.TextOf(epic) : card.Description;
+
     /// <summary>
     /// How a composed prompt splits, for the context estimate (VB-63): the description carried
     /// inline, the user's context block, the environment's Initial Message, and the rest (card
@@ -622,7 +635,7 @@ public static class BoardPromptComposer
     {
         var userContext = ContextLevels.Format(levels);
         if (intent == "chat") return new(prompt.Length, 0, userContext.Length, Sanitize(environmentPrompt, 2000).Length);
-        var description = Sanitize(card.Description, DescriptionBudget(environmentPrompt, userContext.Length));
+        var description = Sanitize(InlineDescription(card), DescriptionBudget(environmentPrompt, userContext.Length));
         return new PromptMeasure(prompt.Length, description.Length, userContext.Length, environmentPrompt?.Trim().Length ?? 0);
     }
 

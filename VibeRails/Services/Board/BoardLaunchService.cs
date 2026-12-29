@@ -661,7 +661,10 @@ public sealed class BoardLaunchService(
         var launchContext = await ContextLevels.ResolveForLaunchAsync(store, projectPath, boardId, nudgeEnabled, cancellationToken, useFirstBoard: false);
         var detail = await store.GetCardDetailAsync(projectPath, card.Id, cancellationToken);
         var orderedColumns = columns.OrderBy(c => c.Position).ToList();
-        var laneAutomations = await BoardService.DescribeLaneAutomationsByLaneAsync(store, projectPath, orderedColumns.Select(c => c.Id).ToList(), cancellationToken, card.Type);
+        // An epic card runs no lane Automations (VIBE-443), so its agent is not told to plan around any.
+        var laneAutomations = detail?.Epic is not null
+            ? orderedColumns.ToDictionary(c => c.Id, _ => (IReadOnlyList<BoardLaneAutomationInfo>)[], StringComparer.Ordinal)
+            : await BoardService.DescribeLaneAutomationsByLaneAsync(store, projectPath, orderedColumns.Select(c => c.Id).ToList(), cancellationToken, card.Type);
         var context = new BoardPromptComposer.LaunchContext(
             orderedColumns.Select(c => c.Name).ToList(),
             detail?.Commits ?? [],
@@ -674,7 +677,7 @@ public sealed class BoardLaunchService(
                 detail.Comments.Count(comment => !BoardResearchText.IsAutomatic(comment.Author)), detail.Notes.Count, detail.Sessions.Count),
             orderedColumns.SelectMany(c => laneAutomations[c.Id].Select(a => $"{c.Name} / {a.Name}: {a.Summary}. Output and next action: {a.Output}")).ToList(),
             launchContext,
-            BoardPromptComposer.CardResearch.From(detail?.Research));
+            BoardPromptComposer.CardResearch.From(detail?.Research)) { Epic = detail?.Epic };
         string Composed(BoardPromptComposer.LaunchContext launch) =>
             BoardPromptComposer.Compose(card, column?.Name ?? "(no lane)", assigneeLabel, environmentPrompt, launch, intent, workerTask: task, delegatedWorker: delegatedWorker);
         var prompt = Composed(context);

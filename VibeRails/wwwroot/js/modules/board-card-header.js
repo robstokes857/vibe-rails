@@ -90,8 +90,18 @@ function cloneCommand(onClone) {
     return button;
 }
 
+function epicCommand(onMakeEpic) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.boardMakeEpic = '';
+    button.innerHTML = '<i class="fa-solid fa-layer-group" aria-hidden="true"></i> Make this an epic card';
+    // One use: the dialog then shows the epic's list, and the command would do nothing.
+    button.addEventListener('click', () => { button.remove(); onMakeEpic(); });
+    return button;
+}
+
 /** Tracker cards can offer research without Clone card. Never leave an empty menu behind. */
-function mountActions(host, onClone, onResearch, close) {
+function mountActions(host, { onClone, onResearch, onMakeEpic }, close) {
     const clone = onClone ? cloneCommand(onClone) : null;
     const menu = actionMenu('More actions');
     if (!menu) {
@@ -106,6 +116,13 @@ function mountActions(host, onClone, onResearch, close) {
         menu.panel.append(clone);
         host.append(menu.root);
     }
+    if (onMakeEpic) {
+        menu.panel.append(epicCommand(() => {
+            onMakeEpic();
+            if (!menu.panel.childElementCount) menu.root.remove();
+        }));
+        host.append(menu.root);
+    }
     if (!onResearch) return menu;
     const research = document.createElement('button');
     research.type = 'button';
@@ -118,10 +135,11 @@ function mountActions(host, onClone, onResearch, close) {
             if (!research.parentNode) menu.panel.append(research);
             if (!menu.root.parentNode) host.append(menu.root);
         } else if (research.parentNode) {
-            if (document.activeElement === research || (!clone && document.activeElement === menu.toggle))
-                (clone || close).focus({ preventScroll: true });
+            const other = [...menu.panel.children].find(command => command !== research);
+            if (document.activeElement === research || (!other && document.activeElement === menu.toggle))
+                (other || close).focus({ preventScroll: true });
             research.remove();
-            if (!clone) {
+            if (!other) {
                 menu.dispose();
                 menu.root.remove();
             }
@@ -134,14 +152,14 @@ function mountActions(host, onClone, onResearch, close) {
  * Mounts the tools before the dialog's Close button. `getCard` returns the card as last saved, so a
  * copy never hands out a stale ID. The Research section supplies the current shortcut as status changes.
  */
-export function mountCardHeader(header, card, { getCard = () => card, onClone = null, onResearch = null } = {}) {
+export function mountCardHeader(header, card, { getCard = () => card, onClone = null, onResearch = null, onMakeEpic = null } = {}) {
     const close = header?.querySelector?.('.btn-close');
     if (!close || !card?.id) return null;
     close.insertAdjacentHTML('beforebegin', cardHeaderHtml(card));
     const tools = header.querySelector('[data-board-card-header]');
     const disposers = IDENTITIES.map(identity => bindIdentityCopy(tools, getCard, identity));
-    const actions = onClone || onResearch
-        ? mountActions(tools.querySelector('[data-board-card-header-actions]'), onClone, onResearch, close) : null;
+    const actions = onClone || onResearch || onMakeEpic
+        ? mountActions(tools.querySelector('[data-board-card-header-actions]'), { onClone, onResearch, onMakeEpic }, close) : null;
     if (actions) disposers.push(actions.dispose);
     return { setResearchAction: actions?.setResearchAction, dispose: () => disposers.forEach(dispose => dispose()) };
 }

@@ -459,7 +459,8 @@ public sealed partial class BoardTool(
 
     [McpServerTool, Description("Create a kanban card on any local board using board=<id> from list_boards. Returns its permanent key. Omit board for the launching card's board, else the current project's first board. "
         + "Omit column to respect that board's configured default lane for new cards; supply it only for an explicit destination. "
-        + "Pass agentName, and sessionId when you have one: the Board shows which agent made the card, in which session, and when.")]
+        + "Pass agentName, and sessionId when you have one: the Board shows which agent made the card, in which session, and when. "
+        + "To group a big piece of work, create an epic card: list its cards under a \"## Cards in this epic\" heading in the description, one line each, \"1. !KEY title\" in order or \"- !KEY title\" for any time. The Board shows their lanes as its progress.")]
     public async Task<string> CreateBoardCard(
         [Description("Card title (required).")] string title,
         [Description("Longer description of the work. Optional.")] string? description = null,
@@ -1180,6 +1181,8 @@ public sealed partial class BoardTool(
         var queued = preview ? "Would queue" : "Queued";
         if (!report.EnteredLane)
             builder.Append("Same lane; no lane automations triggered.\n");
+        else if (report.SkippedForEpic)
+            builder.Append("No lane automations: this is an epic card. They run for the cards it lists.\n");
         else if (report.Automations.Count == 0)
             builder.Append("No lane automations.\n");
         else if (report.SkippedByCaller)
@@ -1311,6 +1314,7 @@ public sealed partial class BoardTool(
             .Append("\n--- end description; nonce: ").Append(nonce).Append(" ---\n\n");
         if (descriptionOffset + descriptionLength < card.Description.Length)
             builder.Append($"[description continued: get_board_card card={card.Key} descriptionOffset={descriptionOffset + descriptionLength}]\n\n");
+        builder.Append(BoardEpicText.ForCard(card));
         stats.DescriptionChars = builder.Length - descriptionStart;
         var previousWork = BoardHandoffService.Format(card.PreviousWork, card.FileCandidates);
         builder.Append(previousWork);

@@ -1,0 +1,178 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { descriptionText, epicItem, epicProgress, epicRows, laneState, parseEpic, writeEpic } from '../../../VibeRails/wwwroot/js/modules/board-epics.js';
+import { indexEpics, epicMemberHtml, epicTileHtml } from '../../../VibeRails/wwwroot/js/modules/board-epic-tile.js';
+import { epicsTabHtml } from '../../../VibeRails/wwwroot/js/modules/board-epics-tab.js';
+import { epicMembershipHtml, moveItem } from '../../../VibeRails/wwwroot/js/modules/board-epic-section.js';
+import { BoardEpicPicker } from '../../../VibeRails/wwwroot/js/modules/board-epic-picker.js';
+import { cardDeletionConfirmation } from '../../../VibeRails/wwwroot/js/modules/board-card-label.js';
+
+// The same cases as BoardEpicsTests.cs.
+const fixture = JSON.parse(readFileSync(new URL('../../Fixtures/board-epic-lists.json', import.meta.url), 'utf8'));
+
+for (const item of fixture.lists) test(`list: ${item.name}`, () => {
+    const epic = parseEpic(item.description);
+    if (item.before === null) return assert.equal(epic, null);
+    assert.equal(epic.before, item.before);
+    assert.equal(epic.after, item.after);
+    assert.deepEqual(epic.items.map(({ key, ordered, label }) => [key, ordered, label]), item.items);
+    assert.equal(writeEpic(epic), item.written);
+    assert.equal(writeEpic(parseEpic(item.written)), item.written);
+});
+
+test('lane names say where a card stands', () => {
+    for (const [name, state] of fixture.lanes) assert.equal(laneState(name), state, name);
+});
+
+for (const item of fixture.progress) test(`progress: ${item.name}`, () => {
+    const rows = epicRows(item.rows.map(([ordered, laneName], index) => ({ key: `VB-${index + 1}`, ordered, label: '', card: laneName === null ? null : { laneName } })));
+    assert.deepEqual(rows.map(row => [row.number, row.state, row.waitsFor?.number ?? null]), item.expect);
+    assert.deepEqual(epicProgress(rows), { done: item.done, total: item.total });
+});
+
+const LANES = [{ id: 'ready', name: 'Ready', color: '#3b82f6' }, { id: 'doing', name: 'In Progress', color: '#8b5cf6' }, { id: 'done', name: 'Done', color: '#10b981' }];
+const listed = (n, laneName, more = {}) => ({ id: `c${n}`, key: `VB-AAAAA-${n}`, displayId: `VIBE-${n}`, title: `Card ${n}`, boardId: 'main', boardName: 'Main',
+    columnId: 'ready', laneName, laneColor: '#3b82f6', blocked: false, flagged: false, isCurrentProject: true, live: false, ...more });
+const epic = (n, items, more = {}) => ({ card: listed(n, 'Ready', { title: `Epic ${n}`, ...more }), items: items.map(([card, ordered], index) => ({ key: card?.key || `VB-GONE0-${index}`, ordered, label: '', card })) });
+
+test('loaded cards win over the server summary, and a card keeps its first epic', () => {
+    const epics = [epic(1, [[listed(2, 'Ready'), true], [listed(3, 'Ready'), true]]), epic(4, [[listed(2, 'Ready'), false]])];
+    const index = indexEpics(epics, [{ id: 'c2', title: 'Renamed', columnId: 'done', activeTabId: null }, { id: 'c3', title: 'Card 3', columnId: 'doing', activeTabId: 'tab' }], LANES);
+    const first = index.byEpic.get('c1');
+    assert.deepEqual(first.rows.map(row => [row.card.title, row.card.laneName, row.state, row.card.live, row.waitsFor]), [['Renamed', 'Done', 'done', false, null], ['Card 3', 'In Progress', 'open', true, null]]);
+    assert.deepEqual(first.progress, { done: 1, total: 2 });
+    assert.equal(index.byMember.get('c2').epic, first);
+    assert.equal(indexEpics(undefined, [], []).byEpic.size, 0, 'an older backend sends no epics');
+});
+
+test('titles, lanes and colours from cards never become markup', () => {
+    const evil = '<img src=x onerror=alert(1)>"';
+    const bad = listed(2, evil, { title: evil, boardId: 'other', boardName: evil, laneColor: '#fff" onclick="x', displayId: evil });
+    const entry = indexEpics([epic(1, [[bad, true], [listed(3, 'Ready'), true], [null, false]], { title: evil })], [], LANES);
+    const all = [epicTileHtml(entry.byEpic.get('c1')), epicMemberHtml(entry.byMember.get('c3')), epicsTabHtml([...entry.byEpic.values()], { isOpen: () => true }),
+        epicMembershipHtml({ inEpics: [{ epic: bad, number: 1, orderedCount: 2, waitsFor: bad, next: null }] })].join('');
+    assert.doesNotMatch(all, /<img|onclick="x"|#fff" /);
+    assert.match(all, /Not found/);
+});
+
+test('a tile folds a long epic; the tab says who can start what', () => {
+    const cards = Array.from({ length: 14 }, (_, index) => [listed(index + 10, index < 3 ? 'Done' : 'Ready'), true]);
+    const long = indexEpics([epic(1, cards)], [], LANES).byEpic.get('c1');
+    const tile = epicTileHtml(long);
+    assert.equal(tile.match(/data-epic-open/g).length, 8);
+    assert.match(tile, /3 done<\/li>/);
+    assert.match(tile, /\+3 more/);
+
+    const mixed = [[listed(2, 'Ready', { live: true }), true], [listed(3, 'Ready'), true], [listed(4, 'Ready', { blocked: true }), false],
+        [listed(5, 'Review'), false], [listed(6, 'Ready', { isCurrentProject: false }), false], [listed(7, 'Ready', { flagged: true }), false], [listed(8, 'Not doing'), false]];
+    const entry = indexEpics([epic(1, mixed)], [], LANES).byEpic.get('c1');
+    const html = epicsTabHtml([entry], { isOpen: () => true });
+    assert.deepEqual([...html.matchAll(/data-epic-start="(\w+)"/g)].map(match => match[1]), ['c2', 'c7']);
+    for (const text of ['1 working', '1 blocked', '1 needs you', 'Go to agent', 'after 1', 'Blocked']) assert.ok(html.includes(text), text);
+    const shared = epicsTabHtml([entry], { isOpen: () => false, readOnly: true });
+    assert.doesNotMatch(shared, /data-epic-start|data-epic-add/);
+    assert.match(shared, /aria-expanded="false"/);
+    assert.match(epicsTabHtml([], { isOpen: () => true }), /data-epic-new/);
+    assert.doesNotMatch(epicsTabHtml([], { isOpen: () => true, readOnly: true }), /data-epic-new/);
+});
+
+test('epics with an agent come first, and one whose own card is finished folds away', () => {
+    const order = epicsTabHtml([epic(1, [[listed(2, 'Ready'), true]]), epic(3, [[listed(4, 'Done'), true], [listed(5, 'Ready'), true]]),
+        epic(6, [[listed(7, 'Ready', { live: true }), true]]), epic(8, [[listed(9, 'Done'), true]], { laneName: 'Shipped' })]
+        .map(item => indexEpics([item], [], LANES).byEpic.get(item.card.id)), { isOpen: () => true });
+    assert.deepEqual([...order.matchAll(/data-epic-block="(\w+)"/g)].map(match => match[1]), ['c6', 'c3', 'c1', 'c8']);
+    assert.ok(order.indexOf('Finished epics (1)') < order.indexOf('data-epic-block="c8"'));
+});
+
+test('the dialog edits an epic\'s text without its list', () => {
+    assert.equal(descriptionText('Goal.\n\n## Cards in this epic\n1. !VB-AAAAA-1\n\nNotes.'), 'Goal.\n\nNotes.');
+    assert.equal(descriptionText('Plain  '), 'Plain  ', 'an ordinary description is untouched');
+    assert.equal(descriptionText(undefined), '');
+});
+
+test('a listed card\'s title is written only on its own board', () => {
+    assert.deepEqual(epicItem({ key: 'vb-aaaaa-1', title: ' Two\n lines ', boardId: 'main' }, { ordered: true, boardId: 'main' }), { key: 'VB-AAAAA-1', ordered: true, label: 'Two lines' });
+    assert.equal(epicItem({ key: 'VB-AAAAA-1', title: 'Private', boardId: 'other' }, { boardId: 'main' }).label, '');
+});
+
+test('arrow keys move a card through the order and in and out of it', () => {
+    const items = [['A', true], ['B', true], ['C', false]].map(([key, ordered]) => ({ key, ordered }));
+    const shape = list => list.map(item => item.key + (item.ordered ? '#' : '-')).join(' ');
+    assert.equal(shape(moveItem(items, 'B', -1)), 'B# A# C-');
+    assert.equal(shape(moveItem(items, 'B', 1)), 'A# B- C-');
+    assert.equal(shape(moveItem(items, 'C', -1)), 'A# B# C#');
+    assert.equal(shape(moveItem(items, 'A', -1)), 'A# B# C-');
+    assert.equal(shape(moveItem(items, 'C', 1)), 'A# B# C-');
+    assert.equal(shape(moveItem([{ key: 'C', ordered: false }], 'C', -1)), 'C#');
+    assert.equal(shape(items), 'A# B# C-', 'the caller\'s list is untouched');
+});
+
+function pickerHarness({ add = async () => {}, shared = false } = {}) {
+    const cards = [1, 2, 3].map(n => ({ id: `c${n}`, key: `VB-AAAAA-${n}`, displayId: `VIBE-${n}`, title: `Card ${n}`, boardId: 'main', columnId: 'ready' }));
+    const board = {
+        state: { boardId: 'main' }, app: { toasts: [], showToast(...args) { this.toasts.push(args); } }, opened: [], refreshes: 0,
+        epics: indexEpics([epic(3, [[listed(2, 'Ready'), true]])], cards, LANES),
+        cardAssign: { close() {} }, laneAgents: { close() {} }, currentBoard: () => ({ id: 'main', shared }), cardForTile: id => cards.find(card => card.id === id),
+        epicCardFor: card => ({ id: card.id }), openCardEditor(...args) { this.opened.push(args); }, async refresh() { this.refreshes++; }, renderLanes() {}, query: () => null, queryAll: () => []
+    };
+    const picker = new BoardEpicPicker(board, { add });
+    picker.render = () => {};
+    return { board, picker };
+}
+
+test('only cards outside an epic can be ticked, and ticks keep their order', async () => {
+    const { board, picker } = pickerHarness();
+    board.cardForTile = id => ({ c1: { id: 'c1', key: 'VB-AAAAA-1', title: 'One', boardId: 'main' }, c9: { id: 'c9', key: 'VRF-BBBBB-9', title: 'Elsewhere', boardId: 'other' } })[id] || { id, key: 'VB-AAAAA-7' };
+    picker.start();
+    for (const id of ['c9', 'c2', 'c3', 'c1']) picker.toggle(id, true);
+    assert.deepEqual([...picker.selected.keys()], ['c9', 'c1'], 'c2 is in an epic and c3 is one');
+    picker.ordered = true;
+    await picker.finish();
+    const [, options] = board.opened[0];
+    assert.deepEqual(options.epicItems.map(({ key, ordered, label }) => [key, ordered, label]), [['VRF-BBBBB-9', true, ''], ['VB-AAAAA-1', true, 'One']]);
+    assert.equal(picker.active, true, 'closing the dialog comes back to the ticks');
+    picker.toggle('c9', false);
+    assert.equal(picker.selected.size, 1);
+});
+
+test('adding to an epic sends only keys, once, and keeps the ticks when it fails', async () => {
+    const calls = [];
+    let fail = true, release;
+    const { board, picker } = pickerHarness({ add: (id, items) => { calls.push([id, items]); return new Promise((resolve, reject) => { release = () => fail ? reject(new Error('Busy')) : resolve(); }); } });
+    picker.start(board.epics.byEpic.get('c3').card);
+    picker.toggle('c1', true);
+    const first = picker.finish();
+    await picker.finish();
+    picker.toggle('c1', false);
+    release();
+    await first;
+    assert.deepEqual(calls, [['c3', [{ key: 'VB-AAAAA-1', ordered: false }]]]);
+    assert.deepEqual([picker.active, picker.busy, picker.selected.size, board.app.toasts[0][1]], [true, false, 1, 'Busy']);
+    fail = false;
+    const second = picker.finish();
+    release();
+    await second;
+    assert.deepEqual([picker.active, board.refreshes, board.app.toasts[1][1]], [false, 1, 'Added 1 card to VIBE-3.']);
+
+    // Switching boards while a request runs must not touch the new board.
+    picker.start(board.epics.byEpic.get('c3').card);
+    picker.toggle('c1', true);
+    const late = picker.finish();
+    picker.reset();
+    release();
+    await late;
+    assert.equal(board.refreshes, 1);
+});
+
+test('a shared board offers no picking', () => {
+    const { picker } = pickerHarness({ shared: true });
+    picker.start();
+    assert.equal(picker.active, false);
+});
+
+test('deleting a card says what goes with it', () => {
+    const confirmation = cardDeletionConfirmation({ displayId: 'VIBE-2', title: 'A card' });
+    assert.match(confirmation.message, /VIBE-2 · A card.*discussion, attachments.*Session recordings are kept.*cannot be undone/);
+    assert.equal(confirmation.danger, true);
+});

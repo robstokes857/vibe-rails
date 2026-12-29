@@ -259,6 +259,11 @@ public static partial class BoardRoutes
             RunAsync(async () => OkOrNotFound(await board.UpdateCardAsync(Project(), card, request, cancellationToken), "Card")))
             .WithName("UpdateBoardCard");
 
+        // An epic card's list (VIBE-443): the cards it names and their order, never the rest of its description.
+        app.MapPut("/api/v1/board/cards/{card}/epic", (IBoardService board, string card, UpdateBoardEpicRequest request, CancellationToken cancellationToken) =>
+            RunAsync(async () => OkOrNotFound(await board.UpdateEpicAsync(Project(), card, request, cancellationToken), "Card")))
+            .WithName("UpdateBoardEpic");
+
         app.MapPost("/api/v1/board/cards/{card}/ghost/recheck", (IBoardService board, string card, CancellationToken cancellationToken) =>
             RunAsync(async () => OkOrNotFound(await board.RecheckGhostAsync(Project(), card, cancellationToken), "Card")))
             .WithName("RecheckBoardGhost");

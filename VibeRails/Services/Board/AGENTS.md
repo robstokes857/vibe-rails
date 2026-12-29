@@ -252,6 +252,32 @@ repository context. Lane-only moves, merges, launches and session links retain t
 scope. The explicit destination board ID on a transfer resolves to its stored project.
 Never accept a client-selected project path to widen an operation.
 
+## Epic cards (VIBE-443)
+
+An epic card is an ordinary card whose description holds a list under `## Cards in this epic`:
+`1. !KEY title` is in order, `- !KEY title` can happen any time. **That text is the only storage.** There
+is no table, column or card type: a new epic is saved as `feature`, because the hosted contract accepts
+five types, and descriptions already sync, share and back up. Where a listed card stands is read from its
+lane, so nothing keeps an epic up to date and listed cards are never written.
+
+- `BoardEpics` (Abstractions) is the one reader and writer; `board-epics.js` mirrors it. A list inside a
+  fenced code block is an example. Never test for an epic with a string search: SQL may use
+  `DescriptionLikePattern` to find descriptions worth parsing, and the parser decides.
+- `BoardEpicProgress` and `BoardLaneNames` decide done, dropped and waiting from lane names. A waiting
+  card is a hint, never a block.
+- Keys resolve through `BoardStore.Epics.cs`: a full stored key in any local project, a short key or
+  display ID in the epic's own. A deleted card stays listed as not found and holds nobody up.
+- Change a list with `BoardCardPatch.Epic` (`PUT /api/v1/board/cards/{card}/epic`): adding never conflicts,
+  replacing needs the list it replaces. Change the text with `EpicText`. Both work inside the card's write
+  transaction on the text as it is then, so neither loses the other, or an agent's edit.
+- A listed card's title is written into the description only when it is on the same board. A description
+  can be shared, so a card from another board or project is written as its key alone.
+- An epic has no code of its own, so it skips **lane Automations** (on entry in the store, and in
+  `BoardLaunchWorkflow.TickAsync` for an entry an older version queued), the **ghost check** and
+  **automatic research**. A manual Run still works. Moving one reports that its Automations don't run.
+- The launch prompt and `get_board_card` carry the list with its lanes (`BoardEpicText`), even below a
+  long description. A worker is told to do the listed cards; a manager to delegate them.
+
 ## Attention requests (VIBE-40)
 
 Agent `flagged=true` updates require `flagReason`: the important unresolved issue and the

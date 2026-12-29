@@ -107,13 +107,14 @@ public sealed partial class BoardStore
             "SELECT DISTINCT c.Assignee FROM BoardCards c", "c.Assignee IS NOT NULL AND c.Assignee <> ''", cancellationToken);
         var tags = await ReadPageChoicesAsync(connection, transaction, project, board,
             "SELECT DISTINCT tag.value FROM BoardCards c, json_each(c.Tags) tag", "1 = 1", cancellationToken);
+        var epics = query.ColumnId is null ? await ReadBoardEpicsAsync(connection, transaction, project, board, cancellationToken) : null;
         await transaction.CommitAsync(cancellationToken);
         // The flagged total replaced the remaining-points total and keeps its scope (VIBE-73):
         // completed lanes are excluded, so a flag left on a Done card does not demand attention.
         var openLanes = columns.Where(c => !IsCompletedLane(c.Name)).ToList();
         return new(cards, lanes, assignees, tags, counts.Values.Sum(c => c.Total), counts.Values.Sum(c => c.Filtered),
             counts.Values.Sum(c => c.Blocked), openLanes.Sum(c => counts.GetValueOrDefault(c.Id).Points),
-            openLanes.Sum(c => counts.GetValueOrDefault(c.Id).Flagged));
+            openLanes.Sum(c => counts.GetValueOrDefault(c.Id).Flagged)) { Epics = epics };
     }
 
     private static void AddPageParameters(SqliteCommand command, string project, string board, BoardCardPageQuery query)
@@ -173,8 +174,5 @@ public sealed partial class BoardStore
         return values;
     }
 
-    private static bool IsCompletedLane(string name) =>
-        name.Contains("ship", StringComparison.OrdinalIgnoreCase)
-        || name.Contains("done", StringComparison.OrdinalIgnoreCase)
-        || name.Contains("complete", StringComparison.OrdinalIgnoreCase);
+    private static bool IsCompletedLane(string name) => BoardLaneNames.IsCompleted(name);
 }

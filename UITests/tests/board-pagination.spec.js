@@ -122,12 +122,12 @@ test('a VS Code card click without dragging releases the drag guard', async ({ p
     expect(await page.evaluate(() => window.__nativeDragStarts)).toBe(0);
 });
 
-test('VS Code pointer mode preserves multi-select without starting a drag', async ({ page }) => {
+test('VS Code pointer mode ticks cards for an epic without starting a drag', async ({ page }) => {
     const { moves } = await openDragBoard(page, { doneCount: 2 });
-    await page.getByRole('button', { name: 'Select cards', exact: true }).click();
+    await page.getByRole('button', { name: 'New epic card', exact: true }).click();
     await page.locator('[data-board-card-select="drag-card"]').check();
     await page.locator('[data-board-card-select="done-0"]').check();
-    await expect(page.locator('[data-board-selection-status]')).toHaveText('2 selected');
+    await expect(page.locator('[data-epic-pick-status]')).toHaveText('2 ticked');
     await expect(page.locator('[data-board-card-select="done-1"]')).not.toBeChecked();
     await expect(page.locator('.sortable-fallback, .is-chosen')).toHaveCount(0);
     expect(moves).toEqual([]);
