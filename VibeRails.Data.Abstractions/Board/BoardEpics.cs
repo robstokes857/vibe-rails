@@ -54,19 +54,31 @@ public static partial class BoardEpics
         string? fence = null;
         for (var start = 0; start < lines.Length; start++)
         {
-            if (FenceLine().Match(lines[start]) is { Success: true } mark)
-            {
-                var run = mark.Groups[1].Value;
-                if (fence is null) fence = run;
-                else if (run[0] == fence[0] && run.Length >= fence.Length && mark.Groups[2].Value.Trim().Length == 0) fence = null;
-                continue;
-            }
+            if (ReadFence(lines[start], ref fence)) continue;
             if (fence is not null || !HeadingLine().IsMatch(lines[start])) continue;
             var (items, last) = ReadItems(lines, start);
             if (items.Count == 0) continue;
             return new(string.Join('\n', lines[..start]), items, string.Join('\n', lines[(last + 1)..]));
         }
         return null;
+    }
+
+    /// <summary>True for a line that opens or closes a fenced block, or would; <paramref name="fence"/> becomes the one open after it.</summary>
+    private static bool ReadFence(string line, ref string? fence)
+    {
+        if (FenceLine().Match(line) is not { Success: true } mark) return false;
+        var run = mark.Groups[1].Value;
+        if (fence is null) fence = run;
+        else if (run[0] == fence[0] && run.Length >= fence.Length && mark.Groups[2].Value.Trim().Length == 0) fence = null;
+        return true;
+    }
+
+    // A block left open would swallow the list written under it, and the card would stop being an epic.
+    private static string CloseFence(string text)
+    {
+        string? fence = null;
+        foreach (var line in text.Split('\n')) ReadFence(line, ref fence);
+        return fence is null ? text : text + "\n" + fence;
     }
 
     private static (List<BoardEpicItem> Items, int Last) ReadItems(string[] lines, int heading)
@@ -93,7 +105,8 @@ public static partial class BoardEpics
         var number = 0;
         foreach (var item in epic.Items.Where(item => item.Ordered)) AppendItem(list, ++number + ".", item);
         foreach (var item in epic.Items.Where(item => !item.Ordered)) AppendItem(list, "-", item);
-        var blocks = new[] { epic.Before.TrimEnd(), list.Length == 0 ? "" : "## " + Heading + list, epic.After.TrimStart('\n').TrimEnd() };
+        var before = epic.Before.TrimEnd();
+        var blocks = new[] { list.Length == 0 ? before : CloseFence(before), list.Length == 0 ? "" : "## " + Heading + list, epic.After.TrimStart('\n').TrimEnd() };
         return string.Join("\n\n", blocks.Where(block => block.Length > 0));
     }
 
@@ -114,9 +127,24 @@ public static partial class BoardEpics
     {
         if (Parse(description) is not { } epic) return text;
         // A list pasted into the text joins the one that is there instead of hiding it.
-        var typed = Parse(text) ?? new BoardEpicList(text, [], "");
+        var typed = Parse(text) ?? Around(text, epic);
         var items = epic.Items.Concat(typed.Items.Where(item => epic.Items.All(known => known.Key != item.Key))).ToList();
         return Write(new(typed.Before, items, typed.After));
+    }
+
+    // The dialog shows the text above and below the list as one. The list stays where it was as long as
+    // the text on one side of it is unchanged; otherwise it goes to the end.
+    private static BoardEpicList Around(string text, BoardEpicList epic)
+    {
+        var typed = text.Trim('\n').TrimEnd();
+        var before = epic.Before.TrimEnd();
+        var after = epic.After.TrimStart('\n').TrimEnd();
+        if (after.Length > 0 && (typed == after || typed.EndsWith("\n\n" + after, StringComparison.Ordinal)))
+            return new(typed[..^after.Length], [], after);
+        if (before.Length > 0 && typed.StartsWith(before + "\n\n", StringComparison.Ordinal)
+            && typed[before.Length..].TrimStart('\n') is var rest && !ItemLine().IsMatch(rest.Split('\n')[0]))
+            return new(before, [], rest);
+        return new(text, [], "");
     }
 
     /// <summary>A card's title as the text after its key: one line, and never long enough to dominate the description.</summary>
@@ -126,7 +154,8 @@ public static partial class BoardEpics
         return line.Length <= MaxLabelChars ? line : line[..(char.IsHighSurrogate(line[MaxLabelChars - 1]) ? MaxLabelChars - 1 : MaxLabelChars)].TrimEnd();
     }
 
-    [GeneratedRegex(@"^ {0,3}(`{3,}|~{3,})(.*)$")]
+    // Backticks after the opening ones make it inline code on one line, not a block.
+    [GeneratedRegex(@"^ {0,3}(`{3,}(?!.*`)|~{3,})(.*)$")]
     private static partial Regex FenceLine();
     [GeneratedRegex(@"^ {0,3}#{1,6}[ \t]+cards in this epic[ \t]*#*[ \t]*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex HeadingLine();
@@ -188,6 +217,6 @@ public static class BoardEpicProgress
     private static BoardEpicItemState StateOf(BoardEpicCardRecord? card) =>
         card is null ? BoardEpicItemState.Missing
         : BoardLaneNames.IsNotDoing(card.LaneName) ? BoardEpicItemState.Dropped
-        : BoardLaneNames.IsCompleted(card.LaneName) ? BoardEpicItemState.Done
+        : BoardLaneNames.IsFinished(card.LaneName) ? BoardEpicItemState.Done
         : BoardEpicItemState.Open;
 }

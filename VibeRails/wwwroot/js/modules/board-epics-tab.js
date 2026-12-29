@@ -16,7 +16,8 @@ function chipsHtml({ rows, progress }) {
         + (progress.total && progress.done === progress.total ? chip('done', 'fa-check', 'All done') : '');
 }
 
-const workButton = (card, icon, text) => `<button type="button" class="btn btn-sm btn-outline-success" data-epic-start="${escapeHtml(card.id)}"
+// "Go to agent" and "Start work" are different actions, so a click on a stale button never starts a second agent.
+const workButton = (card, action, icon, text) => `<button type="button" class="btn btn-sm btn-outline-success" data-epic-${action}="${escapeHtml(card.id)}"
     aria-label="${text} on ${escapeHtml(cardDisplayId(card))}"><i class="fa-solid ${icon}" aria-hidden="true"></i> ${text}</button>`;
 
 // What a person can do about this card now, or why nothing: only cards of the open project can be started here.
@@ -24,10 +25,11 @@ function actionHtml(row, readOnly) {
     const { card } = row;
     if (!card || row.state !== 'open') return '';
     const startable = !readOnly && card.isCurrentProject;
-    if (card.live) return startable ? workButton(card, 'fa-terminal', 'Go to agent') : '';
+    if (card.inDesktopApp) return '<span class="board-epic-note" data-tone="live">In a desktop app</span>';
+    if (card.live) return startable ? workButton(card, 'agent', 'fa-terminal', 'Go to agent') : '';
     if (card.blocked) return '<span class="board-epic-note" data-tone="blocked">Blocked</span>';
     if (row.waitsFor) return `<span class="board-epic-note" data-tone="waiting" title="Waits for ${escapeHtml(cardDisplayId(row.waitsFor.card))}">after ${row.waitsFor.number}</span>`;
-    return startable && !/review/i.test(card.laneName) ? workButton(card, 'fa-play', 'Start work') : '';
+    return startable && !/review/i.test(card.laneName) ? workButton(card, 'start', 'fa-play', 'Start work') : '';
 }
 
 function rowHtml(row, boardId, readOnly) {
@@ -138,12 +140,13 @@ export class BoardEpicsTab {
     }
 
     handleClick(event) {
-        const target = event.target.closest('[data-board-tab], [data-epic-toggle], [data-epic-open], [data-epic-start], [data-epic-add], [data-epic-new]');
+        const target = event.target.closest('[data-board-tab], [data-epic-toggle], [data-epic-open], [data-epic-start], [data-epic-agent], [data-epic-add], [data-epic-new]');
         if (!target) return false;
-        const { boardTab, epicToggle, epicOpen, epicStart, epicAdd } = target.dataset;
+        const { boardTab, epicToggle, epicOpen, epicStart, epicAgent, epicAdd } = target.dataset;
         if (boardTab) this.show(boardTab);
         else if (epicToggle) this.toggle(epicToggle);
         else if (epicStart) void this.board.startWorkFromFace(epicStart);
+        else if (epicAgent) void this.board.goToCardAgent(epicAgent);
         else if (epicOpen !== undefined) { if (epicOpen) void this.board.openEpicCard(epicOpen); }
         else this.board.epicPicker.start(epicAdd ? this.board.epics.byEpic.get(epicAdd)?.card : null);
         return true;

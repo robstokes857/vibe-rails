@@ -263,12 +263,16 @@ lane, so nothing keeps an epic up to date and listed cards are never written.
 - `BoardEpics` (Abstractions) is the one reader and writer; `board-epics.js` mirrors it. A list inside a
   fenced code block is an example. Never test for an epic with a string search: SQL may use
   `DescriptionLikePattern` to find descriptions worth parsing, and the parser decides.
-- `BoardEpicProgress` and `BoardLaneNames` decide done, dropped and waiting from lane names. A waiting
-  card is a hint, never a block.
+- `BoardEpicProgress` and `BoardLaneNames` decide done, dropped and waiting from lane names. "Not done",
+  "Incomplete" and "Ready to ship" are open: `IsFinished` reads whole words and is stricter than
+  `IsCompleted`, the Board's older rule for which lanes load in pages. A waiting card is a hint, never a block.
+- `BoardEpics.Write` closes a code block left open above the list, or the list would become part of it.
 - Keys resolve through `BoardStore.Epics.cs`: a full stored key in any local project, a short key or
   display ID in the epic's own. A deleted card stays listed as not found and holds nobody up.
 - Change a list with `BoardCardPatch.Epic` (`PUT /api/v1/board/cards/{card}/epic`): adding never conflicts,
-  replacing needs the list it replaces. Change the text with `EpicText`. Both work inside the card's write
+  replacing needs the list it replaces, as the card was shown: `ShownItems` leaves out a second spelling of
+  one card and the epic itself on both sides of that comparison. A key already on the list is taken as
+  written, even one no card can have, so any row can be removed. Change the text with `EpicText`. Both work inside the card's write
   transaction on the text as it is then, so neither loses the other, or an agent's edit.
 - A listed card's title is written into the description only when it is on the same board. A description
   can be shared, so a card from another board or project is written as its key alone.

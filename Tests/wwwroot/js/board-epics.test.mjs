@@ -21,6 +21,15 @@ for (const item of fixture.lists) test(`list: ${item.name}`, () => {
     assert.equal(writeEpic(parseEpic(item.written)), item.written);
 });
 
+test('a list is never written inside an open code block', () => {
+    const items = [{ key: 'VB-AAAAA-1', ordered: true, label: 'One' }];
+    for (const { name, before, written } of fixture.fences) {
+        assert.equal(writeEpic({ before, items }), written, name);
+        assert.deepEqual(parseEpic(written).items, items, name);
+    }
+    assert.equal(writeEpic({ before: '```js\nrun();' }), '```js\nrun();');
+});
+
 test('lane names say where a card stands', () => {
     for (const [name, state] of fixture.lanes) assert.equal(laneState(name), state, name);
 });
@@ -68,10 +77,11 @@ test('a tile folds a long epic; the tab says who can start what', () => {
         [listed(5, 'Review'), false], [listed(6, 'Ready', { isCurrentProject: false }), false], [listed(7, 'Ready', { flagged: true }), false], [listed(8, 'Not doing'), false]];
     const entry = indexEpics([epic(1, mixed)], [], LANES).byEpic.get('c1');
     const html = epicsTabHtml([entry], { isOpen: () => true });
-    assert.deepEqual([...html.matchAll(/data-epic-start="(\w+)"/g)].map(match => match[1]), ['c2', 'c7']);
+    assert.deepEqual([...html.matchAll(/data-epic-start="(\w+)"/g)].map(match => match[1]), ['c7']);
+    assert.deepEqual([...html.matchAll(/data-epic-agent="(\w+)"/g)].map(match => match[1]), ['c2'], 'going to an agent is not starting one');
     for (const text of ['1 working', '1 blocked', '1 needs you', 'Go to agent', 'after 1', 'Blocked']) assert.ok(html.includes(text), text);
     const shared = epicsTabHtml([entry], { isOpen: () => false, readOnly: true });
-    assert.doesNotMatch(shared, /data-epic-start|data-epic-add/);
+    assert.doesNotMatch(shared, /data-epic-start|data-epic-agent|data-epic-add/);
     assert.match(shared, /aria-expanded="false"/);
     assert.match(epicsTabHtml([], { isOpen: () => true }), /data-epic-new/);
     assert.doesNotMatch(epicsTabHtml([], { isOpen: () => true, readOnly: true }), /data-epic-new/);

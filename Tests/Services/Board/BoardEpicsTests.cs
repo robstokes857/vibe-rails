@@ -41,6 +41,19 @@ public sealed class BoardEpicsTests
     }
 
     [Fact]
+    public void AListIsNeverWrittenInsideAnOpenCodeBlock()
+    {
+        var one = new BoardEpicItem("VB-AAAAA-1", true, "One");
+        foreach (var item in Fixture.GetProperty("fences").EnumerateArray())
+        {
+            var written = BoardEpics.Write(new(item.GetProperty("before").GetString()!, [one], ""));
+            Assert.Equal(item.GetProperty("written").GetString(), written);
+            Assert.Equal([one], BoardEpics.Parse(written)!.Items);
+        }
+        Assert.Equal("```js\nrun();", BoardEpics.Write(new("```js\nrun();", [], ""))); // Without a list there is nothing to protect.
+    }
+
+    [Fact]
     public void LaneNamesSayWhereACardStands()
     {
         foreach (var lane in Fixture.GetProperty("lanes").EnumerateArray())
@@ -65,6 +78,12 @@ public sealed class BoardEpicsTests
         const string description = "Old goal.\n\n## Cards in this epic\n1. !VB-AAAAA-1 One\n\nOld note.";
         Assert.Equal("Old goal.\n\nOld note.", BoardEpics.TextOf(BoardEpics.Parse(description)!));
         Assert.Equal("New goal.\n\n## Cards in this epic\n1. !VB-AAAAA-1 One", BoardEpics.WithText(description, "New goal."));
+        // The list keeps its place while the text on either side of it does.
+        Assert.Equal(description, BoardEpics.WithText(description, "Old goal.\n\nOld note."));
+        Assert.Equal("New goal.\n\n## Cards in this epic\n1. !VB-AAAAA-1 One\n\nOld note.", BoardEpics.WithText(description, "New goal.\n\nOld note."));
+        Assert.Equal("Old goal.\n\n## Cards in this epic\n1. !VB-AAAAA-1 One\n\nNew note.", BoardEpics.WithText(description, "Old goal.\n\nNew note."));
+        Assert.Equal("Old goal.\n\n- !VB-BBBBB-2 is only mentioned.\n\n## Cards in this epic\n1. !VB-AAAAA-1 One",
+            BoardEpics.WithText(description, "Old goal.\n\n- !VB-BBBBB-2 is only mentioned."));
         Assert.Equal("## Cards in this epic\n1. !VB-AAAAA-1 One", BoardEpics.WithText(description, ""));
         Assert.Equal("Goal.\n\n## Cards in this epic\n1. !VB-AAAAA-1 One\n2. !VB-BBBBB-2 Two",
             BoardEpics.WithText(description, "Goal.\n\n## Cards in this epic\n1. !VB-AAAAA-1 Renamed\n2. !VB-BBBBB-2 Two"));

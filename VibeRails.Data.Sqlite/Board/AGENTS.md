@@ -12,8 +12,9 @@ Epic cards (VIBE-443, `BoardStore.Epics.cs`) add no schema. An epic's list is te
 reads find candidates with `LIKE` (about 4 ms over 860 real cards), parse them with `BoardEpics` and resolve
 the listed keys in one query. The first page of `GetCardsPageAsync` carries every epic on the board from
 the same read snapshot. List and text edits go through `UpdateCardCoreAsync`, so history, sync and
-backup see an ordinary description change. An epic due for research is retired as `cancelled`/`epic`, or
-it would stay due and hold one of the queue's ten places.
+backup see an ordinary description change. Epics are passed over while the research queue is read, and
+nothing is stored about it, so a card that stops being an epic is due again. The queue query has no useful
+`LIMIT` for that reason: reading stops at the tenth card that isn't an epic.
 
 Research versions (VIBE-410, `BoardStore.ResearchVersions.cs`) add no schema. A version is a
 BoardComments row: the Research comment automatic research writes (`Kind='comment'`, system author

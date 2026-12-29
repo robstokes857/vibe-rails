@@ -84,6 +84,7 @@
 .board-epic-note { padding-right: 8px; font-size: 13px; font-weight: 600; }
 .board-epic-note[data-tone="waiting"] { color: var(--color-warning); font-weight: 500; }
 .board-epic-note[data-tone="blocked"] { color: #fca5a5; }
+.board-epic-note[data-tone="live"] { color: #6ee7b7; font-weight: 500; }
 .board-epic-finished summary { padding: 8px 12px; color: var(--color-text-muted); font-size: 14px; font-weight: 600; cursor: pointer; }
 .board-epic-finished .board-epic + .board-epic { margin-top: 10px; }
 .board-epic-empty { display: grid; justify-items: center; gap: 10px; padding: 56px 20px; border: 1px dashed var(--control-border); border-radius: var(--radius-surface); text-align: center; }

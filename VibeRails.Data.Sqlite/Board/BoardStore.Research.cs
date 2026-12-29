@@ -93,6 +93,7 @@ public sealed partial class BoardStore
 
     /// <summary>A shorter description waits: research needs something to go on.</summary>
     internal const int ResearchMinimumDescription = 20;
+    private const int ResearchQueuePage = 10;
     private static readonly TimeSpan ResearchQuiet = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan ResearchRetryDelay = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan ResearchExpiry = TimeSpan.FromMinutes(5);
@@ -436,27 +437,30 @@ public sealed partial class BoardStore
             LEFT JOIN BoardResearchRuns r ON r.CardId = c.Id
             """;
         var due = $"c.ProjectPath = $project{ProjectPathCollation} AND {ResearchDueSql}";
+        // Epics are due like any other card and are never claimed (VIBE-443). Nothing is stored about that, so a
+        // card that stops being one is simply due again. They are passed over here, because only the parser
+        // can tell; LIMIT -1 keeps each part's order, and reading stops at the tenth card.
         cmd.CommandText = $"""
             SELECT * FROM (
-                SELECT c.Id FROM BoardResearchProgress p
+                SELECT c.Id, {EpicTextSql} FROM BoardResearchProgress p
                 CROSS JOIN BoardCards c ON c.Id = p.CardId AND c.UpdatedUTC = p.CardUpdatedUTC
                 {joins}
                 WHERE p.RequestedUTC IS NOT NULL AND p.RunId IS r.RunId AND {due}
-                ORDER BY p.RequestedUTC LIMIT 10
+                ORDER BY p.RequestedUTC LIMIT -1
             )
             UNION ALL
             SELECT * FROM (
-                SELECT c.Id FROM BoardCards c {joins} {ResearchProgressJoin}
+                SELECT c.Id, {EpicTextSql} FROM BoardCards c {joins} {ResearchProgressJoin}
                 WHERE p.RequestedUTC IS NULL AND {due}
-                ORDER BY c.CreatedUTC, c.Id LIMIT 10
-            )
-            LIMIT 10;
+                ORDER BY c.CreatedUTC, c.Id LIMIT -1
+            );
             """;
         cmd.Parameters.AddWithValue("$project", NormalizeProjectPath(projectPath));
         AddResearchTimes(cmd, DateTime.UtcNow);
         var ids = new List<string>();
         await using var reader = await cmd.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct)) ids.Add(reader.GetString(0));
+        while (ids.Count < ResearchQueuePage && await reader.ReadAsync(ct))
+            if (!IsEpicText(reader, 1)) ids.Add(reader.GetString(0));
         return ids;
     }
 
@@ -491,13 +495,7 @@ public sealed partial class BoardStore
         var card = await ReadCardAsync(db, tx, NormalizeProjectPath(projectPath), cardId, ct);
         if (card is null) return null;
         await ReconcileResearchAsync(db, tx, projectPath, card.Id, ct);
-        var due = await ReadDueResearchAsync(db, tx, card.Id, ct);
-        if (due is not null && BoardEpics.IsEpic(card.Description))
-        {
-            await RetireEpicResearchAsync(db, tx, card.Id, ct);
-            await tx.CommitAsync(ct);
-            return null;
-        }
+        var due = BoardEpics.IsEpic(card.Description) ? null : await ReadDueResearchAsync(db, tx, card.Id, ct);
         var tries = due is null ? null : ResearchTry(due, card.Description);
         if (due is null || tries is null)
         {
@@ -549,14 +547,6 @@ public sealed partial class BoardStore
     private static Task<int> RecordSmallChangeAsync(SqliteConnection db, SqliteTransaction tx, string cardId, DueResearch due, CancellationToken ct) =>
         ResearchExecuteAsync(db, tx, "UPDATE BoardResearchRuns SET CheckedUTC = $checked WHERE CardId = $id AND RunId = $run;",
             ct, ("$checked", due.CardUpdated), ("$id", cardId), ("$run", due.RunId));
-
-    // Without this an epic would stay due forever and hold one of the queue's ten places.
-    private static Task<int> RetireEpicResearchAsync(SqliteConnection db, SqliteTransaction tx, string cardId, CancellationToken ct) =>
-        ResearchExecuteAsync(db, tx, """
-            INSERT INTO BoardResearchRuns (CardId, RunId, State, Snapshot, StartedUTC, Reason, EndedUTC)
-            VALUES ($id, $run, 'cancelled', '', $now, 'epic', $now)
-            ON CONFLICT(CardId) DO UPDATE SET RunId = excluded.RunId, State = excluded.State, Reason = excluded.Reason, EndedUTC = excluded.EndedUTC;
-            """, ct, ("$id", cardId), ("$run", NewId("research")), ("$now", ToDb(DateTime.UtcNow)));
 
     // Conditional on the row the claim transaction judged, so two roots never claim the same attempt.
     private static Task<int> WriteResearchClaimAsync(SqliteConnection db, SqliteTransaction tx, BoardResearchClaim claim, int tries,

@@ -168,6 +168,44 @@
       "name": "no text",
       "description": "",
       "before": null
+    },
+    {
+      "name": "code between backticks on one line is not a code block",
+      "description": "```npm test``` runs it.\n\n## Cards in this epic\n1. !VB-AAAAA-1 One",
+      "before": "```npm test``` runs it.\n",
+      "items": [
+        [
+          "VB-AAAAA-1",
+          true,
+          "One"
+        ]
+      ],
+      "after": "",
+      "written": "```npm test``` runs it.\n\n## Cards in this epic\n1. !VB-AAAAA-1 One"
+    },
+    {
+      "name": "keys the app would not write are still read",
+      "description": "## Cards in this epic\n1. !PLATFORMX-4\n- !VB-0\n- !VIBE-0443 Zeros",
+      "before": "",
+      "items": [
+        [
+          "PLATFORMX-4",
+          true,
+          ""
+        ],
+        [
+          "VB-0",
+          false,
+          ""
+        ],
+        [
+          "VIBE-0443",
+          false,
+          "Zeros"
+        ]
+      ],
+      "after": "",
+      "written": "## Cards in this epic\n1. !PLATFORMX-4\n- !VB-0\n- !VIBE-0443 Zeros"
     }
   ],
   "lanes": [
@@ -217,6 +255,54 @@
     ],
     [
       "",
+      "open"
+    ],
+    [
+      "Ship",
+      "done"
+    ],
+    [
+      "DONE!",
+      "done"
+    ],
+    [
+      "Code complete",
+      "done"
+    ],
+    [
+      "Shipped to users",
+      "done"
+    ],
+    [
+      "Done, ready for release",
+      "done"
+    ],
+    [
+      "Not done",
+      "open"
+    ],
+    [
+      "Incomplete",
+      "open"
+    ],
+    [
+      "Undone",
+      "open"
+    ],
+    [
+      "Ready to ship",
+      "open"
+    ],
+    [
+      "To be completed",
+      "open"
+    ],
+    [
+      "Almost done",
+      "open"
+    ],
+    [
+      "Relationship review",
       "open"
     ]
   ],
@@ -355,6 +441,23 @@
       ],
       "done": 1,
       "total": 3
+    }
+  ],
+  "fences": [
+    {
+      "name": "an open code block is closed above the list",
+      "before": "Example:\n```js\nrun();",
+      "written": "Example:\n```js\nrun();\n```\n\n## Cards in this epic\n1. !VB-AAAAA-1 One"
+    },
+    {
+      "name": "with the fence that opened it",
+      "before": "~~~~\n```\ninside",
+      "written": "~~~~\n```\ninside\n~~~~\n\n## Cards in this epic\n1. !VB-AAAAA-1 One"
+    },
+    {
+      "name": "a closed one is left alone",
+      "before": "```\nrun();\n```\nThen look.",
+      "written": "```\nrun();\n```\nThen look.\n\n## Cards in this epic\n1. !VB-AAAAA-1 One"
     }
   ]
 }

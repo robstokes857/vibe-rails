@@ -20,7 +20,7 @@ export function indexEpics(epics, cards, columns) {
         const lane = lanes.get(tile.columnId);
         return { ...card, title: tile.title, columnId: tile.columnId, blocked: Boolean(tile.blocked), flagged: Boolean(tile.flagged),
             laneName: lane?.name ?? card.laneName, laneColor: lane?.color ?? card.laneColor,
-            live: Boolean(tile.activeTabId || tile.hasActiveDesktopAgent) };
+            live: Boolean(tile.activeTabId || tile.hasActiveDesktopAgent), inDesktopApp: Boolean(tile.hasActiveDesktopAgent && !tile.activeTabId) };
     };
     const byEpic = new Map(), byMember = new Map();
     for (const epic of epics || []) {

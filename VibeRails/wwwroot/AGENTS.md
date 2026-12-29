@@ -736,7 +736,7 @@ text and works out who waits for whom. It mirrors `BoardEpics.cs`: change both, 
 with its cards whatever the filters are; tile excerpts never contain the list. `indexEpics`
 (`board-epic-tile.js`) lays the loaded cards over it, because their agents are polled, and
 `refreshEpics` repaints only epic rows when an agent starts or stops. `board-epics-tab.js` owns
-Lanes | Epics; the tab and folded epics are a browser preference (`viberails.board.epics.v1`).
+Lanes | Epics; its **Go to agent** (`goToCardAgent`) opens the terminal or the card and never launches; the tab and folded epics are a browser preference (`viberails.board.epics.v1`).
 
 `board-epic-picker.js` owns ticking cards. Only New epic card and Add cards start it. While it is active
 a tile, including a search result, is only its tick box. Ticks survive search, filters, hidden lanes and

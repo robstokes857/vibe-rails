@@ -42,7 +42,10 @@ internal static class BoardEpicText
         return text.ToString();
     }
 
-    /// <summary>The whole list, and the epics this card is in, for get_board_card. Empty for a card that has neither.</summary>
+    /// <summary>What get_board_card says about an epic's list, outside the data it is about.</summary>
+    public const string ListGuidance = "Lanes give the progress. To change the list, edit the lines under \"## " + BoardEpics.Heading + "\" in the description.\n";
+
+    /// <summary>The whole list, and the epics this card is in, for get_board_card. Card text, so it goes inside a data block. Empty for a card that has neither.</summary>
     public static string ForCard(BoardCardResponse card)
     {
         var text = new StringBuilder();
@@ -51,10 +54,9 @@ internal static class BoardEpicText
             var rows = BoardEpicProgress.Rows(epic.Items.Select(item => new BoardEpicItemRecord(new(item.Key, item.Ordered, item.Label), ToRecord(item.Card))).ToList());
             text.Append("Epic card. ").Append(Heading(rows)).Append('\n');
             foreach (var row in rows) text.Append(Line(row, card.BoardId)).Append('\n');
-            text.Append("Lanes give the progress. To change the list, edit the lines under \"## ").Append(BoardEpics.Heading).Append("\" in the description.\n");
         }
         foreach (var member in card.InEpics) text.Append(Membership(member)).Append('\n');
-        return text.Length == 0 ? "" : text.Append('\n').ToString();
+        return text.ToString();
     }
 
     private static string Membership(BoardEpicMembershipDto member)

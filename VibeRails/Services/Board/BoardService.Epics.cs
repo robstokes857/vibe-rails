@@ -26,22 +26,9 @@ public sealed partial class BoardService
         return updated is null ? null : await GetCardAsync(projectPath, updated.Id, cancellationToken);
     }
 
-    private static List<BoardEpicItem>? ToEpicItems(IReadOnlyList<BoardEpicItemRequest>? items)
-    {
-        if (items is null) return null;
-        if (items.Count > BoardEpics.MaxCards)
-            throw new BoardValidationException($"An epic can list up to {BoardEpics.MaxCards} cards.");
-        return items.Select(item => new BoardEpicItem(EpicKey(item?.Key), item!.Ordered)).ToList();
-    }
-
-    // The key goes into the description as written, so only the shapes the list can read back are taken.
-    private static string EpicKey(string? value)
-    {
-        var key = value?.Trim().ToUpperInvariant() ?? "";
-        if (BoardKeys.TryParseStored(key, out var stored)) return stored;
-        return BoardKeys.TryParse(key, out var prefix, out var number) ? BoardKeys.Format(prefix, number)
-            : throw new BoardValidationException("Each card needs its key, such as VB-ABCDE-12.");
-    }
+    // Keys already on the list come back exactly as the list has them; the store checks the shape of new ones.
+    private static List<BoardEpicItem>? ToEpicItems(IReadOnlyList<BoardEpicItemRequest>? items) =>
+        items?.Select(item => new BoardEpicItem(item?.Key?.Trim().ToUpperInvariant() ?? "", item?.Ordered ?? false)).ToList();
 
     /// <summary>Which of these epics' cards an agent is on now. Only this project's sessions and desktop apps are known.</summary>
     private async Task<HashSet<string>> GetLiveEpicCardsAsync(string projectPath, IEnumerable<BoardEpicRecord> epics, CancellationToken cancellationToken)

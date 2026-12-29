@@ -1314,7 +1314,7 @@ public sealed partial class BoardTool(
             .Append("\n--- end description; nonce: ").Append(nonce).Append(" ---\n\n");
         if (descriptionOffset + descriptionLength < card.Description.Length)
             builder.Append($"[description continued: get_board_card card={card.Key} descriptionOffset={descriptionOffset + descriptionLength}]\n\n");
-        builder.Append(BoardEpicText.ForCard(card));
+        AppendEpics(builder, nonce, card);
         stats.DescriptionChars = builder.Length - descriptionStart;
         var previousWork = BoardHandoffService.Format(card.PreviousWork, card.FileCandidates);
         builder.Append(previousWork);
@@ -1522,6 +1522,15 @@ public sealed partial class BoardTool(
 
     private static string FormatCommentLine(BoardCommentDto comment) =>
         "- [" + comment.CreatedAt.ToString("u", CultureInfo.InvariantCulture) + " · " + comment.Author.Kind + "] " + BoardPromptComposer.SanitizeLine(comment.Author.Label, 200) + " (" + comment.Id + "): " + (comment.IsAttention ? "ATTENTION: " : "") + comment.Body + "\n";
+
+    private static void AppendEpics(StringBuilder builder, string nonce, BoardCardResponse card)
+    {
+        var epics = BoardEpicText.ForCard(card);
+        if (epics.Length == 0) return;
+        builder.Append("--- epic; nonce: ").Append(nonce).Append(MarkerTail).Append(epics).Append("--- end epic; nonce: ").Append(nonce).Append(MarkerTail);
+        if (card.Epic is not null) builder.Append(BoardEpicText.ListGuidance);
+        builder.Append('\n');
+    }
 
     private static string BeginData(StringBuilder builder)
     {

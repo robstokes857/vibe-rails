@@ -1718,8 +1718,10 @@ export class BoardController {
         this.epicsTab.render();
         for (const summary of this.queryAll('[data-epic-summary]')) {
             const epic = this.epics.byEpic.get(summary.dataset.epicSummary);
-            const html = epic ? epicTileHtml(epic) : '';
-            if (html && summary.outerHTML !== html) summary.outerHTML = html;
+            if (!epic) continue;
+            const next = document.createElement('template');
+            next.innerHTML = epicTileHtml(epic);
+            if (!summary.isEqualNode(next.content.firstElementChild)) summary.replaceWith(next.content.firstElementChild);
         }
     }
 
@@ -3580,6 +3582,19 @@ export class BoardController {
         });
         if (!(await terminal.adoptLaunchedTab?.(tabId))) {
             this.app.navigate?.('terminal-focus', { preferredTabId: tabId, preferredSelection: selection || null });
+        }
+    }
+
+    /** "Go to agent" from the Epics tab: the agent's terminal, or the card when it has none any more. It never starts one. */
+    async goToCardAgent(cardId) {
+        const root = this.root;
+        try {
+            const card = await BoardApi.getBoardCardAsync(cardId);
+            if (root !== this.root || !root?.isConnected) return;
+            if (this.hasRunningSession(card)) await this.goToAgent(null, card);
+            else await this.openCardEditor(cardId);
+        } catch (error) {
+            this.app.showToast('Board', error?.message || 'Could not open the agent.', 'error');
         }
     }
 

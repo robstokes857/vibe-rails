@@ -6,9 +6,24 @@
 export const EPIC_HEADING = 'Cards in this epic';
 
 const HEADING_RE = /^ {0,3}#{1,6}[ \t]+cards in this epic[ \t]*#*[ \t]*$/i;
-const FENCE_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+// Backticks after the opening ones make it inline code on one line, not a block.
+const FENCE_RE = /^ {0,3}(`{3,}(?!.*`)|~{3,})(.*)$/;
 // The key is the shape board-text.js turns into a card link. The "!" is optional: the heading already says what the list is.
 const ITEM_RE = /^ {0,3}(?:([0-9]{1,9})[.)]|[-+*])[ \t]+!?([A-Za-z][A-Za-z0-9]{0,15}-(?:[A-Za-z0-9]{5,10}-)?[0-9]{1,9})(?![A-Za-z0-9_-])[ \t]*(.*)$/;
+
+/** The fence that is open after this line ('' for none), or null when the line is not a fence. */
+function fenceAfter(open, line) {
+    const mark = line.match(FENCE_RE);
+    if (!mark) return null;
+    if (!open) return mark[1];
+    return mark[1][0] === open[0] && mark[1].length >= open.length && !mark[2].trim() ? '' : open;
+}
+
+// A block left open would swallow the list written under it, and the card would stop being an epic.
+function closeFence(text) {
+    const open = text.split(/\r\n?|\n/).reduce((fence, line) => fenceAfter(fence, line) ?? fence, '');
+    return open ? `${text}\n${open}` : text;
+}
 
 function readItems(lines, heading) {
     const items = new Map();
@@ -29,10 +44,9 @@ export function parseEpic(description) {
     const lines = String(description ?? '').replace(/\r\n?/g, '\n').split('\n');
     let fence = '';
     for (let start = 0; start < lines.length; start++) {
-        const mark = lines[start].match(FENCE_RE);
-        if (mark) {
-            if (!fence) fence = mark[1];
-            else if (mark[1][0] === fence[0] && mark[1].length >= fence.length && !mark[2].trim()) fence = '';
+        const next = fenceAfter(fence, lines[start]);
+        if (next !== null) {
+            fence = next;
             continue;
         }
         if (fence || !HEADING_RE.test(lines[start])) continue;
@@ -49,7 +63,7 @@ export function writeEpic({ before = '', items = [], after = '' }) {
         ...items.filter(item => item.ordered).map((item, index) => line(item, `${index + 1}.`)),
         ...items.filter(item => !item.ordered).map(item => line(item, '-'))
     ];
-    return [before.trimEnd(), list.length ? `## ${EPIC_HEADING}\n${list.join('\n')}` : '', after.replace(/^\n+/, '').trimEnd()]
+    return [list.length ? closeFence(before.trimEnd()) : before.trimEnd(), list.length ? `## ${EPIC_HEADING}\n${list.join('\n')}` : '', after.replace(/^\n+/, '').trimEnd()]
         .filter(Boolean).join('\n\n');
 }
 
@@ -69,11 +83,22 @@ export function epicItem(card, { ordered = false, boardId = null } = {}) {
 const NOT_DOING = ['cancel', 'notdoing', 'wontdo', 'willnotdo', 'wontfix', 'willnotfix', 'notplanned',
     'abandon', 'reject', 'decline', 'dropped', 'discard', 'obsolete', 'duplicate'];
 
+const FINISHED = new Set(['done', 'complete', 'completed', 'ship', 'shipped']);
+const NOT_YET = new Set(['not', 'never', 'isn', 'almost', 'nearly', 'partly', 'partially', 'half', 'ready', 'to', 'before', 'until',
+    'waiting', 'awaiting', 'pending', 'need', 'needs']);
+
+/** "Done" and "Shipped to users", but not "Not done", "Incomplete" or "Ready to ship". */
+function isFinished(name) {
+    const words = String(name || '').toLowerCase().split(/[^\p{L}]+/u).filter(Boolean);
+    const at = words.findIndex(word => FINISHED.has(word));
+    return at >= 0 && !words.slice(0, at).some(word => NOT_YET.has(word));
+}
+
 /** 'done', 'dropped' (we decided not to) or 'open', from the lane's name. */
 export function laneState(name) {
     const letters = String(name || '').toLowerCase().replace(/[^\p{L}]/gu, '');
     if (NOT_DOING.some(word => letters.includes(word))) return 'dropped';
-    return /ship|done|complete/i.test(name || '') ? 'done' : 'open';
+    return isFinished(name) ? 'done' : 'open';
 }
 
 /**

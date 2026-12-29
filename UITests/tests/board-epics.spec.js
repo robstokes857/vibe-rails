@@ -109,8 +109,8 @@ class FakeBoard {
     }
 
     activity({ cardIds }) {
-        const cards = this.cards.filter(item => cardIds.includes(item.id)).map(({ id, activeTabId = null, activeSessionId = null }) =>
-            ({ id, activeTabId, activeSessionId, hasActiveAutomation: false, hasWaitingAutomation: false, hasActiveDesktopAgent: false }));
+        const cards = this.cards.filter(item => cardIds.includes(item.id)).map(({ id, activeTabId = null, activeSessionId = null, hasActiveDesktopAgent = false }) =>
+            ({ id, activeTabId, activeSessionId, hasActiveAutomation: false, hasWaitingAutomation: false, hasActiveDesktopAgent }));
         return { json: { cards, activeAutomationColumnIds: [], changeToken: 'same' } };
     }
 
@@ -404,4 +404,33 @@ test('no epics yet, and every width from a phone up', async ({ page }, testInfo)
         if (width === 390) await full.screenshot({ path: testInfo.outputPath('epics-phone.png') });
     }
     expect(state.errors).toEqual([]);
+});
+
+test('Go to agent never starts an agent, even when its terminal has just closed', async ({ page }) => {
+    const state = await mount(page);
+    const launches = [];
+    page.on('request', request => { if (request.method() === 'POST' && /launch/.test(request.url())) launches.push(request.url()); });
+    // The button is on screen; the agent ends before the click.
+    Object.assign(state.find('card-167'), { activeTabId: null, activeSessionId: null });
+    await block(page, 165).getByRole('button', { name: 'Go to agent on VIBE-167' }).click();
+    await expect(page.locator('#board-card-title')).toHaveValue(/ADO board B/);
+    await page.locator('.modal .btn-close').click();
+    // An agent in a desktop app has no terminal here to go to, and the row must not offer a second one.
+    state.find('card-171').hasActiveDesktopAgent = true;
+    await page.evaluate(() => window.app.boardController.refreshSessionActivity());
+    const listed = block(page, 165).locator('.board-epic-row', { hasText: 'VIBE-171' });
+    await expect(listed).toContainText('In a desktop app');
+    await expect(listed.getByRole('button', { name: /agent|Start work/ })).toHaveCount(0);
+    expect(launches).toEqual([]);
+});
+
+test('a poll that changes nothing leaves an epic tile alone', async ({ page }) => {
+    const state = await mount(page, { tab: 'lanes' });
+    const poll = () => page.evaluate(() => window.app.boardController.refreshSessionActivity());
+    const summary = id => tile(page, id).locator('[data-epic-summary]');
+    await summary(442).evaluate(node => { node.kept = true; });
+    Object.assign(state.find('card-167'), { activeTabId: null, activeSessionId: null });
+    await poll();
+    await expect(tile(page, 165).locator('.board-epic-item[data-state="live"]')).toHaveCount(0);
+    expect(await summary(442).evaluate(node => node.kept === true)).toBe(true);
 });

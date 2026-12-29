@@ -55,7 +55,8 @@ public sealed partial class BoardStore
         {
             while (await reader.ReadAsync(cancellationToken))
             {
-                if (BoardEpics.Parse(reader.GetString(1)) is not { } epic) continue;
+                // Resolving keys costs queries, so only an epic with a key that could be this card's gets that far.
+                if (BoardEpics.Parse(reader.GetString(1)) is not { } epic || !epic.Items.Any(item => MayName(item.Key, card))) continue;
                 var project = reader.GetString(2);
                 if (!byProject.TryGetValue(project, out var lists)) byProject[project] = lists = [];
                 lists.Add((reader.GetString(0), epic.Items));
@@ -67,6 +68,13 @@ public sealed partial class BoardStore
                 .Where(epic => epic.Items.Any(item => item.Card?.Id == card.Id)));
         return listing;
     }
+
+    /// <summary>False when a written key can't be this card's: a full key must be its own, a short one or a display ID must end in one of its numbers.</summary>
+    private static bool MayName(string key, BoardCardRecord card) =>
+        BoardKeys.TryParseStored(key, out _) ? string.Equals(key, card.Key, StringComparison.OrdinalIgnoreCase)
+            : NumberIn(key) == NumberIn(card.Key) || NumberIn(key) == NumberIn(card.DisplayId);
+
+    private static string NumberIn(string key) => key[(key.LastIndexOf('-') + 1)..].TrimStart('0');
 
     private static async Task<List<(string CardId, IReadOnlyList<BoardEpicItem> Items)>> ReadEpicListsAsync(SqliteCommand command, CancellationToken cancellationToken)
     {
@@ -87,12 +95,17 @@ public sealed partial class BoardStore
         foreach (var (cardId, items) in lists)
         {
             if (!epicCards.TryGetValue(cardId, out var epicCard)) continue;
-            // Two spellings of one card (its key and its display ID) are one row, and a card never lists itself.
-            var seen = new HashSet<string>(StringComparer.Ordinal) { cardId };
-            epics.Add(new(epicCard, items.Select(item => new BoardEpicItemRecord(item, byKey.GetValueOrDefault(item.Key)))
-                .Where(item => item.Card is null || seen.Add(item.Card.Id)).ToList()));
+            epics.Add(new(epicCard, ShownItems(cardId, items, byKey)));
         }
         return epics;
+    }
+
+    /// <summary>The rows people see: two spellings of one card (its key and its display ID) are one, and a card never lists itself.</summary>
+    private static List<BoardEpicItemRecord> ShownItems(string epicId, IReadOnlyList<BoardEpicItem> items, Dictionary<string, BoardEpicCardRecord> byKey)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal) { epicId };
+        return items.Select(item => new BoardEpicItemRecord(item, byKey.GetValueOrDefault(item.Key)))
+            .Where(item => item.Card is null || seen.Add(item.Card.Id)).ToList();
     }
 
     /// <summary>
@@ -147,31 +160,43 @@ public sealed partial class BoardStore
         BoardCardRecord card, BoardEpicEdit edit, CancellationToken cancellationToken)
     {
         var epic = BoardEpics.Parse(card.Description) ?? new BoardEpicList(card.Description, [], "");
-        var wanted = EditedItems(epic.Items, edit);
-        var cards = await FindEpicCardsAsync(connection, transaction, card.ProjectPath, wanted.Select(item => item.Key), cancellationToken);
-        var labels = epic.Items.ToDictionary(item => item.Key, item => item.Label, StringComparer.Ordinal);
-        var listed = labels.Keys.Select(key => cards.GetValueOrDefault(key)?.Id).ToHashSet();
+        var known = epic.Items.ToDictionary(item => item.Key, StringComparer.Ordinal);
+        var wanted = WantedItems(known, epic.Items, edit);
+        var cards = await FindEpicCardsAsync(connection, transaction, card.ProjectPath, epic.Items.Concat(wanted).Select(item => item.Key), cancellationToken);
+        // The caller edits the rows it was shown, so that is what its copy is compared with.
+        if (edit.Items is not null && !SameList(ShownItems(card.Id, epic.Items, cards).Select(row => row.Item), edit.Expected ?? []))
+            throw new BoardConflictException("This epic's list changed while you were editing it. Check it and try again.");
+        var listed = known.Keys.Select(key => cards.GetValueOrDefault(key)?.Id).ToHashSet();
         var items = new List<BoardEpicItem>(wanted.Count);
         foreach (var item in wanted)
         {
             var target = cards.GetValueOrDefault(item.Key);
-            var isNew = !labels.ContainsKey(item.Key);
-            if (isNew && target is not null && listed.Contains(target.Id)) continue; // Already there under another spelling.
+            var isNew = !known.TryGetValue(item.Key, out var written);
+            if (isNew && target is not null && !listed.Add(target.Id)) continue; // Already there under another spelling.
             if (isNew) await RequireListableAsync(connection, transaction, card.Id, item.Key, target, cancellationToken);
             // A description can be shared with other people. Only a card on the same board gets its title
             // written there; one from another board or project is added by its key alone.
-            items.Add(item with { Label = target?.BoardId == card.BoardId ? BoardEpics.LabelFor(target.Title) : labels.GetValueOrDefault(item.Key, "") });
+            items.Add(item with { Label = target?.BoardId == card.BoardId ? BoardEpics.LabelFor(target.Title) : written?.Label ?? "" });
         }
         return BoardEpics.Write(epic with { Items = items });
     }
 
-    private static List<BoardEpicItem> EditedItems(IReadOnlyList<BoardEpicItem> current, BoardEpicEdit edit)
+    // A key already on the list is taken exactly as it is written there, whatever its shape, so any row
+    // can be moved or removed. A new one goes into the description, so it must be a real card key.
+    private static List<BoardEpicItem> WantedItems(Dictionary<string, BoardEpicItem> known, IReadOnlyList<BoardEpicItem> current, BoardEpicEdit edit)
     {
-        if (edit.Items is not null && !SameList(current, edit.Expected ?? []))
-            throw new BoardConflictException("This epic's list changed while you were editing it. Check it and try again.");
-        var wanted = (edit.Items ?? [.. current, .. edit.Add ?? []]).DistinctBy(item => item.Key).ToList();
-        return wanted.Count <= BoardEpics.MaxCards ? wanted
+        var wanted = (edit.Items ?? [.. current, .. edit.Add ?? []])
+            .Select(item => known.ContainsKey(item.Key) ? item : item with { Key = NewItemKey(item.Key) }).DistinctBy(item => item.Key).ToList();
+        // A longer list written by hand can still be reordered and shortened.
+        return wanted.Count <= Math.Max(BoardEpics.MaxCards, current.Count) ? wanted
             : throw new BoardValidationException($"An epic can list up to {BoardEpics.MaxCards} cards.");
+    }
+
+    private static string NewItemKey(string key)
+    {
+        if (BoardKeys.TryParseStored(key, out var stored)) return stored;
+        return BoardKeys.TryParse(key, out var prefix, out var number) ? BoardKeys.Format(prefix, number)
+            : throw new BoardValidationException("Each card needs its key, such as VB-ABCDE-12.");
     }
 
     private static async Task RequireListableAsync(SqliteConnection connection, SqliteTransaction transaction,
@@ -199,7 +224,7 @@ public sealed partial class BoardStore
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    private static bool SameList(IReadOnlyList<BoardEpicItem> current, IReadOnlyList<BoardEpicItem> expected) =>
+    private static bool SameList(IEnumerable<BoardEpicItem> current, IReadOnlyList<BoardEpicItem> expected) =>
         current.Select(item => (item.Key, item.Ordered)).SequenceEqual(expected.Select(item => (item.Key, item.Ordered)));
 
     private static async Task<bool> IsEpicCardAsync(SqliteConnection connection, SqliteTransaction? transaction, string cardId, CancellationToken cancellationToken) =>
