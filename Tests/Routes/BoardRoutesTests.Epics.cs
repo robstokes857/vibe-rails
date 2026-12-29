@@ -44,6 +44,15 @@ public sealed partial class BoardRoutesTests
         using var outside = await SendAsync(HttpMethod.Put, $"/api/v1/board/cards/{foreign.Id}/epic", "test-session", "test-tab", add);
         Assert.Equal(HttpStatusCode.NotFound, outside.StatusCode);
 
+        // A new epic's cards go through the same checks.
+        using var created = await PostJsonAsync("/api/v1/board/cards", new { title = "Another", description = "Goal.", epicCards = new[] { new { key = one.Key, ordered = true } } });
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+        using var another = JsonDocument.Parse(await created.Content.ReadAsStringAsync(ct));
+        Assert.Equal($"Goal.\n\n## Cards in this epic\n1. !{one.Key} One", another.RootElement.GetProperty("description").GetString());
+        using var nested = await PostJsonAsync("/api/v1/board/cards", new { title = "Nested", epicCards = new[] { new { key = epic.Key, ordered = true } } });
+        Assert.Equal(HttpStatusCode.BadRequest, nested.StatusCode);
+        Assert.True(await store.DeleteCardAsync(_project, another.RootElement.GetProperty("id").GetString()!, ct));
+
         // The Board's page request carries the list; a tile's excerpt would cut it off.
         using var page = await SendAsync(HttpMethod.Get, $"/api/v1/board/cards?pageSize=30&excerpt=true&type=bug&boardId={epic.BoardId}", "test-session", "test-tab");
         using var listed = JsonDocument.Parse(await page.Content.ReadAsStringAsync(ct));

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { descriptionText, epicDescription, epicItem, epicProgress, epicRows, laneState, parseEpic, writeEpic } from '../../../VibeRails/wwwroot/js/modules/board-epics.js';
+import { descriptionText, epicItem, epicProgress, epicRows, laneState, parseEpic } from '../../../VibeRails/wwwroot/js/modules/board-epics.js';
 import { indexEpics, epicMemberHtml, epicTileHtml } from '../../../VibeRails/wwwroot/js/modules/board-epic-tile.js';
 import { epicsTabHtml } from '../../../VibeRails/wwwroot/js/modules/board-epics-tab.js';
 import { epicMembershipHtml, moveItem } from '../../../VibeRails/wwwroot/js/modules/board-epic-section.js';
@@ -17,24 +17,14 @@ for (const item of fixture.lists) test(`list: ${item.name}`, () => {
     assert.equal(epic.before, item.before);
     assert.equal(epic.after, item.after);
     assert.deepEqual(epic.items.map(({ key, ordered, label }) => [key, ordered, label]), item.items);
-    assert.equal(writeEpic(epic), item.written);
-    assert.equal(writeEpic(parseEpic(item.written)), item.written);
+    // What the server writes reads back as the same cards around the same text.
+    const sorted = items => [...items.filter(entry => entry.ordered), ...items.filter(entry => !entry.ordered)];
+    assert.deepEqual(parseEpic(item.written).items, sorted(epic.items));
+    assert.equal(descriptionText(item.written), descriptionText(item.description));
 });
 
-test('a list is never written inside an open code block', () => {
-    const items = [{ key: 'VB-AAAAA-1', ordered: true, label: 'One' }];
-    for (const { name, before, written } of fixture.fences) {
-        assert.equal(writeEpic({ before, items }), written, name);
-        assert.deepEqual(parseEpic(written).items, items, name);
-    }
-    assert.equal(writeEpic({ before: '```js\nrun();' }), '```js\nrun();');
-});
-
-test("a list pasted into a new epic's text joins the ticked cards", () => {
-    const ticked = [{ key: 'VB-AAAAA-1', ordered: true, label: 'One' }];
-    const pasted = 'Goal.\n\n## Cards in this epic\n1. !VB-BBBBB-2 Two\n- !VB-AAAAA-1 Again\n\nNotes.';
-    assert.equal(epicDescription(pasted, ticked), 'Goal.\n\n## Cards in this epic\n1. !VB-AAAAA-1 One\n2. !VB-BBBBB-2 Two\n\nNotes.');
-    assert.equal(epicDescription('Goal.', ticked), 'Goal.\n\n## Cards in this epic\n1. !VB-AAAAA-1 One');
+test('a code block the server closed above a list does not hide it', () => {
+    for (const { name, written } of fixture.fences) assert.deepEqual(parseEpic(written)?.items.map(item => item.key), ['VB-AAAAA-1'], name);
 });
 
 test('lane names say where a card stands', () => {
@@ -108,11 +98,6 @@ test('the dialog edits an epic\'s text without its list', () => {
     assert.equal(descriptionText(undefined), '');
 });
 
-test('a listed card\'s title is written only on its own board', () => {
-    assert.deepEqual(epicItem({ key: 'vb-aaaaa-1', title: ' Two\n lines ', boardId: 'main' }, { ordered: true, boardId: 'main' }), { key: 'VB-AAAAA-1', ordered: true, label: 'Two lines' });
-    assert.equal(epicItem({ key: 'VB-AAAAA-1', title: 'Private', boardId: 'other' }, { boardId: 'main' }).label, '');
-});
-
 test('arrow keys move a card through the order and in and out of it', () => {
     const items = [['A', true], ['B', true], ['C', false]].map(([key, ordered]) => ({ key, ordered }));
     const shape = list => list.map(item => item.key + (item.ordered ? '#' : '-')).join(' ');
@@ -131,7 +116,7 @@ function pickerHarness({ add = async () => {}, shared = false } = {}) {
         state: { boardId: 'main' }, app: { toasts: [], showToast(...args) { this.toasts.push(args); } }, opened: [], refreshes: 0,
         epics: indexEpics([epic(3, [[listed(2, 'Ready'), true]])], cards, LANES),
         cardAssign: { close() {} }, laneAgents: { close() {} }, currentBoard: () => ({ id: 'main', shared }), cardForTile: id => cards.find(card => card.id === id),
-        epicCardFor: card => ({ id: card.id }), openCardEditor(...args) { this.opened.push(args); }, async refresh() { this.refreshes++; }, renderLanes() {}, state: { boardId: 'main' }, async requireOrdinaryCard() {}, query: () => null, queryAll: () => []
+        epicCardFor: card => ({ id: card.id }), openCardEditor(...args) { this.opened.push(args); }, async refresh() { this.refreshes++; }, renderLanes() {}, async requireOrdinaryCard() {}, query: () => null, queryAll: () => []
     };
     const picker = new BoardEpicPicker(board, { add });
     picker.render = () => {};
@@ -147,7 +132,7 @@ test('only cards outside an epic can be ticked, and ticks keep their order', asy
     picker.ordered = true;
     await picker.finish();
     const [, options] = board.opened[0];
-    assert.deepEqual(options.epicItems.map(({ key, ordered, label }) => [key, ordered, label]), [['VRF-BBBBB-9', true, ''], ['VB-AAAAA-1', true, 'One']]);
+    assert.deepEqual(options.epicItems.map(({ key, ordered }) => [key, ordered]), [['VRF-BBBBB-9', true], ['VB-AAAAA-1', true]]);
     assert.equal(picker.active, true, 'closing the dialog comes back to the ticks');
     picker.toggle('c9', false);
     assert.equal(picker.selected.size, 1);
@@ -171,11 +156,22 @@ test("another board's epic is refused when the new epic is named, and the ticks 
     assert.deepEqual(checked, ['c9'], "this board's cards need no look-up");
 });
 
-test('a long title is cut before an emoji, not through it', () => {
-    const cut = title => epicItem({ key: 'VB-AAAAA-1', title, boardId: 'main' }, { boardId: 'main' }).label;
-    assert.equal(cut('x'.repeat(159) + '\u{1F600} end'), 'x'.repeat(159));
-    assert.equal(cut('x'.repeat(158) + '\u{1F600} end'), 'x'.repeat(158) + '\u{1F600}');
-    assert.equal(cut('x'.repeat(200)).length, 160);
+test('a card that changed after it was ticked stops both ways of adding it', async () => {
+    const { board, picker } = pickerHarness({ add: () => assert.fail('nothing may be sent') });
+    board.cardForTile = id => ({ id, key: `VB-AAAAA-${id.slice(1)}`, displayId: `VIBE-${id.slice(1)}`, title: id, boardId: 'main' });
+    const before = board.epics;
+    const nowAnEpic = { byEpic: new Map([...before.byEpic, ['c1', {}]]), byMember: before.byMember };
+    const nowInOne = { byEpic: before.byEpic, byMember: new Map([['c1', { epic: { card: { displayId: 'VIBE-2' } } }]]) };
+    for (const [epicId, after, reason] of [[null, nowAnEpic, 'it is an epic now.'], ['c3', nowAnEpic, 'it is an epic now.'], [null, nowInOne, 'it is in VIBE-2 now.']]) {
+        picker.reset();
+        picker.start(epicId && before.byEpic.get(epicId).card);
+        picker.toggle('c1', true);
+        board.epics = after;
+        await picker.finish();
+        assert.equal(board.app.toasts.at(-1)[1], `Untick VIBE-1 to go on: ${reason}`);
+        assert.deepEqual([board.opened.length, picker.active, picker.selected.size], [0, true, 1]);
+        board.epics = before;
+    }
 });
 
 test('adding to an epic sends only keys, once, and keeps the ticks when it fails', async () => {

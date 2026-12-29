@@ -40,10 +40,11 @@ public sealed partial class BoardStore
             : (await ResolveEpicsAsync(connection, transaction, card.ProjectPath, [(card.Id, epic.Items)], cancellationToken)).FirstOrDefault();
 
     /// <summary>The epics that list this card, on any local board. An epic in another project can only name it by its full key.</summary>
-    private static async Task<IReadOnlyList<BoardEpicRecord>> ReadEpicsListingAsync(SqliteConnection connection,
+    private static async Task<IReadOnlyList<BoardEpicRecord>> ReadEpicsListingAsync(SqliteConnection connection, SqliteTransaction? transaction,
         BoardCardRecord card, CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = $"""
             SELECT c.Id, c.Description, c.ProjectPath FROM BoardCards c
             WHERE c.DeletedUTC IS NULL AND c.Id <> $card AND {MentionsEpicSql}
@@ -64,7 +65,7 @@ public sealed partial class BoardStore
         }
         var listing = new List<BoardEpicRecord>();
         foreach (var (project, lists) in byProject)
-            listing.AddRange((await ResolveEpicsAsync(connection, null, project, lists, cancellationToken))
+            listing.AddRange((await ResolveEpicsAsync(connection, transaction, project, lists, cancellationToken))
                 .Where(epic => epic.Items.Any(item => item.Card?.Id == card.Id)));
         return listing;
     }
@@ -157,7 +158,7 @@ public sealed partial class BoardStore
     /// built from the text as it is now, so an agent's edit to the rest of the card is never lost.
     /// </summary>
     private static async Task<string> ApplyEpicEditAsync(SqliteConnection connection, SqliteTransaction transaction,
-        BoardCardRecord card, BoardEpicEdit edit, CancellationToken cancellationToken)
+        EpicTarget card, BoardEpicEdit edit, CancellationToken cancellationToken)
     {
         var epic = BoardEpics.Parse(card.Description) ?? new BoardEpicList(card.Description, [], "");
         var known = epic.Items.ToDictionary(item => item.Key, StringComparer.Ordinal);
@@ -181,8 +182,11 @@ public sealed partial class BoardStore
             // written there; one from another board or project is added by its key alone.
             items.Add(item with { Label = target?.BoardId == card.BoardId ? BoardEpics.LabelFor(target.Title) : written?.Label ?? "" });
         }
-        return BoardEpics.Write(epic with { Items = items });
+        return WithinLimit(BoardEpics.Write(epic with { Items = items }));
     }
+
+    /// <summary>The card whose list changes: a stored one, or one that is being created in this transaction.</summary>
+    private sealed record EpicTarget(string Id, string ProjectPath, string BoardId, string Description);
 
     // A key already on the list is taken exactly as it is written there, whatever its shape, so any row
     // can be moved or removed. A new one goes into the description, so it must be a real card key.
@@ -200,6 +204,19 @@ public sealed partial class BoardStore
         if (BoardKeys.TryParseStored(key, out var stored)) return stored;
         return BoardKeys.TryParse(key, out var prefix, out var number) ? BoardKeys.Format(prefix, number)
             : throw new BoardValidationException("Each card needs its key, such as VB-ABCDE-12.");
+    }
+
+    /// <summary>
+    /// An epic lists ordinary cards, so a card that is in one can't become one through the app. A list
+    /// someone writes into the text by hand is left as it is, and reads as two epics. A merge leaves out
+    /// the epic it retires (<paramref name="except"/>).
+    /// </summary>
+    private static async Task RequireUnlistedAsync(SqliteConnection connection, SqliteTransaction transaction,
+        BoardCardRecord card, CancellationToken cancellationToken, string? except = null)
+    {
+        var listing = await ReadEpicsListingAsync(connection, transaction, card, cancellationToken);
+        if (listing.FirstOrDefault(epic => epic.Card.Id != except) is { } epic)
+            throw new BoardValidationException($"{card.DisplayId} is in the epic {epic.Card.DisplayId}. Take it out of that one first.");
     }
 
     private static async Task RequireListableAsync(SqliteConnection connection, SqliteTransaction transaction,

@@ -130,9 +130,24 @@ public static partial class BoardEpics
         if (Parse(description) is not { } epic) return text;
         // A list pasted into the text joins the one that is there instead of hiding it.
         var typed = Parse(text) ?? Around(text, epic);
-        var items = epic.Items.Concat(typed.Items.Where(item => epic.Items.All(known => known.Key != item.Key))).ToList();
-        return Write(new(typed.Before, items, typed.After));
+        return Write(new(typed.Before, Joined(epic.Items, typed.Items), typed.After));
     }
+
+    /// <summary>
+    /// One card's text with another's under it, as a merge writes it. A description holds one list, so the
+    /// other card's rows join it; left in the text they would be a second list that nothing reads.
+    /// </summary>
+    public static string Merge(string description, string heading, string other)
+    {
+        var added = Parse(other);
+        var text = (description.Length == 0 ? "" : description + "\n\n") + heading + "\n" + (added is null ? other : TextOf(added));
+        if (added is null) return text;
+        var epic = Parse(text) ?? new BoardEpicList(text, [], "");
+        return Write(epic with { Items = Joined(epic.Items, added.Items) });
+    }
+
+    private static List<BoardEpicItem> Joined(IReadOnlyList<BoardEpicItem> items, IReadOnlyList<BoardEpicItem> more) =>
+        items.Concat(more.Where(item => items.All(known => known.Key != item.Key))).ToList();
 
     // The dialog shows the text above and below the list as one. The list stays where it was as long as
     // the text on one side of it is unchanged; otherwise it goes to the end.

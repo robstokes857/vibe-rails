@@ -272,7 +272,11 @@ public sealed record NewBoardCard(
     string WorkflowMode = BoardWorkflowModes.Manual,
     string? ManagerSelection = null,
     BaseLlmOptions? ManagerBaseLlmOptions = null,
-    string? DesktopAppName = null);
+    string? DesktopAppName = null)
+{
+    /// <summary>The cards picked for a new epic (VIBE-443). They are checked and written into the description as the card is created.</summary>
+    public IReadOnlyList<BoardEpicItem>? EpicCards { get; init; }
+}
 
 /// <summary>Partial update. Null = leave untouched. <see cref="ClearAssignee"/> / <see cref="ClearPoints"/> express "set to null".</summary>
 public sealed record BoardCardPatch(

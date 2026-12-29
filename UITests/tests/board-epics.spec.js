@@ -2,8 +2,8 @@ const { test, expect } = require('@playwright/test');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 
-// Epic cards (VIBE-443) on the real Board page with a synthetic API. The stand-in server reads and writes
-// lists with the page's own parser, which BoardEpicsTests.cs holds to the same cases as the real one.
+// Epic cards (VIBE-443) on the real Board page with a synthetic API. The stand-in server reads lists with
+// the page's own parser, which BoardEpicsTests.cs holds to the same cases as the real one.
 const LANES = [['backlog', 'Backlog', '#64748b'], ['ready', 'Ready', '#3b82f6'], ['progress', 'In Progress', '#8b5cf6'], ['review', 'Review', '#06b6d4'], ['done', 'Done', '#10b981']]
     .map(([id, name, color], position) => ({ id, name, color, position }));
 const card = (n, columnId, title, more = {}) => ({ id: `card-${n}`, key: `VB-AAAAA-${n}`, displayId: `VIBE-${n}`, boardId: 'main', isCurrentProject: true, title,
@@ -25,6 +25,13 @@ const CARDS = [
     card(396, 'backlog', 'Add Homebrew installation through a tap', { type: 'feature' }), card(441, 'review', 'Have agents move review-ready work', { type: 'bug' }),
     card(166, 'done', 'ADO board A: shared tracker helpers'), card(164, 'done', 'Performance and memory review')];
 const laneOf = item => LANES.find(lane => lane.id === item.columnId);
+
+/** The text the real server writes (BoardEpics.Write), without the special cases its own tests cover. */
+function writeEpic({ before = '', items = [], after = '' }) {
+    const line = (item, mark) => `${mark} !${item.key}${item.label ? ` ${item.label}` : ''}`;
+    const lines = [...items.filter(item => item.ordered).map((item, index) => line(item, `${index + 1}.`)), ...items.filter(item => !item.ordered).map(item => line(item, '-'))];
+    return [before.trimEnd(), lines.length ? `## Cards in this epic\n${lines.join('\n')}` : '', after.trim()].filter(Boolean).join('\n\n');
+}
 
 /** The Board's server, in memory: just the routes this page uses, with lists kept in the descriptions. */
 class FakeBoard {
@@ -69,15 +76,21 @@ class FakeBoard {
         this.lists.push(body);
         await this.hold; // A test keeps the answer back to act while a change is on its way.
         if (this.failing) return { status: 409, json: { error: this.failing } };
-        const parsed = this.lib.parseEpic(target.description) || { before: target.description, items: [], after: '' };
-        const items = (body.items || [...parsed.items, ...body.add]).map(({ key, ordered }) => ({ key, ordered, label: this.byKey(key)?.title || '' }));
-        target.description = this.lib.writeEpic({ ...parsed, items });
+        target.description = this.withList(target.description, items => body.items || [...items, ...body.add]);
         return { json: this.detail(target) };
     }
 
-    create(body) {
-        const saved = card(this.next++, body.columnId || 'ready', body.title, { ...body, columnId: body.columnId || 'ready' });
-        this.created.push(body);
+    withList(text, change) {
+        const parsed = this.lib.parseEpic(text) || { before: text, items: [], after: '' };
+        return writeEpic({ ...parsed, items: change(parsed.items).map(({ key, ordered }) => ({ key, ordered, label: this.byKey(key)?.title || '' })) });
+    }
+
+    async create({ epicCards = [], ...body }) {
+        this.created.push({ ...body, epicCards });
+        await this.hold;
+        if (this.failing) return { status: 400, json: { error: this.failing } };
+        const description = this.withList(body.description, items => [...items, ...epicCards.filter(({ key }) => !items.some(item => item.key === key))]);
+        const saved = card(this.next++, body.columnId || 'ready', body.title, { ...body, description, columnId: body.columnId || 'ready' });
         this.cards.unshift(saved);
         return { json: this.detail(saved) };
     }
@@ -86,7 +99,7 @@ class FakeBoard {
         const { epicText, ...fields } = body, target = this.find(id);
         this.saved.push(body);
         Object.assign(target, fields);
-        if (epicText !== undefined) target.description = this.lib.writeEpic({ before: epicText, items: this.lib.parseEpic(target.description)?.items || [] });
+        if (epicText !== undefined) target.description = writeEpic({ before: epicText, items: this.lib.parseEpic(target.description)?.items || [] });
         return { json: this.detail(target) };
     }
 
@@ -260,7 +273,9 @@ test('New epic card: tick across lanes and a search, keep the order, name it, an
     await save(page).click();
     await expect.poll(() => state.created.length).toBe(1);
     expect(state.created[0].type).toBe('feature');
-    expect(state.created[0].description).toBe('Ship it.\n\n## Cards in this epic\n1. !VB-AAAAA-208 Review requests D: reviewer desktop list\n2. !VB-AAAAA-396 Add Homebrew installation through a tap\n3. !VB-AAAAA-441 Have agents move review-ready work');
+    expect(state.created[0]).toMatchObject({ description: 'Ship it.', epicCards: [208, 396, 441].map(n => ({ key: `VB-AAAAA-${n}`, ordered: true })) });
+    await expect(page.locator('#board-card-title')).toHaveCount(0);
+    expect(state.find('card-443').description).toBe('Ship it.\n\n## Cards in this epic\n1. !VB-AAAAA-208 Review requests D: reviewer desktop list\n2. !VB-AAAAA-396 Add Homebrew installation through a tap\n3. !VB-AAAAA-441 Have agents move review-ready work');
     await expect(page.locator('[data-board-epic-pick]')).toBeHidden();
     await expect(block(page, 443)).toContainText('0 of 3 done');
     expect(state.errors).toEqual([]);
@@ -503,9 +518,8 @@ test('a new epic keeps its ticked cards beside a pasted list, and lists no other
     await page.locator('#board-card-title').fill('Pasted');
     await page.locator('[data-board-composer="description"] [data-board-composer-input]').fill('Goal.\n\n## Cards in this epic\n- !VB-AAAAA-207 C');
     await save(page).click();
-    await expect.poll(() => state.created.length).toBe(1);
-    expect(state.epicOf('card-443')).toBe('-208 -207');
-    expect(state.created[0].description.match(/## Cards in this epic/g)).toHaveLength(1);
+    await expect(page.locator('#board-card-title')).toHaveCount(0);
+    expect(state.epicOf('card-443')).toBe('-207 -208');
 });
 
 test('the Epics tab shows while a search has text, and the search is back with the lanes', async ({ page }) => {
@@ -577,4 +591,59 @@ test('text saved from a dialog that was open first keeps a list someone added si
     expect(state.saved).toEqual([{ epicText: 'Better text.' }]);
     expect(state.epicOf('card-207')).toBe('#396');
     expect(state.find('card-207').description).toMatch(/^Better text\./);
+});
+
+test('a card that is in an epic says so instead of becoming one', async ({ page }) => {
+    const state = await mount(page, { tab: 'lanes' });
+    await tile(page, 168).locator('.board-card-title').click();
+    await page.getByRole('button', { name: 'More actions' }).click();
+    await page.getByRole('button', { name: 'Make this an epic card' }).click();
+    await expect(page.getByText('VIBE-168 is in the epic VIBE-165. Take it out of that one first.')).toBeVisible();
+    await expect(page.locator('.board-epic-edit')).toHaveCount(0);
+    expect(state.lists).toEqual([]);
+});
+
+test('a ticked card that became an epic meanwhile has to be unticked first', async ({ page }) => {
+    const state = await mount(page);
+    await head(page).getByRole('button', { name: 'New epic card' }).click();
+    await tick(page, 208).check();
+    await tick(page, 207).check();
+    state.find('card-208').description = list('- !VB-AAAAA-396 Homebrew');
+    await page.evaluate(() => window.app.boardController.refresh());
+    await expect(tile(page, 208)).toContainText('This is an epic');
+    await page.getByRole('button', { name: 'Next: name the epic' }).click();
+    await expect(page.getByText('Untick VIBE-208 to go on: it is an epic now.')).toBeVisible();
+    await expect(page.locator('[data-epic-pick-list] li')).toHaveCount(2);
+    await page.getByRole('button', { name: /^Untick VIBE-208/ }).click();
+    await page.getByRole('button', { name: 'Next: name the epic' }).click();
+    await expect(page.locator('.board-epic-edit-row')).toHaveCount(1);
+});
+
+test('the list stays as it is while a new epic is being created, and is free again when that fails', async ({ page }) => {
+    const state = await mount(page);
+    await head(page).getByRole('button', { name: 'New epic card' }).click();
+    await tick(page, 208).check();
+    await tick(page, 207).check();
+    await page.getByRole('button', { name: 'Next: name the epic' }).click();
+    await page.locator('#board-card-title').fill('Slow');
+    let answer;
+    state.hold = new Promise(resolve => { answer = resolve; });
+    state.failing = 'VIBE-208 is an epic. An epic lists ordinary cards.';
+    await save(page).click();
+    await expect.poll(() => state.created.length).toBe(1);
+    const take = row(page, 207).getByRole('button', { name: /^Take/ });
+    await take.click();
+    await row(page, 207).getByRole('button', { name: /^Move/ }).press('ArrowUp');
+    await expect(page.locator('.board-epic-edit-row')).toHaveCount(2);
+    answer();
+    await expect(page.getByText(state.failing)).toBeVisible();
+    // Refused: the dialog, the ticks and the list are all still there to put right.
+    await take.click();
+    await expect(page.locator('.board-epic-edit-row')).toHaveCount(1);
+    state.failing = null;
+    await save(page).click();
+    await expect(page.locator('#board-card-title')).toHaveCount(0);
+    expect(state.epicOf('card-443')).toBe('-208');
+    expect(state.lists).toEqual([]);
+    expect(state.errors).toEqual([]);
 });

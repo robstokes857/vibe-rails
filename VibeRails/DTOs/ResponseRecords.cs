@@ -550,7 +550,9 @@ namespace VibeRails.DTOs
         string? BoardId = null,
         bool? Flagged = null, string? DisplayId = null, List<string>? LinkedCardIds = null,
         bool? AgentMade = null, string? AgentMadeBy = null, string? AgentMadeSessionId = null,
-        string? WorkflowMode = null, string? ManagerSelection = null, BaseLlmOptions? ManagerBaseLlmOptions = null);
+        string? WorkflowMode = null, string? ManagerSelection = null, BaseLlmOptions? ManagerBaseLlmOptions = null,
+        // The cards picked for a new epic (VIBE-443). The store checks them and writes the list into the description.
+        List<BoardEpicItemRequest>? EpicCards = null);
     public record UpdateBoardCardRequest(
         string? Title = null,
         string? ColumnId = null,

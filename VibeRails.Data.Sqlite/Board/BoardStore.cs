@@ -517,7 +517,7 @@ public sealed partial class BoardStore : IBoardStore
             LinkedCards = await ReadLinkedCardsAsync(connection, project, card.Id, cancellationToken, includeOtherProjects: true),
             PreviousWork = await ReadHandoffAsync(connection, card.Id, cancellationToken),
             Epic = await ReadEpicAsync(connection, null, card, cancellationToken),
-            InEpics = await ReadEpicsListingAsync(connection, card, cancellationToken),
+            InEpics = await ReadEpicsListingAsync(connection, null, card, cancellationToken),
             Research = await ReadResearchHistoryAsync(connection, null, card.Id, 1, cancellationToken)
         };
     }
@@ -617,6 +617,11 @@ public sealed partial class BoardStore : IBoardStore
         var displayId = card.DisplayId is not null || synced is not null
             ? await ResolveDisplayIdAsync(connection, transaction, project, column.BoardId, id, card.DisplayId ?? cardKey, synced is not null, keyNumber, cancellationToken)
             : await AllocateDisplayIdAsync(connection, transaction, project, column.BoardId, id, cancellationToken, keyNumber);
+
+        // The cards picked for a new epic follow the rules of every later change to its list.
+        if (card.EpicCards is { Count: > 0 } picked)
+            card = card with { Description = await ApplyEpicEditAsync(connection, transaction,
+                new(id, project, column.BoardId, card.Description), new BoardEpicEdit(Add: picked), cancellationToken) };
 
         // Who made it travels with the agent mark and nothing else, so a human card never names one.
         var agentMadeBy = card.AgentMade ? card.AgentMadeBy : null;
@@ -851,10 +856,17 @@ public sealed partial class BoardStore : IBoardStore
         else if (patch.EpicText is { } text)
             description = BoardEpics.WithText(description, text);
         else if (patch.Epic is { } edit)
-            description = await ApplyEpicEditAsync(connection, transaction, existing, edit, cancellationToken);
-        return description.Length <= BoardCardLimits.MaxDescriptionLength ? description
-            : throw new BoardValidationException($"Description is too long (max {BoardCardLimits.MaxDescriptionLength} characters).");
+        {
+            description = await ApplyEpicEditAsync(connection, transaction,
+                new(existing.Id, existing.ProjectPath, existing.BoardId, existing.Description), edit, cancellationToken);
+            if (BoardEpics.IsEpic(description) && !BoardEpics.IsEpic(existing.Description))
+                await RequireUnlistedAsync(connection, transaction, existing, cancellationToken);
+        }
+        return WithinLimit(description);
     }
+
+    private static string WithinLimit(string description) => description.Length <= BoardCardLimits.MaxDescriptionLength ? description
+        : throw new BoardValidationException($"Description is too long (max {BoardCardLimits.MaxDescriptionLength} characters).");
 
     // Remote history retains its existing soft-delete/restore protocol. Local confirmed deletion
     // uses the permanent path in BoardStore.CardDeletion.cs.

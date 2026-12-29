@@ -730,8 +730,9 @@ A paid action inside it that the hosted server refuses opens the prompt through 
 
 **Epic cards (VIBE-443).** An epic is a card whose description holds a `## Cards in this epic` list;
 the rules, and what the server does with it, are in the
-[Board guide](../Services/Board/AGENTS.md#epic-cards-vibe-443). `board-epics.js` parses and writes that
-text and works out who waits for whom. It mirrors `BoardEpics.cs`: change both, and the shared cases in
+[Board guide](../Services/Board/AGENTS.md#epic-cards-vibe-443). `board-epics.js` reads that
+text and works out who waits for whom. It never writes it: a new epic is created with `epicCards` and the
+server writes the list. The reader mirrors `BoardEpics.cs`: change both, and the shared cases in
 `Tests/Fixtures/board-epic-lists.json`, together. The first page of the Board carries `epics`, every epic
 with its cards whatever the filters are; tile excerpts never contain the list. `indexEpics`
 (`board-epic-tile.js`) lays the loaded cards over it, because their agents are polled, and

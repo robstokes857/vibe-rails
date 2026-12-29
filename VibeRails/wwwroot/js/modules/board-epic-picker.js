@@ -78,8 +78,10 @@ export class BoardEpicPicker {
     async finish() {
         if (!this.active || this.busy || !this.selected.size) return;
         const { epic, generation } = this;
+        const changed = this.changedTick();
+        if (changed) return this.board.app.showToast('Board', changed, 'warning');
         if (!epic) return this.nameEpic();
-        const items = [...this.selected.values()].map(card => epicItem(card, { ordered: this.ordered, boardId: epic.boardId }));
+        const items = [...this.selected.values()].map(card => epicItem(card, this.ordered));
         this.busy = true;
         this.render();
         try {
@@ -96,6 +98,15 @@ export class BoardEpicPicker {
         }
     }
 
+    /** Why a ticked card can't be added any more, or ''. Someone can make it an epic, or put it in one, after it was ticked. */
+    changedTick() {
+        for (const card of this.selected.values()) {
+            const reason = this.unavailable(card);
+            if (reason) return `Untick ${cardDisplayId(card)} to go on: it is ${this.board.epics.byEpic.has(card.id) ? 'an epic' : reason.replace('In ', 'in ')} now.`;
+        }
+        return '';
+    }
+
     /** Opens the dialog on the ticked cards. The ticks stay until the card is saved, so closing it comes back to them. */
     async nameEpic() {
         const { boardId } = this.board.state;
@@ -103,7 +114,7 @@ export class BoardEpicPicker {
         // This board's epics have no tick box. A search also finds other boards' cards, and those are looked up here.
         const elsewhere = cards.filter(card => card.boardId !== boardId);
         if (elsewhere.length && !await this.areOrdinary(elsewhere)) return;
-        const items = cards.map(card => ({ ...epicItem(card, { ordered: this.ordered, boardId }), card: this.board.epicCardFor(card) }));
+        const items = cards.map(card => ({ ...epicItem(card, this.ordered), card: this.board.epicCardFor(card) }));
         return this.board.openCardEditor(null, { epicItems: items });
     }
 

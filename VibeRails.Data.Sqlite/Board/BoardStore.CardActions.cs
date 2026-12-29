@@ -114,8 +114,9 @@ public sealed partial class BoardStore
                 text = text.Replace("attachment:" + oldId, "attachment:" + newId, StringComparison.Ordinal);
             return text;
         }
-        var description = target.Description + (target.Description.Length == 0 ? "" : "\n\n")
-            + $"Merged from {source.DisplayId} · {source.Title}\n" + Remap(source.Description);
+        var description = BoardEpics.Merge(target.Description, $"Merged from {source.DisplayId} · {source.Title}", Remap(source.Description));
+        if (BoardEpics.IsEpic(description) && !BoardEpics.IsEpic(target.Description))
+            await RequireUnlistedAsync(connection, transaction, target, cancellationToken, except: source.Id);
         if (description.Length > 100_000)
             throw new BoardValidationException("The merged description would exceed 100,000 characters. Shorten it before merging.");
 

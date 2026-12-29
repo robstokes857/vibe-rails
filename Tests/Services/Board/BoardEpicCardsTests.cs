@@ -188,6 +188,77 @@ public sealed class BoardEpicCardsTests : IDisposable
     }
 
     [Fact]
+    public async Task ANewEpicsCardsAreCheckedAndWrittenByTheStore()
+    {
+        var one = await CardAsync("One");
+        var two = await CardAsync("Two");
+        var nested = await CardAsync("Nested", description: List($"1. !{two.Key}"));
+        var foreign = await CardAsync("Private title", of: project + "-front");
+        CreateBoardCardRequest Request(string text, params (string Key, bool Ordered)[] cards) => new(Title: "Epic", Description: text, Type: "feature", EpicCards: Items(cards));
+
+        var created = await service.CreateCardAsync(project, Request("Goal.", (one.Key, true), (foreign.Key, false), (one.DisplayId, false)), Ct);
+        Assert.Equal($"Goal.\n\n## Cards in this epic\n1. !{one.Key} One\n- !{foreign.Key}", created.Description);
+        Assert.Equal(2, created.Epic!.Items.Count);
+        // A list pasted into the text joins the picked cards, and an open code block hides neither.
+        created = await service.CreateCardAsync(project, Request($"Goal.\n\n## Cards in this epic\n1. !{two.Key} Two\n\nNotes.", (one.Key, true)), Ct);
+        Assert.Equal($"Goal.\n\n## Cards in this epic\n1. !{two.Key} Two\n2. !{one.Key} One\n\nNotes.", created.Description);
+        Assert.Single((await service.CreateCardAsync(project, Request("```\nrun();", (one.Key, true)), Ct)).Epic!.Items);
+        Assert.Equal("Plain.", (await service.CreateCardAsync(project, Request("Plain."), Ct)).Description);
+
+        var before = (await store.GetCardsAsync(project, Ct)).Count;
+        foreach (var (key, reason) in new[] { (nested.Key, "is an epic"), ("VB-AAAAA-999", "Card not found"), ("nonsense", "needs its key") })
+            Assert.Contains(reason, (await Assert.ThrowsAsync<BoardValidationException>(() => service.CreateCardAsync(project, Request("Goal.", (one.Key, true), (key, true)), Ct))).Message);
+        await Assert.ThrowsAsync<BoardValidationException>(() => service.CreateCardAsync(project, Request(new string('x', BoardService.MaxDescriptionLength), (one.Key, true)), Ct));
+        Assert.Equal(before, (await store.GetCardsAsync(project, Ct)).Count);
+    }
+
+    [Fact]
+    public async Task ACardInAnEpicCantBecomeOneUntilItIsTakenOut()
+    {
+        var one = await CardAsync("One");
+        var two = await CardAsync("Two");
+        var epic = await CardAsync("Epic", description: List($"1. !{one.DisplayId}"));
+        var refused = await Assert.ThrowsAsync<BoardValidationException>(() => service.UpdateEpicAsync(project, one.Id, new(Items: Items((two.Key, true)), Expected: []), Ct));
+        Assert.Equal($"{one.DisplayId} is in the epic {epic.DisplayId}. Take it out of that one first.", refused.Message);
+        await Assert.ThrowsAsync<BoardValidationException>(() => service.UpdateEpicAsync(project, one.Id, Adding((two.Key, true)), Ct));
+        Assert.Equal("Work.", await TextAsync(one));
+
+        // Lists someone wrote by hand stay editable, so they can be put right.
+        await service.UpdateCardAsync(project, one.Id, new(Description: List($"- !{two.Key}")), Ct);
+        Assert.NotNull((await service.UpdateEpicAsync(project, one.Id, new(Items: Items((two.Key, true)), Expected: Items((two.Key, false))), Ct))!.Epic);
+        await service.UpdateEpicAsync(project, one.Id, new(Items: [], Expected: Items((two.Key, true))), Ct);
+        await service.UpdateEpicAsync(project, epic.Id, new(Items: [], Expected: Items((one.DisplayId, true))), Ct);
+        Assert.NotNull((await service.UpdateEpicAsync(project, one.Id, Adding((two.Key, true)), Ct))!.Epic);
+    }
+
+    [Fact]
+    public async Task MergingEpicsKeepsTheCardsOfBoth()
+    {
+        var one = await CardAsync("One");
+        var two = await CardAsync("Two");
+        var three = await CardAsync("Three");
+        var from = await CardAsync("From", description: $"Its goal.\n\n## Cards in this epic\n1. !{two.Key} Two\n2. !{three.Key} Three\n\nIts note.");
+        var into = await CardAsync("Into", description: List($"1. !{one.Key} One", $"- !{two.Key} Two"));
+        var merged = await service.MergeCardsAsync(project, from.Id, into.Id, Ct);
+        Assert.Equal([(one.Key, true), (three.Key, true), (two.Key, false)], merged!.Epic!.Items.OrderByDescending(item => item.Ordered).Select(item => (item.Key, item.Ordered)));
+        Assert.EndsWith($"\n\nMerged from {from.DisplayId} · From\nIts goal.\n\nIts note.", merged.Description);
+        Assert.Single(merged.Description.Split("## Cards in this epic").Skip(1));
+
+        // An epic can go into a card it lists itself, but not into a card another epic lists.
+        var own = await CardAsync("Own", description: List($"- !{three.Key}"));
+        await Assert.ThrowsAsync<BoardValidationException>(() => service.MergeCardsAsync(project, own.Id, one.Id, Ct));
+        Assert.NotNull(await store.FindCardAsync(project, own.Id, Ct));
+        var plain = await CardAsync("Plain", description: "Do this:\n```\nrun();");
+        var small = await CardAsync("Small", description: List($"1. !{plain.Key}", $"2. !{three.Key}"));
+        merged = await service.MergeCardsAsync(project, small.Id, plain.Id, Ct);
+        Assert.Equal([three.Key], merged!.Epic!.Items.Select(item => item.Key));
+        // Ordinary cards merge as they always have.
+        var a = await CardAsync("A", description: "First.");
+        var b = await CardAsync("B", description: "Second.");
+        Assert.Equal($"First.\n\nMerged from {b.DisplayId} · B\nSecond.", (await service.MergeCardsAsync(project, b.Id, a.Id, Ct))!.Description);
+    }
+
+    [Fact]
     public async Task ReplacingTheListNeedsTheListItReplaces()
     {
         var one = await CardAsync("One");

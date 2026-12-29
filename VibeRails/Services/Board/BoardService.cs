@@ -432,7 +432,7 @@ public sealed partial class BoardService(
             AgentMade: request.AgentMade == true && author?.Kind == BoardAuthor.AgentKind,
             AgentMadeBy: request.AgentMadeBy, AgentMadeSessionId: request.AgentMadeSessionId,
             WorkflowMode: workflowMode, ManagerSelection: managerSelection, ManagerBaseLlmOptions: managerOptions,
-            DesktopAppName: desktopAppName), cancellationToken, author);
+            DesktopAppName: desktopAppName) { EpicCards = ToEpicItems(request.EpicCards) }, cancellationToken, author);
         return (await GetCardAsync(projectPath, card.Id, cancellationToken))!;
     }
 

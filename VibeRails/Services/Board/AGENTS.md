@@ -260,7 +260,7 @@ is no table, column or card type: a new epic is saved as `feature`, because the 
 five types, and descriptions already sync, share and back up. Where a listed card stands is read from its
 lane, so nothing keeps an epic up to date and listed cards are never written.
 
-- `BoardEpics` (Abstractions) is the one reader and writer; `board-epics.js` mirrors it. A list inside a
+- `BoardEpics` (Abstractions) is the one writer, and the reader `board-epics.js` mirrors. A list inside a
   fenced code block is an example. Never test for an epic with a string search: SQL may use
   `DescriptionLikePattern` to find descriptions worth parsing, and the parser decides.
 - `BoardEpicProgress` and `BoardLaneNames` decide done, dropped and waiting from lane names. "Not done",
@@ -269,7 +269,10 @@ lane, so nothing keeps an epic up to date and listed cards are never written.
 - `BoardEpics.Write` closes a code block left open above the list, or the list would become part of it.
 - Keys resolve through `BoardStore.Epics.cs`: a full stored key in any local project, a short key or
   display ID in the epic's own. A deleted card stays listed as not found and holds nobody up.
-- Change a list with `BoardCardPatch.Epic` (`PUT /api/v1/board/cards/{card}/epic`): adding never conflicts,
+- An epic lists ordinary cards. Every structured change checks that in its write transaction: a new row
+  can't be an epic, and a card that is in one can't become one. A list written into the text by hand is not checked.
+- A merge joins the two cards' lists (`BoardEpics.Merge`), because only the first list in a description counts.
+- Create one with `epicCards` beside the text (`NewBoardCard.EpicCards`). Change a list with `BoardCardPatch.Epic` (`PUT /api/v1/board/cards/{card}/epic`): adding never conflicts,
   replacing needs the list it replaces, as the card was shown: `ShownItems` leaves out a second spelling of
   one card and the epic itself on both sides of that comparison. A key already on the list is taken as
   written, even one no card can have, so any row can be removed. Change the text with `EpicText`. Both work inside the card's write

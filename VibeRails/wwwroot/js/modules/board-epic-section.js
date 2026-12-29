@@ -76,13 +76,14 @@ export class EpicSection {
         this.openCard = openCard;
         this.showError = showError;
         this.onChange = onChange;
+        this.busy = this.locked = false;
         this.lifetime = new AbortController();
         host.innerHTML = sectionHtml();
         this.picker = new CardSearchPicker(host, {
             search: async (query, options) => (await search(query, options)).filter(found => found.id !== card.id
                 && !this.items.some(item => item.key === found.key || item.card?.id === found.id)),
             onSelect: found => void this.addCard(found),
-            isActive: () => !this.busy,
+            isActive: () => !this.held,
             currentBoardId: card.boardId,
             action: 'Add',
             searchOnEmpty: false,
@@ -120,8 +121,20 @@ export class EpicSection {
         if (focused) this.focusGrip(focused);
     }
 
+    /** The list as a request sends it. */
+    get cards() { return wire(this.items); }
+
+    /** True while the list can't be changed: a change is being saved, or the card is being created with it. */
+    get held() { return this.busy || this.locked; }
+
+    /** The dialog is creating the card with this list, so it stays as it is until that is done. */
+    lock(locked) {
+        this.locked = locked;
+        this.showHeld();
+    }
+
     change(items) {
-        if (this.busy || sameItems(wire(items), wire(this.items))) {
+        if (this.held || sameItems(wire(items), wire(this.items))) {
             this.render();
             return Promise.resolve(true);
         }
@@ -164,8 +177,13 @@ export class EpicSection {
 
     setBusy(busy) {
         this.busy = busy;
-        this.host.classList.toggle('is-saving', busy);
-        this.sortables?.forEach(sortable => sortable.option('disabled', busy));
+        this.showHeld();
+    }
+
+    showHeld() {
+        if (this.disposed) return;
+        this.host.classList.toggle('is-saving', this.held);
+        this.sortables?.forEach(sortable => sortable.option('disabled', this.held));
     }
 
     async addCard(found) {
@@ -176,13 +194,13 @@ export class EpicSection {
         this.host.querySelector('[data-board-link-status]').textContent = '';
         // A card joins the way the list is kept: into the order when every card has a place in it.
         const ordered = this.items.length > 0 && this.items.every(item => item.ordered);
-        await this.change([...this.items, { ...epicItem(found, { ordered, boardId: this.card.boardId }), card: listedCard(found) }]);
+        await this.change([...this.items, { ...epicItem(found, ordered), card: listedCard(found) }]);
         if (!this.disposed) input.focus();
     }
 
     onClick(event) {
         const { epicOpenCard, epicRemove, epicOrderAll } = event.target.closest('button')?.dataset || {};
-        if (this.busy) return;
+        if (this.held) return;
         if (epicOpenCard) this.openCard(epicOpenCard);
         else if (epicRemove) {
             void this.change(this.items.filter(item => item.key !== epicRemove));
@@ -197,7 +215,7 @@ export class EpicSection {
         const key = event.target.dataset?.epicGrip;
         if (!key || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
         event.preventDefault();
-        if (this.busy) return;
+        if (this.held) return;
         void this.change(moveItem(this.items, key, event.key === 'ArrowUp' ? -1 : 1)).then(() => this.focusGrip(key));
         this.focusGrip(key);
     }

@@ -44,7 +44,7 @@ import { BoardEpicPicker } from './board-epic-picker.js';
 import { BoardEpicsTab } from './board-epics-tab.js';
 import { EPIC_CHIP, epicMemberHtml, epicTileHtml, indexEpics } from './board-epic-tile.js';
 import { EpicSection, epicMembershipHtml, listedCard } from './board-epic-section.js';
-import { descriptionText, epicDescription } from './board-epics.js';
+import { descriptionText, parseEpic } from './board-epics.js';
 import { BoardPicker, openBoardOrderManager } from './board-picker.js';
 import { boardBrandLogo, boardTracker, cardTracker, trackerLabel } from './board-brand.js';
 import { BoardLaneAgents } from './board-lane-agents.js';
@@ -2284,6 +2284,11 @@ export class BoardController {
 
     makeEpic(editor) {
         if (editor._boardEpic) return;
+        const [member] = editor._boardCard.inEpics || [];
+        if (member) {
+            this.app.showToast('Board', `${cardDisplayId(editor._boardCard)} is in the epic ${cardDisplayId(member.epic)}. Take it out of that one first.`, 'warning');
+            return;
+        }
         this.mountEpicSection(editor, []);
         editor.querySelector('#board-epic-add')?.focus();
     }
@@ -3350,12 +3355,13 @@ export class BoardController {
 
     /**
      * The description field. A saved card sends the text it shows, without a list, as `epicText`: the server
-     * puts it around the list the card has by then, so a save never undoes someone else's change to it.
+     * puts it around the list the card has by then, so a save never undoes someone else's change to it. A new
+     * epic sends its cards beside the text, and the server checks them and writes the list.
      */
     readDescription(editor) {
         const text = editor.querySelector('[data-board-composer="description"] [data-board-composer-input]')?.value ?? '';
         if (this.cardIdFromEditor(editor)) return { epicText: text };
-        return { description: editor._boardEpic ? epicDescription(text, editor._boardEpic.items) : text };
+        return { description: text, ...(editor._boardEpic ? { epicCards: editor._boardEpic.cards } : {}) };
     }
 
     validateCardTitle(editor, payload) {
@@ -3403,6 +3409,7 @@ export class BoardController {
         const payload = this.readCardForm(editor);
         if (!this.validateCardTitle(editor, payload)) return;
         editor._boardSaving = true;
+        editor._boardEpic?.lock(true);
         let saved = null;
         try {
             const cardId = this.cardIdFromEditor(editor);
@@ -3415,6 +3422,7 @@ export class BoardController {
                 editor.dataset.cardId = saved.id;
                 this.epicPicker.created(editor._boardEpic);
                 if (editor._boardCard) Object.assign(editor._boardCard, saved);
+                this.showCreatedEpic(editor, saved);
                 this.app.showToast('Board', `Created ${cardDisplayId(saved)}.`, 'success');
             }
             const pending = editor._boardCard?.pendingAttachments || [];
@@ -3450,7 +3458,16 @@ export class BoardController {
                 : error?.message || 'Failed to save the card.', saved ? 'warning' : 'error');
         } finally {
             editor._boardSaving = false;
+            editor._boardEpic?.lock(false);
         }
+    }
+
+    /** The dialog stays open when an attachment of a new card fails. It goes on from the list and text the server stored. */
+    showCreatedEpic(editor, saved) {
+        if (!editor._boardEpic) return;
+        editor._boardEpic.update(saved.epic?.items || []);
+        const input = editor.querySelector('[data-board-composer="description"] [data-board-composer-input]');
+        if (input && parseEpic(input.value)) input.value = descriptionText(saved.description);
     }
 
     // "Start work": the server opens a terminal tab for the assignee with the card

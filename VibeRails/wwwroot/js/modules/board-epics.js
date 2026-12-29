@@ -3,8 +3,6 @@
 // where each card stands is read from its lane. BoardEpics.cs holds the same rules on the server; both
 // are tested against Tests/Fixtures/board-epic-lists.json, so change them together.
 
-export const EPIC_HEADING = 'Cards in this epic';
-
 const HEADING_RE = /^ {0,3}#{1,6}[ \t]+cards in this epic[ \t]*#*[ \t]*$/i;
 // Backticks after the opening ones make it inline code on one line, not a block.
 const FENCE_RE = /^ {0,3}(`{3,}(?!.*`)|~{3,})(.*)$/;
@@ -17,12 +15,6 @@ function fenceAfter(open, line) {
     if (!mark) return null;
     if (!open) return mark[1];
     return mark[1][0] === open[0] && mark[1].length >= open.length && !mark[2].trim() ? '' : open;
-}
-
-// A block left open would swallow the list written under it, and the card would stop being an epic.
-function closeFence(text) {
-    const open = text.split(/\r\n?|\n/).reduce((fence, line) => fenceAfter(fence, line) ?? fence, '');
-    return open ? `${text}\n${open}` : text;
 }
 
 function readItems(lines, heading) {
@@ -56,43 +48,14 @@ export function parseEpic(description) {
     return null;
 }
 
-/** The description again: the card's own text around the list. No cards leaves an ordinary card. */
-export function writeEpic({ before = '', items = [], after = '' }) {
-    const line = (item, mark) => `${mark} !${item.key}${item.label ? ` ${item.label}` : ''}`;
-    const list = [
-        ...items.filter(item => item.ordered).map((item, index) => line(item, `${index + 1}.`)),
-        ...items.filter(item => !item.ordered).map(item => line(item, '-'))
-    ];
-    return [list.length ? closeFence(before.trimEnd()) : before.trimEnd(), list.length ? `## ${EPIC_HEADING}\n${list.join('\n')}` : '', after.replace(/^\n+/, '').trimEnd()]
-        .filter(Boolean).join('\n\n');
-}
-
-/** A new epic's description: its text around the ticked cards. A list pasted into the text joins them instead of hiding them. */
-export function epicDescription(text, items) {
-    const typed = parseEpic(text) || { before: text, items: [], after: '' };
-    return writeEpic({ ...typed, items: [...items, ...typed.items.filter(item => !items.some(known => known.key === item.key))] });
-}
-
 /** What the card dialog's description field shows: an epic's own text. Its list has a section of its own. */
 export function descriptionText(description) {
     const epic = parseEpic(description);
-    return epic ? writeEpic({ ...epic, items: [] }) : description || '';
+    return epic ? [epic.before.trimEnd(), epic.after.replace(/^\n+/, '').trimEnd()].filter(Boolean).join('\n\n') : description || '';
 }
 
-const MAX_LABEL = 160;
-
-/** A title as the text after its key: one line, cut without splitting a character that takes two units, such as an emoji. */
-function labelFor(title) {
-    const line = String(title || '').replace(/\s+/g, ' ').trim();
-    if (line.length <= MAX_LABEL) return line;
-    return line.slice(0, /[\uD800-\uDBFF]/.test(line[MAX_LABEL - 1]) ? MAX_LABEL - 1 : MAX_LABEL).trimEnd();
-}
-
-/** A card as a list item. A description can be shared, so only a card on the epic's own board gets its title written there. */
-export function epicItem(card, { ordered = false, boardId = null } = {}) {
-    return { key: String(card.key || '').toUpperCase(), ordered,
-        label: card.boardId === boardId ? labelFor(card.title) : '' };
-}
+/** A card as a new row of a list. The server writes the text, with the card's title when it is on the same board. */
+export const epicItem = (card, ordered = false) => ({ key: String(card.key || '').toUpperCase(), ordered, label: '' });
 
 // BoardLaneNames.cs has the same words.
 const NOT_DOING = ['cancel', 'notdoing', 'wontdo', 'willnotdo', 'wontfix', 'willnotfix', 'notplanned',
