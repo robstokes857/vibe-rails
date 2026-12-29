@@ -71,6 +71,35 @@ public class DesktopFlagsTests
         Assert.Equal((2, 2), (handler.SizeCalls, handler.ImageCalls));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PrefetchCannotExtendEitherFlagPastAnIndependentSwitchOff(bool disableSize)
+    {
+        using var handler = new FlagServer(true, true);
+        var flags = handler.Client();
+        var ct = TestContext.Current.CancellationToken;
+        Assert.Equal((true, true), await flags.SnapshotAsync(true, ct));
+
+        // The hosted cache still has the previous pair. A prefetch must not renew it for 15 minutes.
+        handler.Time.Now += TimeSpan.FromMinutes(13);
+        handler.MaxAge = TimeSpan.FromMinutes(2);
+        Assert.Equal((true, true), await flags.SnapshotAsync(true, ct));
+        await flags.SettledAsync().WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal((true, true), await flags.SnapshotAsync(true, ct));
+        Assert.Equal((2, 2), (handler.SizeCalls, handler.ImageCalls));
+
+        handler.Size = !disableSize;
+        handler.Images = disableSize;
+        handler.Time.Now += TimeSpan.FromMinutes(2);
+        handler.MaxAge = TimeSpan.FromMinutes(15);
+        // At the original deadline neither expired value can be served while the refresh runs.
+        Assert.Equal((false, false), await flags.SnapshotAsync(true, ct));
+        await flags.SettledAsync().WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal((!disableSize, disableSize), await flags.SnapshotAsync(true, ct));
+        Assert.Equal((3, 3), (handler.SizeCalls, handler.ImageCalls));
+    }
+
     /// <summary>
     /// Review of VIBE-421: a failed read was retried every 30 s, each time on a request that then
     /// waited up to the 3 s timeout. A failure now answers "off" at once, and its retry runs behind

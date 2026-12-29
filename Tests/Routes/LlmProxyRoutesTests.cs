@@ -464,6 +464,7 @@ public class LlmProxyRoutesTests
                 upstreamHandler.RequestBody,
                 [.. savingsStore.Records],
                 [.. exchanges.Records],
+                exchanges.SpoolBytes,
                 [.. events]);
         }
         finally
@@ -480,6 +481,7 @@ public class LlmProxyRoutesTests
         byte[] UpstreamBody,
         List<(string Provider, int BytesBefore, int BytesAfter)> SavingsRecords,
         List<LlmProxyExchange> Exchanges,
+        long? SpoolBytes,
         List<AppEvent> Events);
 
     private sealed class StubProxySettingsService(LlmProxySettings settings)
@@ -491,8 +493,14 @@ public class LlmProxyRoutesTests
     private sealed class RecordingExchangeSink : ILlmProxyExchangeSink
     {
         public List<LlmProxyExchange> Records { get; } = [];
+        public long? SpoolBytes { get; private set; }
 
-        public void Record(LlmProxyExchange exchange) => Records.Add(exchange);
+        public void Record(LlmProxyExchange exchange)
+        {
+            // The last reader releases the delete-on-close file before the test receives the result.
+            SpoolBytes = exchange.Spool?.Length;
+            Records.Add(exchange);
+        }
     }
 
     // Keeps the sink adapter off the real state.db: these tests assert relay/event behavior, not
@@ -597,14 +605,16 @@ public class LlmProxyRoutesTests
                 requestContent: content, flags: flags)));
         Assert.Equal(HttpStatusCode.OK, results[0].StatusCode);
         Assert.Equal(exact.Hash, results[0].UpstreamBody);
-        Assert.NotNull(Assert.Single(results[0].Exchanges).Spool);
+        Assert.Equal((long)limit, results[0].SpoolBytes);
+        var spool = Assert.IsType<SpoolBody>(Assert.Single(results[0].Exchanges).Spool);
+        Assert.True(spool.Released);
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, results[1].StatusCode);
         Assert.Contains($"{mib} MiB", results[1].ResponseBody);
         Assert.Contains("Compact", results[1].ResponseBody);
         Assert.Equal(0, results[1].UpstreamCallCount);
         Assert.Equal(413, Assert.Single(results[1].Exchanges).StatusCode);
+        Assert.Null(results[1].SpoolBytes);
         Assert.Equal(1, handler.SizeCalls);
-        Assert.True(results[0].Exchanges[0].Spool!.Released);
         TestContext.Current.TestOutputHelper!.WriteLine($"Peak process working set {System.Diagnostics.Process.GetCurrentProcess().PeakWorkingSet64 / 1048576} MiB");
     }
 
