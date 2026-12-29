@@ -2,6 +2,7 @@ using System.Net;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using VibeRails;
+using VibeRails.Services.Board.Research;
 using VibeRails.Services.Board.Sync;
 using VibeRails.Services.Integrations.VibeCodeRemote;
 using Xunit;
@@ -16,6 +17,17 @@ namespace Tests;
 /// </summary>
 public sealed class MapRegisterServicesHandlerTests
 {
+    [Fact]
+    public void BoardResearchNamedClient_OverridesTheDefaultHundredSecondTimeout()
+    {
+        var services = new ServiceCollection();
+        MapRegisterServices.Register(services, ["--web"], "http://127.0.0.1:12345");
+        using var provider = services.BuildServiceProvider();
+        using var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(BoardResearchClient.ClientName);
+
+        Assert.Equal(TimeSpan.FromSeconds(120), client.Timeout);
+    }
+
     [Fact]
     public void BoardSyncNamedClient_UsesTheNoRedirectPrimaryHandler()
     {

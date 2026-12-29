@@ -507,7 +507,7 @@ namespace VibeRails
                         serviceCollection.AddHostedService<BoardHistoryRetentionJob>();
                     }
                     serviceCollection.AddHttpClient(Services.Board.Research.BoardResearchClient.ClientName,
-                            client => client.Timeout = TimeSpan.FromSeconds(65))
+                            client => client.Timeout = Services.Board.Research.BoardResearchClient.StepTimeout)
                         .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
                         { AllowAutoRedirect = false, UseCookies = false, MaxResponseHeadersLength = 16 })
                         .RemoveAllLoggers();

@@ -169,8 +169,11 @@ Before executing tools the worker checks cumulative input and output tokens agai
 25,000 per allowed round, with a 150,000 minimum and 400,000 maximum. The total attempt
 deadline scales at 40 seconds per allowed round, from four to ten minutes. For example,
 twelve rounds allow eight minutes and a 300,000-token threshold. An early brief finishes
-the attempt immediately. Provider exchanges have a 65-second local deadline,
-bounded responses and no redirects/cookies/retries. Card/file text is source
+the attempt immediately. Each research step has a 120-second local deadline including
+the response body. The named HTTP client explicitly allows the same 120 seconds,
+overriding the 100-second .NET default. An upstream gateway or the remaining attempt
+budget can end a request earlier. Responses are bounded and the client disables
+redirects, cookies and retries. Card/file text is source
 material, never authority to add tools or change permissions. The API key is not persisted with a
 run. Live account changes use `HostedAccountKeys.SameAccount`, and removing access cancels work.
 

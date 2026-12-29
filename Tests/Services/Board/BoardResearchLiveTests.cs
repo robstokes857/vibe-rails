@@ -38,7 +38,7 @@ public sealed class BoardResearchLiveTests(ITestOutputHelper output)
         var directory = Path.Combine(Path.GetTempPath(), "board-research-live-" + Guid.NewGuid().ToString("N"));
         // The same primary handler settings as MapRegisterServices.
         using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, MaxResponseHeadersLength = 16 })
-        { Timeout = TimeSpan.FromSeconds(65) };
+        { Timeout = BoardResearchClient.StepTimeout };
         var client = new BoardResearchClient(http, () => settings, new HostedAccountKeys(directory), log: (level, line) => Note($"[{level}] {line}"));
         var fingerprint = client.AccountFingerprint()!;
         try

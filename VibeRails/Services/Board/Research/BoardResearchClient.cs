@@ -86,6 +86,8 @@ public sealed partial class BoardResearchClient(HttpClient http, Func<Settings>?
 {
     /// <summary>The named HTTP client registration used by research.</summary>
     public const string ClientName = "board-research";
+    /// <summary>Deadline for one research step, including reading the response body.</summary>
+    public static readonly TimeSpan StepTimeout = TimeSpan.FromSeconds(120);
     private const string Endpoint = "https://viberails.ai/api/v1/board-research/step";
     private readonly Func<Settings> readSettings = settings ?? Config.LoadFresh;
     private readonly HostedAccountKeys accountKeys = accounts ?? HostedAccountKeys.BesideStateDatabase();
@@ -113,8 +115,8 @@ public sealed partial class BoardResearchClient(HttpClient http, Func<Settings>?
         if (!current.RemoteAccess || string.IsNullOrWhiteSpace(current.ApiKey)
             || !accountKeys.SameAccount(accountFingerprint, HostedAccountKeys.Fingerprint(current.ApiKey)))
             throw new InvalidOperationException("Research account is unavailable.");
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(65));
+        using var timeout = new CancellationTokenSource(StepTimeout, clock);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
         var body = JsonSerializer.Serialize(request, (request.Sources is null ? ResearchJson.Default : SourceJson).ResearchRequest);
         if (System.Text.Encoding.UTF8.GetByteCount(body) > 8 * 1024 * 1024)
             throw new InvalidOperationException("Research request was over the size limit.");

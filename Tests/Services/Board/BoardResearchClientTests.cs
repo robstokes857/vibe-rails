@@ -4,6 +4,7 @@ using VibeRails.Services.Board.Research;
 using VibeRails.Services.Integrations.VibeCodeRemote;
 using VibeRails.Utils;
 using Xunit;
+using TimerClock = Tests.Services.Terminal.AgentSessionEndSchedulerTests.TimerClock;
 
 namespace Tests.Services.Board;
 
@@ -12,6 +13,40 @@ public sealed partial class BoardResearchClientTests : IDisposable
     private readonly string directory = Path.Combine(Path.GetTempPath(), "board-research-client-" + Guid.NewGuid().ToString("N"));
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
     private static ResearchRequest Request => new(new("VB-ABCDE-1", "Task", "Details", "task"), []);
+
+    [Theory]
+    [InlineData(119, false)]
+    [InlineData(120, false)]
+    [InlineData(1, true)]
+    public async Task StepAllowsTwoMinutesUnlessTheCallerCancelsFirst(int seconds, bool cancel)
+    {
+        var clock = new TimerClock();
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        using var handler = new StepHandler(() =>
+        {
+            clock.Advance(seconds);
+            if (cancel) caller.Cancel();
+        });
+        using var http = new HttpClient(handler) { Timeout = BoardResearchClient.StepTimeout };
+        var client = new BoardResearchClient(http, () => new Settings { RemoteAccess = true, ApiKey = "test-only-key" }, new(directory), clock);
+
+        var step = client.StepAsync(client.AccountFingerprint()!, Request, caller.Token);
+        if (cancel || seconds >= 120)
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => step);
+        else
+            Assert.Equal("Result", (await step).Brief);
+    }
+
+    private sealed class StepHandler(Action beforeReply) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            beforeReply();
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            { Content = JsonContent.Create(new ResearchResponse([], "Result", 10, 2)) });
+        }
+    }
 
     [Fact]
     public async Task SendsOnlyToFixedOriginWithHeaderKeyAndRejectsAccountChange()
