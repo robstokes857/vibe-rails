@@ -2,7 +2,7 @@
 
 Research runs automatically for new cards created by people or agents. A linked viberails.ai account with
 remote access and an open root backend are required. There is no Board switch or Pro requirement.
-The new and saved card editors explain that selected card details, project and Board
+The new-card editor explains that selected card details, project and Board
 context, attachments, related discussion and relevant text files go through viberails.ai to
 OpenAI. viberails.ai retains the exchanges. All eligible cards, including imported issues,
 can use working files, other projects and personal folders when the relay supports sources.

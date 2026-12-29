@@ -5194,15 +5194,7 @@
                     color: var(--tone-active-fg);
                     font-weight: 600;
                 }
-                .board-research-actions {
-                    display: flex;
-                    flex-wrap: wrap;
-                    align-items: center;
-                    gap: var(--space-2) var(--space-3);
-                    margin-top: var(--space-2);
-                }
-                .board-research-actions summary { cursor: pointer; }
-                .board-research-actions summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+                .board-research [data-research-request] { margin-top: var(--space-2); }
                 .board-research-findings:not(:empty) { margin-top: 0.6rem; }
 
                 /* Research history (VIBE-410): who changed the research, when and how much, with the

@@ -1,6 +1,6 @@
 # Web UI Frontend
 
-`board-research.js` supplies the source disclosure in the new and saved card editors and mounts
+`board-research.js` supplies the source disclosure only in the new-card editor and mounts
 the saved card's Research section. Keep research out of Board settings. Every eligible card, including an
 import, can use uncommitted files, other projects and personal folders. Research skips files
 ignored by Git and protected paths. Keep the disclosure clear about selected text, attachments,
@@ -28,8 +28,6 @@ response includes `requestToken` only when a fresh round is available. Send it u
 `dueUtc`, including for **Retry now**. The section, badge and More actions menu share a submission guard. Recheck
 status after a request, a saved edit, a research version change or a change in agent
 activity. Preserve drafts and earlier findings through queued, running and failed attempts.
-Keep the source disclosure available whenever the Research section is visible, even when
-there is no action to offer.
 
 Research is shown once (VIBE-409), in a section directly under the description. The card response
 carries it as `card.research` (`latest`: the newest version with its author, time, text and

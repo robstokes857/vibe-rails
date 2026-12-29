@@ -115,7 +115,7 @@ their existing exclusions.
 With a linked account and an open desktop, research runs automatically on new cards created
 by people or agents. This includes hosted cards after sync and items pulled from Jira or
 Azure DevOps. There is no Board switch or Pro requirement. Keep research out of Board settings.
-In the card editor, explain that
+In the new-card editor, explain that
 selected card details, project and Board context, attachments, related discussion and relevant text
 files go through viberails.ai to OpenAI. VibeRails retains these exchanges. Research can read
 uncommitted files, other projects and personal folders for all eligible cards, including imports.
@@ -132,8 +132,8 @@ and dispose requests when the editor closes.
 In the desktop Research section, offer one secondary action for an eligible saved card.
 Use **Research now** for a first request (including an older card), **Research again** for
 existing findings, and **Retry research** after a final failure. During the automatic retry
-countdown, **Retry now** shortens that wait. Keep the source disclosure available and make
-clear that requests use saved content. Hide duplicate actions once queued or running.
+countdown, **Retry now** shortens that wait. Requests use the saved card. Show the source
+disclosure only when creating a card. Hide duplicate actions once queued or running.
 Keep the current findings and History visible during a refresh and if it fails.
 
 On the desktop, **More actions** offers **Research** for an eligible card that has never

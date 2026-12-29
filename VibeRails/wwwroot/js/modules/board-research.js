@@ -1,7 +1,6 @@
 const base = '/api/v1/board';
 const options = signal => ({ signal, showLoading: false, preferErrorResponseMessage: true });
 
-// Keep the source disclosure consistent in the new and saved card editors.
 const researchSources = 'Research can read uncommitted files, other projects and personal folders for every eligible card, including imports. '
     + 'It skips files ignored by Git and protected paths. '
     + 'Vibe Rails sends selected card details, project and Board context, attachments, related discussion and relevant text files to OpenAI through viberails.ai, which retains these exchanges. '
@@ -36,13 +35,7 @@ export function researchStamp(card) {
 export const researchSectionMarkup = (view = '') => `<section class="board-block board-research" data-card-research data-research-view="${view === 'findings' || view === 'removed' ? view : ''}"${view ? '' : ' hidden'}>
     <h3 class="board-block-label">Research</h3>
     <p class="board-editor-muted" data-research-status role="status" aria-live="polite"></p>
-    <div class="board-research-actions">
-        <button type="button" class="btn btn-sm btn-secondary" data-research-request hidden></button>
-        <details class="board-editor-muted">
-            <summary>Research uses the saved card. What gets shared?</summary>
-            <p class="mt-1 mb-0">A linked viberails.ai account is required. ${researchSources}</p>
-        </details>
-    </div>
+    <button type="button" class="btn btn-sm btn-secondary" data-research-request hidden></button>
     <div class="board-research-findings" data-research-findings></div>
     <details class="board-research-history" data-research-history hidden>
         <summary><span data-research-history-label>History</span></summary>

@@ -48,13 +48,7 @@ for (const width of [1440, 390]) {
         await expect(status).toHaveText('Research starts once the description has at least 20 characters.');
         // The saved description is still too short, even while editing a longer draft.
         await expect(editor.locator('[data-research-request]')).toBeHidden();
-        const disclosure = section.getByText('Research uses the saved card. What gets shared?');
-        const sources = section.getByText(/A linked viberails\.ai account is required/);
-        await expect(disclosure).toBeVisible();
-        await disclosure.press('Enter');
-        await expect(sources).toBeVisible();
-        await expect(sources).toContainText('uncommitted files, other projects and personal folders');
-        await expect(sources).toContainText('OpenAI through viberails.ai, which retains these exchanges');
+        await expect(section).not.toContainText(/What gets shared\?|uncommitted files/);
         const badge = page.locator('.modal-header [data-research-badge]');
         await expect(badge).toHaveCount(0);
         research = { state: 'queued', progress: { state: 'queued', dueUtc: new Date(Date.now() + 15000).toISOString() } };
@@ -66,9 +60,6 @@ for (const width of [1440, 390]) {
         await expect(status).toContainText('Step 3 · 2 sources read');
         await expect(status).toHaveCSS('font-weight', '600');
         await expect(editor.locator('[data-research-request]')).toBeHidden();
-        await expect(sources).toBeVisible();
-        await disclosure.press('Enter');
-        await expect(sources).toBeHidden();
         await expect(badge).toHaveText(/^Researching step 3 · 1:\d\d$/);
         await editor.locator('.board-editor-scroll').evaluate(scroll => { scroll.scrollTop = scroll.scrollHeight; });
         await expect(badge).toBeInViewport({ ratio: 1 });
@@ -95,7 +86,6 @@ for (const width of [1440, 390]) {
         await expect(badge).toHaveText('Research complete');
         await expect(status).toHaveText('Research complete. Check these findings against your current working files. Used 200 input and 40 output tokens.');
         await expect(status).not.toHaveCSS('font-weight', '600');
-        await expect(disclosure).toBeVisible();
         await expect(findings.locator('.board-comment-author')).toHaveText('Card research');
         await expect(section.locator('[data-research-history]')).toBeHidden();
         await expect(findings.locator('h2')).toHaveText(['Findings', 'Starting points']);
@@ -150,8 +140,7 @@ test('card research on demand queues one saved card and resumes progress on reop
     const section = page.locator('[data-card-research]');
     const request = section.locator('[data-research-request]');
     await expect(request).toHaveText('Research now');
-    await section.getByText('Research uses the saved card.', { exact: false }).press('Enter');
-    await expect(section.getByText(/A linked viberails.ai account/)).toBeVisible();
+    await expect(section.locator('summary:visible')).toHaveCount(0);
     const width = (await request.boundingBox()).width;
     await request.press('Enter');
     await expect(request).toBeDisabled();
@@ -159,7 +148,7 @@ test('card research on demand queues one saved card and resumes progress on reop
     expect((await request.boundingBox()).width).toBeCloseTo(width, 0);
     release();
     await expect(request).toBeHidden();
-    await expect(section.getByText(/A linked viberails\.ai account is required/)).toBeVisible();
+    await expect(section.locator('[data-research-status]')).toContainText('Research is queued');
     await expect(tile.locator('[data-research-badge]')).toHaveText('Research queued');
     await page.evaluate(() => window.app.closeModal());
     saved.researchProgress = { state: 'running', step: 2, sourceCount: 1, startedUtc: new Date().toISOString() };
@@ -544,14 +533,13 @@ for (const width of [1440, 390]) {
         expect(deleteBox.x + deleteBox.width, 'Delete is inside the entry').toBeLessThanOrEqual(entryBox.x + entryBox.width + 1);
         expect(deleteBox.x).toBeGreaterThanOrEqual(entryBox.x);
         await expect(section.locator('[data-research-status]')).toHaveText('Check these findings against your current working files.');
-        await expect(section.getByText('Research uses the saved card. What gets shared?')).toBeVisible();
         // Research an agent saved shows even on an ineligible card, and never in the thread.
         await expect(editor.locator('[data-board-comments]')).not.toContainText('board-sync.cs');
         await expect(editor.locator('[data-board-count="comments"]')).toHaveText('1');
 
         // History is closed until asked for, and reads nothing before that.
         const history = section.locator('[data-research-history]');
-        await expect(history.locator('> summary')).toHaveText('History · 3 changes');
+        await expect(section.locator('summary:visible')).toHaveText(['History · 3 changes']);
         await expect(history).not.toHaveAttribute('open', '');
         expect(historyReads).toBe(0);
         await history.locator('> summary').click();

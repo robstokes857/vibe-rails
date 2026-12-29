@@ -41,15 +41,13 @@ test('the section is visible at once when the card has something to draw, and Hi
     assert.match(researchSectionMarkup('removed'), /data-card-research data-research-view="removed">/);
     // Only the two known views reach the markup.
     assert.match(researchSectionMarkup('"><script>'), /data-research-view="">/);
-    for (const html of [researchSectionMarkup(), researchSectionMarkup('findings')]) {
+    for (const html of [researchSectionMarkup(), researchSectionMarkup('findings'), researchSectionMarkup('removed')]) {
         assert.match(html, /data-research-status role="status" aria-live="polite"/);
         assert.match(html, /data-research-findings/);
         assert.match(html, /<details class="board-research-history" data-research-history hidden>\s*<summary><span data-research-history-label>History<\/span><\/summary>/);
         assert.match(html, /data-research-history-list/);
         assert.match(html, /<button type="button"[^>]+data-research-request hidden>/);
-        assert.match(html, /<details class="board-editor-muted">\s*<summary>Research uses the saved card/);
-        assert.match(html, /uncommitted files, other projects and personal folders/);
-        assert.match(html, /to OpenAI through viberails\.ai, which retains these exchanges/);
+        assert.doesNotMatch(html, /What gets shared\?|linked viberails\.ai account is required|uncommitted files/);
         assert.doesNotMatch(html, /data-research-brief|<details[^>]* open/);
     }
     const source = readFileSync('VibeRails/wwwroot/js/modules/board-research.js', 'utf8');
@@ -135,18 +133,16 @@ test('research an agent saved reads as findings even where automatic research ne
     assert.match(researchStatusText({ state: 'stale', reason: 'research_changed' }, 'findings'), /newer version was kept/);
 });
 
-test('new and saved card editors disclose research sources and retention without a switch', () => {
-    assert.match(newCardResearchMarkup(), /linked account, Vibe Rails automatically researches/);
-    assert.match(researchSectionMarkup(), /linked viberails\.ai account is required/);
-    for (const notice of [researchSectionMarkup(), newCardResearchMarkup()]) {
-        assert.match(notice, /uncommitted files, other projects and personal folders/);
-        assert.match(notice, /every eligible card, including imports/);
-        assert.match(notice, /skips files ignored by Git and protected paths/);
-        assert.match(notice, /project and Board context, attachments/);
-        assert.match(notice, /relevant text files to OpenAI through viberails\.ai, which retains these exchanges/);
-        assert.match(notice, /Board members can see synced findings/);
-        assert.doesNotMatch(notice, /<input|role="switch"|\bPro\b|App settings/);
-    }
+test('the new-card editor discloses research sources and retention without a switch', () => {
+    const notice = newCardResearchMarkup();
+    assert.match(notice, /linked account, Vibe Rails automatically researches/);
+    assert.match(notice, /uncommitted files, other projects and personal folders/);
+    assert.match(notice, /every eligible card, including imports/);
+    assert.match(notice, /skips files ignored by Git and protected paths/);
+    assert.match(notice, /project and Board context, attachments/);
+    assert.match(notice, /relevant text files to OpenAI through viberails\.ai, which retains these exchanges/);
+    assert.match(notice, /Board members can see synced findings/);
+    assert.doesNotMatch(notice, /<input|role="switch"|\bPro\b|App settings/);
 });
 
 test('research status reports attachment changes and project moves', () => {
