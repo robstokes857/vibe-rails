@@ -81,11 +81,11 @@ export class BoardEpicPicker {
         const changed = this.changedTick();
         if (changed) return this.board.app.showToast('Board', changed, 'warning');
         if (!epic) return this.nameEpic();
-        const items = [...this.selected.values()].map(card => epicItem(card, this.ordered));
+        const items = [...this.selected.values()].map(card => ({ key: card.key, ordered: this.ordered, cardId: card.id }));
         this.busy = true;
         this.render();
         try {
-            await this.add(epic.id, items.map(({ key, ordered }) => ({ key, ordered })));
+            await this.add(epic.id, items);
             if (generation !== this.generation) return;
             this.reset();
             this.board.app.showToast('Board', `Added ${items.length} ${items.length === 1 ? 'card' : 'cards'} to ${cardDisplayId(epic)}.`, 'success');

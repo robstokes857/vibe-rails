@@ -115,7 +115,7 @@ public sealed partial class BoardStore
             return text;
         }
         var description = await WithoutMergedCardsAsync(connection, transaction,
-            BoardEpics.Append(target.Description, $"Merged from {source.DisplayId} · {source.Title}\n{Remap(source.Description)}"), source, target, cancellationToken);
+            BoardEpics.Merge(target.Description, $"Merged from {source.DisplayId} · {source.Title}", Remap(source.Description)), source, target, cancellationToken);
         if (BoardEpics.IsEpic(description) && !BoardEpics.IsEpic(target.Description))
             await RequireUnlistedAsync(connection, transaction, target, cancellationToken, except: source.Id);
         if (description.Length > 100_000)

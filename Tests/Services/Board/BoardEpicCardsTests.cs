@@ -295,6 +295,53 @@ public sealed class BoardEpicCardsTests : IDisposable
     }
 
     [Fact]
+    public async Task AnOlderCardOfAnotherProjectIsNeverListedAsTheOneWithItsNumberHere()
+    {
+        var here = await CardAsync("Here");
+        var there = await CardAsync("There", of: project + "-front");
+        var modern = await CardAsync("Modern", of: project + "-front");
+        // Two projects from before permanent keys: both have a VB-1.
+        await SqlAsync($"UPDATE BoardProjectKeys SET Prefix = 'VB'; UPDATE BoardCards SET CardKey = NULL, DisplayId = NULL WHERE Id IN ('{here.Id}', '{there.Id}');");
+        BoardEpicItemRequest Picked(BoardCardRecord card, string key) => new(key, false, card.Id);
+        async Task RefusedAsync(Func<Task> change) =>
+            Assert.Equal("VB-1 \"There\" is an older card without a permanent ID, so only an epic in its own project can list it.",
+                (await Assert.ThrowsAsync<BoardValidationException>(change)).Message);
+
+        var epic = await CardAsync("Epic");
+        await RefusedAsync(() => service.UpdateEpicAsync(project, epic.Id, new(Add: [Picked(there, "VB-1")]), Ct));
+        await RefusedAsync(() => service.UpdateEpicAsync(project, epic.Id, new(Items: [Picked(there, "VB-1")], Expected: []), Ct));
+        await RefusedAsync(() => service.CreateCardAsync(project, new(Title: "New", EpicCards: [Picked(there, "VB-1")]), Ct));
+        var saved = await service.UpdateEpicAsync(project, epic.Id, new(Add: [Picked(here, "VB-1"), Picked(modern, modern.Key)]), Ct);
+        Assert.Equal([here.Id, modern.Id], saved!.Epic!.Items.Select(item => item.Card!.Id));
+        Assert.DoesNotContain("card_", saved.Description);
+        await RefusedAsync(() => service.UpdateEpicAsync(project, epic.Id, new(Add: [Picked(there, "VB-1")]), Ct)); // Even beside its namesake.
+    }
+
+    [Fact]
+    public async Task AnEpicKeepsItsCardsWhenItMovesToAnotherProject()
+    {
+        var one = await CardAsync("One");
+        var older = await CardAsync("Older");
+        var destination = await LaneAsync("Ready", project + "-front");
+        var board = (await store.GetColumnsAsync(project + "-front", Ct))[0].BoardId;
+        var decoy = await CardAsync("Decoy", of: project + "-front");
+        await SqlAsync($"UPDATE BoardProjectKeys SET Prefix = 'VB'; UPDATE BoardCards SET CardKey = NULL, DisplayId = NULL WHERE Id = '{older.Id}'; UPDATE BoardCards SET DisplayId = 'VB-77' WHERE Id = '{one.Id}';");
+        var epic = await CardAsync("Epic", description: List("1. !VB-77 One", "2. !VB-2 Older", "- !VB-900 Gone"));
+
+        var refused = await Assert.ThrowsAsync<BoardValidationException>(() => service.MoveCardAsync(project, epic.Id, new BoardCardMoveRequest(destination, BoardId: board), Ct));
+        Assert.Contains("\"Older\" is an older card without a permanent ID", refused.Message);
+        Assert.EndsWith("Take it out before you move the epic.", refused.Message);
+        await service.UpdateEpicAsync(project, epic.Id, new(Items: Items(("VB-77", true), ("VB-900", false)), Expected: Items(("VB-77", true), ("VB-2", true), ("VB-900", false))), Ct);
+        var moved = (await service.MoveCardAsync(project, epic.Id, new BoardCardMoveRequest(destination, BoardId: board), Ct))!.Card;
+        Assert.Equal($"Goal.\n\n## Cards in this epic\n1. !{one.Key} One", moved.Description);
+        Assert.Equal([one.Id], moved.Epic!.Items.Select(item => item.Card!.Id));
+        Assert.NotEqual(decoy.Id, one.Id);
+        // Text without a list, and a list of permanent keys, move as they are.
+        var plain = await CardAsync("Plain", description: "Just  text. ");
+        Assert.Equal(await TextAsync(plain), (await service.MoveCardAsync(project, plain.Id, new BoardCardMoveRequest(destination, BoardId: board), Ct))!.Card.Description);
+    }
+
+    [Fact]
     public async Task ReplacingTheListNeedsTheListItReplaces()
     {
         var one = await CardAsync("One");

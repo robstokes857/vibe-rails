@@ -450,7 +450,8 @@ namespace VibeRails.DTOs
     public record BoardEpicDto(BoardEpicCardDto Card, IReadOnlyList<BoardEpicItemDto> Items);
     /// <summary>A card's place in an epic: its number out of the ordered cards (null for any time), the card it waits for and the one waiting for it.</summary>
     public record BoardEpicMembershipDto(BoardEpicCardDto Epic, int? Number, int OrderedCount, BoardEpicCardDto? WaitsFor, BoardEpicCardDto? Next);
-    public record BoardEpicItemRequest(string? Key = null, bool Ordered = false);
+    /// <summary>CardId is the card a person picked for a new row. The store refuses the row when its key leads to another card.</summary>
+    public record BoardEpicItemRequest(string? Key = null, bool Ordered = false, string? CardId = null);
     /// <summary>Add puts cards at the end of an epic's list. Items replaces the list, and only while it still reads as Expected.</summary>
     public record UpdateBoardEpicRequest(List<BoardEpicItemRequest>? Add = null, List<BoardEpicItemRequest>? Items = null, List<BoardEpicItemRequest>? Expected = null);
     public record BoardLinkedCardDto(string Id, string Key, string Title, string BoardId, string BoardName, string ColumnId, string ColumnName, string? DisplayId = null, string? ProjectPath = null, bool IsCurrentProject = true);

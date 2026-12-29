@@ -273,6 +273,9 @@ lane, so nothing keeps an epic up to date and listed cards are never written.
   can't be an epic, and a card that is in one can't become one. A list written into the text by hand is not checked.
 - Text put under a description, by a merge or an agent's `descriptionAppend`, joins its list to the one that is
   there (`BoardEpics.Append`), because only the first list counts. A merge leaves out rows for the two cards themselves under any of their names. No write leaves a card listing itself.
+- The text can only name a card by its key, and a card from before permanent keys (`VB-12`) means another card, or
+  none, in a different project. Pickers therefore send the picked card's ID with a new row and the store refuses a
+  key that leads elsewhere. An epic that moves to another project gets permanent keys for its rows, or stays.
 - Create one with `epicCards` beside the text (`NewBoardCard.EpicCards`). Change a list with `BoardCardPatch.Epic` (`PUT /api/v1/board/cards/{card}/epic`): adding never conflicts,
   replacing needs the list it replaces, as the card was shown: `ShownItems` leaves out a second spelling of
   one card and the epic itself on both sides of that comparison. A key already on the list is taken as

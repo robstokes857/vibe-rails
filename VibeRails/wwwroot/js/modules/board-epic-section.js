@@ -45,6 +45,8 @@ export const listedCard = card => ({ id: card.id, key: card.key, displayId: card
 
 const sameItems = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 const wire = items => items.map(({ key, ordered }) => ({ key, ordered }));
+// A new row says which card was picked, because an older card's key can mean another one in this project.
+const wireNew = (items, known) => items.map(({ key, ordered, card }) => known.some(item => item.key === key) || !card ? { key, ordered } : { key, ordered, cardId: card.id });
 
 /** One step up or down. Past either end of the ordered cards, a card gains or loses its place in the order. */
 export function moveItem(items, key, step) {
@@ -124,7 +126,7 @@ export class EpicSection {
     }
 
     /** The list as a request sends it. */
-    get cards() { return wire(this.items); }
+    get cards() { return wireNew(this.items, []); }
 
     /** True while the list can't be changed: a change is being saved, or the dialog is saving, starting or merging the card with it. */
     get held() { return this.busy || this.isHeld(); }
@@ -146,7 +148,7 @@ export class EpicSection {
         this.render();
         this.setBusy(true);
         try {
-            this.items = await this.save(wire(items), wire(before)) ?? items;
+            this.items = await this.save(wireNew(items, before), wire(before)) ?? items;
             this.onChange();
             return true;
         } catch (error) {

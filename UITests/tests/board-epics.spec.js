@@ -129,7 +129,10 @@ class FakeBoard {
         return { json: { cards, activeAutomationColumnIds: [], changeToken: 'same' } };
     }
 
-    local(id) { return { json: { card: this.detail(this.find(id) || this.elsewhere.find(item => item.id === id)), isCurrentProject: true, boardName: 'VibeRails', columns: LANES } }; }
+    local(id) {
+        const card = this.find(id) || this.elsewhere.find(item => item.id === id);
+        return { json: { card: this.detail(card), isCurrentProject: card.isCurrentProject, boardName: 'VibeRails', columns: LANES } };
+    }
 
     /** Routes in match order; `id` is the first group and `body` the request's JSON. */
     routes() {
@@ -274,7 +277,7 @@ test('New epic card: tick across lanes and a search, keep the order, name it, an
     await save(page).click();
     await expect.poll(() => state.created.length).toBe(1);
     expect(state.created[0].type).toBe('feature');
-    expect(state.created[0]).toMatchObject({ description: 'Ship it.', epicCards: [208, 396, 441].map(n => ({ key: `VB-AAAAA-${n}`, ordered: true })) });
+    expect(state.created[0]).toMatchObject({ description: 'Ship it.', epicCards: [208, 396, 441].map(n => ({ key: `VB-AAAAA-${n}`, ordered: true, cardId: `card-${n}` })) });
     await expect(page.locator('#board-card-title')).toHaveCount(0);
     expect(state.find('card-443').description).toBe('Ship it.\n\n## Cards in this epic\n1. !VB-AAAAA-208 Review requests D: reviewer desktop list\n2. !VB-AAAAA-396 Add Homebrew installation through a tap\n3. !VB-AAAAA-441 Have agents move review-ready work');
     await expect(page.locator('[data-board-epic-pick]')).toBeHidden();
@@ -294,7 +297,7 @@ test('Add cards sends only the ticks, and a refused request keeps them', async (
     state.failing = null;
     await page.getByRole('button', { name: 'Add 2 cards' }).click();
     await expect(block(page, 442)).toContainText('0 of 5 done');
-    expect(state.lists.at(-1)).toEqual({ add: [{ key: 'VB-AAAAA-207', ordered: false }, { key: 'VB-AAAAA-209', ordered: false }] });
+    expect(state.lists.at(-1)).toEqual({ add: [207, 209].map(n => ({ key: `VB-AAAAA-${n}`, ordered: false, cardId: `card-${n}` })) });
     await page.locator('[data-epic-add="card-442"]').click();
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(page.locator('[data-epic-add="card-442"]')).toBeFocused();
@@ -693,4 +696,37 @@ test('a list that appears while the card is being saved waits too', async ({ pag
     answer();
     await expect(page.locator('#board-card-title')).toHaveCount(0);
     expect(state.lists).toEqual([]);
+});
+
+test('an older card of another project is refused by name, and one with a permanent ID is taken', async ({ page }) => {
+    const state = await mount(page);
+    const older = { ...card(1, 'ready', 'Older shop card'), id: 'shop-1', key: 'VB-1', displayId: 'VB-1', boardId: 'shop', isCurrentProject: false };
+    state.elsewhere.push(older, { ...older, id: 'shop-2', key: 'VB-CCCCC-2', displayId: 'SHOP-2', title: 'Newer shop card' });
+    const refusal = page.getByText('VB-1 "Older shop card" is an older card without a permanent ID, so only an epic in its own project can list it.').last();
+    await head(page).getByRole('button', { name: 'New epic card' }).click();
+    await page.locator('[data-board-search]').fill('shop card');
+    const box = id => page.locator(`[data-board-search-results] [data-board-card-select="${id}"]`);
+    await box('shop-1').check();
+    await box('shop-2').check();
+    await page.getByRole('button', { name: 'Next: name the epic' }).click();
+    await expect(refusal).toBeVisible();
+    await box('shop-1').uncheck();
+    await page.getByRole('button', { name: 'Next: name the epic' }).click();
+    // The dialog's own search, before the epic is saved.
+    await page.locator('#board-epic-add').fill('Older');
+    await page.locator('[data-board-epic-section]').getByRole('button', { name: /^Add VB-1/ }).click();
+    await expect(page.locator('.board-epic-edit-row')).toHaveCount(1);
+    await expect(refusal).toBeVisible();
+    await page.locator('#board-card-title').fill('Shop work');
+    await save(page).click();
+    await expect(page.locator('#board-card-title')).toHaveCount(0);
+    expect(state.created[0].epicCards).toEqual([{ key: 'VB-CCCCC-2', ordered: false, cardId: 'shop-2' }]);
+    // A saved epic says which card was picked and leaves the rest to the server.
+    await block(page, 442).getByRole('button', { name: /^Edit/ }).click();
+    await page.locator('#board-epic-add').fill('Older');
+    await page.locator('[data-board-epic-section]').getByRole('button', { name: /^Add VB-1/ }).click();
+    await expect.poll(() => state.lists.length).toBe(1);
+    expect(state.lists[0].items.at(-1)).toEqual({ key: 'VB-1', ordered: false, cardId: 'shop-1' });
+    expect(state.lists[0].items[0]).toEqual({ key: 'VRF-BBBBB-110', ordered: true });
+    expect(state.errors).toEqual([]);
 });

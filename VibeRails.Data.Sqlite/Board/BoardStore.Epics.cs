@@ -169,6 +169,8 @@ public sealed partial class BoardStore
             throw new BoardConflictException("This epic's list changed while you were editing it. Check it and try again.");
         var wanted = WantedItems(known, shown, edit);
         var added = await FindEpicCardsAsync(connection, transaction, card.ProjectPath, wanted.Select(item => item.Key).Where(key => !known.ContainsKey(key)), cancellationToken);
+        foreach (var picked in (edit.Items ?? edit.Add ?? []).Where(item => item.PickedCardId is not null))
+            await RequirePickedAsync(connection, transaction, picked, known.ContainsKey(picked.Key) ? cards.GetValueOrDefault(picked.Key) : added.GetValueOrDefault(NewItemKey(picked.Key)), cancellationToken);
         var items = new List<BoardEpicItem>(wanted.Count);
         var listed = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in wanted)
@@ -181,6 +183,41 @@ public sealed partial class BoardStore
             // A description can be shared with other people. Only a card on the same board gets its title
             // written there; one from another board or project is added by its key alone.
             items.Add(item with { Label = target?.BoardId == card.BoardId ? BoardEpics.LabelFor(target.Title) : written?.Label ?? "" });
+        }
+        return WithinLimit(BoardEpics.Write(epic with { Items = items }));
+    }
+
+    /// <summary>
+    /// The text can only name a card by its key, and a card from before permanent keys has one that means
+    /// another card, or none, in any project but its own. Picking such a card is refused instead of listing the other one.
+    /// </summary>
+    private static async Task RequirePickedAsync(SqliteConnection connection, SqliteTransaction transaction,
+        BoardEpicItem item, BoardEpicCardRecord? found, CancellationToken cancellationToken)
+    {
+        if (found?.Id == item.PickedCardId) return;
+        var picked = (await ReadEpicCardsAsync(connection, transaction, "c.Id", [item.PickedCardId!], cancellationToken)).GetValueOrDefault(item.PickedCardId!);
+        throw new BoardValidationException(picked is null ? $"Card not found: {item.Key}" : NoPermanentKey(picked));
+    }
+
+    private static string NoPermanentKey(BoardEpicCardRecord card) =>
+        $"{card.DisplayId} \"{BoardEpics.LabelFor(card.Title)}\" is an older card without a permanent ID, so only an epic in its own project can list it.";
+
+    /// <summary>
+    /// An epic's description for another project. Short keys and display IDs mean other cards there, so each
+    /// row gets its card's permanent key, and a dead row that could come to life as one of them is left out.
+    /// </summary>
+    private static async Task<string> PortableEpicAsync(SqliteConnection connection, SqliteTransaction transaction,
+        BoardCardRecord card, string project, CancellationToken cancellationToken)
+    {
+        if (BoardEpics.Parse(card.Description) is not { } epic || epic.Items.All(item => BoardKeys.TryParseStored(item.Key, out _))) return card.Description;
+        var cards = await FindEpicCardsAsync(connection, transaction, project, epic.Items.Select(item => item.Key), cancellationToken);
+        var items = new List<BoardEpicItem>(epic.Items.Count);
+        foreach (var row in ShownItems(card.Id, epic.Items, cards))
+        {
+            if (BoardKeys.TryParseStored(row.Item.Key, out _)) items.Add(row.Item);
+            else if (row.Card is not null)
+                items.Add(BoardKeys.TryParseStored(row.Card.Key, out var key) ? row.Item with { Key = key }
+                    : throw new BoardValidationException(NoPermanentKey(row.Card) + " Take it out before you move the epic."));
         }
         return WithinLimit(BoardEpics.Write(epic with { Items = items }));
     }

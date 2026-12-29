@@ -28,7 +28,7 @@ public sealed partial class BoardService
 
     // Keys already on the list come back exactly as the list has them; the store checks the shape of new ones.
     private static List<BoardEpicItem>? ToEpicItems(IReadOnlyList<BoardEpicItemRequest>? items) =>
-        items?.Select(item => new BoardEpicItem(item?.Key?.Trim().ToUpperInvariant() ?? "", item?.Ordered ?? false)).ToList();
+        items?.Select(item => new BoardEpicItem(item?.Key?.Trim().ToUpperInvariant() ?? "", item?.Ordered ?? false) { PickedCardId = item?.CardId }).ToList();
 
     /// <summary>Which of these epics' cards an agent is on now. Only this project's sessions and desktop apps are known.</summary>
     private async Task<HashSet<string>> GetLiveEpicCardsAsync(string projectPath, IEnumerable<BoardEpicRecord> epics, CancellationToken cancellationToken)

@@ -2279,8 +2279,11 @@ export class BoardController {
     /** An epic lists ordinary cards. The server checks a saved epic; a draft's list is checked as it is made. */
     async requireOrdinaryCard(added) {
         if (!added) return;
-        const { card } = await BoardApi.getLocalBoardCardAsync(added.id);
+        const { card, isCurrentProject } = await BoardApi.getLocalBoardCardAsync(added.id);
         if (card?.epic) throw new Error(`${cardDisplayId(card)} is an epic. An epic lists ordinary cards.`);
+        // PREFIX-RANDOM-12 is permanent. An older card's PREFIX-12 means another card here, or none.
+        if (isCurrentProject === false && card.key.split('-').length < 3)
+            throw new Error(`${cardDisplayId(card)} "${card.title}" is an older card without a permanent ID, so only an epic in its own project can list it.`);
     }
 
     /**

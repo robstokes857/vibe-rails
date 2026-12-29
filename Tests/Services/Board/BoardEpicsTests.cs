@@ -105,6 +105,24 @@ public sealed class BoardEpicsTests
         Assert.Equal("First.", BoardEpics.Append("", "First."));
     }
 
+    [Theory]
+    [InlineData("```")]
+    [InlineData("~~~~")]
+    public void AnAppendedExampleInsideAnOpenCodeBlockStaysAnExample(string fence)
+    {
+        const string list = "## Cards in this epic\n1. !VB-BBBBB-2 Two";
+        var open = $"An example:\n{fence}\nfirst";
+        Assert.Equal($"{open}\n\n{list}\n{fence}", BoardEpics.Append(open, $"{list}\n{fence}"));
+        Assert.False(BoardEpics.IsEpic(BoardEpics.Append(open, $"{list}\n{fence}")));
+        // The same after a real list, and a real list once the addition has closed the block.
+        var epic = $"## Cards in this epic\n1. !VB-AAAAA-1 One\n\n{open}";
+        Assert.Equal(["VB-AAAAA-1"], BoardEpics.Parse(BoardEpics.Append(epic, $"{list}\n{fence}"))!.Items.Select(item => item.Key));
+        Assert.Equal(["VB-AAAAA-1", "VB-BBBBB-2"], BoardEpics.Parse(BoardEpics.Append(epic, $"last\n{fence}\n\n{list}"))!.Items.Select(item => item.Key));
+        // A merge joins two documents, so the first one's open block ends before the second one's list.
+        Assert.Equal($"{open}\n{fence}\n\nMerged from VIBE-2 · Two\nGoal.\n\n{list}", BoardEpics.Merge(open, "Merged from VIBE-2 · Two", $"Goal.\n\n{list}"));
+        Assert.Equal($"{open}\n\nMerged from VIBE-2 · Two\nPlain.", BoardEpics.Merge(open, "Merged from VIBE-2 · Two", "Plain."));
+    }
+
     [Fact]
     public void ATitleBecomesOneShortLine()
     {

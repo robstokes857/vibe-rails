@@ -4,7 +4,11 @@ using System.Text.RegularExpressions;
 namespace VibeRails.Services.Board;
 
 /// <summary>One line of an epic's list: the card key as written, whether its place in the order matters, and the text after the key.</summary>
-public sealed record BoardEpicItem(string Key, bool Ordered, string Label = "");
+public sealed record BoardEpicItem(string Key, bool Ordered, string Label = "")
+{
+    /// <summary>The card a person picked for a new row, to check the key against. It is never written into the text.</summary>
+    public string? PickedCardId { get; init; }
+}
 
 /// <summary>A description split around its list. <see cref="Before"/> and <see cref="After"/> are the card's own text.</summary>
 public sealed record BoardEpicList(string Before, IReadOnlyList<BoardEpicItem> Items, string After);
@@ -47,11 +51,13 @@ public static partial class BoardEpics
     public static bool IsEpic(string? description) => Parse(description) is not null;
 
     /// <summary>The description's first list, or null when it holds none. A list inside a fenced block is an example.</summary>
-    public static BoardEpicList? Parse(string? description)
+    public static BoardEpicList? Parse(string? description) => Parse(description, fence: null);
+
+    /// <summary><paramref name="fence"/> is the code block that is already open where this text starts.</summary>
+    private static BoardEpicList? Parse(string? description, string? fence)
     {
         if (string.IsNullOrEmpty(description) || !description.Contains(Heading, StringComparison.OrdinalIgnoreCase)) return null;
         var lines = Lines(description);
-        string? fence = null;
         for (var start = 0; start < lines.Length; start++)
         {
             if (ReadFence(lines[start], ref fence)) continue;
@@ -76,11 +82,13 @@ public static partial class BoardEpics
     }
 
     // A block left open would swallow the list written under it, and the card would stop being an epic.
-    private static string CloseFence(string text)
+    private static string CloseFence(string text) => OpenFence(text) is { } fence ? text + "\n" + fence : text;
+
+    private static string? OpenFence(string text)
     {
         string? fence = null;
         foreach (var line in Lines(text)) ReadFence(line, ref fence);
-        return fence is null ? text : text + "\n" + fence;
+        return fence;
     }
 
     private static (List<BoardEpicItem> Items, int Last) ReadItems(string[] lines, int heading)
@@ -134,18 +142,23 @@ public static partial class BoardEpics
     }
 
     /// <summary>
-    /// A description with more text under it, from an agent or a merged card. A description holds one list, so
-    /// rows in the addition join it; left in the text they would be a second list that nothing reads.
+    /// A description with more text under it. A description holds one list, so rows in the addition join it;
+    /// left in the text they would be a second list that nothing reads. The addition goes on where the text
+    /// stops, so inside a code block that is still open it is more of the example.
     /// </summary>
     public static string Append(string description, string addition)
     {
-        var added = Parse(addition);
+        var added = Parse(addition, OpenFence(description));
         var more = added is null ? addition : TextOf(added);
         var text = description.Length == 0 ? more : more.Length == 0 ? description : description + "\n\n" + more;
         if (added is null) return text;
         var epic = Parse(text) ?? new BoardEpicList(text, [], "");
         return Write(epic with { Items = Joined(epic.Items, added.Items) });
     }
+
+    /// <summary>Another card's text under a description. They are two documents, so a code block the first leaves open ends before the second's list.</summary>
+    public static string Merge(string description, string heading, string other) =>
+        Append(IsEpic(other) ? CloseFence(description) : description, heading + "\n" + other);
 
     private static List<BoardEpicItem> Joined(IReadOnlyList<BoardEpicItem> items, IReadOnlyList<BoardEpicItem> more) =>
         items.Concat(more.Where(item => items.All(known => known.Key != item.Key))).ToList();

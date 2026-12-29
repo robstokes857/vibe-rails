@@ -33,6 +33,7 @@ public sealed partial class BoardStore
     private static async Task<BoardCardRecord> TransferProjectAsync(SqliteConnection db, SqliteTransaction tx,
         BoardCardRecord card, string destination, CancellationToken ct)
     {
+        card = card with { Description = await PortableEpicAsync(db, tx, card, card.ProjectPath, ct) };
         if (card.JiraIssueKey is not null || card.AdoWorkItemId is not null)
             throw new BoardValidationException("A linked tracker card must stay in its connection's project.");
         if (await IsDeletedCardIdentityAsync(db, tx, destination, card.Id, card.Key, ct)
@@ -51,13 +52,14 @@ public sealed partial class BoardStore
         command.Transaction = tx;
         command.CommandText = """
             UPDATE BoardCards SET ProjectPath = $project, Number = $number, CardKey = $key, DisplayId = $display,
-                ColumnId = $column, UpdatedUTC = $now WHERE Id = $id;
+                ColumnId = $column, Description = $description, UpdatedUTC = $now WHERE Id = $id;
             """;
         command.Parameters.AddWithValue("$project", destination);
         command.Parameters.AddWithValue("$number", number);
         command.Parameters.AddWithValue("$key", card.Key);
         command.Parameters.AddWithValue("$display", displayId);
         command.Parameters.AddWithValue("$column", card.ColumnId);
+        command.Parameters.AddWithValue("$description", card.Description);
         command.Parameters.AddWithValue("$now", ToDb(card.UpdatedUtc));
         command.Parameters.AddWithValue("$id", card.Id);
         await command.ExecuteNonQueryAsync(ct);

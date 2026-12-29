@@ -187,7 +187,7 @@ test('adding to an epic sends only keys, once, and keeps the ticks when it fails
     picker.toggle('c1', false);
     release();
     await first;
-    assert.deepEqual(calls, [['c3', [{ key: 'VB-AAAAA-1', ordered: false }]]]);
+    assert.deepEqual(calls, [['c3', [{ key: 'VB-AAAAA-1', ordered: false, cardId: 'c1' }]]]);
     assert.deepEqual([picker.active, picker.busy, picker.selected.size, board.app.toasts[0][1]], [true, false, 1, 'Busy']);
     fail = false;
     const second = picker.finish();
