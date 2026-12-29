@@ -95,8 +95,8 @@ function epicCommand(onMakeEpic) {
     button.type = 'button';
     button.dataset.boardMakeEpic = '';
     button.innerHTML = '<i class="fa-solid fa-layer-group" aria-hidden="true"></i> Make this an epic card';
-    // One use: the dialog then shows the epic's list, and the command would do nothing.
-    button.addEventListener('click', () => { button.remove(); onMakeEpic(); });
+    // Once the dialog shows the epic's list, the command would do nothing. A card that can't be one keeps it.
+    button.addEventListener('click', () => { if (onMakeEpic()) button.remove(); });
     return button;
 }
 

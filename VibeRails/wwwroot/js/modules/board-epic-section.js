@@ -66,7 +66,7 @@ export function moveItem(items, key, step) {
  * and `items` is read when the card is created. `reload()` resolves to a saved epic's list as it is now.
  */
 export class EpicSection {
-    constructor(host, { items, card, save, reload = async () => null, openCard, showError, onChange = () => {},
+    constructor(host, { items, card, save, reload = async () => null, isHeld = () => false, openCard, showError, onChange = () => {},
         search = (query, options) => BoardApi.getCardLinkCandidatesAsync(null, query, options) }) {
         this.host = host;
         this.items = items.map(item => ({ ...item }));
@@ -76,7 +76,8 @@ export class EpicSection {
         this.openCard = openCard;
         this.showError = showError;
         this.onChange = onChange;
-        this.busy = this.locked = false;
+        this.isHeld = isHeld;
+        this.busy = false;
         this.lifetime = new AbortController();
         host.innerHTML = sectionHtml();
         this.picker = new CardSearchPicker(host, {
@@ -94,6 +95,7 @@ export class EpicSection {
         host.addEventListener('keydown', event => this.onKeydown(event), { signal: this.lifetime.signal });
         this.render();
         this.bindDrag();
+        this.showHeld();
     }
 
     render() {
@@ -124,14 +126,8 @@ export class EpicSection {
     /** The list as a request sends it. */
     get cards() { return wire(this.items); }
 
-    /** True while the list can't be changed: a change is being saved, or the card is being created with it. */
-    get held() { return this.busy || this.locked; }
-
-    /** The dialog is creating the card with this list, so it stays as it is until that is done. */
-    lock(locked) {
-        this.locked = locked;
-        this.showHeld();
-    }
+    /** True while the list can't be changed: a change is being saved, or the dialog is saving, starting or merging the card with it. */
+    get held() { return this.busy || this.isHeld(); }
 
     change(items) {
         if (this.held || sameItems(wire(items), wire(this.items))) {
@@ -180,6 +176,7 @@ export class EpicSection {
         this.showHeld();
     }
 
+    /** The dialog calls this when what it is doing with the card starts or ends. */
     showHeld() {
         if (this.disposed) return;
         this.host.classList.toggle('is-saving', this.held);

@@ -748,7 +748,7 @@ when the new epic is named, with the ticks kept. Starting and ending repaint the
 `board-epic-section.js` is the dialog's list. A saved epic's changes go through `PUT …/cards/{card}/epic`
 at once, with the list the dialog last saw as `expected`, so a change made elsewhere is refused instead
 of overwritten. Save and Start work wait for a change that is still on its way (`epicListSaved`) and stop
-if it was refused; a refusal is shown even after the dialog closed. **The description field of every saved card holds only the text around the list and saves as
+if it was refused, and the list can't change while the dialog saves, starts or merges the card (`isHeld`); a refusal is shown even after the dialog closed. **The description field of every saved card holds only the text around the list and saves as
 `epicText`, never `description`**, because a card can become an epic while its dialog is open: use
 `readDescription(editor)` and `descriptionText(card.description)`, or a save would drop or restore
 somebody's list change. More actions > **Make this an epic card** mounts the same

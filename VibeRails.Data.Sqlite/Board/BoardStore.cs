@@ -852,7 +852,7 @@ public sealed partial class BoardStore : IBoardStore
         if (changes > 1) throw new BoardValidationException("Pass either description or descriptionAppend, or change an epic's text or list on its own.");
         var description = patch.Description ?? existing.Description;
         if (patch.DescriptionAppend is { } addition)
-            description = description.Length == 0 ? addition : description + "\n\n" + addition;
+            description = BoardEpics.Append(description, addition);
         else if (patch.EpicText is { } text)
             description = BoardEpics.WithText(description, text);
         else if (patch.Epic is { } edit)

@@ -162,27 +162,40 @@ public sealed partial class BoardStore
     {
         var epic = BoardEpics.Parse(card.Description) ?? new BoardEpicList(card.Description, [], "");
         var known = epic.Items.ToDictionary(item => item.Key, StringComparer.Ordinal);
-        var wanted = WantedItems(known, epic.Items, edit);
-        var cards = await FindEpicCardsAsync(connection, transaction, card.ProjectPath, epic.Items.Concat(wanted).Select(item => item.Key), cancellationToken);
-        // The caller edits the rows it was shown, so that is what its copy is compared with.
-        if (edit.Items is not null && !SameList(ShownItems(card.Id, epic.Items, cards).Select(row => row.Item), edit.Expected ?? []))
+        var cards = await FindEpicCardsAsync(connection, transaction, card.ProjectPath, known.Keys, cancellationToken);
+        // People change the rows they are shown, so those are what is compared and what an addition goes under.
+        var shown = ShownItems(card.Id, epic.Items, cards).Select(row => row.Item).ToList();
+        if (edit.Items is not null && !SameList(shown, edit.Expected ?? []))
             throw new BoardConflictException("This epic's list changed while you were editing it. Check it and try again.");
-        // An addition skips a card the list already has, whatever it is called there. A whole new list says
-        // which name it keeps, so only its own rows count.
-        var replaces = edit.Items is not null;
-        var listed = replaces ? [] : known.Keys.Select(key => cards.GetValueOrDefault(key)?.Id).ToHashSet();
+        var wanted = WantedItems(known, shown, edit);
+        var added = await FindEpicCardsAsync(connection, transaction, card.ProjectPath, wanted.Select(item => item.Key).Where(key => !known.ContainsKey(key)), cancellationToken);
         var items = new List<BoardEpicItem>(wanted.Count);
+        var listed = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in wanted)
         {
-            var target = cards.GetValueOrDefault(item.Key);
             var isNew = !known.TryGetValue(item.Key, out var written);
-            if ((isNew || replaces) && target is not null && !listed.Add(target.Id)) continue;
+            var target = (isNew ? added : cards).GetValueOrDefault(item.Key);
+            // One row per card, under the first name it has here, and never one for the epic itself.
+            if (target is not null && (!listed.Add(target.Id) || (!isNew && target.Id == card.Id))) continue;
             if (isNew) await RequireListableAsync(connection, transaction, card.Id, item.Key, target, cancellationToken);
             // A description can be shared with other people. Only a card on the same board gets its title
             // written there; one from another board or project is added by its key alone.
             items.Add(item with { Label = target?.BoardId == card.BoardId ? BoardEpics.LabelFor(target.Title) : written?.Label ?? "" });
         }
         return WithinLimit(BoardEpics.Write(epic with { Items = items }));
+    }
+
+    /// <summary>
+    /// A merged description without rows for the two cards themselves: one is being retired, and a card never
+    /// lists itself. Left in the text, a row like that makes an epic that shows no cards and skips what epics skip.
+    /// </summary>
+    private static async Task<string> WithoutMergedCardsAsync(SqliteConnection connection, SqliteTransaction transaction,
+        string description, BoardCardRecord source, BoardCardRecord target, CancellationToken cancellationToken)
+    {
+        if (BoardEpics.Parse(description) is not { } epic) return description;
+        var cards = await FindEpicCardsAsync(connection, transaction, target.ProjectPath, epic.Items.Select(item => item.Key), cancellationToken);
+        var rows = ShownItems(target.Id, epic.Items, cards).Where(row => row.Card?.Id != source.Id).Select(row => row.Item).ToList();
+        return rows.Count == epic.Items.Count ? description : BoardEpics.Write(epic with { Items = rows });
     }
 
     /// <summary>The card whose list changes: a stored one, or one that is being created in this transaction.</summary>

@@ -252,10 +252,46 @@ public sealed class BoardEpicCardsTests : IDisposable
         var small = await CardAsync("Small", description: List($"1. !{plain.Key}", $"2. !{three.Key}"));
         merged = await service.MergeCardsAsync(project, small.Id, plain.Id, Ct);
         Assert.Equal([three.Key], merged!.Epic!.Items.Select(item => item.Key));
+        Assert.DoesNotContain(plain.Key, merged.Description);
+        // An agent that appends a list to an epic adds to its list.
+        var appended = await service.UpdateCardAsync(project, plain.Id, new(DescriptionAppend: $"## Cards in this epic\n- !{two.Key}"), Ct);
+        Assert.Equal([three.Key, two.Key], appended!.Epic!.Items.Select(item => item.Key));
         // Ordinary cards merge as they always have.
         var a = await CardAsync("A", description: "First.");
         var b = await CardAsync("B", description: "Second.");
         Assert.Equal($"First.\n\nMerged from {b.DisplayId} · B\nSecond.", (await service.MergeCardsAsync(project, b.Id, a.Id, Ct))!.Description);
+    }
+
+    [Fact]
+    public async Task ACardNeverListsItselfAfterAWrite()
+    {
+        var launches = new LaunchService(new LaunchStore($"Data Source={Path.Combine(root, "launches.db")};Pooling=False"), Mock.Of<IAutomationScriptService>(), store);
+        var preset = (await launches.SavePresetAsync(null, new("Reviewer", "", "codex", InitialPrompt: "Review"), Ct)).Preset;
+        await store.SaveLaunchLaneAsync(project, await LaneAsync("Review"), new([new(preset.Id, "preset")], 0), Ct);
+        // An epic merged into its only card, listed under either name, leaves an ordinary card with both texts.
+        foreach (var byKey in new[] { true, false })
+        {
+            var only = await CardAsync("Only", description: "Its text.");
+            var epic = await CardAsync("Epic", description: List($"1. !{(byKey ? only.Key : only.DisplayId)}"));
+            var merged = await service.MergeCardsAsync(project, epic.Id, only.Id, Ct);
+            Assert.Null(merged!.Epic);
+            Assert.Equal($"Its text.\n\nMerged from {epic.DisplayId} · Epic\nGoal.", merged.Description);
+            Assert.Single((await service.MoveCardAsync(project, only.Id, new BoardCardMoveRequest("Review"), Ct))!.LaneEntry.Automations);
+            Assert.True((await service.GetCardAsync(project, only.Id, Ct))!.HasWaitingAutomation);
+        }
+        // A card merged into the epic that lists it takes its row with it.
+        var one = await CardAsync("One");
+        var two = await CardAsync("Two");
+        var both = await CardAsync("Both", description: List($"1. !{one.DisplayId}", $"2. !{two.Key} Two"));
+        Assert.Equal([two.Key], (await service.MergeCardsAsync(project, one.Id, both.Id, Ct))!.Epic!.Items.Select(item => item.Key));
+
+        // A row someone wrote for the epic itself goes with the next change to the list.
+        await service.UpdateCardAsync(project, both.Id, new(Description: List($"1. !{both.Key}", $"2. !{both.DisplayId}")), Ct);
+        await service.UpdateEpicAsync(project, both.Id, Adding((two.Key, true)), Ct);
+        Assert.Equal($"Goal.\n\n## Cards in this epic\n1. !{two.Key} Two", await TextAsync(both));
+        await service.UpdateCardAsync(project, both.Id, new(Description: List($"1. !{both.Key}", $"2. !{two.Key} Two")), Ct);
+        await service.UpdateEpicAsync(project, both.Id, new(Items: Items((both.Key, true), (two.Key, false)), Expected: Items((two.Key, true))), Ct);
+        Assert.Equal($"Goal.\n\n## Cards in this epic\n- !{two.Key} Two", await TextAsync(both));
     }
 
     [Fact]

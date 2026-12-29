@@ -21,10 +21,10 @@ const workButton = (card, action, icon, text) => `<button type="button" class="b
     aria-label="${text} on ${escapeHtml(cardDisplayId(card))}"><i class="fa-solid ${icon}" aria-hidden="true"></i> ${text}</button>`;
 
 // What a person can do about this card now, or why nothing: only cards of the open project can be started here.
-function actionHtml(row, readOnly) {
+function actionHtml(row, { readOnly, isShared }) {
     const { card } = row;
     if (!card || row.state !== 'open') return '';
-    const startable = !readOnly && card.isCurrentProject;
+    const startable = !readOnly && card.isCurrentProject && !isShared(card.boardId);
     if (card.inDesktopApp) return '<span class="board-epic-note" data-tone="live">In a desktop app</span>';
     if (card.live) return startable ? workButton(card, 'agent', 'fa-terminal', 'Go to agent') : '';
     if (card.blocked) return '<span class="board-epic-note" data-tone="blocked">Blocked</span>';
@@ -32,7 +32,7 @@ function actionHtml(row, readOnly) {
     return startable && !/review/i.test(card.laneName) ? workButton(card, 'start', 'fa-play', 'Start work') : '';
 }
 
-function rowHtml(row, boardId, readOnly) {
+function rowHtml(row, boardId, options) {
     const { card } = row;
     const title = escapeHtml(rowTitle(row));
     return `<li class="board-epic-row board-epic-item" data-state="${rowState(row)}">
@@ -40,10 +40,10 @@ function rowHtml(row, boardId, readOnly) {
         <span class="board-key">${escapeHtml(card ? cardDisplayId(card) : row.key)}</span>
         <button type="button" class="board-epic-text" data-epic-open="${escapeHtml(card?.id || '')}" title="${title}" ${card ? '' : 'disabled'}>${title}</button>
         <span class="board-epic-lane">${escapeHtml(rowPlace(row, boardId))}</span>
-        <span class="board-epic-action">${actionHtml(row, readOnly)}</span></li>`;
+        <span class="board-epic-action">${actionHtml(row, options)}</span></li>`;
 }
 
-export function epicBlockHtml(epic, { open, readOnly }) {
+export function epicBlockHtml(epic, { open, readOnly, isShared }) {
     const { card, rows, progress } = epic;
     const id = escapeHtml(card.id), title = escapeHtml(card.title);
     return `<section class="board-epic" data-epic-block="${id}" aria-label="${title}">
@@ -57,19 +57,19 @@ export function epicBlockHtml(epic, { open, readOnly }) {
             ${readOnly ? '' : `<button type="button" class="btn btn-sm btn-outline-secondary" data-epic-add="${id}" aria-label="Add cards to ${title}"><i class="fa-solid fa-plus" aria-hidden="true"></i> Add cards</button>`}
             <button type="button" class="board-icon-btn" data-epic-open="${id}" title="${readOnly ? 'Open' : 'Edit'} epic" aria-label="${readOnly ? 'Open' : 'Edit'} ${title}"><i class="fa-solid ${readOnly ? 'fa-up-right-from-square' : 'fa-pen'}" aria-hidden="true"></i></button>
         </header>
-        <ol class="board-epic-rows" id="board-epic-${id}" ${open ? '' : 'hidden'}>${rows.map(row => rowHtml(row, card.boardId, readOnly)).join('')}</ol>
+        <ol class="board-epic-rows" id="board-epic-${id}" ${open ? '' : 'hidden'}>${rows.map(row => rowHtml(row, card.boardId, { readOnly, isShared })).join('')}</ol>
     </section>`;
 }
 
-/** Epics with an agent first, then the most finished. An epic whose own card is in a finished lane folds away at the end. */
-export function epicsTabHtml(epics, { isOpen, readOnly = false }) {
+/** `isShared` tells a listed card on a read-only board from one that can be started. Epics with an agent first, then the most finished. An epic whose own card is in a finished lane folds away at the end. */
+export function epicsTabHtml(epics, { isOpen, readOnly = false, isShared = () => false }) {
     if (!epics.length) return `<div class="board-epic-empty"><h2>No epics yet</h2>
         <p>An epic is one big piece of work made of several cards. Tick the cards that belong together and give them a name.</p>
         ${readOnly ? '' : '<button type="button" class="btn btn-sm btn-outline-primary" data-epic-new><i class="fa-solid fa-plus" aria-hidden="true"></i> New epic card</button>'}</div>`;
     const live = epic => Number(epic.rows.some(row => row.card?.live));
     const share = epic => epic.progress.done / (epic.progress.total || 1);
     const sorted = [...epics].sort((a, b) => live(b) - live(a) || share(b) - share(a));
-    const block = epic => epicBlockHtml(epic, { open: isOpen(epic.card.id), readOnly });
+    const block = epic => epicBlockHtml(epic, { open: isOpen(epic.card.id), readOnly, isShared });
     const finished = sorted.filter(epic => laneState(epic.card.laneName) !== 'open');
     return sorted.filter(epic => !finished.includes(epic)).map(block).join('') + (finished.length
         ? `<details class="board-epic-finished"><summary>Finished epics (${finished.length})</summary>${finished.map(block).join('')}</details>` : '');
@@ -120,7 +120,8 @@ export class BoardEpicsTab {
             tab.tabIndex = selected ? 0 : -1;
         });
         board.query('[data-board-epic-total]').textContent = String(epics.length);
-        const html = epicsTabHtml(epics, { isOpen: id => !this.closed.has(id), readOnly: Boolean(board.currentBoard()?.shared) });
+        const html = epicsTabHtml(epics, { isOpen: id => !this.closed.has(id), readOnly: Boolean(board.currentBoard()?.shared),
+            isShared: id => Boolean(board.boardById(id)?.shared) });
         // Repaint only a change: a poll must not take the focus off a button or close Finished epics.
         if (host === this.host && html === this.html) return;
         const focused = host.contains(document.activeElement) ? document.activeElement : null;

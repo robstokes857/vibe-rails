@@ -610,6 +610,7 @@ export class BoardController {
                 if (editor._boardEpic) editor._boardEpic.update(detail.epic?.items || []);
                 // It became one while the dialog was open. A shared board's card stays as it was drawn, locked.
                 else if (detail.epic && !this.boardById(card.boardId)?.shared) this.mountEpicSection(editor, detail.epic.items);
+                if (editor._boardEpic) this.showEpicType(editor);
                 this.renderEpicMembership(editor, detail);
                 if (discussionChanged) {
                     this.renderCardDiscussion(editor, card);
@@ -2255,9 +2256,11 @@ export class BoardController {
                 return saved.epic?.items || [];
             },
             reload: async () => card.id ? (await BoardApi.getBoardCardAsync(card.id)).epic?.items || [] : null,
+            isHeld: () => Boolean(editor._boardSaving || editor._boardStarting || editor._boardOrganizing),
             openCard: id => void this.openLinkedCard(editor, id),
             showError: message => this.app.showToast('Board', message, 'error'),
             onChange: () => {
+                this.showEpicType(editor);
                 editor._boardContext?.refresh();
                 if (!card.id) editor._boardHasEdits = true;
                 else if (this.root?.isConnected) void this.refreshBoardSnapshot();
@@ -2265,6 +2268,12 @@ export class BoardController {
         });
         this.composerDisposers.push(() => section.dispose());
         return section;
+    }
+
+    /** An epic has no type to choose; it gets one back when its list is empty. */
+    showEpicType(editor) {
+        const field = editor.querySelector('[data-board-type-field]');
+        if (field) field.hidden = editor._boardEpic.items.length > 0;
     }
 
     /** An epic lists ordinary cards. The server checks a saved epic; a draft's list is checked as it is made. */
@@ -2282,15 +2291,17 @@ export class BoardController {
         return await editor._boardEpic.settled() && editor.isConnected !== false;
     }
 
+    /** True once the dialog shows an epic's list. */
     makeEpic(editor) {
-        if (editor._boardEpic) return;
+        if (editor._boardEpic) return true;
         const [member] = editor._boardCard.inEpics || [];
         if (member) {
             this.app.showToast('Board', `${cardDisplayId(editor._boardCard)} is in the epic ${cardDisplayId(member.epic)}. Take it out of that one first.`, 'warning');
-            return;
+            return false;
         }
         this.mountEpicSection(editor, []);
         editor.querySelector('#board-epic-add')?.focus();
+        return true;
     }
 
     // Opened over another view, the card offers a way to its Board beside the header's other tools.
@@ -2337,7 +2348,7 @@ export class BoardController {
      * attachments not yet uploaded. The one "save first" rule behind organizing and sharing a card.
      */
     cardHasDraft(editor, { ignoreOrganizing = false } = {}) {
-        return Boolean(editor._boardSaving || editor._boardUploading || editor._boardStarting
+        return Boolean(editor._boardSaving || editor._boardUploading || editor._boardStarting || editor._boardEpic?.busy
             || (!ignoreOrganizing && editor._boardOrganizing)
             || Object.keys(this.cardChanges(editor, this.readCardForm(editor))).length > 0
             || editor.querySelector('[data-board-composer="comment"] [data-board-composer-input]')?.value.trim()
@@ -3409,7 +3420,7 @@ export class BoardController {
         const payload = this.readCardForm(editor);
         if (!this.validateCardTitle(editor, payload)) return;
         editor._boardSaving = true;
-        editor._boardEpic?.lock(true);
+        editor._boardEpic?.showHeld();
         let saved = null;
         try {
             const cardId = this.cardIdFromEditor(editor);
@@ -3458,7 +3469,7 @@ export class BoardController {
                 : error?.message || 'Failed to save the card.', saved ? 'warning' : 'error');
         } finally {
             editor._boardSaving = false;
-            editor._boardEpic?.lock(false);
+            editor._boardEpic?.showHeld();
         }
     }
 
@@ -3700,6 +3711,7 @@ export class BoardController {
         }
         if (button) button.disabled = true;
         editor._boardStarting = true;
+        editor._boardEpic?.showHeld();
         this._startingCards.set(card.id, null);
         this.updateCardStartWorkButtons(card);
         try {
@@ -3734,6 +3746,7 @@ export class BoardController {
             if (button) button.disabled = false;
         } finally {
             editor._boardStarting = false;
+            editor._boardEpic?.showHeld();
             this._startingCards.delete(card.id);
             if (editor.isConnected !== false) this.updateStartWorkButton(editor, card);
             this.updateCardStartWorkButtons(this.state.cards.find(item => item.id === card.id) || card);

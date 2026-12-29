@@ -114,7 +114,8 @@ public sealed partial class BoardStore
                 text = text.Replace("attachment:" + oldId, "attachment:" + newId, StringComparison.Ordinal);
             return text;
         }
-        var description = BoardEpics.Merge(target.Description, $"Merged from {source.DisplayId} · {source.Title}", Remap(source.Description));
+        var description = await WithoutMergedCardsAsync(connection, transaction,
+            BoardEpics.Append(target.Description, $"Merged from {source.DisplayId} · {source.Title}\n{Remap(source.Description)}"), source, target, cancellationToken);
         if (BoardEpics.IsEpic(description) && !BoardEpics.IsEpic(target.Description))
             await RequireUnlistedAsync(connection, transaction, target, cancellationToken, except: source.Id);
         if (description.Length > 100_000)

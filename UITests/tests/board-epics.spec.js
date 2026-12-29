@@ -95,9 +95,10 @@ class FakeBoard {
         return { json: this.detail(saved) };
     }
 
-    update(id, body) {
+    async update(id, body) {
         const { epicText, ...fields } = body, target = this.find(id);
         this.saved.push(body);
+        await this.holdSave;
         Object.assign(target, fields);
         if (epicText !== undefined) target.description = writeEpic({ before: epicText, items: this.lib.parseEpic(target.description)?.items || [] });
         return { json: this.detail(target) };
@@ -365,10 +366,12 @@ test('an ordinary card becomes an epic from More actions, and back when its list
     await page.keyboard.type('homebrew');
     await page.locator('[data-board-epic-section]').getByRole('button', { name: /^Add VIBE-396/ }).click();
     await expect.poll(() => state.epicOf('card-207')).toBe('-396');
+    await expect(page.locator('#board-card-type')).toBeHidden();
     expect(state.find('card-207').description).toMatch(/^What this card needs\.\n\n## Cards in this epic\n/);
     await expect(tile(page, 207).locator('.board-type-chip')).toHaveText('Epic');
     await row(page, 396).getByRole('button', { name: /^Take/ }).click();
     await expect.poll(() => state.find('card-207').description).toBe('What this card needs.');
+    await expect(page.locator('#board-card-type')).toBeVisible();
     // Nothing else changed, so closing asks nothing and saves nothing.
     await page.locator('.modal .btn-close').click();
     await expect(page.locator('#board-card-title')).toHaveCount(0);
@@ -600,6 +603,8 @@ test('a card that is in an epic says so instead of becoming one', async ({ page 
     await page.getByRole('button', { name: 'Make this an epic card' }).click();
     await expect(page.getByText('VIBE-168 is in the epic VIBE-165. Take it out of that one first.')).toBeVisible();
     await expect(page.locator('.board-epic-edit')).toHaveCount(0);
+    await page.getByRole('button', { name: 'More actions' }).click();
+    await expect(page.getByRole('button', { name: 'Make this an epic card' })).toBeVisible();
     expect(state.lists).toEqual([]);
 });
 
@@ -646,4 +651,46 @@ test('the list stays as it is while a new epic is being created, and is free aga
     expect(state.epicOf('card-443')).toBe('-208');
     expect(state.lists).toEqual([]);
     expect(state.errors).toEqual([]);
+});
+
+test('the list stays as it is while work starts on an epic, and is free again when that fails', async ({ page }) => {
+    const state = await mount(page);
+    const launches = [];
+    await page.route('**/api/v1/board/cards/card-165/launch', route => {
+        launches.push(state.epicOf('card-165'));
+        return route.fulfill({ status: 500, json: { error: 'No terminal could be opened.' } });
+    });
+    await block(page, 165).getByRole('button', { name: /^Edit/ }).click();
+    let answer;
+    state.holdSave = new Promise(resolve => { answer = resolve; });
+    await page.locator('[data-board-start-work]').click();
+    await expect.poll(() => state.saved.length).toBe(1);
+    const take = row(page, 171).getByRole('button', { name: /^Take/ });
+    await take.click();
+    await expect(row(page, 171)).toBeVisible();
+    answer();
+    await expect(page.getByText('No terminal could be opened.')).toBeVisible();
+    // What was on screen is what the agent would have been given, and nothing changed under it.
+    expect(launches).toEqual(['#166 #167 #168 #169 -171']);
+    expect(state.lists).toEqual([]);
+    await take.click();
+    await expect.poll(() => state.epicOf('card-165')).toBe('#166 #167 #168 #169');
+});
+
+test('a list that appears while the card is being saved waits too', async ({ page }) => {
+    const state = await mount(page, { tab: 'lanes' });
+    await tile(page, 207).locator('.board-card-title').click();
+    await page.locator('#board-card-title').fill('Renamed');
+    let answer;
+    state.holdSave = new Promise(resolve => { answer = resolve; });
+    await save(page).click();
+    await expect.poll(() => state.saved.length).toBe(1);
+    await page.getByRole('button', { name: 'More actions' }).click();
+    await page.getByRole('button', { name: 'Make this an epic card' }).click();
+    await page.locator('#board-epic-add').fill('homebrew');
+    await page.waitForTimeout(500);
+    await expect(page.locator('[data-board-epic-section]').getByRole('button', { name: /^Add VIBE-396/ })).toHaveCount(0);
+    answer();
+    await expect(page.locator('#board-card-title')).toHaveCount(0);
+    expect(state.lists).toEqual([]);
 });

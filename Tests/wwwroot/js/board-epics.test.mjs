@@ -77,6 +77,8 @@ test('a tile folds a long epic; the tab says who can start what', () => {
     assert.deepEqual([...html.matchAll(/data-epic-start="(\w+)"/g)].map(match => match[1]), ['c7']);
     assert.deepEqual([...html.matchAll(/data-epic-agent="(\w+)"/g)].map(match => match[1]), ['c2'], 'going to an agent is not starting one');
     for (const text of ['1 working', '1 blocked', '1 needs you', 'Go to agent', 'after 1', 'Blocked']) assert.ok(html.includes(text), text);
+    const elsewhere = epicsTabHtml([entry], { isOpen: () => true, isShared: id => id === entry.rows.find(row => row.card.id === 'c7').card.boardId });
+    assert.doesNotMatch(elsewhere, /data-epic-start|data-epic-agent/, 'cards on a read-only board can\'t be started');
     const shared = epicsTabHtml([entry], { isOpen: () => false, readOnly: true });
     assert.doesNotMatch(shared, /data-epic-start|data-epic-agent|data-epic-add/);
     assert.match(shared, /aria-expanded="false"/);

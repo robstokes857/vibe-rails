@@ -93,6 +93,19 @@ public sealed class BoardEpicsTests
     }
 
     [Fact]
+    public void AnAppendedListJoinsTheOneThatIsThere()
+    {
+        const string epic = "Goal.\n\n## Cards in this epic\n1. !VB-AAAAA-1 One\n\nNote.";
+        Assert.Equal("Goal.\n\n## Cards in this epic\n1. !VB-AAAAA-1 One\n- !VB-BBBBB-2 Two\n\nNote.\n\nMore.",
+            BoardEpics.Append(epic, "More.\n\n## Cards in this epic\n1. !VB-AAAAA-1 Again\n- !VB-BBBBB-2 Two"));
+        Assert.Equal("Goal.\n\n## Cards in this epic\n1. !VB-AAAAA-1 One\n2. !VB-BBBBB-2 Two\n\nNote.", BoardEpics.Append(epic, "## Cards in this epic\n1. !VB-BBBBB-2 Two"));
+        Assert.Equal("Plain.\n\n## Cards in this epic\n1. !VB-BBBBB-2 Two", BoardEpics.Append("Plain.", "## Cards in this epic\n1. !VB-BBBBB-2 Two"));
+        Assert.Equal(epic + "\n\nMore.", BoardEpics.Append(epic, "More."));
+        Assert.Equal("  spaced  \n\nMore. ", BoardEpics.Append("  spaced  ", "More. ")); // Ordinary text is left exactly as it is.
+        Assert.Equal("First.", BoardEpics.Append("", "First."));
+    }
+
+    [Fact]
     public void ATitleBecomesOneShortLine()
     {
         Assert.Equal("Two lines and a tab", BoardEpics.LabelFor(" Two\nlines  and\ta tab "));

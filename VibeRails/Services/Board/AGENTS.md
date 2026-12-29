@@ -271,7 +271,8 @@ lane, so nothing keeps an epic up to date and listed cards are never written.
   display ID in the epic's own. A deleted card stays listed as not found and holds nobody up.
 - An epic lists ordinary cards. Every structured change checks that in its write transaction: a new row
   can't be an epic, and a card that is in one can't become one. A list written into the text by hand is not checked.
-- A merge joins the two cards' lists (`BoardEpics.Merge`), because only the first list in a description counts.
+- Text put under a description, by a merge or an agent's `descriptionAppend`, joins its list to the one that is
+  there (`BoardEpics.Append`), because only the first list counts. A merge leaves out rows for the two cards themselves under any of their names. No write leaves a card listing itself.
 - Create one with `epicCards` beside the text (`NewBoardCard.EpicCards`). Change a list with `BoardCardPatch.Epic` (`PUT /api/v1/board/cards/{card}/epic`): adding never conflicts,
   replacing needs the list it replaces, as the card was shown: `ShownItems` leaves out a second spelling of
   one card and the epic itself on both sides of that comparison. A key already on the list is taken as

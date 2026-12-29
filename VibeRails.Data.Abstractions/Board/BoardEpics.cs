@@ -134,13 +134,14 @@ public static partial class BoardEpics
     }
 
     /// <summary>
-    /// One card's text with another's under it, as a merge writes it. A description holds one list, so the
-    /// other card's rows join it; left in the text they would be a second list that nothing reads.
+    /// A description with more text under it, from an agent or a merged card. A description holds one list, so
+    /// rows in the addition join it; left in the text they would be a second list that nothing reads.
     /// </summary>
-    public static string Merge(string description, string heading, string other)
+    public static string Append(string description, string addition)
     {
-        var added = Parse(other);
-        var text = (description.Length == 0 ? "" : description + "\n\n") + heading + "\n" + (added is null ? other : TextOf(added));
+        var added = Parse(addition);
+        var more = added is null ? addition : TextOf(added);
+        var text = description.Length == 0 ? more : more.Length == 0 ? description : description + "\n\n" + more;
         if (added is null) return text;
         var epic = Parse(text) ?? new BoardEpicList(text, [], "");
         return Write(epic with { Items = Joined(epic.Items, added.Items) });
