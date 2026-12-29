@@ -9,7 +9,7 @@ import { dotHtml, rowPlace, rowState, rowTitle } from './board-epic-tile.js';
 // take out of. A saved epic's changes save at once, like Linked cards; a new epic's save with the card.
 
 const ZONES = [['ordered', 'In this order', 'Drag a card here when it has to come before another one.'],
-    ['any', 'Any time', 'Every card has a place in the order.']];
+    ['any', 'Any time', 'Cards that can happen any time go here.']];
 
 function sectionHtml() {
     return `<section class="board-block board-epic-edit" aria-labelledby="board-epic-edit-title">

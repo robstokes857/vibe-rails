@@ -344,6 +344,8 @@ test('an ordinary card becomes an epic from More actions, and back when its list
     await page.getByRole('button', { name: 'More actions' }).click();
     await page.getByRole('button', { name: 'Make this an epic card' }).click();
     await expect(page.locator('#board-epic-add')).toBeFocused();
+    // Nothing is listed yet, so neither empty list may claim there are cards.
+    await expect(page.locator('[data-epic-zone="any"]')).toHaveAttribute('data-empty', 'Cards that can happen any time go here.');
     await page.keyboard.type('homebrew');
     await page.locator('[data-board-epic-section]').getByRole('button', { name: /^Add VIBE-396/ }).click();
     await expect.poll(() => state.epicOf('card-207')).toBe('-396');
