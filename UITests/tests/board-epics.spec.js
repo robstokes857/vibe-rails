@@ -372,6 +372,7 @@ test('an ordinary card becomes an epic from More actions, and back when its list
     await expect(page.locator('#board-card-type')).toBeHidden();
     expect(state.find('card-207').description).toMatch(/^What this card needs\.\n\n## Cards in this epic\n/);
     await expect(tile(page, 207).locator('.board-type-chip')).toHaveText('Epic');
+    await expect(page.locator('[data-board-make-epic]')).toHaveCount(0);
     await row(page, 396).getByRole('button', { name: /^Take/ }).click();
     await expect.poll(() => state.find('card-207').description).toBe('What this card needs.');
     await expect(page.locator('#board-card-type')).toBeVisible();

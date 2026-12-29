@@ -184,7 +184,19 @@ public sealed partial class BoardStore
             // written there; one from another board or project is added by its key alone.
             items.Add(item with { Label = target?.BoardId == card.BoardId ? BoardEpics.LabelFor(target.Title) : written?.Label ?? "" });
         }
-        return WithinLimit(BoardEpics.Write(epic with { Items = items }));
+        return WriteList(epic with { Items = items });
+    }
+
+    /// <summary>
+    /// The text is the only place a list is kept, so every row has to read back from it. A key the reader
+    /// doesn't take is refused here; saved, it would end the list and hide the rows under it.
+    /// </summary>
+    private static string WriteList(BoardEpicList epic)
+    {
+        var text = BoardEpics.Write(epic);
+        var read = BoardEpics.Parse(text)?.Items.Select(item => item.Key).ToHashSet(StringComparer.Ordinal) ?? [];
+        return epic.Items.FirstOrDefault(item => !read.Contains(item.Key)) is { } lost
+            ? throw new BoardValidationException($"An epic can't list {lost.Key}: its number is too long.") : WithinLimit(text);
     }
 
     /// <summary>
@@ -204,22 +216,21 @@ public sealed partial class BoardStore
 
     /// <summary>
     /// An epic's description for another project. Short keys and display IDs mean other cards there, so each
-    /// row gets its card's permanent key, and a dead row that could come to life as one of them is left out.
+    /// row gets its card's permanent key. A row that can't have one is for the person moving the epic to take
+    /// out: left as it is it could come to life as another card, and dropping it would change the list unasked.
     /// </summary>
     private static async Task<string> PortableEpicAsync(SqliteConnection connection, SqliteTransaction transaction,
-        BoardCardRecord card, string project, CancellationToken cancellationToken)
+        BoardCardRecord card, CancellationToken cancellationToken)
     {
+        const string takeOut = " Take it out before you move the epic.";
         if (BoardEpics.Parse(card.Description) is not { } epic || epic.Items.All(item => BoardKeys.TryParseStored(item.Key, out _))) return card.Description;
-        var cards = await FindEpicCardsAsync(connection, transaction, project, epic.Items.Select(item => item.Key), cancellationToken);
-        var items = new List<BoardEpicItem>(epic.Items.Count);
-        foreach (var row in ShownItems(card.Id, epic.Items, cards))
-        {
-            if (BoardKeys.TryParseStored(row.Item.Key, out _)) items.Add(row.Item);
-            else if (row.Card is not null)
-                items.Add(BoardKeys.TryParseStored(row.Card.Key, out var key) ? row.Item with { Key = key }
-                    : throw new BoardValidationException(NoPermanentKey(row.Card) + " Take it out before you move the epic."));
-        }
-        return WithinLimit(BoardEpics.Write(epic with { Items = items }));
+        var cards = await FindEpicCardsAsync(connection, transaction, card.ProjectPath, epic.Items.Select(item => item.Key), cancellationToken);
+        var items = ShownItems(card.Id, epic.Items, cards).Select(row =>
+            BoardKeys.TryParseStored(row.Item.Key, out _) ? row.Item
+            : row.Card is null ? throw new BoardValidationException($"{row.Item.Key} in this epic doesn't lead to a card." + takeOut)
+            : BoardKeys.TryParseStored(row.Card.Key, out var key) ? row.Item with { Key = key }
+            : throw new BoardValidationException(NoPermanentKey(row.Card) + takeOut)).ToList();
+        return WriteList(epic with { Items = items });
     }
 
     /// <summary>

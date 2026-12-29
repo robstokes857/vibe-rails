@@ -141,7 +141,10 @@ public sealed partial class BoardService
         var automations = entering
             ? await DescribeLaneAutomationsAsync(store, column.Project, column.Id, cancellationToken, existing.Type)
             : [];
-        var forEpic = automations.Count > 0 && BoardEpics.IsEpic(existing.Description);
+        // Asked even when the lane runs nothing, so a move that would be refused says so before anyone confirms it.
+        var description = IsProject(column.Project, existing.ProjectPath) ? existing.Description
+            : await store.GetTransferredDescriptionAsync(existing, cancellationToken);
+        var forEpic = automations.Count > 0 && BoardEpics.IsEpic(description);
         return new BoardLaneEntryReport(column.Name, entering, skipLaneAutomations, forEpic ? [] : automations, DateTime.UtcNow, column.Target) { SkippedForEpic = forEpic };
     }
 

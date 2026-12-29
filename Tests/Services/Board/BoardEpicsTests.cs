@@ -120,7 +120,38 @@ public sealed class BoardEpicsTests
         Assert.Equal(["VB-AAAAA-1", "VB-BBBBB-2"], BoardEpics.Parse(BoardEpics.Append(epic, $"last\n{fence}\n\n{list}"))!.Items.Select(item => item.Key));
         // A merge joins two documents, so the first one's open block ends before the second one's list.
         Assert.Equal($"{open}\n{fence}\n\nMerged from VIBE-2 · Two\nGoal.\n\n{list}", BoardEpics.Merge(open, "Merged from VIBE-2 · Two", $"Goal.\n\n{list}"));
-        Assert.Equal($"{open}\n\nMerged from VIBE-2 · Two\nPlain.", BoardEpics.Merge(open, "Merged from VIBE-2 · Two", "Plain."));
+        Assert.Equal($"{open}\n{fence}\n\nMerged from VIBE-2 · Two\nPlain.", BoardEpics.Merge(open, "Merged from VIBE-2 · Two", "Plain."));
+        Assert.Equal("Text.\n\nMerged from VIBE-2 · Two\nPlain.", BoardEpics.Merge("Text.", "Merged from VIBE-2 · Two", "Plain."));
+    }
+
+    [Fact]
+    public void AMergeKeepsTheListsOfBothAndTurnsNoExampleIntoOne()
+    {
+        string[] fences = ["```", "````", "~~~", "~~~~~", "```md", "~~~ text"];
+        static string List(string key) => $"## Cards in this epic\n1. !{key} Title";
+        // Every way a card's text can hold a list, an example of one, and a code block that is never closed.
+        List<(string Text, bool Lists)> Texts(string real, string example)
+        {
+            List<(string, bool)> texts = [("", false), ("Plain.", false), (List(real), true)];
+            foreach (var fence in fences)
+            {
+                var close = new string(fence[0], fence.TakeWhile(c => c == fence[0]).Count());
+                texts.Add(($"Text.\n{fence}\nstill open", false));
+                texts.Add(($"{fence}\n{List(example)}\n{close}", false));
+                texts.Add(($"{fence}\n{List(example)}", false));
+                texts.Add(($"{List(real)}\n\n{fence}\n{List(example)}\n{close}", true));
+                texts.Add(($"{List(real)}\n\n{fence}\nstill open", true));
+                texts.Add(($"{fence}\n{List(example)}\n{close}\n\n{List(real)}", true));
+            }
+            return texts;
+        }
+        foreach (var (into, intoLists) in Texts("VB-AAAAA-1", "VB-XXXXX-8"))
+            foreach (var (from, fromLists) in Texts("VB-BBBBB-2", "VB-YYYYY-9"))
+            {
+                string[] expected = [.. intoLists ? ["VB-AAAAA-1"] : Array.Empty<string>(), .. fromLists ? ["VB-BBBBB-2"] : Array.Empty<string>()];
+                var merged = BoardEpics.Merge(into, "Merged from VIBE-2 · Two", from);
+                Assert.True(expected.SequenceEqual(BoardEpics.Parse(merged)?.Items.Select(item => item.Key) ?? []), $"{into}\n=== and ===\n{from}\n=== gave ===\n{merged}");
+            }
     }
 
     [Fact]

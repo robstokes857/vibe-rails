@@ -156,9 +156,12 @@ public static partial class BoardEpics
         return Write(epic with { Items = Joined(epic.Items, added.Items) });
     }
 
-    /// <summary>Another card's text under a description. They are two documents, so a code block the first leaves open ends before the second's list.</summary>
+    /// <summary>
+    /// Another card's text under a description. They are two documents, so a code block the first leaves open ends
+    /// with it: run on, the second's own blocks would read inside out, and an example in one would become a list.
+    /// </summary>
     public static string Merge(string description, string heading, string other) =>
-        Append(IsEpic(other) ? CloseFence(description) : description, heading + "\n" + other);
+        Append(CloseFence(description), heading + "\n" + other);
 
     private static List<BoardEpicItem> Joined(IReadOnlyList<BoardEpicItem> items, IReadOnlyList<BoardEpicItem> more) =>
         items.Concat(more.Where(item => items.All(known => known.Key != item.Key))).ToList();

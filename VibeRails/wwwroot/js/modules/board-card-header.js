@@ -90,13 +90,17 @@ function cloneCommand(onClone) {
     return button;
 }
 
-function epicCommand(onMakeEpic) {
+function epicCommand(onMakeEpic, onRemoved) {
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.boardMakeEpic = '';
     button.innerHTML = '<i class="fa-solid fa-layer-group" aria-hidden="true"></i> Make this an epic card';
     // Once the dialog shows the epic's list, the command would do nothing. A card that can't be one keeps it.
-    button.addEventListener('click', () => { if (onMakeEpic()) button.remove(); });
+    button.addEventListener('click', () => {
+        if (!onMakeEpic()) return;
+        button.remove();
+        onRemoved();
+    });
     return button;
 }
 
@@ -117,8 +121,7 @@ function mountActions(host, { onClone, onResearch, onMakeEpic }, close) {
         host.append(menu.root);
     }
     if (onMakeEpic) {
-        menu.panel.append(epicCommand(() => {
-            onMakeEpic();
+        menu.panel.append(epicCommand(onMakeEpic, () => {
             if (!menu.panel.childElementCount) menu.root.remove();
         }));
         host.append(menu.root);

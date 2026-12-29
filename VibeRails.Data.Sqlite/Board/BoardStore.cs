@@ -974,7 +974,8 @@ public sealed partial class BoardStore : IBoardStore
         // A reorder within the lane is not history; only a lane change is logged.
         if (!sameColumn && await ReadColumnAsync(connection, transaction, project, existing.ColumnId, cancellationToken) is { } source)
             await LogCardMovedAsync(connection, transaction, existing.Id, source, column, author ?? BoardAuthor.User(), nowUtc, cancellationToken);
-        if (!sameColumn) await SettleLaneEntryAsync(connection, transaction, existing, skipLaneAutomations, cancellationToken);
+        // The card as it arrives: a move to another project can change an epic's list.
+        if (!sameColumn) await SettleLaneEntryAsync(connection, transaction, updated, skipLaneAutomations, cancellationToken);
         await WriteCardPositionsAsync(connection, transaction, targetIds, cancellationToken);
         if (!sameColumn)
             await WriteCardPositionsAsync(connection, transaction, sourceIds, cancellationToken);

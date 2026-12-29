@@ -118,6 +118,12 @@ public partial interface IBoardStore
     /// </summary>
     Task<BoardCardRecord?> MoveCardAsync(string projectPath, string cardId, string columnId, int? position, bool skipLaneAutomations, CancellationToken cancellationToken = default, BoardAuthor? author = null, BoardMoveTarget? target = null);
 
+    /// <summary>
+    /// The description a card would have after a move to another project, for a preview that tells the same story as
+    /// the move. An epic's rows get permanent keys (VIBE-443); one without any throws the reason the move would.
+    /// </summary>
+    Task<string> GetTransferredDescriptionAsync(BoardCardRecord card, CancellationToken cancellationToken = default);
+
     /// <summary>All writable local destinations, optionally filtered to a single board ID. Never seeds a project.</summary>
     Task<IReadOnlyList<BoardMoveLane>> GetMoveLanesAsync(string? boardId, CancellationToken cancellationToken = default);
 }

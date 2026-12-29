@@ -30,10 +30,18 @@ public sealed partial class BoardStore
         return lanes;
     }
 
+    /// <inheritdoc />
+    public async Task<string> GetTransferredDescriptionAsync(BoardCardRecord card, CancellationToken cancellationToken = default)
+    {
+        await using var db = await OpenAsync(cancellationToken);
+        await using var tx = db.BeginTransaction(deferred: true);
+        return await PortableEpicAsync(db, tx, card, cancellationToken);
+    }
+
     private static async Task<BoardCardRecord> TransferProjectAsync(SqliteConnection db, SqliteTransaction tx,
         BoardCardRecord card, string destination, CancellationToken ct)
     {
-        card = card with { Description = await PortableEpicAsync(db, tx, card, card.ProjectPath, ct) };
+        card = card with { Description = await PortableEpicAsync(db, tx, card, ct) };
         if (card.JiraIssueKey is not null || card.AdoWorkItemId is not null)
             throw new BoardValidationException("A linked tracker card must stay in its connection's project.");
         if (await IsDeletedCardIdentityAsync(db, tx, destination, card.Id, card.Key, ct)

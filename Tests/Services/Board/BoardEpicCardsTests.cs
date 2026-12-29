@@ -332,6 +332,11 @@ public sealed class BoardEpicCardsTests : IDisposable
         Assert.Contains("\"Older\" is an older card without a permanent ID", refused.Message);
         Assert.EndsWith("Take it out before you move the epic.", refused.Message);
         await service.UpdateEpicAsync(project, epic.Id, new(Items: Items(("VB-77", true), ("VB-900", false)), Expected: Items(("VB-77", true), ("VB-2", true), ("VB-900", false))), Ct);
+        // A row that leads nowhere is not dropped behind anyone's back, and the preview already says so.
+        const string gone = "VB-900 in this epic doesn't lead to a card. Take it out before you move the epic.";
+        Assert.Equal(gone, (await Assert.ThrowsAsync<BoardValidationException>(() => service.PreviewMoveAsync(project, epic.Id, destination, cancellationToken: Ct, boardId: board))).Message);
+        Assert.Equal(gone, (await Assert.ThrowsAsync<BoardValidationException>(() => service.MoveCardAsync(project, epic.Id, new BoardCardMoveRequest(destination, BoardId: board), Ct))).Message);
+        await service.UpdateEpicAsync(project, epic.Id, new(Items: Items(("VB-77", true)), Expected: Items(("VB-77", true), ("VB-900", false))), Ct);
         var moved = (await service.MoveCardAsync(project, epic.Id, new BoardCardMoveRequest(destination, BoardId: board), Ct))!.Card;
         Assert.Equal($"Goal.\n\n## Cards in this epic\n1. !{one.Key} One", moved.Description);
         Assert.Equal([one.Id], moved.Epic!.Items.Select(item => item.Card!.Id));
@@ -339,6 +344,61 @@ public sealed class BoardEpicCardsTests : IDisposable
         // Text without a list, and a list of permanent keys, move as they are.
         var plain = await CardAsync("Plain", description: "Just  text. ");
         Assert.Equal(await TextAsync(plain), (await service.MoveCardAsync(project, plain.Id, new BoardCardMoveRequest(destination, BoardId: board), Ct))!.Card.Description);
+    }
+
+    [Fact]
+    public async Task APreviewAReportAndALaneEntryAgreeAboutACardThatChangesProject()
+    {
+        var launches = new LaunchService(new LaunchStore($"Data Source={Path.Combine(root, "launches.db")};Pooling=False"), Mock.Of<IAutomationScriptService>(), store);
+        var preset = (await launches.SavePresetAsync(null, new("Reviewer", "", "codex", InitialPrompt: "Review"), Ct)).Preset;
+        var front = project + "-front";
+        var review = await LaneAsync("Review", front);
+        var board = (await store.GetColumnsAsync(front, Ct))[0].BoardId;
+        await store.SaveLaunchLaneAsync(front, review, new([new(preset.Id, "preset")], 0), Ct);
+        async Task AgreesAsync(BoardCardRecord card, bool epic)
+        {
+            var preview = (await service.PreviewMoveAsync(project, card.Id, review, cancellationToken: Ct, boardId: board))!;
+            var move = (await service.MoveCardAsync(project, card.Id, new BoardCardMoveRequest(review, BoardId: board), Ct))!;
+            Assert.Equal((epic, epic ? 0 : 1), (preview.SkippedForEpic, preview.Automations.Count));
+            Assert.Equal((epic, epic ? 0 : 1), (move.LaneEntry.SkippedForEpic, move.LaneEntry.Automations.Count));
+            Assert.Equal(epic, move.Card.Epic is not null);
+            Assert.Equal(epic ? "skipped" : null, Assert.Single(await store.GetLaunchEventsAsync(front, card.Id, Ct)).Verdict);
+        }
+        var listed = await CardAsync("Listed");
+        await AgreesAsync(await CardAsync("Plain"), epic: false);
+        await AgreesAsync(await CardAsync("By key", description: List($"1. !{listed.Key}")), epic: true);
+        await AgreesAsync(await CardAsync("By ID", description: List($"1. !{listed.DisplayId}")), epic: true);
+        // A hand-written list that holds only the card itself has nothing to list, and arrives as an ordinary card.
+        var itself = await CardAsync("Itself");
+        await service.UpdateCardAsync(project, itself.Id, new(Description: List($"1. !{itself.DisplayId}")), Ct);
+        await AgreesAsync((await store.FindCardAsync(project, itself.Id, Ct))!, epic: false);
+    }
+
+    [Fact]
+    public async Task AnExampleInAMergedCardStaysAnExample()
+    {
+        var one = await CardAsync("One");
+        foreach (var fence in new[] { "```", "~~~" })
+        {
+            var into = await CardAsync("Into", description: $"Text.\n{fence}\nstill open");
+            var from = await CardAsync("From", description: $"{fence}\n{List($"1. !{one.Key}")}\n{fence}");
+            var merged = (await service.MergeCardsAsync(project, from.Id, into.Id, Ct))!;
+            Assert.Null(merged.Epic);
+            Assert.Contains($"!{one.Key}", merged.Description);
+        }
+    }
+
+    [Fact]
+    public async Task ARowThatWouldNotReadBackIsRefused()
+    {
+        var card = await CardAsync("Far along");
+        var next = await CardAsync("Next");
+        var epic = await CardAsync("Epic");
+        await SqlAsync($"UPDATE BoardCards SET CardKey = 'VB-ABCDE-1234567890' WHERE Id = '{card.Id}'; UPDATE BoardCards SET CardKey = 'VB-ABCDE-123456789' WHERE Id = '{next.Id}';");
+        var refused = await Assert.ThrowsAsync<BoardValidationException>(() => service.UpdateEpicAsync(project, epic.Id, Adding(("VB-ABCDE-1234567890", true), ("VB-ABCDE-123456789", true)), Ct));
+        Assert.Equal("An epic can't list VB-ABCDE-1234567890: its number is too long.", refused.Message);
+        var saved = await service.UpdateEpicAsync(project, epic.Id, Adding(("VB-ABCDE-123456789", true)), Ct);
+        Assert.Equal([next.Id], saved!.Epic!.Items.Select(item => item.Card!.Id));
     }
 
     [Fact]
