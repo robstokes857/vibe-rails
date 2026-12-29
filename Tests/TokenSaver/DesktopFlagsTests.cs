@@ -87,6 +87,8 @@ public class DesktopFlagsTests
         Assert.Equal((true, true), await flags.SnapshotAsync(true, ct));
         await flags.SettledAsync().WaitAsync(TimeSpan.FromSeconds(10), ct);
         Assert.Equal((true, true), await flags.SnapshotAsync(true, ct));
+        // Wait for any refresh that read could start, so a repeat prefetch is always counted.
+        await flags.SettledAsync().WaitAsync(TimeSpan.FromSeconds(10), ct);
         Assert.Equal((2, 2), (handler.SizeCalls, handler.ImageCalls));
 
         handler.Size = !disableSize;
