@@ -607,7 +607,9 @@ export class BoardController {
                 if (commitsChanged) this.renderCommitsPanel(editor, card);
                 if (codeLinksChanged) renderCodeLinks(editor, card);
                 if (card.ghostReason !== detail.ghostReason) this.updateGhostState(editor, detail);
-                editor._boardEpic?.update(detail.epic?.items || []);
+                if (editor._boardEpic) editor._boardEpic.update(detail.epic?.items || []);
+                // It became one while the dialog was open. A shared board's card stays as it was drawn, locked.
+                else if (detail.epic && !this.boardById(card.boardId)?.shared) this.mountEpicSection(editor, detail.epic.items);
                 this.renderEpicMembership(editor, detail);
                 if (discussionChanged) {
                     this.renderCardDiscussion(editor, card);
@@ -2235,8 +2237,7 @@ export class BoardController {
     }
 
     /**
-     * The dialog's epic section (VIBE-443). From here the description field holds only the epic's own
-     * text and saves as `epicText`, which the server puts around the list it has at that moment.
+     * The dialog's epic section (VIBE-443). The description field beside it holds only the epic's own text.
      */
     mountEpicSection(editor, items) {
         const card = editor._boardCard;
@@ -2284,12 +2285,6 @@ export class BoardController {
     makeEpic(editor) {
         if (editor._boardEpic) return;
         this.mountEpicSection(editor, []);
-        // The same text, under the name an epic saves it as.
-        const baseline = editor._boardFormBaseline;
-        if (baseline) {
-            baseline.epicText = baseline.description;
-            delete baseline.description;
-        }
         editor.querySelector('#board-epic-add')?.focus();
     }
 
@@ -3353,11 +3348,14 @@ export class BoardController {
         };
     }
 
-    /** The description field. A saved epic sends its text alone, so a save never undoes a change to its list. */
+    /**
+     * The description field. A saved card sends the text it shows, without a list, as `epicText`: the server
+     * puts it around the list the card has by then, so a save never undoes someone else's change to it.
+     */
     readDescription(editor) {
         const text = editor.querySelector('[data-board-composer="description"] [data-board-composer-input]')?.value ?? '';
-        if (!editor._boardEpic) return { description: text };
-        return this.cardIdFromEditor(editor) ? { epicText: text } : { description: epicDescription(text, editor._boardEpic.items) };
+        if (this.cardIdFromEditor(editor)) return { epicText: text };
+        return { description: editor._boardEpic ? epicDescription(text, editor._boardEpic.items) : text };
     }
 
     validateCardTitle(editor, payload) {

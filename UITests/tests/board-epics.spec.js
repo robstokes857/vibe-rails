@@ -29,7 +29,7 @@ const laneOf = item => LANES.find(lane => lane.id === item.columnId);
 /** The Board's server, in memory: just the routes this page uses, with lists kept in the descriptions. */
 class FakeBoard {
     constructor(lib, { epics, shared, failing }) {
-        Object.assign(this, { lib, shared, failing, created: [], lists: [], saved: [], errors: [], next: 443 });
+        Object.assign(this, { lib, shared, failing, created: [], lists: [], saved: [], errors: [], elsewhere: [], next: 443 });
         this.cards = structuredClone([...(epics ? EPICS : []), ...CARDS]).map((item, position) => ({ ...item, position }));
     }
 
@@ -104,7 +104,7 @@ class FakeBoard {
     }
 
     search(query) {
-        const hits = this.cards.filter(item => item.title.toLowerCase().includes(query.get('q').toLowerCase()));
+        const hits = [...this.cards, ...this.elsewhere].filter(item => item.title.toLowerCase().includes(query.get('q').toLowerCase()));
         return { json: { cards: hits.map(item => ({ ...this.tile(item), projectPath: 'C:/fixture', boardName: 'VibeRails', columnName: laneOf(item).name, snippet: '' })),
             tiles: hits.map(item => ({ card: this.tile(item), isCurrentProject: true })) } };
     }
@@ -115,7 +115,7 @@ class FakeBoard {
         return { json: { cards, activeAutomationColumnIds: [], changeToken: 'same' } };
     }
 
-    local(id) { return { json: { card: this.detail(this.find(id)), isCurrentProject: true, boardName: 'VibeRails', columns: LANES } }; }
+    local(id) { return { json: { card: this.detail(this.find(id) || this.elsewhere.find(item => item.id === id)), isCurrentProject: true, boardName: 'VibeRails', columns: LANES } }; }
 
     /** Routes in match order; `id` is the first group and `body` the request's JSON. */
     routes() {
@@ -519,4 +519,62 @@ test('the Epics tab shows while a search has text, and the search is back with t
     await tab(page, 'Lanes').click();
     await expect(results.locator('.board-card').first()).toBeVisible();
     await expect(page.locator('[data-board-search]')).toHaveValue('review');
+});
+
+test('a search on screen gets its tick boxes when picking starts, and loses them when it ends', async ({ page }) => {
+    const state = await mount(page, { tab: 'lanes' });
+    const results = page.locator('[data-board-search-results]');
+    const found = results.locator('.board-card', { hasText: 'Homebrew' });
+    const box = found.locator('[data-board-card-select]');
+    await page.locator('[data-board-search]').fill('Homebrew');
+    await expect(found).toBeVisible();
+    await expect(box).toHaveCount(0);
+    await head(page).getByRole('button', { name: 'New epic card' }).click();
+    await box.check();
+    await expect(page.locator('[data-epic-pick-status]')).toHaveText('1 ticked');
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(box).toHaveCount(0);
+    await found.locator('.board-search-open').click();
+    await expect(page.locator('#board-card-title')).toHaveValue('Add Homebrew installation through a tap');
+    await page.locator('.modal .btn-close').click();
+    // The same for Add cards, which starts on the Epics tab with the search out of sight.
+    await tab(page, /Epics/).click();
+    await page.locator('[data-epic-add="card-442"]').click();
+    await box.check();
+    await page.getByRole('button', { name: 'Add 1 card' }).click();
+    await expect.poll(() => state.epicOf('card-442')).toContain('-396');
+    await tab(page, 'Lanes').click();
+    await expect(found).toBeVisible();
+    await expect(box).toHaveCount(0);
+    expect(state.errors).toEqual([]);
+});
+
+test("another board's epic can't be ticked into a new epic", async ({ page }) => {
+    const state = await mount(page);
+    state.elsewhere.push({ ...card(900, 'ready', 'Elsewhere: a whole epic'), boardId: 'front', description: list('- !VB-AAAAA-207 C') });
+    await head(page).getByRole('button', { name: 'New epic card' }).click();
+    await page.locator('[data-board-search]').fill('Elsewhere');
+    await page.locator('[data-board-search-results] [data-board-card-select="card-900"]').check();
+    await page.locator('[data-board-search]').fill('');
+    await tick(page, 208).check();
+    await page.getByRole('button', { name: 'Next: name the epic' }).click();
+    await expect(page.getByText('VIBE-900 is an epic. An epic lists ordinary cards.')).toBeVisible();
+    await expect(page.locator('#board-card-title')).toHaveCount(0);
+    await expect(page.locator('[data-epic-pick-list] li')).toHaveCount(2);
+    await page.getByRole('button', { name: /^Untick VIBE-900/ }).click();
+    await page.getByRole('button', { name: 'Next: name the epic' }).click();
+    await expect(page.locator('.board-epic-edit-row')).toHaveCount(1);
+    expect(state.errors).toEqual([]);
+});
+
+test('text saved from a dialog that was open first keeps a list someone added since', async ({ page }) => {
+    const state = await mount(page, { tab: 'lanes' });
+    await tile(page, 207).locator('.board-card-title').click();
+    await page.locator('[data-board-composer="description"] [data-board-composer-input]').fill('Better text.');
+    state.find('card-207').description = 'What this card needs.\n\n## Cards in this epic\n1. !VB-AAAAA-396 Homebrew';
+    await save(page).click();
+    await expect(page.locator('#board-card-title')).toHaveCount(0);
+    expect(state.saved).toEqual([{ epicText: 'Better text.' }]);
+    expect(state.epicOf('card-207')).toBe('#396');
+    expect(state.find('card-207').description).toMatch(/^Better text\./);
 });

@@ -187,7 +187,7 @@ test('Board picker keyboard can reach Manage and cancel without changing the ord
 test('Board picker keyboard waits for deferred opening before reaching Manage', async ({ page }) => {
     const state = await openBoards(page);
     await page.clock.install();
-    await page.clock.pauseAt(new Date());
+    await page.clock.pauseAt(Date.now() + 1000); // The page's clock can't go back, and it is already past this moment.
     await page.locator('.board-picker-control .ts-control').click();
     const search = page.getByPlaceholder('Search boards...', { exact: true });
     await expect(search).not.toBeVisible();

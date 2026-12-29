@@ -290,6 +290,18 @@ public sealed class BoardEpicCardsTests : IDisposable
         Assert.Equal(saved.Description, await TextAsync(epic));
     }
 
+    [Fact]
+    public async Task ACardsDialogSavesItsTextWithoutKnowingWhetherItIsAnEpic()
+    {
+        var one = await CardAsync("One");
+        var card = await CardAsync("Plain", description: "Old text.");
+        Assert.Equal("New text.", (await service.UpdateCardAsync(project, card.Id, new(EpicText: "New text."), Ct))!.Description);
+        await service.UpdateEpicAsync(project, card.Id, Adding((one.Key, true)), Ct); // While that dialog is open.
+        var saved = await service.UpdateCardAsync(project, card.Id, new(EpicText: "Newer text."), Ct);
+        Assert.Equal($"Newer text.\n\n## Cards in this epic\n1. !{one.Key} One", saved!.Description);
+        Assert.Equal("", (await service.UpdateCardAsync(project, one.Id, new(EpicText: ""), Ct))!.Description);
+    }
+
     // ---------------------------------------------------------------- background work an epic skips
 
     [Fact]

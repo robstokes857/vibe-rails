@@ -131,7 +131,7 @@ function pickerHarness({ add = async () => {}, shared = false } = {}) {
         state: { boardId: 'main' }, app: { toasts: [], showToast(...args) { this.toasts.push(args); } }, opened: [], refreshes: 0,
         epics: indexEpics([epic(3, [[listed(2, 'Ready'), true]])], cards, LANES),
         cardAssign: { close() {} }, laneAgents: { close() {} }, currentBoard: () => ({ id: 'main', shared }), cardForTile: id => cards.find(card => card.id === id),
-        epicCardFor: card => ({ id: card.id }), openCardEditor(...args) { this.opened.push(args); }, async refresh() { this.refreshes++; }, renderLanes() {}, query: () => null, queryAll: () => []
+        epicCardFor: card => ({ id: card.id }), openCardEditor(...args) { this.opened.push(args); }, async refresh() { this.refreshes++; }, renderLanes() {}, state: { boardId: 'main' }, async requireOrdinaryCard() {}, query: () => null, queryAll: () => []
     };
     const picker = new BoardEpicPicker(board, { add });
     picker.render = () => {};
@@ -151,6 +151,31 @@ test('only cards outside an epic can be ticked, and ticks keep their order', asy
     assert.equal(picker.active, true, 'closing the dialog comes back to the ticks');
     picker.toggle('c9', false);
     assert.equal(picker.selected.size, 1);
+});
+
+test("another board's epic is refused when the new epic is named, and the ticks stay", async () => {
+    const { board, picker } = pickerHarness();
+    const found = { c1: { id: 'c1', key: 'VB-AAAAA-1', title: 'One', boardId: 'main' }, c9: { id: 'c9', key: 'VRF-BBBBB-9', title: 'Elsewhere', boardId: 'other' } };
+    const checked = [];
+    board.cardForTile = id => found[id];
+    board.requireOrdinaryCard = async card => { checked.push(card.id); throw new Error('FRNT-9 is an epic.'); };
+    picker.start();
+    picker.toggle('c1', true);
+    picker.toggle('c9', true);
+    await picker.finish();
+    assert.deepEqual([checked, board.opened.length, picker.active, picker.busy, [...picker.selected.keys()], board.app.toasts[0][1]],
+        [['c9'], 0, true, false, ['c1', 'c9'], 'FRNT-9 is an epic.']);
+    picker.toggle('c9', false);
+    await picker.finish();
+    assert.equal(board.opened.length, 1);
+    assert.deepEqual(checked, ['c9'], "this board's cards need no look-up");
+});
+
+test('a long title is cut before an emoji, not through it', () => {
+    const cut = title => epicItem({ key: 'VB-AAAAA-1', title, boardId: 'main' }, { boardId: 'main' }).label;
+    assert.equal(cut('x'.repeat(159) + '\u{1F600} end'), 'x'.repeat(159));
+    assert.equal(cut('x'.repeat(158) + '\u{1F600} end'), 'x'.repeat(158) + '\u{1F600}');
+    assert.equal(cut('x'.repeat(200)).length, 160);
 });
 
 test('adding to an epic sends only keys, once, and keeps the ticks when it fails', async () => {

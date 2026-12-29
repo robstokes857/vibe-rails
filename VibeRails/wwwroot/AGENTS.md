@@ -741,14 +741,16 @@ Lanes | Epics; its **Go to agent** (`goToCardAgent`) opens the terminal or the c
 `board-epic-picker.js` owns ticking cards. Only New epic card and Add cards start it. While it is active
 a tile, including a search result, is only its tick box. Ticks survive search, filters, hidden lanes and
 closing the naming dialog; a board switch or leaving the page ends it. A card that is an epic, or is in
-one on this board, can't be ticked.
+one on this board, can't be ticked. Search also finds other boards' cards; an epic among those is refused
+when the new epic is named, with the ticks kept. Starting and ending repaint the search results too.
 
 `board-epic-section.js` is the dialog's list. A saved epic's changes go through `PUT …/cards/{card}/epic`
 at once, with the list the dialog last saw as `expected`, so a change made elsewhere is refused instead
 of overwritten. Save and Start work wait for a change that is still on its way (`epicListSaved`) and stop
-if it was refused; a refusal is shown even after the dialog closed. **The description field holds only the text around the list and saves as `epicText`,
-never `description`**: use `readDescription(editor)` and `descriptionText(card.description)`, or a save
-would drop or restore somebody's list change. More actions > **Make this an epic card** mounts the same
+if it was refused; a refusal is shown even after the dialog closed. **The description field of every saved card holds only the text around the list and saves as
+`epicText`, never `description`**, because a card can become an epic while its dialog is open: use
+`readDescription(editor)` and `descriptionText(card.description)`, or a save would drop or restore
+somebody's list change. More actions > **Make this an epic card** mounts the same
 section on an ordinary card.
 
 The Board has no general select mode. Deleting several cards at once (VIBE-283) was removed with it

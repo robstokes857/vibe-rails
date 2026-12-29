@@ -79,10 +79,19 @@ export function descriptionText(description) {
     return epic ? writeEpic({ ...epic, items: [] }) : description || '';
 }
 
+const MAX_LABEL = 160;
+
+/** A title as the text after its key: one line, cut without splitting a character that takes two units, such as an emoji. */
+function labelFor(title) {
+    const line = String(title || '').replace(/\s+/g, ' ').trim();
+    if (line.length <= MAX_LABEL) return line;
+    return line.slice(0, /[\uD800-\uDBFF]/.test(line[MAX_LABEL - 1]) ? MAX_LABEL - 1 : MAX_LABEL).trimEnd();
+}
+
 /** A card as a list item. A description can be shared, so only a card on the epic's own board gets its title written there. */
 export function epicItem(card, { ordered = false, boardId = null } = {}) {
     return { key: String(card.key || '').toUpperCase(), ordered,
-        label: card.boardId === boardId ? String(card.title || '').replace(/\s+/g, ' ').trim().slice(0, 160) : '' };
+        label: card.boardId === boardId ? labelFor(card.title) : '' };
 }
 
 // BoardLaneNames.cs has the same words.

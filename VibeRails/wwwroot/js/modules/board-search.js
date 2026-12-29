@@ -127,12 +127,7 @@ export class BoardSearch {
             const cards = await this.search(query, { signal: abort.signal, filters });
             if (!current()) return;
             this.cards = cards;
-            this.results.innerHTML = cards.map(card => this.renderCard(card, query)).join('');
-            if (this.reveal) {
-                for (const tile of this.results.children) {
-                    if (!this.revealedCards.has(tile.dataset.boardSearchCard)) this.reveal.observe(tile);
-                }
-            }
+            this.repaint();
             const atLimit = cards.length >= 50;
             this.status.classList.toggle('visually-hidden', cards.length > 0 && !atLimit);
             this.status.textContent = atLimit ? `${cards.length} matches shown. Refine your search for more.`
@@ -141,6 +136,17 @@ export class BoardSearch {
             this.onResults();
         } catch (error) {
             if (current()) this.status.textContent = error?.message || 'Could not search cards. Try again.';
+        }
+    }
+
+    /** Draws the results there are again, for a change in what a tile offers. It does not search again. */
+    repaint() {
+        if (this.disposed || !this.host) return;
+        this.reveal?.disconnect();
+        this.results.innerHTML = this.cards.map(card => this.renderCard(card, this.query)).join('');
+        if (!this.reveal) return;
+        for (const tile of this.results.children) {
+            if (!this.revealedCards.has(tile.dataset.boardSearchCard)) this.reveal.observe(tile);
         }
     }
 

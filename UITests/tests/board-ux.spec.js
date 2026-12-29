@@ -2989,6 +2989,12 @@ const SUMMARY_FIELDS = ['id', 'key', 'columnId', 'position', 'title', 'descripti
     'hasActiveDesktopAgent', 'desktopAppName', 'remoteProvider', 'remoteIssueKey', 'remoteIssueUrl', 'pinned', 'ghostReason', 'remoteCreated', 'agentSkip'];
 const cardSummary = card => Object.fromEntries(SUMMARY_FIELDS.filter(field => field in card).map(field => [field, card[field]]));
 
+/** What a card update stores. The dialog sends the text it shows as `epicText`; for an ordinary card that is its description. */
+function savedFields(request) {
+    const { epicText, ...fields } = request.postDataJSON();
+    return epicText === undefined ? fields : { ...fields, description: epicText };
+}
+
 async function openBoard(page, { active = false, assignee = null, relatedCards = false, empty = false, inlineImages = true,
     onCard = () => {}, extraPickerItems = [], mainBoard = {}, appSettings = {},
     columns = [{ id: 'col_ready', name: 'Ready', position: 0, color: '#3b82f6', boardId: 'brd_main' }] } = {}) {
@@ -3065,7 +3071,7 @@ async function openBoard(page, { active = false, assignee = null, relatedCards =
                     hasActiveDesktopAgent: Boolean(item.hasActiveDesktopAgent), desktopAppName: item.desktopAppName })) } });
         }
         if (relatedCard) {
-            if (route.request().method() === 'PUT') Object.assign(relatedCard, route.request().postDataJSON());
+            if (route.request().method() === 'PUT') Object.assign(relatedCard, savedFields(route.request()));
             return route.fulfill({ json: { ...relatedCard, linkedCards: linkedIds.has(relatedCard.id) ? [linkSummary(card)] : [] } });
         }
         if (path === '/api/v1/board/cards' && route.request().method() === 'POST') {
@@ -3075,8 +3081,7 @@ async function openBoard(page, { active = false, assignee = null, relatedCards =
         }
         if (path === `/api/v1/board/cards/${card.id}`) {
             if (route.request().method() === 'PUT') {
-                const patch = route.request().postDataJSON();
-                card = { ...card, ...patch };
+                card = { ...card, ...savedFields(route.request()) };
             }
             return route.fulfill({ json: { ...card, linkedCards: related.filter(item => linkedIds.has(item.id)).map(linkSummary) } });
         }

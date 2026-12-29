@@ -40,16 +40,22 @@ export class BoardEpicPicker {
         this.epic = epic;
         this.board.cardAssign.close();
         this.board.laneAgents.close(false);
-        this.board.renderLanes();
-        const first = this.board.queryAll('[data-board-card-select]').find(input => !input.disabled && !input.closest('[hidden]'));
+        this.repaint();
+        const first = this.board.queryAll('[data-board-card-select]').find(input => !input.disabled && input.getClientRects().length);
         (first || this.board.query('[data-epic-pick="cancel"]'))?.focus({ preventScroll: true });
+    }
+
+    /** Every tile gets its tick box or loses it, in the lanes and in a search that is on screen. */
+    repaint() {
+        this.board.renderLanes();
+        this.board.boardSearch?.repaint();
     }
 
     /** Ends picking; the ticks are gone. Focus goes back to a button that is on screen. */
     cancel() {
         const epicId = this.epic?.id;
         this.reset();
-        this.board.renderLanes();
+        this.repaint();
         const back = [epicId && this.board.query(`[data-epic-add="${CSS.escape(epicId)}"]`), this.board.query('[data-epic-new]'), this.board.query('[data-board-tab][aria-selected="true"]')];
         back.find(button => button?.getClientRects().length)?.focus({ preventScroll: true });
     }
@@ -72,13 +78,8 @@ export class BoardEpicPicker {
     async finish() {
         if (!this.active || this.busy || !this.selected.size) return;
         const { epic, generation } = this;
-        const boardId = epic?.boardId || this.board.state.boardId;
-        const items = [...this.selected.values()].map(card => epicItem(card, { ordered: this.ordered, boardId }));
-        // The ticks stay until the card is saved, so closing the dialog comes back to them.
-        if (!epic) {
-            const cards = [...this.selected.values()];
-            return this.board.openCardEditor(null, { epicItems: items.map((item, index) => ({ ...item, card: this.board.epicCardFor(cards[index]) })) });
-        }
+        if (!epic) return this.nameEpic();
+        const items = [...this.selected.values()].map(card => epicItem(card, { ordered: this.ordered, boardId: epic.boardId }));
         this.busy = true;
         this.render();
         try {
@@ -93,6 +94,35 @@ export class BoardEpicPicker {
             this.render();
             this.board.app.showToast('Board', error?.message || 'Could not add the cards. Try again.', 'error');
         }
+    }
+
+    /** Opens the dialog on the ticked cards. The ticks stay until the card is saved, so closing it comes back to them. */
+    async nameEpic() {
+        const { boardId } = this.board.state;
+        const cards = [...this.selected.values()];
+        // This board's epics have no tick box. A search also finds other boards' cards, and those are looked up here.
+        const elsewhere = cards.filter(card => card.boardId !== boardId);
+        if (elsewhere.length && !await this.areOrdinary(elsewhere)) return;
+        const items = cards.map(card => ({ ...epicItem(card, { ordered: this.ordered, boardId }), card: this.board.epicCardFor(card) }));
+        return this.board.openCardEditor(null, { epicItems: items });
+    }
+
+    /** False, with the reason on screen and the ticks kept, when one of the cards is an epic itself. */
+    async areOrdinary(cards) {
+        const { generation } = this;
+        this.busy = true;
+        this.render();
+        let problem = '';
+        try {
+            await Promise.all(cards.map(card => this.board.requireOrdinaryCard(card)));
+        } catch (error) {
+            problem = error?.message || 'Could not check the cards. Try again.';
+        }
+        if (generation !== this.generation) return false;
+        this.busy = false;
+        this.render();
+        if (problem) this.board.app.showToast('Board', problem, 'error');
+        return !problem;
     }
 
     handleClick(event) {
@@ -146,7 +176,7 @@ export class BoardEpicPicker {
         board.query('[data-epic-pick-ordered]').checked = this.ordered;
         const finish = board.query('[data-epic-pick="finish"]');
         finish.disabled = !count || this.busy;
-        finish.textContent = this.busy ? 'Adding…' : !this.epic ? 'Next: name the epic' : count ? `Add ${count} ${count === 1 ? 'card' : 'cards'}` : 'Add cards';
+        finish.textContent = !this.epic ? 'Next: name the epic' : this.busy ? 'Adding…' : count ? `Add ${count} ${count === 1 ? 'card' : 'cards'}` : 'Add cards';
         board.query('[data-epic-pick="cancel"]').disabled = this.busy;
         this.renderTicks();
     }
