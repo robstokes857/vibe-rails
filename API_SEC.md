@@ -1101,7 +1101,8 @@ The worker rechecks account access and retains the same
 attempt limit per round. Claims and results stay behind `IBoardStore`.
 The fixed HTTPS `/api/v1/board-research/step` endpoint receives a header-only Integrations API key;
 the client disables redirects/cookies/retries, bounds responses to 128 KiB and each exchange to
-65 seconds. Account rotation compares recorded account identity; disabling access cancels work.
+120 seconds, including the response body (VIBE-448). Account rotation compares recorded account
+identity; disabling access cancels work.
 
 Before transmitting card or source content, each attempt checks the fixed HTTPS
 `GET /private/api/v1/board-research/check` with the same header-only Integrations key and no
