@@ -99,7 +99,7 @@ that makes one, **Epics** on the tab and **Epic** on the chip. Never call it a g
 
 - **Where it is.** **Lanes** and **Epics** are in-page tabs at the start of the filter row, and they add
   no height to the toolbar at any width. The Epics tab hides the filters, which never apply to it. **New
-  epic card** sits beside **Create card**; at 1100px and below it shows on the Epics tab only.
+  epic card** shows on the Epics tab only, beside **Create card**. On a phone it takes that button's place.
 - **Every card stays in its lane.** Being in an epic never hides a card, and there is no switch for it. A
   listed card's tile gets one accent-colored line above its title with the epic's name and, when it has
   to wait, "after VIBE-12" in the warning color.
@@ -116,7 +116,8 @@ that makes one, **Epics** on the tab and **Epic** on the chip. Never call it a g
   card's tile, or that tile's quiet mark for nobody.
 - **Ticking cards** happens only inside **New epic card** and **Add cards**. The Board has no general
   select mode and no bulk delete. A bar above the lanes names the job, lists the ticks as removable
-  chips, offers **Keep the order I tick them in** and ends with one primary button. Every tile shows a
+  chips, offers **Keep the order I tick them in** and ends with **Cancel** and one primary button. This
+  Cancel is Destructive, not Ghost: it drops the ticks, and muted text got lost on the bar. Every tile shows a
   labelled tick box, or why it has none ("In VIBE-165", "This is an epic"). Ticks survive a search and a filter.
 - **The dialog** puts **Cards in this epic** under the description: one list in order, one for any time.
   Rows move by their handle, by drag or with the up and down arrow keys. A saved epic's list saves at
@@ -165,18 +166,21 @@ failed). Automatic research waits for 15 seconds without changes. All new attemp
 never holds up a launch. An attempt already running can finish. Keep an accessible live status
 and dispose requests when the editor closes.
 
-In the desktop Research section, offer one secondary action for an eligible saved card.
-Use **Research now** for a first request (including an older card), **Research again** for
-existing findings, and **Retry research** after a final failure. During the automatic retry
-countdown, **Retry now** shortens that wait. Requests use the saved card. Show the source
-disclosure only when creating a card. Hide duplicate actions once queued or running.
-Keep the current findings and History visible during a refresh and if it fails.
+In the desktop Research section, offer one secondary action for an eligible saved card that has
+no findings or whose last attempt failed. Use **Research now** for a first request (including an
+older card) and **Retry research** after a final failure. During the automatic retry countdown,
+**Retry now** shortens that wait. Requests use the saved card. Show the source disclosure only
+when creating a card: a saved card has no note, disclosure or tooltip about it. Hide duplicate
+actions once queued or running. Keep the current findings and History visible during a refresh
+and if it fails.
 
 On the desktop, **More actions** offers **Research** for an eligible card that has never
-queued and **Retry research** after a failure. During the automatic retry countdown, the
-command sends that scheduled retry early. Both commands use the saved card and leave edits
-in place. Hide the command while sending or once queued or running. Keep **Research again**
-in the Research section. An eligible tracker card can have a research command on its own.
+queued, **Research again** for one with findings and **Retry research** after a failure.
+**Research again** is only there, so nothing sits between the status line and the findings; the
+status line says "Sending…" for it. During the automatic retry countdown, the command sends that
+scheduled retry early. Every command uses the saved card and leaves edits in place. Hide it
+while sending or once queued or running. An eligible tracker card can have a research command
+on its own.
 
 In the desktop Board, put a compact status badge at the upper right of the tile and the open
 card, clear of existing controls. Show a neutral clock and **Research in 15s** counting down

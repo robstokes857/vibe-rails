@@ -267,7 +267,17 @@ test('card research refresh keeps findings and history through failure, then ret
     await description.fill('Still editing this draft');
     await history.locator('> summary').click();
     await expect(history.locator('.board-research-change')).toHaveCount(2);
-    await section.getByRole('button', { name: 'Research again' }).click();
+    // The refresh is a command in the header's menu: findings have no button, note or disclosure around them.
+    const more = page.getByRole('button', { name: 'More actions', exact: true });
+    const commands = page.getByRole('group', { name: 'More actions', exact: true });
+    const again = commands.getByRole('button', { name: 'Research again', exact: true });
+    await expect(section.locator('[data-research-request]')).toBeHidden();
+    await expect(page.locator('.board-card-modal-dialog')).not.toContainText(/What gets shared|uses the saved card|OpenAI/);
+    await more.click();
+    await expect(commands.getByRole('button')).toHaveText(['Clone card', 'Make this an epic card', 'Research again']);
+    expect(await again.getAttribute('title')).toBeNull();
+    await again.click();
+    await expect(more).toBeFocused();
     await expect(section.locator('[data-research-status]')).toContainText('Research is queued');
     await expect(findings).toContainText('Existing findings');
     saved.researchProgress = { state: 'failed' };
@@ -292,13 +302,12 @@ test('card research refresh keeps findings and history through failure, then ret
     await expect(description).toHaveValue('Still editing this draft');
     expect(tokens).toEqual(['first', 'second']);
     // Agent activity can remove the action even when the last attempt and its badge never change.
-    await expect(section.getByRole('button', { name: 'Research again' })).toBeVisible();
-    await page.getByRole('button', { name: 'More actions', exact: true }).click();
-    await expect(page.getByRole('group', { name: 'More actions' }).getByRole('button')).toHaveText(['Clone card', 'Make this an epic card']);
-    await page.keyboard.press('Escape');
+    await more.click();
+    await expect(again).toBeVisible();
     saved.sessions = [{ id: 'work', displayName: 'Started work', cli: 'codex', active: false }];
     status.requestToken = null;
     await page.evaluate(() => window.app.boardController.refreshSessionActivity());
+    await expect(commands.getByRole('button')).toHaveText(['Clone card', 'Make this an epic card']);
     await expect(section.locator('[data-research-request]')).toBeHidden();
     await expect(findings).toContainText('Updated findings');
 });

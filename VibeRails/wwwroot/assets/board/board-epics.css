@@ -64,6 +64,8 @@
 .board-tabs [role="tab"]:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .board-tabs[hidden], .board-epics[hidden], .board-canvas[hidden], .board-epic-pick[hidden], .board-epic-pick [hidden] { display: none !important; }
 .board-view.is-epics .board-toolbar > :not(.board-tabs) { display: none; }
+/* Making an epic starts on its tab. While cards are ticked the lanes show, and the bar above them has the buttons. */
+.board-view:not(.is-epics) .board-head [data-epic-new] { display: none; }
 
 /* The Epics tab: one block per epic. */
 .board-epics { display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 3px 0 6px; overflow-y: auto; container: board-epics / inline-size; }
@@ -163,14 +165,13 @@
     .board-epic-edit-row > .board-icon-btn:last-child { grid-area: 1 / 5 / 3 / 6; }
 }
 
-/* Narrow windows: the tabs and New epic card add no height to the toolbar. */
+/* Narrow windows: the tabs and New epic card add no height to the toolbar. On a phone it takes Create card's place. */
 @media (max-width: 1400px) {
     .board-tabs { gap: 0; }
     .board-tabs [role="tab"] { min-height: 36px; padding: 0 9px; font-size: 14px; }
     .board-view .board-toolbar .board-search { flex: 1 1 140px; min-width: 140px; }
     .board-view .board-toolbar select.board-control { flex: 0 1 auto; min-width: 92px; max-width: 128px; text-overflow: ellipsis; }
 }
-@media (max-width: 1100px) { .board-view:not(.is-epics) .board-head [data-epic-new] { display: none; } }
 @media (max-width: 640px) { .board-view.is-epics .board-head [data-board-action="new-card"] { display: none; } }
 @media (pointer: coarse) {
     .board-epic-items button, .board-epic-edit-row { min-height: 44px; }

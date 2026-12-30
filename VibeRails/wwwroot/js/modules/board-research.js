@@ -104,7 +104,8 @@ function idleText(value, view) {
 const usageText = value => value.inputTokens || value.outputTokens
     ? ` Used ${Number(value.inputTokens || 0).toLocaleString()} input and ${Number(value.outputTokens || 0).toLocaleString()} output tokens.` : '';
 
-// The menu shortcuts cover only an unqueued card and a failure. A countdown always uses Send now.
+// `label` is the section's own button and `menu` the command in More actions. A refresh is only in the
+// menu, so findings have no button above them. A countdown always uses Send now.
 // Only the server can offer a fresh round on an idle card.
 function requestAction(value, view) {
     if (value.state === 'queued') {
@@ -112,7 +113,7 @@ function requestAction(value, view) {
         if (value.progress.retry || value.reason === 'retry') return { label: 'Retry now', menu: 'Retry research' };
     } else if (!value.requestToken || value.state === 'running') return null;
     if (value.state === 'failed') return { label: 'Retry research', menu: 'Retry research' };
-    if (view === 'findings') return { label: 'Research again' };
+    if (view === 'findings') return { menu: 'Research again' };
     return { label: 'Research now', menu: value.state === 'off' && !view ? 'Research' : null };
 }
 
@@ -169,7 +170,8 @@ export function mountCardResearch(app, root, card, { onFindings = null, onProgre
         if (!last || !live()) return;
         const shown = view() || (arriving ? 'findings' : '');
         const action = requestAction(last, shown);
-        const label = action?.label || '';
+        // Without a menu (no popover support) the section offers what the menu would.
+        const label = action?.label || (onMenuAction ? '' : action?.menu) || '';
         onMenuAction?.(sending ? null : action?.menu ?? null);
         root.hidden = hideEmptySection(shown, label);
         request.hidden = !label;
@@ -221,6 +223,7 @@ export function mountCardResearch(app, root, card, { onFindings = null, onProgre
         refreshing = false;
         clearTimeout(timer);
         if (button !== request) request.disabled = true;
+        else if (request.hidden) status.textContent = 'Sending…'; // Chosen in the menu, which has closed.
         const value = last.requestToken && last.state !== 'queued'
             ? await postResearch(app, `${url}/request?requestToken=${encodeURIComponent(last.requestToken)}`, button, abort.signal)
             : await sendResearchNow(app, card.id, last.progress, button, abort.signal);

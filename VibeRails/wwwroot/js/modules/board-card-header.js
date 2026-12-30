@@ -129,7 +129,6 @@ function mountActions(host, { onClone, onResearch, onMakeEpic }, close) {
     if (!onResearch) return menu;
     const research = document.createElement('button');
     research.type = 'button';
-    research.title = 'Research uses the saved card.';
     research.innerHTML = '<i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i> <span></span>';
     research.addEventListener('click', onResearch);
     function setResearchAction(label) {

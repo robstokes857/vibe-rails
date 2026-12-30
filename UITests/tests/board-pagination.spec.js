@@ -124,7 +124,8 @@ test('a VS Code card click without dragging releases the drag guard', async ({ p
 
 test('VS Code pointer mode ticks cards for an epic without starting a drag', async ({ page }) => {
     const { moves } = await openDragBoard(page, { doneCount: 2 });
-    await page.getByRole('button', { name: 'New epic card', exact: true }).click();
+    await page.getByRole('tab', { name: /Epics/ }).click();
+    await page.locator('.board-head').getByRole('button', { name: 'New epic card', exact: true }).click();
     await page.locator('[data-board-card-select="drag-card"]').check();
     await page.locator('[data-board-card-select="done-0"]').check();
     await expect(page.locator('[data-epic-pick-status]')).toHaveText('2 ticked');

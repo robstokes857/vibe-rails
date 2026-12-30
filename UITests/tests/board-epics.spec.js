@@ -289,12 +289,28 @@ test('listed cards keep their tiles, and nothing on the Board selects or bulk-de
     expect(state.errors).toEqual([]);
 });
 
+test('New epic card is on the Epics tab only, whatever the width', async ({ page }) => {
+    await mount(page, { tab: 'lanes' });
+    for (const width of [390, 1024, 1101, 1440, 1920]) {
+        await page.setViewportSize({ width, height: 900 });
+        await tab(page, 'Lanes').click();
+        await expect(head(page).getByRole('button', { name: 'Create card' })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'New epic card' }), `Lanes at ${width}`).toHaveCount(0);
+        await tab(page, /Epics/).click();
+        await expect(head(page).getByRole('button', { name: 'New epic card' }), `Epics at ${width}`).toBeInViewport({ ratio: 1 });
+    }
+});
+
 test('New epic card: tick across lanes and a search, keep the order, name it, and it is there', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1640, height: 930 });
     const state = await mount(page);
     await head(page).getByRole('button', { name: 'New epic card' }).click();
     await expect(page.locator('[data-board-canvas]')).toBeVisible();
-    await expect(head(page).getByRole('button', { name: 'New epic card' })).toBeDisabled(); // Pressing it again would lose the ticks.
+    await expect(head(page).getByRole('button', { name: 'New epic card' })).toBeHidden(); // Pressing it again would lose the ticks.
+    // Cancel drops the ticks and has to be found at a glance, so it has the danger look instead of muted text.
+    const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
+    await expect(cancel).toHaveCSS('color', 'rgb(252, 165, 165)');
+    await expect(cancel).toHaveCSS('border-top-color', 'rgb(164, 82, 97)');
     await expect(tick(page, 168)).toHaveCount(0);
     await expect(tile(page, 168).locator('.is-taken')).toHaveText('In VIBE-165');
     await expect(tile(page, 165).locator('.is-taken')).toHaveText('This is an epic');
@@ -602,15 +618,21 @@ test('a search on screen gets its tick boxes when picking starts, and loses them
     await page.locator('[data-board-search]').fill('Homebrew');
     await expect(found).toBeVisible();
     await expect(box).toHaveCount(0);
+    // Picking starts on the Epics tab, with the search out of sight, and brings it back.
+    await tab(page, /Epics/).click();
+    await expect(found).toBeHidden();
     await head(page).getByRole('button', { name: 'New epic card' }).click();
     await box.check();
     await expect(page.locator('[data-epic-pick-status]')).toHaveText('1 ticked');
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(head(page).getByRole('button', { name: 'New epic card' })).toBeFocused();
+    await tab(page, 'Lanes').click();
+    await expect(found).toBeVisible();
     await expect(box).toHaveCount(0);
     await found.locator('.board-search-open').click();
     await expect(page.locator('#board-card-title')).toHaveValue('Add Homebrew installation through a tap');
     await page.locator('.modal .btn-close').click();
-    // The same for Add cards, which starts on the Epics tab with the search out of sight.
+    // The same for Add cards.
     await tab(page, /Epics/).click();
     await page.locator('[data-epic-add="card-442"]').click();
     await box.check();

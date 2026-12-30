@@ -35,14 +35,14 @@ Non-Git projects support attachments and local file reads.
   The worker wakes immediately and serves these requests first, one card at a time. Another
   card already running can keep the requested card queued.
 - **On demand.** In the saved card's Research section, use **Research now** for a first
-  attempt, **Research again** to refresh existing findings, or **Retry research** after a
-  final failure. An idle card starts a fresh round immediately, even without a change. This
+  attempt or **Retry research** after a final failure. **Research again** refreshes existing
+  findings from the card's **More actions** menu. An idle card starts a fresh round immediately, even without a change. This
   includes older cards that predate automatic research. The same source,
-  account, description and work checks apply. During a countdown, the section shortens the
+  account, description and work checks apply. During a countdown, a request shortens the
   wait like **Send now**. In particular, **Retry now** uses the scheduled retry.
-  The card's **More actions** menu offers **Research** if the card never queued and
-  **Retry research** after a failure. During the retry countdown this sends the scheduled
-  retry early. Both shortcuts use the saved card and preserve unsaved edits.
+  The menu also offers **Research** if the card never queued and **Retry research** after a
+  failure. During the retry countdown this sends the scheduled retry early. Every request uses
+  the saved card and preserves unsaved edits.
 - **A large change.** More than half of the description the attempt read differs
   (`BoardResearchChange.IsLarge`: drop the text both share at the start and end, and compare what
   is left of the longer one with the researched length; any text after an empty description

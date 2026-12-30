@@ -163,10 +163,10 @@ function section(view = '') {
 
 test('only the server can offer a fresh round, including older cards and cards with deleted findings', async () => {
     for (const [state, view, label, shortcut = null] of [
-        ['off', '', 'Research now', 'Research'], ['off', 'findings', 'Research again'],
-        ['complete', '', 'Research now'], ['complete', 'findings', 'Research again'],
+        ['off', '', 'Research now', 'Research'], ['off', 'findings', '', 'Research again'],
+        ['complete', '', 'Research now'], ['complete', 'findings', '', 'Research again'],
         ['failed', '', 'Retry research', 'Retry research'], ['failed', 'findings', 'Retry research', 'Retry research'],
-        ['stale', 'findings', 'Research again']
+        ['stale', 'findings', '', 'Research again']
     ]) {
         const { root, request, status } = section(view);
         root.dataset.researchOwnerRemoved = String(state === 'complete' && !view);
@@ -175,7 +175,7 @@ test('only the server can offer a fresh round, including older cards and cards w
             { onMenuAction: label => { menu = label; } });
         await turn();
         assert.equal(root.hidden, false);
-        assert.equal(request.hidden, false);
+        assert.equal(request.hidden, !label);
         assert.equal(request.textContent, label);
         assert.equal(menu, shortcut);
         assert.doesNotMatch(status.textContent, /ineligible/);
@@ -189,6 +189,43 @@ test('only the server can offer a fresh round, including older cards and cards w
         assert.equal(root.hidden, state === 'off', state);
         control.dispose();
     }
+});
+
+test('Research again is a menu command that reports in the status line, and a section button only without a menu', async () => {
+    const dueUtc = new Date(Date.now() + 15000).toISOString();
+    for (const [first, route] of [
+        [{ state: 'complete', requestToken: 'one' }, 'request?requestToken=one'],
+        [{ state: 'queued', reason: 'changed', progress: { state: 'queued', dueUtc } }, `send-now?dueUtc=${encodeURIComponent(dueUtc)}`]
+    ]) {
+        let value = first, release;
+        const posts = [], menu = [];
+        const app = { apiCall: async (url, method) => {
+            if (method === 'GET') return value;
+            posts.push(url);
+            return new Promise(resolve => { release = () => { value = { state: 'queued', progress: { state: 'queued' } }; resolve(value); }; });
+        } };
+        const { root, request, status } = section('findings');
+        const control = mountCardResearch(app, root, { id: 'c' }, { onMenuAction: label => menu.push(label) });
+        await turn();
+        assert.equal(request.hidden, true, 'findings have no button above them');
+        assert.equal(menu.at(-1), 'Research again');
+        void control.sendNow();
+        assert.equal(status.textContent, 'Sending…');
+        assert.equal(menu.at(-1), null);
+        void control.sendNow();
+        release();
+        await turn();
+        assert.match(status.textContent, /^Research is queued/);
+        assert.equal(request.hidden, true);
+        assert.deepEqual(posts, [`/api/v1/board/cards/c/research/${route}`]);
+        control.dispose();
+    }
+    const plain = section('findings');
+    const control = mountCardResearch({ apiCall: async () => ({ state: 'complete', requestToken: 'one' }) }, plain.root, { id: 'c' });
+    await turn();
+    assert.equal(plain.request.hidden, false);
+    assert.equal(plain.request.textContent, 'Research again');
+    control.dispose();
 });
 
 test('two controls share one send, preserving the exact retry deadline and dropping stale polls', async () => {

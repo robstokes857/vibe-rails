@@ -21,8 +21,9 @@ saved card only. Tick elapsed time from `startedUtc` and keep focus and the spin
 between updates. The section highlights running research, announces changes to the actual step
 and source count, and confirms completion alongside the automatic findings.
 
-The saved card's Research section offers **Research now** for a first request, **Research
-again** for a refresh and **Retry research** after a final failure (VIBE-439). The status
+The saved card's Research section offers **Research now** for a first request and **Retry
+research** after a final failure (VIBE-439). **Research again**, for a card with findings, is in
+More actions only; without popover support the section offers it instead. The status
 response includes `requestToken` only when a fresh round is available. Send it unchanged to
 `POST …/research/request`. During a countdown use the existing Send now route with
 `dueUtc`, including for **Retry now**. The section, badge and More actions menu share a submission guard. Recheck
@@ -80,7 +81,7 @@ The rules are in DESIGN_SYSTEM.md ("Card identity and cloning", "Card descriptio
   for the panel's own scroll events, or the panel returns to its first row on every wheel tick
   and its end cannot be reached (VIBE-409 review). A menu opens at its first row. **Clone card**
   comes first where available. The Research section supplies **Research** for an eligible card
-  that never queued or **Retry research** after a failure, including during the automatic retry
+  that never queued, **Research again** for one with findings or **Retry research** after a failure, including during the automatic retry
   countdown. Tracker cards can offer research alone. Shared cards and drafts have no menu.
 - **Rail order.** Maker and ghost recheck (only when they apply), the fields, **Linked cards**,
   Discuss this card, the two switches, then the rest.
@@ -739,7 +740,7 @@ with its cards whatever the filters are; tile excerpts never contain the list. `
 `refreshEpics` repaints only epic rows when an agent starts or stops. `board-epics-tab.js` owns
 Lanes | Epics; its **Go to agent** (`goToCardAgent`) opens the terminal or the card and never launches; the tab and folded epics are a browser preference (`viberails.board.epics.v1`).
 
-`board-epic-picker.js` owns ticking cards. Only New epic card and Add cards start it. While it is active
+`board-epic-picker.js` owns ticking cards. Only New epic card and Add cards start it, both on the Epics tab. While it is active
 a tile, including a search result, is only its tick box. Ticks survive search, filters, hidden lanes and
 closing the naming dialog; a board switch or leaving the page ends it. A card that is an epic, or is in
 one on this board, can't be ticked. Search also finds other boards' cards; an epic among those is refused
