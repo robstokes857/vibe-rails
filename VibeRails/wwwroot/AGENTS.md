@@ -1452,10 +1452,15 @@ placeholder on `.board-card`. Clearing is the Advanced checkbox plus Save, which
 
 ## Chat history sidebar
 
-Automation recordings stay out of the sidebar, including exact-session lookups during lifecycle
+Job recordings stay out of the sidebar, including exact-session lookups during lifecycle
 refreshes. `ChatHistoryItem.isAutomation` reflects the existing `JobRunId`; single-session access
 remains available for Board replay. `automation_terminal_started` refreshes the outer recording
 after its run link is saved, removing any provisional shell row seen before that link existed.
+
+Checks and scripts recorded as Shell Actions stay visible with the VibeRails logo. Both
+history queries use the recorded start source for `isAction` so renaming preserves the logo.
+Only older shells without a recorded source fall back to the saved name's `Action: ` prefix.
+The provider filter still uses the recorded CLI.
 
 History loads and soft refreshes synchronize generated session titles to matching live terminal
 tabs through `TerminalManager.syncSessionTitles`. Match the current session ID after the request

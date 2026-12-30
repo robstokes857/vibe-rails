@@ -1022,7 +1022,8 @@ namespace VibeRails.DB
                    CASE WHEN s.EndedUTC IS NOT NULL THEN CAST((julianday(s.EndedUTC) - julianday(s.StartedUTC)) * 86400 AS INTEGER) ELSE NULL END,
                    EXISTS(SELECT 1 FROM ConversationTitleRequests q WHERE q.SessionId=s.Id
                        AND q.LastTitle=s.SessionDisplayName AND s.ConversationTitleEligible=1),
-                   s.JobRunId IS NOT NULL
+                   s.JobRunId IS NOT NULL,
+                   s.StartSource
             FROM Sessions s
             LEFT JOIN UserInputs u ON u.Id = (
                 SELECT Id FROM UserInputs WHERE SessionId = s.Id ORDER BY Sequence ASC LIMIT 1
@@ -1048,7 +1049,8 @@ namespace VibeRails.DB
                    CASE WHEN s.EndedUTC IS NOT NULL THEN CAST((julianday(s.EndedUTC) - julianday(s.StartedUTC)) * 86400 AS INTEGER) ELSE NULL END,
                    EXISTS(SELECT 1 FROM ConversationTitleRequests q WHERE q.SessionId=s.Id
                        AND q.LastTitle=s.SessionDisplayName AND s.ConversationTitleEligible=1),
-                   s.JobRunId IS NOT NULL
+                   s.JobRunId IS NOT NULL,
+                   s.StartSource
             FROM Sessions s
             LEFT JOIN UserInputs u ON u.Id = (
                 SELECT Id FROM UserInputs WHERE SessionId = s.Id ORDER BY Sequence ASC LIMIT 1

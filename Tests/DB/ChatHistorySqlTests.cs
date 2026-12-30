@@ -37,6 +37,28 @@ public class ChatHistorySqlTests
         Assert.Equal("raw preview", reader.GetString(12));
     }
 
+    [Fact]
+    public async Task HistoryIdentifiesActionsByStartSourceEvenAfterRename()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var connection = new SqliteConnection($"Data Source=chat-history-{Guid.NewGuid():N};Mode=Memory;Cache=Shared");
+        await connection.OpenAsync(ct);
+        var repository = new Repository(connection.ConnectionString);
+        await repository.CreateSessionAsync("check", "Shell", null, "C:/project", 1234, start: SessionStart.Automation);
+        await repository.UpdateChatHistorySessionNameAsync("check", "My renamed check", ct);
+        await repository.CreateSessionAsync("terminal", "Shell", null, "C:/project", 1234, start: SessionStart.TerminalCli);
+        await repository.UpdateChatHistorySessionNameAsync("terminal", "Action: My shell", ct);
+        await repository.CreateSessionAsync("agent", "Codex", null, "C:/project", 1234, start: SessionStart.Automation);
+        await repository.CreateSessionAsync("legacy", "Shell", null, "C:/project", 1234);
+
+        var page = await repository.GetChatHistoryPageAsync(20, 0, null, null, null, ct);
+        Assert.True(page.Single(item => item.Id == "check").IsAction);
+        Assert.False(page.Single(item => item.Id == "terminal").IsAction);
+        Assert.False(page.Single(item => item.Id == "agent").IsAction);
+        Assert.Null(page.Single(item => item.Id == "legacy").IsAction);
+        Assert.True((await repository.GetChatHistoryItemAsync("check", ct))?.IsAction);
+    }
+
     [Theory]
     [InlineData("Shell")]
     [InlineData("Codex")]

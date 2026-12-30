@@ -2137,6 +2137,8 @@ namespace VibeRails.DB
 
         private static ChatHistoryItem ReadChatHistoryItem(SqliteDataReader reader)
         {
+            var cli = reader.GetString(1);
+            var isAutomation = reader.GetBoolean(16);
             var projectDisplayName = reader.IsDBNull(4) ? null : reader.GetString(4);
             var parentSessionId = reader.IsDBNull(8) ? null : reader.GetString(8);
             if (string.IsNullOrWhiteSpace(parentSessionId))
@@ -2146,7 +2148,7 @@ namespace VibeRails.DB
 
             return new ChatHistoryItem(
                 Id: reader.GetString(0),
-                Cli: reader.GetString(1),
+                Cli: cli,
                 EnvironmentName: reader.IsDBNull(2) ? null : reader.GetString(2),
                 WorkingDirectory: reader.GetString(3),
                 ProjectDisplayName: string.IsNullOrWhiteSpace(projectDisplayName) ? null : projectDisplayName,
@@ -2163,7 +2165,11 @@ namespace VibeRails.DB
             )
             {
                 SessionTitleGenerated = reader.GetBoolean(15),
-                IsAutomation = reader.GetBoolean(16)
+                IsAutomation = isAutomation,
+                // LaunchDispatcher records Actions as automation-started shells without a JobRunId.
+                IsAction = reader.IsDBNull(17) ? null : !isAutomation
+                    && cli.Equals(nameof(LLM.Shell), StringComparison.OrdinalIgnoreCase)
+                    && reader.GetString(17) == SessionStart.AutomationSource
             };
         }
 

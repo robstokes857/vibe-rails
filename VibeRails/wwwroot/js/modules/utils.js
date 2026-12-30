@@ -175,6 +175,11 @@ export function getCliBrand(cli) {
             // colliding with OpenCode's warmer silver.
             accentColor: '#e8e8e8'
         },
+        viberails: {
+            label: 'VibeRails',
+            logo: getAssetPath('assets/img/logo.png'),
+            accentColor: 'var(--color-accent)'
+        },
         shell: {
             label: 'Terminal',
             logo: getAssetPath('assets/img/terminal.svg'),

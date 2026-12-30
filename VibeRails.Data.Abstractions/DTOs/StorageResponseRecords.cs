@@ -95,6 +95,8 @@ public record ChatHistoryItem(
     public bool SessionTitleGenerated { get; init; }
     /// <summary>An Automation recording is available by ID for replay but excluded from the chat history sidebar.</summary>
     public bool IsAutomation { get; init; }
+    /// <summary>A VibeRails check or script recorded as a shell. Null for sessions without a recorded start source.</summary>
+    public bool? IsAction { get; init; }
 }
 
 /// <summary>Current Board identity, display label and title shown in local chat history. Show <see cref="DisplayId"/>; <see cref="Key"/> is the identity.</summary>

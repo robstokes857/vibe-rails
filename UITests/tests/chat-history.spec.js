@@ -293,6 +293,44 @@ async function openHistory(page) {
     await expect(page.locator('.ch-item').first()).toBeVisible();
 }
 
+test('Actions use the VibeRails logo in expanded and collapsed history', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1280, height: 960 });
+    await openHistory(page);
+    await page.evaluate(async () => {
+        const root = document.querySelector('#fixture');
+        root.classList.add('vb-terminal-focus-layout');
+        root.style.height = 'calc(100vh - 24px)';
+        document.querySelector('.ch-sidebar').style.width = '';
+        const shell = { cli: 'Shell', workingDirectory: 'C:/fixture', projectDisplayName: 'Fixture',
+            startedUTC: new Date(Date.now() - 480000).toISOString(), endedUTC: new Date(Date.now() - 420000).toISOString() };
+        historySidebar.app.apiCall = async () => ({ items: [
+            { ...shell, id: 'scan', isAction: true, sessionDisplayName: 'Action: Code quality scan · Linked commits, minimum C', exitCode: 1 },
+            { ...shell, id: 'renamed', isAction: true, sessionDisplayName: 'Check release build' },
+            { ...shell, id: 'legacy', sessionDisplayName: 'Action: Rules check' },
+            { ...shell, id: 'terminal', isAction: false, sessionDisplayName: 'Action: My terminal' },
+            { ...shell, id: 'prompt', inputText: 'Action: Shell prompt' },
+            { ...shell, id: 'agent', cli: 'Claude', sessionDisplayName: 'Action: Review findings' }
+        ] });
+        await historySidebar._load();
+    });
+    const logos = page.locator('.ch-item-icon img[alt="VibeRails"]');
+    await expect(logos).toHaveCount(3);
+    for (const id of ['scan', 'renamed', 'legacy']) {
+        const logo = page.locator(`[data-id="${id}"] img.ch-item-logo`);
+        await expect(logo).toHaveAttribute('src', 'assets/img/logo.png');
+        await expect.poll(() => logo.evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
+    }
+    await expect(page.locator('[data-id="scan"] .ch-item-meta')).toContainText('Exit 1');
+    await expect(page.locator('[data-id="terminal"] .fa-terminal')).toBeVisible();
+    await expect(page.locator('[data-id="prompt"] .fa-terminal')).toBeVisible();
+    await expect(page.locator('[data-id="agent"] img.ch-item-logo')).toHaveAttribute('alt', 'Claude');
+    await page.locator('.ch-sidebar').screenshot({ path: testInfo.outputPath('history-actions.png') });
+    await page.getByRole('button', { name: 'Collapse chat history' }).click();
+    await expect(page.locator('[data-id="scan"] .ch-item-name')).toBeHidden();
+    await expect(page.locator('[data-id="scan"] img[alt="VibeRails"]')).toBeVisible();
+    await page.locator('.ch-sidebar').screenshot({ path: testInfo.outputPath('history-actions-collapsed.png') });
+});
+
 test('Automation lifecycle refreshes remove provisional wrapper rows and preserve real chat icons', async ({ page }) => {
     await openHistory(page);
     await page.evaluate(async () => {

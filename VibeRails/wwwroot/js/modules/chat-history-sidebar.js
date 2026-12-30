@@ -1147,7 +1147,11 @@ export class ChatHistorySidebar {
         }
 
         this.body.innerHTML = `${filteredItems.map(item => {
-            const brand = this.app.getCliBrand(item.cli);
+            // Older recordings lack a start source. Only fall back to the saved Action
+            // name for those shells, never to a prompt preview or linked card title.
+            const isAction = item.isAction ?? (canonicalLlmCli(item.cli) === 'shell'
+                && item.sessionDisplayName?.startsWith('Action: '));
+            const brand = this.app.getCliBrand(isAction ? 'viberails' : item.cli);
             const namedRaw = this._getDisplayName(item);
             const isPlaceholder = namedRaw.length === 0;
             const rawName = isPlaceholder ? this._getPlaceholderName(brand) : namedRaw;
