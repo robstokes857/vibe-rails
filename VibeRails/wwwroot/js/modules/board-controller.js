@@ -61,7 +61,7 @@ import { renderCardLinksSection, bindCardLinks } from './board-card-links.js';
 import { BoardSearch, highlightSearchText, searchCardLocationHtml } from './board-search.js';
 import { openLocalCardEditor } from './board-local-card.js';
 import { cardAutomationControls, bindCardAutomations } from './board-card-automations.js';
-import { cardSharingSection, bindCardSharing } from './board-card-sharing.js';
+import { cardSharingSection, bindCardSharing, updateEpicSharingWarning } from './board-card-sharing.js';
 import { requestReviewSection, bindRequestReview, commitApprovalBadge } from './board-card-request-review.js';
 import { cardReviewsSection, bindCardReviews } from './board-card-reviews.js';
 import { contextSectionMarkup, bindCardContext } from './board-card-context.js';
@@ -640,6 +640,7 @@ export class BoardController {
     }
 
     renderEpicMembership(editor, card) {
+        updateEpicSharingWarning(editor, card);
         const host = editor.querySelector('[data-board-in-epics]');
         const html = epicMembershipHtml(card);
         if (host && editor._boardInEpicsHtml !== html) host.innerHTML = editor._boardInEpicsHtml = html;
@@ -2267,6 +2268,7 @@ export class BoardController {
                 const saved = await BoardApi.updateEpicAsync(card.id, { items: list, expected });
                 editor._boardCard.epic = saved.epic ?? null;
                 editor._boardCard.description = saved.description;
+                updateEpicSharingWarning(editor, saved);
                 return saved.epic?.items || [];
             },
             reload: async () => card.id ? (await BoardApi.getBoardCardAsync(card.id)).epic?.items || [] : null,

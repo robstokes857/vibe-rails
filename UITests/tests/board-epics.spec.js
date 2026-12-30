@@ -289,6 +289,28 @@ test('listed cards keep their tiles, and nothing on the Board selects or bulk-de
     expect(state.errors).toEqual([]);
 });
 
+test('Share card warns about commits and recordings on both the epic and its listed cards', async ({ page }) => {
+    const state = await mount(page, { tab: 'lanes' });
+    await page.route('**/cards/*/sharing-links', route => route.fulfill({ json: { success: true, links: [] } }));
+    const panel = page.locator('[data-card-sharing]');
+    const warning = panel.locator('[data-card-share-epic-warning]');
+    for (const id of [165, 168, 207]) {
+        await tile(page, id).locator('.board-card-title').click();
+        await panel.locator('summary').click();
+        await expect(panel.getByRole('button', { name: 'Create link' })).toBeEnabled();
+        if (id === 207) await expect(warning).toBeHidden();
+        else {
+            await expect(warning).toBeVisible();
+            await expect(warning).toContainText('commits and session recordings may show work from other cards in this epic');
+            await panel.getByLabel('Only people I list').check();
+            await expect(warning).toBeVisible();
+        }
+        await page.locator('.modal .btn-close').click();
+        await expect(panel).toHaveCount(0);
+    }
+    expect(state.errors).toEqual([]);
+});
+
 test('New epic card is on the Epics tab only, whatever the width', async ({ page }) => {
     await mount(page, { tab: 'lanes' });
     for (const width of [390, 1024, 1101, 1440, 1920]) {
@@ -437,6 +459,7 @@ test('an ordinary card becomes an epic from More actions, and back when its list
     await page.keyboard.type('homebrew');
     await page.locator('[data-board-epic-section]').getByRole('button', { name: /^Add VIBE-396/ }).click();
     await expect.poll(() => state.epicOf('card-207')).toBe('-396');
+    await expect(page.locator('[data-card-share-epic-warning]')).not.toHaveAttribute('hidden');
     await expect(page.locator('#board-card-type')).toBeHidden();
     expect(state.find('card-207').description).toMatch(/^What this card needs\.\n\n## Cards in this epic\n/);
     await expect(tile(page, 207).locator('.board-type-chip')).toHaveText('Epic');
@@ -444,6 +467,7 @@ test('an ordinary card becomes an epic from More actions, and back when its list
     await row(page, 396).getByRole('button', { name: /^Take/ }).click();
     await expect.poll(() => state.find('card-207').description).toBe('What this card needs.');
     await expect(page.locator('#board-card-type')).toBeVisible();
+    await expect(page.locator('[data-card-share-epic-warning]')).toHaveAttribute('hidden');
     // Nothing else changed, so closing asks nothing and saves nothing.
     await page.locator('.modal .btn-close').click();
     await expect(page.locator('#board-card-title')).toHaveCount(0);

@@ -39,6 +39,10 @@ export function cardSharingSection(saved, app = null) {
         <p class="board-side-empty">Saved changes, including new documents and sessions, update shared cards while VibeRails is open and signed in. Recordings become playable after they end and upload.</p>
         <label class="board-editor-label">Link name <input class="form-control form-control-sm" data-card-share-name maxlength="160"></label>
         ${audienceFields('card-share-access', { attr: 'data-card-share-audience' })}
+        <p class="alert alert-warning mt-2 mb-0" role="note" data-card-share-epic-warning hidden>
+            <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+            Linked commits and session recordings may show work from other cards in this epic. Review them before sharing.
+        </p>
         <div class="d-flex flex-wrap gap-2 mt-2">
             <button type="button" class="btn btn-sm btn-outline-primary" data-share-action="create">Create link</button>
             <button type="button" class="btn btn-sm btn-secondary" data-share-action="refresh">Refresh shared card</button>
@@ -52,9 +56,15 @@ export function cardSharingSection(saved, app = null) {
     </details></section>`;
 }
 
+export function updateEpicSharingWarning(editor, card) {
+    const warning = editor.querySelector('[data-card-share-epic-warning]');
+    if (warning) warning.hidden = !card.epic && !card.inEpics?.length;
+}
+
 export function bindCardSharing(editor, card, { app, hasDraft = () => false }) {
     const host = editor.querySelector('[data-card-sharing]');
     if (!host || !card?.id) return null;
+    updateEpicSharingWarning(editor, card);
     const message = host.querySelector('[data-card-share-message]');
     const list = host.querySelector('[data-card-share-links]');
     const name = host.querySelector('[data-card-share-name]');
