@@ -76,6 +76,7 @@
 .board-epic-toggle[aria-expanded="true"] > i { rotate: 90deg; }
 .board-epic-name { overflow: hidden; font: 600 15px/1.35 var(--font-display); text-overflow: ellipsis; white-space: nowrap; }
 .board-epic-toggle .board-key { flex: none; }
+.board-epic-toggle .board-lane-tag { flex-shrink: 9; }
 .board-epic-chips { display: flex; flex: none; gap: 6px; }
 .board-epic-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; background: #1b2430; color: #cbd5e1; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .board-epic-chip:is([data-tone="live"], [data-tone="done"]) { background: #102c25; color: #6ee7b7; }
@@ -102,6 +103,11 @@
 .board-epic-empty { display: grid; justify-items: center; gap: 10px; padding: 56px 20px; border: 1px dashed var(--control-border); border-radius: var(--radius-surface); text-align: center; }
 .board-epic-empty h2 { margin: 0; font: 600 20px/1.2 var(--font-display); }
 .board-epic-empty p { max-width: 46ch; margin: 0; color: var(--color-text-muted); }
+/* With two or three status chips the name needs a line of its own sooner. */
+@container board-epics (max-width: 1000px) {
+    .board-epic-head:has(.board-epic-chip + .board-epic-chip) { flex-wrap: wrap; }
+    .board-epic-head:has(.board-epic-chip + .board-epic-chip) .board-epic-toggle { flex-basis: 100%; }
+}
 @container board-epics (max-width: 820px) {
     .board-epic-head { flex-wrap: wrap; gap: 4px 10px; }
     .board-epic-toggle { flex-basis: 100%; flex-wrap: wrap; gap: 0 10px; }

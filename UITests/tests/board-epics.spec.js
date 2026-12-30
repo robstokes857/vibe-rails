@@ -35,9 +35,9 @@ function writeEpic({ before = '', items = [], after = '' }) {
 
 /** The Board's server, in memory: just the routes this page uses, with lists kept in the descriptions. */
 class FakeBoard {
-    constructor(lib, { epics, shared, failing }) {
+    constructor(lib, { epics, shared, failing, cards }) {
         Object.assign(this, { lib, shared, failing, created: [], lists: [], saved: [], errors: [], elsewhere: [], next: 443 });
-        this.cards = structuredClone([...(epics ? EPICS : []), ...CARDS]).map((item, position) => ({ ...item, position }));
+        this.cards = structuredClone([...(epics ? EPICS : []), ...CARDS]).map((item, position) => ({ ...item, ...cards[item.id.slice(5)], position }));
     }
 
     find(id) { return this.cards.find(item => item.id === id); }
@@ -47,7 +47,8 @@ class FakeBoard {
     listed(item) {
         const lane = laneOf(item);
         return { id: item.id, key: item.key, displayId: item.displayId, title: item.title, boardId: 'main', boardName: 'VibeRails', columnId: lane.id, laneName: lane.name,
-            laneColor: lane.color, blocked: Boolean(item.blocked), flagged: Boolean(item.flagged), isCurrentProject: true, live: Boolean(item.activeTabId), assignee: item.assignee };
+            laneColor: lane.color, blocked: Boolean(item.blocked), flagged: Boolean(item.flagged), isCurrentProject: true, live: Boolean(item.activeTabId || item.hasActiveDesktopAgent),
+            inDesktopApp: Boolean(item.hasActiveDesktopAgent && !item.activeTabId), assignee: item.assignee };
     }
 
     byKey(key) {
@@ -159,10 +160,10 @@ class FakeBoard {
     }
 }
 
-async function mount(page, { epics = true, shared = false, tab = 'epics', failing = null } = {}) {
+async function mount(page, { epics = true, shared = false, tab = 'epics', failing = null, cards = {} } = {}) {
     // The page's modules have no package.json, so Node can't import the file itself.
     const source = readFileSync(path.resolve(__dirname, '../../VibeRails/wwwroot/js/modules/board-epics.js'), 'utf8');
-    const board = new FakeBoard(await import(`data:text/javascript,${encodeURIComponent(source)}`), { epics, shared, failing });
+    const board = new FakeBoard(await import(`data:text/javascript,${encodeURIComponent(source)}`), { epics, shared, failing, cards });
     await page.addInitScript(saved => {
         sessionStorage.setItem('viberails_tab', 'board-fixture');
         if (!localStorage.getItem('viberails.board.epics.v1')) localStorage.setItem('viberails.board.epics.v1', JSON.stringify({ tab: saved, closed: [] }));
@@ -242,6 +243,31 @@ test('a lane tag is readable in any lane color, and every row says who has its c
         return Math.min(...ratios);
     });
     expect(await contrast()).toBeGreaterThan(4.5);
+    expect(state.errors).toEqual([]);
+});
+
+test('a filter on the lanes never changes who is working, and an epic keeps its name beside its chips', async ({ page }) => {
+    await page.setViewportSize({ width: 1640, height: 930 });
+    const state = await mount(page, { tab: 'lanes', cards: { 168: { hasActiveDesktopAgent: true, flagged: true }, 169: { blocked: true } } });
+    const seen = async () => {
+        await tab(page, /Epics/).click();
+        const text = await block(page, 165).innerText();
+        await tab(page, 'Lanes').click();
+        return text;
+    };
+    const before = await seen();
+    expect(before).toContain('2 working');
+    expect(before).toContain('In a desktop app');
+    await page.locator('[data-board-filter-type]').selectOption('bug');
+    await expect(tile(page, 168)).toHaveCount(0);
+    expect(await seen()).toBe(before);
+    await tab(page, /Epics/).click();
+    for (const width of [1200, 1040, 1000, 900, 855, 800, 390]) {
+        await page.setViewportSize({ width, height: 930 });
+        const name = await block(page, 165).locator('.board-epic-name').boundingBox();
+        expect(name.width, `at ${width}px`).toBeGreaterThan(120);
+        expect(await fits(page)).toBe(true);
+    }
     expect(state.errors).toEqual([]);
 });
 

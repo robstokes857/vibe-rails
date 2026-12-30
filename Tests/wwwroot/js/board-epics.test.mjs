@@ -70,6 +70,18 @@ test('a row shows its lane in the lane\'s color, and who has the card as its til
     assert.doesNotMatch(epicsTabHtml([entry], { isOpen: () => true }), /undefined/);
 });
 
+test('a card in a desktop app has no terminal to go to, whether or not its tile is loaded', () => {
+    const epics = [epic(1, [[listed(2, 'Ready', { live: true, inDesktopApp: true }), true]])];
+    const tile = { id: 'c2', title: 'Card 2', columnId: 'ready', hasActiveDesktopAgent: true };
+    for (const loaded of [[], [tile]]) {
+        const html = epicsTabHtml([indexEpics(epics, loaded, LANES).byEpic.get('c1')], { isOpen: () => true });
+        assert.match(html, /1 working/);
+        assert.match(html, /In a desktop app/);
+        assert.doesNotMatch(html, /data-epic-agent/);
+    }
+    assert.match(epicsTabHtml([indexEpics(epics, [{ ...tile, activeTabId: 'tab' }], LANES).byEpic.get('c1')], { isOpen: () => true }), /data-epic-agent="c2"/);
+});
+
 test('titles, lanes and colours from cards never become markup', () => {
     const evil = '<img src=x onerror=alert(1)>"';
     const bad = listed(2, evil, { title: evil, boardId: 'other', boardName: evil, laneColor: '#fff" onclick="x', displayId: evil });

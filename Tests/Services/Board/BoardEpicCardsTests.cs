@@ -152,6 +152,40 @@ public sealed class BoardEpicCardsTests : IDisposable
     }
 
     [Fact]
+    public async Task ARowSaysWhoIsWorkingExactlyAsItsTileDoes()
+    {
+        var cards = new List<BoardCardRecord>();
+        foreach (var workflow in new[] { BoardWorkflowModes.Manual, BoardWorkflowModes.Agent })
+            foreach (var origin in new[] { BoardSessionRecord.LaunchOrigin, "agent_worker", "agent_manager", "chat", "code_review", BoardSessionRecord.AutomationOrigin, null })
+                foreach (var desktop in new[] { false, true })
+                {
+                    var card = await CardAsync($"{workflow} {origin} {desktop}");
+                    await store.UpdateCardAsync(project, card.Id, new(Assignee: "base:grok-4.6", WorkflowMode: workflow,
+                        ManagerSelection: workflow == BoardWorkflowModes.Agent ? "base:claude" : null), Ct);
+                    if (origin is not null)
+                    {
+                        await store.LinkSessionAsync(project, card.Id, $"session-{cards.Count}", null, "base:claude", "claude", "Claude", origin, Ct);
+                        live[$"session-{cards.Count}"] = $"tab-{cards.Count}";
+                    }
+                    if (desktop) Assert.True(await store.StartDesktopActivityAsync(project, card.Id, $"client-{cards.Count}", "Codex", DateTime.UtcNow.AddMinutes(5), Ct));
+                    cards.Add(card);
+                }
+        await CardAsync("Epic", description: List(cards.Select(card => $"- !{card.Key}").ToArray()));
+
+        var page = await service.GetCardsPageAsync(project, new(), Ct);
+        var tiles = (await service.GetCardsAsync(project, Ct)).Cards.ToDictionary(card => card.Id);
+        foreach (var row in Assert.Single(page.Epics!).Items.Select(item => item.Card!))
+        {
+            var tile = tiles[row.Id];
+            Assert.Equal((row.Title, tile.ActiveTabId is not null || tile.HasActiveDesktopAgent, tile.ActiveTabId is null && tile.HasActiveDesktopAgent, tile.Assignee, tile.DesktopAppName),
+                (row.Title, row.Live, row.InDesktopApp, row.Assignee, row.DesktopAppName));
+        }
+        // The two workflows really differ, so the rows above did not agree by all being empty.
+        Assert.Contains(tiles.Values, tile => tile is { ActiveTabId: not null, WorkflowMode: BoardWorkflowModes.Agent });
+        Assert.Contains(tiles.Values, tile => tile is { ActiveTabId: null, Title: "agent agent_worker False" });
+    }
+
+    [Fact]
     public async Task AListedCardSaysWhoHasIt()
     {
         var other = Path.Combine(root, "other");

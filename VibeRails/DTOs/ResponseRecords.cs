@@ -442,10 +442,10 @@ namespace VibeRails.DTOs
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public IReadOnlyList<BoardEpicDto>? Epics { get; init; }
     }
-    /// <summary>A card as an epic shows it. Live means an agent in this project is on it now. DesktopAppName is the desktop app that worked on it here.</summary>
+    /// <summary>A card as an epic shows it. Live means an agent in this project is on it now, and InDesktopApp that it has no terminal here to go to. DesktopAppName is the desktop app that worked on it.</summary>
     public record BoardEpicCardDto(string Id, string Key, string DisplayId, string Title, string BoardId, string BoardName,
         string ColumnId, string LaneName, string LaneColor, bool Blocked, bool Flagged, bool IsCurrentProject, bool Live,
-        string? Assignee = null, string? DesktopAppName = null);
+        bool InDesktopApp = false, string? Assignee = null, string? DesktopAppName = null);
     /// <summary>One line of an epic's list. Card is null when no live card has that key.</summary>
     public record BoardEpicItemDto(string Key, bool Ordered, string Label, BoardEpicCardDto? Card);
     public record BoardEpicDto(BoardEpicCardDto Card, IReadOnlyList<BoardEpicItemDto> Items);

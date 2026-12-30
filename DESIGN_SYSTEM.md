@@ -109,9 +109,9 @@ that makes one, **Epics** on the tab and **Epic** on the chip. Never call it a g
 - **Rows** read the same on the tile, the tab and in the dialog: the number in the order, or a bullet for
   any time; a dot in the lane's color; the title; the lane as a tag in the lane's own color. Finished and
   waiting cards are muted, and "after 2" is a note, never a lock: the card can still be started from its
-  own tile. A card with an agent on it has the green dot, which pulses like the one on a tile.
+  own tile. On an epic's tile that note takes the tag's place, because there is no room for both. A card with an agent on it has the green dot, which pulses like the one on a tile.
 - **The lane tag** mixes the lane's color into the text and surface colors, so any color a person picks for
-  a lane stays readable in dark and light. The lane's name is always there; color never says it alone.
+  a lane stays readable in dark and light. Color never stands alone: the tag always holds the lane's name.
 - **The agent** of a listed card shows on the Epics tab only, before its button: the same mark as on the
   card's tile, or that tile's quiet mark for nobody.
 - **Ticking cards** happens only inside **New epic card** and **Add cards**. The Board has no general
