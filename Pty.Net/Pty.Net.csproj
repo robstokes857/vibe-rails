@@ -18,11 +18,12 @@
        Only the package's files are taken (ExcludeAssets): its own targets put OpenConsole.exe in an
        x64\ subfolder and only when PlatformTarget names an architecture, which an AnyCPU build never
        does, and a conpty.dll that cannot find OpenConsole.exe silently starts conhost.exe instead.
-       x64 only: there is no win-arm64 build of VibeRails. -->
+       x64 only: there is no win-arm64 build of VibeRails.
+       Not 1.25.261218001: its OpenConsole.exe crashes at start on a CPU without AVX, so no terminal
+       opens there. Microsoft withdrew that Terminal release (microsoft/terminal#21082) and fixed it in
+       file version 1.25.2612.21001. -->
   <ItemGroup>
-    <PackageReference Include="Microsoft.Windows.Console.ConPTY" Version="1.25.261218001" GeneratePathProperty="true" ExcludeAssets="all" PrivateAssets="all">
-      <IncludeAssets>none</IncludeAssets>
-    </PackageReference>
+    <PackageReference Include="Microsoft.Windows.Console.ConPTY" Version="1.25.261109001" GeneratePathProperty="true" ExcludeAssets="all" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup Condition="'$(PkgMicrosoft_Windows_Console_ConPTY)' != '' and ('$(RuntimeIdentifier)' == 'win-x64' or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows'))))">
     <Content Include="$(PkgMicrosoft_Windows_Console_ConPTY)\runtimes\win-x64\native\conpty.dll" Link="conpty\conpty.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
