@@ -11,7 +11,7 @@ const card = (n, columnId, title, more = {}) => ({ id: `card-${n}`, key: `VB-AAA
     comments: [], commits: [], sessions: [], attachments: [], linkedCards: [], ...more });
 const list = (...lines) => `Build in order.\n\n## Cards in this epic\n${lines.join('\n')}`;
 const FOREIGN = { id: 'front-110', key: 'VRF-BBBBB-110', displayId: 'FRNT-108', title: 'Hosted board: owner writes only', boardId: 'front', boardName: 'Front-end',
-    columnId: 'x', laneName: 'Review', laneColor: '#06b6d4', blocked: false, flagged: false, isCurrentProject: false, live: false };
+    columnId: 'x', laneName: 'Review', laneColor: '#06b6d4', blocked: false, flagged: false, isCurrentProject: false, live: false, assignee: 'base:codex' };
 const EPICS = [
     card(165, 'progress', 'Azure DevOps board: pull work items into a dedicated board', { type: 'feature', description:
         list('1. !VB-AAAAA-166 A', '2. !VB-AAAAA-167 B', '3. !VB-AAAAA-168 C', '4. !VB-AAAAA-169 D', '- !VB-AAAAA-171 Badges') }),
@@ -47,7 +47,7 @@ class FakeBoard {
     listed(item) {
         const lane = laneOf(item);
         return { id: item.id, key: item.key, displayId: item.displayId, title: item.title, boardId: 'main', boardName: 'VibeRails', columnId: lane.id, laneName: lane.name,
-            laneColor: lane.color, blocked: Boolean(item.blocked), flagged: Boolean(item.flagged), isCurrentProject: true, live: Boolean(item.activeTabId) };
+            laneColor: lane.color, blocked: Boolean(item.blocked), flagged: Boolean(item.flagged), isCurrentProject: true, live: Boolean(item.activeTabId), assignee: item.assignee };
     }
 
     byKey(key) {
@@ -216,6 +216,32 @@ test('the Epics tab lists every epic, folds each one and is remembered', async (
     await expect(tile(page, 168)).toHaveCount(0);
     await tab(page, /Epics/).click();
     await expect(block(page, 165)).toContainText('1 of 5 done');
+    expect(state.errors).toEqual([]);
+});
+
+test('a lane tag is readable in any lane color, and every row says who has its card', async ({ page }) => {
+    await page.setViewportSize({ width: 1640, height: 930 });
+    const state = await mount(page);
+    const agent = title => page.locator('.board-epic-row', { hasText: title }).locator('.board-epic-agent');
+    await expect(agent('ADO board B')).toHaveText('Agent: Claude');
+    await expect(agent('Hosted board: owner writes only')).toHaveText('Agent: Codex');
+    await expect(agent('ADO board B').locator('img')).toHaveAttribute('src', /claude/);
+    const contrast = () => page.locator('.board-lane-tag').evaluateAll(tags => {
+        const context = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+        const light = color => {
+            context.fillStyle = color;
+            context.fillRect(0, 0, 1, 1);
+            const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map(value => value / 255).map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const ratios = ['#000000', '#ffffff', '#ff0000', '#00ff00', '#0000ff', '#ffff00', '#64748b'].map(color => {
+            tags[0].style.setProperty('--lane-color', color);
+            const style = getComputedStyle(tags[0]), [high, low] = [light(style.color), light(style.backgroundColor)].sort((a, b) => b - a);
+            return (high + 0.05) / (low + 0.05);
+        });
+        return Math.min(...ratios);
+    });
+    expect(await contrast()).toBeGreaterThan(4.5);
     expect(state.errors).toEqual([]);
 });
 

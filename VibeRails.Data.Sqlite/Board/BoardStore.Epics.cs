@@ -140,7 +140,7 @@ public sealed partial class BoardStore
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = $"""
-            SELECT {column}, c.Id, c.ProjectPath, {CardKeySql}, {CardDisplayIdSql}, c.Title, b.Id, b.Name, k.Id, k.Name, k.Color, c.Blocked, c.Flagged
+            SELECT {column}, c.Id, c.ProjectPath, {CardKeySql}, {CardDisplayIdSql}, c.Title, b.Id, b.Name, k.Id, k.Name, k.Color, c.Blocked, c.Flagged, c.Assignee
             FROM BoardCards c {CardPrefixJoinSql} {EpicCardJoinSql}
             WHERE {column} IN (SELECT value FROM json_each($values)) AND c.DeletedUTC IS NULL;
             """;
@@ -149,7 +149,7 @@ public sealed partial class BoardStore
         while (await reader.ReadAsync(cancellationToken))
             cards[reader.GetString(0)] = new(reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetString(5),
                 reader.GetString(6), reader.GetString(7), reader.GetString(8), reader.GetString(9), reader.GetString(10),
-                reader.GetInt32(11) != 0, reader.GetInt32(12) != 0);
+                reader.GetInt32(11) != 0, reader.GetInt32(12) != 0, reader.IsDBNull(13) ? null : reader.GetString(13));
         return cards;
     }
 

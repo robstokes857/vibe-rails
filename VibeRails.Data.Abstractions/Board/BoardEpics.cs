@@ -204,7 +204,7 @@ public static partial class BoardEpics
 /// <summary>A card as an epic shows it: enough to name it, open it and say where it stands.</summary>
 public sealed record BoardEpicCardRecord(
     string Id, string ProjectPath, string Key, string DisplayId, string Title,
-    string BoardId, string BoardName, string ColumnId, string LaneName, string LaneColor, bool Blocked, bool Flagged);
+    string BoardId, string BoardName, string ColumnId, string LaneName, string LaneColor, bool Blocked, bool Flagged, string? Assignee = null);
 
 /// <summary>One listed card. <see cref="Card"/> is null when no live card has that key.</summary>
 public sealed record BoardEpicItemRecord(BoardEpicItem Item, BoardEpicCardRecord? Card);

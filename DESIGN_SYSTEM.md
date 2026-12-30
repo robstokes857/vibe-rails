@@ -107,9 +107,13 @@ that makes one, **Epics** on the tab and **Epic** on the chip. Never call it a g
   "2 of 5 done", and its cards as rows in place of the excerpt. More than eight cards fold the finished
   ones into one line, then show eight and a count. Two thin outlines below the tile read as cards behind it.
 - **Rows** read the same on the tile, the tab and in the dialog: the number in the order, or a bullet for
-  any time; a dot in the lane's color; the title; the lane. Finished and waiting cards are muted, a card
-  with an agent has the green dot, and "after 2" is a note, never a lock: the card can still be started
-  from its own tile.
+  any time; a dot in the lane's color; the title; the lane as a tag in the lane's own color. Finished and
+  waiting cards are muted, and "after 2" is a note, never a lock: the card can still be started from its
+  own tile. A card with an agent on it has the green dot, which pulses like the one on a tile.
+- **The lane tag** mixes the lane's color into the text and surface colors, so any color a person picks for
+  a lane stays readable in dark and light. The lane's name is always there; color never says it alone.
+- **The agent** of a listed card shows on the Epics tab only, before its button: the same mark as on the
+  card's tile, or that tile's quiet mark for nobody.
 - **Ticking cards** happens only inside **New epic card** and **Add cards**. The Board has no general
   select mode and no bulk delete. A bar above the lanes names the job, lists the ticks as removable
   chips, offers **Keep the order I tick them in** and ends with one primary button. Every tile shows a

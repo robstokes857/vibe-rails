@@ -151,6 +151,26 @@ public sealed class BoardEpicCardsTests : IDisposable
         Assert.Equal([true, true, false, false], epic.Items.Select(item => item.Card!.Live));
     }
 
+    [Fact]
+    public async Task AListedCardSaysWhoHasIt()
+    {
+        var other = Path.Combine(root, "other");
+        var assigned = await CardAsync("Assigned");
+        var desktop = await CardAsync("Desktop app");
+        var nobody = await CardAsync("Nobody");
+        var foreign = await CardAsync("Elsewhere", of: other);
+        await store.UpdateCardAsync(project, assigned.Id, new(Assignee: "base:codex"), Ct);
+        await store.UpdateCardAsync(other, foreign.Id, new(Assignee: "base:grok"), Ct);
+        Assert.True(await store.StartDesktopActivityAsync(project, desktop.Id, "client", "Claude Desktop", DateTime.UtcNow.AddMinutes(2), Ct));
+        var card = await CardAsync("Epic", description: List($"- !{assigned.Key}", $"- !{desktop.Key}", $"- !{nobody.Key}", $"- !{foreign.Key}"));
+
+        (string?, string?)[] expected = [("base:codex", null), (null, "Claude Desktop"), (null, null), ("base:grok", null)];
+        var page = Assert.Single((await service.GetCardsPageAsync(project, new(), Ct)).Epics!);
+        Assert.Equal(expected, page.Items.Select(item => (item.Card!.Assignee, item.Card.DesktopAppName)));
+        var detail = (await service.GetCardAsync(project, card.Id, Ct))!.Epic!;
+        Assert.Equal(expected, detail.Items.Select(item => (item.Card!.Assignee, item.Card.DesktopAppName)));
+    }
+
     // ---------------------------------------------------------------- changing the list
 
     [Fact]

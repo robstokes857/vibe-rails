@@ -95,6 +95,8 @@ const CARD_PRIORITIES = [
 const CARD_POINTS = [1, 2, 3, 5, 8, 13];
 const CARD_TAG_LIMIT = 20;
 const CARD_TAG_LENGTH = 40;
+// Codex and Grok have a white mark.
+const WHITE_MARK_RE = /\/(?:openai|grok)\.svg$/;
 const LANE_COLORS = ['#64748b', '#3b82f6', '#06b6d4', '#f59e0b', '#10b981', '#a855f7', '#ec4899'];
 // A word in a desktop app's name -> the getCliBrand key whose mark it wears (BoardTool.Author.cs ClientNameWords).
 const DESKTOP_APP_BRANDS = { claude: 'claude', codex: 'codex', chatgpt: 'chatgpt', openai: 'openai', grok: 'grok',
@@ -1166,9 +1168,10 @@ export class BoardController {
             ? `<img class="board-avatar-logo" src="${escapeHtml(info.logo)}" alt="" loading="lazy"${logoStyle}>`
             : escapeHtml(initials);
         // A logo needs contrast with its own brand colour (Claude's orange mark on Claude's orange
-        // accent is a blank disc), so it sits on the surface inside an accent ring.
+        // accent is a blank disc), so it sits on the surface inside an accent ring. The white
+        // marks keep the dark surface in a light theme too.
         const paint = info.logo
-            ? `background:var(--color-bg-surface, #1e1e1e);border-color:${escapeHtml(info.color)}`
+            ? `background:${WHITE_MARK_RE.test(info.logo) ? '#14141d' : 'var(--color-bg-surface, #1e1e1e)'};border-color:${escapeHtml(info.color)}`
             : `background:${escapeHtml(info.color)}`;
         return `<span class="board-avatar${info.logo ? ' has-logo' : ''}" title="${escapeHtml(info.label)}"
             style="width:${size}px;height:${size}px;${paint};font-size:${fontSize}px"
@@ -1197,13 +1200,24 @@ export class BoardController {
             + `<p class="board-editor-muted">Uncheck for an internal note. Linked sessions get a public replay link posted to ${label}.</p>`;
     }
 
+    /** Who has a card: its assignee, else the desktop app that works on it. Null for nobody. */
+    cardAgent(card) {
+        return this.assigneeInfo(card.assignee) || (card.desktopAppName ? this.desktopAppInfo(card.desktopAppName) : null);
+    }
+
+    /** The mark alone, where there is no room for the chip and its name. */
+    cardAgentHtml(card) {
+        const agent = this.cardAgent(card);
+        return `<span aria-hidden="true">${this.avatarHtml(agent, 24)}</span><span class="visually-hidden">${escapeHtml(agent ? `Agent: ${agent.label}` : 'Unassigned')}</span>`;
+    }
+
     // A desktop app's name identifies its work even when no launch target is saved.
     // Keep the chip itself mounted when a poll changes that name so its menu and focus survive.
     assigneeChipFace(card) {
         const member = this.assigneeInfo(card.assignee);
         const id = cardDisplayId(card);
         const name = member?.label || card.desktopAppName || 'Unassigned';
-        const avatar = member || (card.desktopAppName ? this.desktopAppInfo(card.desktopAppName) : null);
+        const avatar = this.cardAgent(card);
         const title = member ? name + ' — click to change the assignee' : name + ' — click to assign';
         const accessibleName = member ? `Change assignee of ${id} (${name})`
             : card.desktopAppName ? `Assign ${id}, desktop app ${name}` : `Assign ${id}`;

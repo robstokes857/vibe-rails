@@ -52,6 +52,24 @@ test('loaded cards win over the server summary, and a card keeps its first epic'
     assert.equal(indexEpics(undefined, [], []).byEpic.size, 0, 'an older backend sends no epics');
 });
 
+test('a row shows its lane in the lane\'s color, and who has the card as its tile does', () => {
+    const elsewhere = listed(4, 'Review', { boardId: 'front', boardName: 'Front-end', laneColor: '#f59e0b', assignee: 'base:grok' });
+    const epics = [epic(1, [[listed(2, 'Ready', { assignee: 'base:codex' }), true], [listed(3, 'Ready', { laneColor: 'red' }), false], [elsewhere, false], [null, false]])];
+    const loaded = [{ id: 'c2', title: 'Card 2', columnId: 'doing', assignee: 'base:claude' }, { id: 'c3', title: 'Card 3', columnId: 'gone', desktopAppName: 'Codex' }];
+    const entry = indexEpics(epics, loaded, LANES).byEpic.get('c1');
+    const seen = [];
+    const html = epicsTabHtml([entry], { isOpen: () => true, agentHtml: card => { seen.push([card.id, card.assignee, card.desktopAppName]); return `[who ${card.id}]`; } });
+    assert.deepEqual(seen, [['c2', 'base:claude', undefined], ['c3', undefined, 'Codex'], ['c4', 'base:grok', undefined]], 'the tile on screen is newer than the server summary');
+    for (const page of [html, epicTileHtml(entry)]) {
+        assert.match(page, /style="--lane-color:#8b5cf6">In Progress</);
+        assert.match(page, /<span class="board-lane-tag">Ready</, 'a color that is not one is left out');
+        assert.match(page, /Front-end ·<\/span> <span class="board-lane-tag" style="--lane-color:#f59e0b">Review</);
+    }
+    assert.match(html, /\[who c4\]/);
+    assert.match(html, /board-epic-agent"><\/span>/, 'a card that is gone belongs to nobody');
+    assert.doesNotMatch(epicsTabHtml([entry], { isOpen: () => true }), /undefined/);
+});
+
 test('titles, lanes and colours from cards never become markup', () => {
     const evil = '<img src=x onerror=alert(1)>"';
     const bad = listed(2, evil, { title: evil, boardId: 'other', boardName: evil, laneColor: '#fff" onclick="x', displayId: evil });

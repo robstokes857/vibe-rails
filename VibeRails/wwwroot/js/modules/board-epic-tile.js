@@ -19,6 +19,7 @@ export function indexEpics(epics, cards, columns) {
         if (!tile) return card;
         const lane = lanes.get(tile.columnId);
         return { ...card, title: tile.title, columnId: tile.columnId, blocked: Boolean(tile.blocked), flagged: Boolean(tile.flagged),
+            assignee: tile.assignee, desktopAppName: tile.desktopAppName,
             laneName: lane?.name ?? card.laneName, laneColor: lane?.color ?? card.laneColor,
             live: Boolean(tile.activeTabId || tile.hasActiveDesktopAgent), inDesktopApp: Boolean(tile.hasActiveDesktopAgent && !tile.activeTabId) };
     };
@@ -42,6 +43,18 @@ export function rowPlace(row, boardId) {
     return row.card.boardId === boardId ? row.card.laneName : `${row.card.boardName} · ${row.card.laneName}`;
 }
 
+/** A lane's name in the lane's own color. */
+export function laneTagHtml(card) {
+    const color = cssHexColor(card.laneColor);
+    return `<span class="board-lane-tag"${color ? ` style="--lane-color:${color}"` : ''}>${escapeHtml(card.laneName)}</span>`;
+}
+
+/** rowPlace with the lane as its tag. */
+export function rowPlaceHtml(row, boardId) {
+    if (!row.card) return rowPlace(row, boardId);
+    return `${row.card.boardId === boardId ? '' : `<span class="board-epic-board">${escapeHtml(row.card.boardName)} ·</span> `}${laneTagHtml(row.card)}`;
+}
+
 /** One segment per counted card. Decorative: the "2 of 5 done" beside it says the same. */
 export function progressBarHtml(rows) {
     return `<span class="board-epic-bar" aria-hidden="true">${rows.filter(row => row.state === 'open' || row.state === 'done')
@@ -58,7 +71,7 @@ function tileRowHtml(row, boardId) {
         <button type="button" data-epic-open="${escapeHtml(row.card?.id || '')}" title="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}" ${row.card ? '' : 'disabled'}>
             <span class="board-epic-mark">${row.number ?? '•'}</span>${dotHtml(row)}
             <span class="board-epic-text">${escapeHtml(rowTitle(row))}</span>
-            <span class="board-epic-where">${escapeHtml(waiting ? `after ${row.waitsFor.number}` : place)}</span>
+            <span class="board-epic-where">${waiting ? `after ${row.waitsFor.number}` : rowPlaceHtml(row, boardId)}</span>
         </button></li>`;
 }
 

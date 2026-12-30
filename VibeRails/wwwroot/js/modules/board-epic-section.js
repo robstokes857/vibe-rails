@@ -3,7 +3,7 @@ import { cardDisplayId } from './board-card-label.js';
 import { BoardApi } from './board-api.js';
 import { CardSearchPicker } from './board-card-search-picker.js';
 import { epicItem, epicProgress, epicRows } from './board-epics.js';
-import { dotHtml, rowPlace, rowState, rowTitle } from './board-epic-tile.js';
+import { dotHtml, rowPlace, rowPlaceHtml, rowState, rowTitle } from './board-epic-tile.js';
 
 // The card dialog's "Cards in this epic" section (VIBE-443): the list as rows you can order, add to and
 // take out of. A saved epic's changes save at once, like Linked cards; a new epic's save with the card.
@@ -34,7 +34,7 @@ function rowHtml(row, boardId) {
         <span class="board-epic-mark">${row.number ?? '•'}</span>${dotHtml(row)}
         <span class="board-key">${id}</span>
         <button type="button" class="board-epic-text" data-epic-open-card="${escapeHtml(row.card?.id || '')}" title="${title}" ${row.card ? '' : 'disabled'}>${title}</button>
-        <span class="board-epic-lane">${escapeHtml(rowPlace(row, boardId))}${rowState(row) === 'waiting' ? ` <b>after ${row.waitsFor.number}</b>` : ''}</span>
+        <span class="board-epic-lane" title="${escapeHtml(rowPlace(row, boardId))}">${rowPlaceHtml(row, boardId)}${rowState(row) === 'waiting' ? ` <b>after ${row.waitsFor.number}</b>` : ''}</span>
         <button type="button" class="board-icon-btn" data-epic-remove="${key}" title="Take out of the epic" aria-label="Take ${id} out of the epic"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></li>`;
 }
 

@@ -30,14 +30,18 @@ public sealed partial class BoardService
     private static List<BoardEpicItem>? ToEpicItems(IReadOnlyList<BoardEpicItemRequest>? items) =>
         items?.Select(item => new BoardEpicItem(item?.Key?.Trim().ToUpperInvariant() ?? "", item?.Ordered ?? false) { PickedCardId = item?.CardId }).ToList();
 
-    /// <summary>Which of these epics' cards an agent is on now. Only this project's sessions and desktop apps are known.</summary>
-    private async Task<HashSet<string>> GetLiveEpicCardsAsync(string projectPath, IEnumerable<BoardEpicRecord> epics, CancellationToken cancellationToken)
+    /// <summary>The cards an agent is on now, and the desktop app that worked on each card.</summary>
+    private sealed record EpicAgents(HashSet<string> Working, Dictionary<string, string> DesktopApps);
+
+    /// <summary>Who is on these epics' cards. Only this project's sessions and desktop apps are known.</summary>
+    private async Task<EpicAgents> GetEpicAgentsAsync(string projectPath, IEnumerable<BoardEpicRecord> epics, CancellationToken cancellationToken)
     {
         var ids = epics.SelectMany(epic => epic.Items.Select(item => item.Card).Append(epic.Card))
             .Where(card => card is not null && IsProject(card.ProjectPath, projectPath)).Select(card => card!.Id).ToHashSet(StringComparer.Ordinal);
-        if (ids.Count == 0) return ids;
-        var live = await liveSessions.GetLiveSessionsAsync(cancellationToken);
         var working = new HashSet<string>(StringComparer.Ordinal);
+        var apps = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (ids.Count == 0) return new(working, apps);
+        var live = await liveSessions.GetLiveSessionsAsync(cancellationToken);
         if (live.Count > 0)
         {
             var sessions = (await store.GetSessionsForProjectAsync(projectPath, cancellationToken))
@@ -49,27 +53,31 @@ public sealed partial class BoardService
         }
         var desktops = await store.GetDesktopActivityAsync(projectPath, ids.ToList(), DateTime.UtcNow, cancellationToken);
         foreach (var (cardId, desktop) in desktops ?? new Dictionary<string, BoardDesktopActivity>())
+        {
+            apps[cardId] = desktop.AppName;
             if (desktop.IsActive) working.Add(cardId);
-        return working;
+        }
+        return new(working, apps);
     }
 
     private async Task<IReadOnlyList<BoardEpicDto>?> ToEpicDtosAsync(string projectPath, IReadOnlyList<BoardEpicRecord>? epics, CancellationToken cancellationToken)
     {
         if (epics is null) return null;
-        var live = await GetLiveEpicCardsAsync(projectPath, epics, cancellationToken);
-        return epics.Select(epic => ToDto(epic, projectPath, live)).ToList();
+        var agents = await GetEpicAgentsAsync(projectPath, epics, cancellationToken);
+        return epics.Select(epic => ToDto(epic, projectPath, agents)).ToList();
     }
 
-    private static BoardEpicDto ToDto(BoardEpicRecord epic, string projectPath, IReadOnlySet<string> live) =>
-        new(ToDto(epic.Card, projectPath, live), epic.Items.Select(item => new BoardEpicItemDto(item.Item.Key, item.Item.Ordered, item.Item.Label,
-            item.Card is null ? null : ToDto(item.Card, projectPath, live))).ToList());
+    private static BoardEpicDto ToDto(BoardEpicRecord epic, string projectPath, EpicAgents agents) =>
+        new(ToDto(epic.Card, projectPath, agents), epic.Items.Select(item => new BoardEpicItemDto(item.Item.Key, item.Item.Ordered, item.Item.Label,
+            item.Card is null ? null : ToDto(item.Card, projectPath, agents))).ToList());
 
-    private static BoardEpicCardDto ToDto(BoardEpicCardRecord card, string projectPath, IReadOnlySet<string> live) =>
+    private static BoardEpicCardDto ToDto(BoardEpicCardRecord card, string projectPath, EpicAgents agents) =>
         new(card.Id, card.Key, card.DisplayId, card.Title, card.BoardId, card.BoardName, card.ColumnId, card.LaneName, card.LaneColor,
-            card.Blocked, card.Flagged, IsProject(card.ProjectPath, projectPath), live.Contains(card.Id));
+            card.Blocked, card.Flagged, IsProject(card.ProjectPath, projectPath), agents.Working.Contains(card.Id),
+            card.Assignee, agents.DesktopApps.GetValueOrDefault(card.Id));
 
     /// <summary>This card's place in each epic that lists it.</summary>
-    private static List<BoardEpicMembershipDto> ToMemberships(BoardCardDetailRecord detail, IReadOnlySet<string> live)
+    private static List<BoardEpicMembershipDto> ToMemberships(BoardCardDetailRecord detail, EpicAgents agents)
     {
         var project = detail.Card.ProjectPath;
         return detail.InEpics.Select(epic =>
@@ -77,9 +85,9 @@ public sealed partial class BoardService
             var rows = BoardEpicProgress.Rows(epic.Items);
             var row = rows.First(row => row.Item.Card?.Id == detail.Card.Id);
             var next = rows.FirstOrDefault(other => ReferenceEquals(other.WaitsFor, row));
-            return new BoardEpicMembershipDto(ToDto(epic.Card, project, live), row.Number, rows.Count(other => other.Number is not null),
-                row.WaitsFor?.Item.Card is { } waits ? ToDto(waits, project, live) : null,
-                next?.Item.Card is { } after ? ToDto(after, project, live) : null);
+            return new BoardEpicMembershipDto(ToDto(epic.Card, project, agents), row.Number, rows.Count(other => other.Number is not null),
+                row.WaitsFor?.Item.Card is { } waits ? ToDto(waits, project, agents) : null,
+                next?.Item.Card is { } after ? ToDto(after, project, agents) : null);
         }).ToList();
     }
 }
