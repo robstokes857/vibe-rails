@@ -475,6 +475,28 @@ test('an ordinary card becomes an epic from More actions, and back when its list
     expect(state.errors).toEqual([]);
 });
 
+test('Share card warns as soon as a refused first change shows the list someone else saved', async ({ page }) => {
+    const state = await mount(page, { tab: 'lanes' });
+    await page.route('**/cards/*/sharing-links', route => route.fulfill({ json: { success: true, links: [] } }));
+    await tile(page, 207).locator('.board-card-title').click();
+    const panel = page.locator('[data-card-sharing]');
+    const warning = panel.locator('[data-card-share-epic-warning]');
+    await panel.locator('summary').click();
+    await expect(warning).toBeHidden();
+    await page.getByRole('button', { name: 'More actions' }).click();
+    await page.getByRole('button', { name: 'Make this an epic card' }).click();
+    // Another window lists a card on it first, so this dialog's first change is refused and it reads the list again.
+    state.find('card-207').description = state.withList(state.find('card-207').description, () => [{ key: 'VB-AAAAA-208', ordered: false }]);
+    state.failing = 'This epic\'s list changed while you were editing it. Check it and try again.';
+    await page.locator('#board-epic-add').fill('homebrew');
+    await page.locator('[data-board-epic-section]').getByRole('button', { name: /^Add VIBE-396/ }).click();
+    await expect(row(page, 208)).toBeVisible();
+    // The list on screen and the warning come from the same read, not from the dialog's next poll.
+    expect(await warning.isVisible()).toBe(true);
+    expect(state.epicOf('card-207')).toBe('-208');
+    expect(state.errors).toEqual([]);
+});
+
 test('an agent starting or stopping moves the epic without repainting the lanes', async ({ page }) => {
     const state = await mount(page, { tab: 'lanes' });
     const poll = () => page.evaluate(() => window.app.boardController.refreshSessionActivity());

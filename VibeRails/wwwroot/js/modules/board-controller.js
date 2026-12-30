@@ -2271,7 +2271,13 @@ export class BoardController {
                 updateEpicSharingWarning(editor, saved);
                 return saved.epic?.items || [];
             },
-            reload: async () => card.id ? (await BoardApi.getBoardCardAsync(card.id)).epic?.items || [] : null,
+            // The Share card warning follows the list it shows (VIBE-451), here too after a refused change.
+            reload: async () => {
+                if (!card.id) return null;
+                const detail = await BoardApi.getBoardCardAsync(card.id);
+                updateEpicSharingWarning(editor, detail);
+                return detail.epic?.items || [];
+            },
             isHeld: () => Boolean(editor._boardSaving || editor._boardStarting || editor._boardOrganizing),
             openCard: id => void this.openLinkedCard(editor, id),
             showError: message => this.app.showToast('Board', message, 'error'),
