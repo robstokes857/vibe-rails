@@ -159,6 +159,9 @@ To connect a viberails.ai account, open **Settings → General → Account** and
 
 ## Build from source
 
+For a desktop window with the shared dashboard, project picker and read-only Files & Git
+viewer, see [VibeStudio](vibestudio/README.md). The desktop preview runs without VS Code.
+
 Prerequisites: the [.NET 11 SDK](https://dotnet.microsoft.com/download) (11.0.100 or a later
 11.0 feature band, as selected by `global.json`),
 [Node.js 24 LTS](https://nodejs.org/) or later (builds read `.nvmrc`), Git, and VS Code 1.125 or

@@ -987,6 +987,20 @@ Desktop aliases for values specified above (these add no new visual choices):
 
 The desktop footer (`.app-footer`) is hidden on every view. Put persistent status in the top bar, not the footer.
 
+#### Opening a project and reading code
+
+VibeStudio uses the shared dashboard and Quick actions. On first launch, show **Setup** in
+App settings. Keep **Open a project** easy to reach. In that dialog, offer **Create project**
+and **Clone from GitHub** alongside recent projects and folder selection. Show the destination,
+ask for a new folder name and explain errors inline. Opening a project in VibeStudio gives it
+its own window. The current project stays open.
+
+In browsers and VibeStudio, **Files & Git** pairs a compact project tree, changes and recent
+commits with a read-only Monaco viewer. Use the existing file icons and show paths as text.
+Keep navigation and source independently scrollable and stack or switch panes on narrow screens.
+Label change types in text, distinguish an empty list from a failed request and keep keyboard
+focus visible. VS Code already has its own Explorer and Source Control, so omit this page there.
+
 #### Desktop lane run picker
 
 Lane settings open with **Newly created cards land here**, above Name: the shared

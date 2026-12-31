@@ -497,6 +497,17 @@ vb --vs-code-v1 [--parent-pid <pid>]
   entries unsigned. A cold backend start uses the selected file's workspace folder; a running backend
   keeps its project and offers Global scope for files outside it.
 
+#### VibeStudio
+
+[VibeStudio](../vibestudio/README.md) uses the same dashboard in an isolated Electron session
+per project. The app starts the bundled executable in the selected folder with
+`--vs-code-v1 --owner-pid <pid>`. Each window has its own one-time bootstrap and full root
+backend. The desktop waits for initial Git detection, validates renderer folder requests
+through the authenticated open-directory route and handles normal shutdown after close checks.
+The root watches the desktop process and requests graceful shutdown if the owner dies.
+`--parent-pid` still identifies terminal children. Every backend reserves its loopback sockets
+through Kestrel startup so simultaneous windows cannot select the same port.
+
 #### 3. Environment Bootstrap Mode
 ```bash
 vb --env claude                    # Launch base CLI with session tracking + web viewer

@@ -1,0 +1,37 @@
+{
+  "name": "vibestudio",
+  "productName": "VibeStudio",
+  "desktopName": "vibestudio.desktop",
+  "version": "0.0.0",
+  "description": "The VibeRails desktop app",
+  "author": "VibeRails",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/robstokes857/vibe-rails.git",
+    "directory": "vibestudio"
+  },
+  "private": true,
+  "main": "main.js",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node start.js",
+    "test": "node --test test/*.test.js",
+    "test:smoke": "node test/smoke.js",
+    "package": "electron-builder --config builder.config.js --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "electron": "45.8.3",
+    "electron-builder": "26.18.0"
+  },
+  "overrides": {
+    "minimatch@>=9": "11.0.31",
+    "semver@7": "7.8.6",
+    "tar@7": "8.2.3"
+  }
+}

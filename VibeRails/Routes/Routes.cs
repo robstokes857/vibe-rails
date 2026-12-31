@@ -51,7 +51,7 @@ public static class RouteExtensions
         SandboxRoutes.Map(app, launchDirectory);
         AgentRoutes.Map(app);
         RulesRoutes.Map(app);
-        HookRoutes.Map(app);
+        HookRoutes.Map(app, isActiveRootBackend ? launchDirectory : null);
         if (isActiveRootBackend)
             CodeGraphRoutes.Map(app);
 

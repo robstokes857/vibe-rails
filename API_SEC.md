@@ -234,8 +234,10 @@ The closed production set is:
    the `Kestrel` configuration section. The launch directory is a project the user opened; a
    file in it, or any configuration value, must never configure the host or add an endpoint
    (VIBE-310). `BackendHostTests` pins this.
-2. [PortFinder](VibeRails/Utils/PortFinder.cs) may briefly start/stop a loopback `TcpListener`
-   to probe availability. It has no accept loop and reads no requests; it is not a server.
+2. [PortFinder](VibeRails/Utils/PortFinder.cs) reserves the IPv4 and available IPv6 loopback
+   sockets for that same host. A conflict discards the entire candidate and tries the next
+   port. Only Kestrel accepts requests, using those exact sockets. Startup failure releases
+   the reservation. No second accept loop or host is permitted.
 
 Test-only Kestrel fixtures under `Tests/**` are outside the production set. There is no
 approved secondary HTTP server, sidecar, raw socket accept loop or provider-specific listener.
@@ -474,6 +476,7 @@ MCP Explorer assets, including compressed copies left behind by in-place upgrade
 | GET | `/api/v1/code-analyzer/changes` | [CodeGraphRoutes.cs](VibeRails/Routes/CodeGraphRoutes.cs) |
 | GET | `/api/v1/code-analyzer/changes/diff` | [CodeGraphRoutes.cs](VibeRails/Routes/CodeGraphRoutes.cs) |
 | POST | `/api/v1/code-analyzer/graph` | [CodeGraphRoutes.cs](VibeRails/Routes/CodeGraphRoutes.cs) |
+| GET | `/api/v1/code-analyzer/history` | [CodeGraphRoutes.cs](VibeRails/Routes/CodeGraphRoutes.cs), root only |
 | DELETE | `/api/v1/code-analyzer/ignores` | [HookRoutes.cs](VibeRails/Routes/HookRoutes.cs) |
 | GET | `/api/v1/code-analyzer/ignores` | [HookRoutes.cs](VibeRails/Routes/HookRoutes.cs) |
 | POST | `/api/v1/code-analyzer/ignores` | [HookRoutes.cs](VibeRails/Routes/HookRoutes.cs) |
@@ -509,6 +512,7 @@ MCP Explorer assets, including compressed copies left behind by in-place upgrade
 | PUT | `/api/v1/llm-picker/preferences` | [LlmPickerRoutes.cs](VibeRails/Routes/LlmPickerRoutes.cs) |
 | GET | `/api/v1/projects/name` | [ProjectRoutes.cs](VibeRails/Routes/ProjectRoutes.cs) |
 | PUT | `/api/v1/projects/name` | [ProjectRoutes.cs](VibeRails/Routes/ProjectRoutes.cs) |
+| POST | `/api/v1/projects/create` | [OpenProjectRoutes.cs](VibeRails/Routes/OpenProjectRoutes.cs), root only |
 | GET | `/api/v1/projects/recent` | [OpenProjectRoutes.cs](VibeRails/Routes/OpenProjectRoutes.cs); root only |
 | POST | `/api/v1/push/send` | [PushRoutes.cs](VibeRails/Routes/PushRoutes.cs) |
 | DELETE | `/api/v1/python-scripts` | [PythonScriptRoutes.cs](VibeRails/Routes/PythonScriptRoutes.cs) |
@@ -977,9 +981,26 @@ can print anything, so it selects and never supplies:
   that yes until the process stops, or the start fails, no tab is created and no session
   starts, so nothing can begin that the stop would end. Otherwise the route answers 409. The
   VS Code panel sends its credentials in headers, is not affected, and does not ask.
+- VibeStudio loads one single-use bootstrap URL per window in a separate, in-memory Chromium
+  session. Keep Node disabled, the renderer sandboxed and context isolation on. The main
+  process accepts project commands only from that window's own dashboard frame, calls
+  `open-directory` with `validateOnly` and both credentials, and starts the returned local
+  folder with a new backend. Validation cannot replace or stop the requesting backend.
+  Persist only allowlisted display preferences. Update requests use public GitHub releases,
+  Windows publisher verification and signed macOS updates without a local update server.
+- Root-only `POST /api/v1/projects/create` creates one new child of a validated local folder.
+  Apply the project guard, refuse existing destinations and stage before moving into place.
+  An optional GitHub repository must match a credential-free HTTPS owner/repository URL.
+  Git uses the user's Git configuration and credentials, HTTPS transport only, no redirects
+  or submodule recursion and no terminal prompt. Never return Git diagnostics to the page.
 - Root-only `GET /api/v1/projects/recent` lists at most 12 folders from stored history (project
   cache and recent session working directories): name, path and last use, for folders that still
   exist and that `open-directory` would start in. It reads nothing from the folders themselves.
+- The Files & Git reader uses the root dashboard's `scope=project` on the source route.
+  Resolve the same project as the filesystem browser, including a non-Git project, and
+  enforce local directory, personal-folder, safe relative path, working-tree link and
+  5 MiB source limits. History lists at most 50 commits from HEAD with a 512 Ki-character
+  Git output limit. No client-supplied revision or root.
 - Code graph/changes/diff routes derive the repository root server-side, reject unsafe/link
   paths, and use bounded argv-only Git/file reads. Dependency/build exclusions cannot be bypassed
   by retired options or priority paths. Graph budgets include 2,000 files, 2,800 nodes, 10,000

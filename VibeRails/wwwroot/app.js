@@ -24,7 +24,8 @@ import { LaunchMenu as AutomationNavLauncher } from './js/modules/launch-menu.js
 import { AppEventClient } from './js/modules/app-event-client.js';
 import { TerminalTokenCompressionMeter, getTokenSaverEnabledSources } from './js/modules/terminal-token-compression.js';
 import { openFileExplorer } from './js/modules/file-explorer.js';
-import { folderNotice, openProjectPicker, shouldOfferProjectPicker } from './js/modules/project-picker.js';
+import { FilesGitView } from './js/modules/files-git.js';
+import { folderNotice, openProjectPicker, shouldOfferProjectPicker, showStudioSetup } from './js/modules/project-picker.js';
 import { setupVSCodeScriptImport } from './js/modules/vscode-script-import.js';
 import { setupVSCodeLauncherBridge } from './js/modules/vscode-launcher-bridge.js';
 import { setupVSCodeReviewBridge } from './js/modules/vscode-review-bridge.js';
@@ -151,10 +152,12 @@ export class VibeControlApp {
         // Same moment, same kind of bar: warn while Git, PowerShell 7 (Windows) or every AI CLI
         // is missing. A finished setup is answered from GlobalCache without probing.
         void this.setupAlert.check();
-        const initialView = this.consumeRequestedInitialView();
+        const requested = this.consumeRequestedInitialView();
+        const firstRun = requested === 'terminal-focus' && showStudioSetup();
+        const initialView = firstRun ? 'settings' : requested;
         this.navigationStack = [initialView];
         this.currentView = initialView;
-        this.loadView(initialView);
+        this.loadView(initialView, firstRun ? { tab: 'setup' } : {});
         this.bindGlobalActions();
         this.setupKeyboardShortcuts();
         this.setupVSCodeIntegration();
@@ -165,7 +168,7 @@ export class VibeControlApp {
         setupVSCodeScriptImport(this);
         this.startLifecycleHeartbeat();
         // The Start menu shortcut starts in the profile folder, which is not a project (VB-0JWK0-467).
-        if (shouldOfferProjectPicker(this)) openProjectPicker(this);
+        if (!firstRun && shouldOfferProjectPicker(this)) openProjectPicker(this);
     }
 
     async applyInitialSettings() {
@@ -277,12 +280,21 @@ export class VibeControlApp {
     }
 
     setupVSCodeIntegration() {
+        const studio = typeof window.__viberails_openProject__ === 'function';
+        if (studio) window.addEventListener('viberails:open-project', () => openProjectPicker(this));
+        // The webview already has the host's file explorer and source control.
+        const filesNav = document.querySelector('.app-subnav [data-view="files"]');
+        if (filesNav) filesNav.hidden = Boolean(window.__viberails_VSCODE__);
+
         // The top navigation renders the exit button.
         const exitBtns = document.querySelectorAll('.nav-exit-btn-sm');
         exitBtns.forEach((exitBtn) => {
             exitBtn.addEventListener('click', () => {
                 if (window.__viberails_VSCODE__ && window.__viberails_close__) {
                     window.__viberails_close__();
+                } else if (studio) {
+                    // The main process checks live terminals and unsaved work before shutdown.
+                    window.__viberails_closeProject__();
                 } else {
                     this.apiCall('/api/v1/shutdown', 'POST').catch(() => {});
                     window.close();
@@ -578,6 +590,7 @@ export class VibeControlApp {
     }
 
     getDuplicateTabViewName(view) {
+        if (view === 'files' && window.__viberails_VSCODE__) return 'terminal-focus';
         // Detail views and legacy launch URLs land on their shared management page.
         const normalizedView = ['agents', 'rule-files', 'agent-edit', 'agent-create'].includes(view)
             ? 'dashboard'
@@ -593,6 +606,7 @@ export class VibeControlApp {
             'check-violations',
             'git-guard',
             'code-quality',
+            'files',
             'rule-files',
             'config',
             'sessions',
@@ -832,6 +846,8 @@ export class VibeControlApp {
     }
 
     loadView(view, data = {}) {
+        this.filesView?.destroy();
+        this.filesView = null;
         this.settingsController?.unload?.();
         this.ruleController?.unload?.();
         this.jobController?.unload?.();
@@ -851,6 +867,10 @@ export class VibeControlApp {
             'agent-create': () => this.agentController.loadAgentCreate(),
             // Dedicated report workspace, separate from Rules and Git Guard.
             'code-quality': () => this.dashboardController.loadDashboard(data),
+            'files': () => {
+                if (window.__viberails_VSCODE__) return this.navigate('terminal-focus', {}, { resetStack: true });
+                this.filesView = new FilesGitView(this, data);
+            },
             'rule-files': () => this.agentController.loadRuleFiles(),
             'check-violations': () => this.ruleController.loadCheckViolations(),
             'git-guard': () => this.ruleController.loadFocusedGitGuard(),
@@ -906,7 +926,7 @@ export class VibeControlApp {
         // script workbench needs it for its editor/terminal split, and the board needs
         // it so the lanes fill the height and scroll sideways while the page does not.
         // Project health is a normal, scrollable page now that its embedded terminal is gone.
-        const isFlowingShell = ['python-script', 'board'].includes(view);
+        const isFlowingShell = ['python-script', 'board', 'files'].includes(view);
         const layoutRoots = [document.documentElement, document.body];
 
         layoutRoots.forEach((element) => {

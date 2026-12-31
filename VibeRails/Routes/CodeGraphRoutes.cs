@@ -22,6 +22,16 @@ public static class CodeGraphRoutes
             catch (InvalidOperationException ex) { return Results.BadRequest(new ErrorResponse(ex.Message)); }
         }).WithName("GetCodeReportGraph");
 
+        app.MapGet("/api/v1/code-analyzer/history", async (IGitService git, CancellationToken cancellationToken) =>
+        {
+            var root = await git.GetRootPathAsync(cancellationToken);
+            if (string.IsNullOrWhiteSpace(root)) return Results.BadRequest(new ErrorResponse("Not in a git repository."));
+            var history = await ProjectHistory.ReadAsync(root, cancellationToken);
+            return history is null
+                ? Results.BadRequest(new ErrorResponse("Could not read the project’s commit history."))
+                : Results.Ok(history);
+        }).WithName("GetProjectHistory");
+
         // GET /api/v1/code-analyzer/changes - the working tree's changes against HEAD: statuses,
         // staging and line counts for the Code quality card. Read-only; the root is server-derived.
         app.MapGet("/api/v1/code-analyzer/changes", async (IGitService git, WorkingTreeChanges changes, CancellationToken cancellationToken) =>

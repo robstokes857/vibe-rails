@@ -55,7 +55,14 @@ namespace VibeRails.DTOs
     /// new dashboard's tab takes over, so this backend should stop once the project is open.
     /// The VS Code panel signs in differently and leaves it false.
     /// </summary>
-    public record GitOpenDirectoryRequest(string Directory, bool ReplaceThisWindow = false);
+    public record GitOpenDirectoryRequest(string Directory, bool ReplaceThisWindow = false, bool ValidateOnly = false);
+
+    /// <summary>Creates one new child folder, optionally from an HTTPS GitHub repository.</summary>
+    public record CreateProjectRequest(string Parent, string Name, string? GitHubUrl = null);
+
+    public record ProjectDirectoryResponse(string Directory);
+    public record ProjectCommit(string Sha, string Author, string Subject, DateTime DateUtc);
+    public record ProjectHistoryResponse(IReadOnlyList<ProjectCommit> Commits);
 
     /// <summary>
     /// A dashboard was started in <paramref name="Directory"/> and asked for its own browser tab.
@@ -2122,6 +2129,9 @@ namespace VibeRails.DTOs
     [JsonSerializable(typeof(Dictionary<string, object?>))]
     [JsonSerializable(typeof(ContextResponse))]
     [JsonSerializable(typeof(GitOpenDirectoryRequest))]
+    [JsonSerializable(typeof(CreateProjectRequest))]
+    [JsonSerializable(typeof(ProjectDirectoryResponse))]
+    [JsonSerializable(typeof(ProjectHistoryResponse))]
     [JsonSerializable(typeof(GitOpenDirectoryResponse))]
     [JsonSerializable(typeof(RecentProjectsResponse))]
     [JsonSerializable(typeof(FileSystemLocationResponse))]

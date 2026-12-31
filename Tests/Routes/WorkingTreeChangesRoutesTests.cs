@@ -45,7 +45,8 @@ public sealed class WorkingTreeChangesRoutesTests
         var baseAddress = app.Urls.First();
         try
         {
-            foreach (var path in new[] { "/api/v1/code-analyzer/changes", "/api/v1/code-analyzer/changes/diff?path=file.cs" })
+            const string historyRoute = "/api/v1/code-analyzer/history";
+            foreach (var path in new[] { historyRoute, "/api/v1/code-analyzer/changes", "/api/v1/code-analyzer/changes/diff?path=file.cs" })
             {
                 using var noAuth = await Send(path, false, false);
                 Assert.Equal(HttpStatusCode.Unauthorized, noAuth.StatusCode);
@@ -67,6 +68,8 @@ public sealed class WorkingTreeChangesRoutesTests
             git.Verify(service => service.GetRootPathAsync(It.IsAny<CancellationToken>()), Times.Never);
 
             using var noRepo = await Send("/api/v1/code-analyzer/changes", true, true);
+            using var noHistory = await Send(historyRoute, true, true);
+            Assert.Equal(HttpStatusCode.BadRequest, noHistory.StatusCode);
             Assert.Equal(HttpStatusCode.BadRequest, noRepo.StatusCode);
             Assert.Contains("Not in a git repository", await noRepo.Content.ReadAsStringAsync(token));
             using var noRepoDiff = await Send("/api/v1/code-analyzer/changes/diff?path=file.cs", true, true);
@@ -92,6 +95,10 @@ public sealed class WorkingTreeChangesRoutesTests
             try
             {
                 await Git(root, token, "init", "--quiet");
+                git.Setup(service => service.GetRootPathAsync(It.IsAny<CancellationToken>())).ReturnsAsync(root);
+                using var initial = await Send(historyRoute, true, true);
+                Assert.Equal(HttpStatusCode.OK, initial.StatusCode);
+                Assert.Contains("\"commits\":[]", await initial.Content.ReadAsStringAsync(token));
                 await Git(root, token, "config", "user.email", "tests@example.com");
                 await Git(root, token, "config", "user.name", "Tests");
                 await File.WriteAllTextAsync(Path.Combine(root, "file.cs"), "class Example {}\n", token);
@@ -101,7 +108,14 @@ public sealed class WorkingTreeChangesRoutesTests
                 await File.WriteAllTextAsync(Path.Combine(root, "file.cs"), "class Example { int Added; }\n", token);
                 await File.WriteAllTextAsync(Path.Combine(root, "notes.md"), "# notes\n", token);
                 await Git(root, token, "mv", "keep.cs", "moved.cs");
-                git.Setup(service => service.GetRootPathAsync(It.IsAny<CancellationToken>())).ReturnsAsync(root);
+                using var history = await Send(historyRoute, true, true);
+                Assert.Equal(HttpStatusCode.OK, history.StatusCode);
+                using var log = JsonDocument.Parse(await history.Content.ReadAsStringAsync(token));
+                var commit = Assert.Single(log.RootElement.GetProperty("commits").EnumerateArray());
+                Assert.Equal("base", commit.GetProperty("subject").GetString());
+                Assert.Equal("Tests", commit.GetProperty("author").GetString());
+                Assert.NotEmpty(commit.GetProperty("sha").GetString()!);
+                Assert.Equal(DateTimeKind.Utc, commit.GetProperty("dateUtc").GetDateTime().Kind);
 
                 using var list = await Send("/api/v1/code-analyzer/changes", true, true);
                 Assert.Equal(HttpStatusCode.OK, list.StatusCode);

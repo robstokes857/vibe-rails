@@ -37,6 +37,8 @@ public sealed class ProjectRoutesOpenDirectoryTests
     [InlineData(Route, false, false)]
     [InlineData(RecentRoute, true, true)]
     [InlineData(RecentRoute, false, false)]
+    [InlineData("/api/v1/projects/create", true, true)]
+    [InlineData("/api/v1/projects/create", false, false)]
     public async Task OnlyTheActiveRootMapsTheRoute(string route, bool isActiveRoot, bool expected)
     {
         await using var app = Build(isActiveRoot);

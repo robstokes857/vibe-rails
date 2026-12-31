@@ -172,7 +172,11 @@ public sealed class CookieAuthMiddlewareTests
     [InlineData("GET", "/api/v1/board/project-context")]
     [InlineData("PUT", "/api/v1/board/project-context")]
     [InlineData("PUT", "/api/v1/settings/context-nudge")]
-    public async Task ContextLevels_RequireBothDashboardCredentials(string method, string path)
+    [InlineData("POST", "/api/v1/projects/create")]
+    [InlineData("POST", "/api/v1/git/open-directory")]
+    [InlineData("GET", "/api/v1/code-analyzer/history")]
+    [InlineData("GET", "/api/v1/code-analyzer/source")]
+    public async Task DashboardActions_RequireBothDashboardCredentials(string method, string path)
     {
         foreach (var session in new string?[] { null, Auth.GetInstanceToken() })
         foreach (var tab in new string?[] { null, Auth.GetTabToken() })

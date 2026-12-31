@@ -36,6 +36,9 @@ namespace VibeRails.Utils
         // VS Code extension / parent->child terminal-tab spawn (vb --vs-code-v1 [--parent-pid <pid>])
         public bool IsVsCodeMode { get; set; }
 
+        // Desktop root lifetime. Null means no owner was requested, zero means invalid.
+        public int? OwnerPid { get; set; }
+
         // Web dashboard (vb / vb --web)
         public bool OpenBrowser { get; set; }
         public bool ShutdownOnBrowserClose { get; set; }

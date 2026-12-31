@@ -1,7 +1,7 @@
 import { ensureMonaco } from '../monaco-loader.js';
 import { getMonacoLanguageForPath } from '../code-analyzer-dashboard.js';
 
-/** Read-only source owned by one file modal. Late loads cannot recreate a closed editor. */
+/** Read-only source for a report finding or a project file. Late loads cannot recreate a closed editor. */
 export class QualitySourceEditor {
     constructor(root, app, path, scope, onClose) {
         this.root = root;
@@ -38,7 +38,7 @@ export class QualitySourceEditor {
             scrollBeyondLastLine: false, fontSize: 14, wordWrap: 'off', contextmenu: false,
             ariaLabel: `Source for ${this.path}`, padding: { top: 12 }, tabFocusMode: true
         });
-        this.editor.addCommand(monaco.KeyCode.Escape, onClose,
+        if (onClose) this.editor.addCommand(monaco.KeyCode.Escape, onClose,
             'editorTextFocus && !suggestWidgetVisible && !findWidgetVisible'
             + ' && !renameInputVisible && !inSnippetMode && !parameterHintsVisible && !editorHoverVisible');
         this.render();
@@ -46,7 +46,8 @@ export class QualitySourceEditor {
 
     async load() {
         try {
-            const query = `path=${encodeURIComponent(this.path)}${this.scope === 'unpushed' ? '&scope=unpushed' : ''}`;
+            const scope = ['unpushed', 'project'].includes(this.scope) ? `&scope=${this.scope}` : '';
+            const query = `path=${encodeURIComponent(this.path)}${scope}`;
             const response = await this.app.apiCall(`/api/v1/code-analyzer/source?${query}`, 'GET', null,
                 { showLoading: false, preferErrorResponseMessage: true, signal: this.request.signal });
             if (this.closed) return;
@@ -61,7 +62,7 @@ export class QualitySourceEditor {
         }
         if (this.closed) return;
         this.loading = false;
-        if (this.content === undefined) this.mode = 'excerpt';
+        if (this.content === undefined && this.scope !== 'project') this.mode = 'excerpt';
         this.render();
     }
 
@@ -76,6 +77,7 @@ export class QualitySourceEditor {
         const text = full ? this.content : this.item?.snippet || '';
         const origin = full ? (this.scope === 'unpushed' ? 'Current HEAD' : 'Current working tree') : 'Captured excerpt';
         this.status.textContent = this.loading && this.mode === 'file' ? 'Loading source…'
+            : this.scope === 'project' ? this.notice || 'Read-only'
             : `${this.notice ? `${this.notice} ` : ''}${origin} · Read-only${!full && !text ? ' · No excerpt saved for this measurement.' : ''}`;
         if (this.editorFailed) this.status.textContent += ' Editor unavailable; showing plain text.';
         for (const button of this.buttons) {
@@ -86,7 +88,7 @@ export class QualitySourceEditor {
         if (!this.editor) {
             const pre = this.host.ownerDocument.createElement('pre');
             pre.className = 'quality-source-fallback';
-            pre.textContent = text || (this.loading ? 'Loading source…' : 'No source available.');
+            pre.textContent = full ? text : text || (this.loading ? 'Loading source…' : 'No source available.');
             this.host.replaceChildren(pre);
             return;
         }

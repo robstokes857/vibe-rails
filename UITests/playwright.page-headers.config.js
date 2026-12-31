@@ -1,8 +1,9 @@
 const { defineConfig } = require('@playwright/test');
+process.env.VIBERAILS_HEADERS_STATIC = '1';
 
 module.exports = defineConfig({
     testDir: './tests',
-    testMatch: ['page-headers.spec.js', 'design-system.spec.js'],
+    testMatch: ['page-headers.spec.js', 'design-system.spec.js', 'files-git.spec.js', 'studio-projects.spec.js'],
     workers: 1,
     reporter: 'list',
     use: {

@@ -1662,6 +1662,20 @@ asks; it keeps no copy of that rule.
   user to close it. The VS Code webview signs in with headers, is not affected, never asks to be
   replaced, and gets a toast while both dashboards keep running.
 
+**VibeStudio** uses the shared Setup tab on first launch and the project picker afterwards.
+The desktop bridge opens other projects in their own windows, with independent credentials.
+The native File menu reuses the same picker. Send Exit to the desktop close handler so it can
+protect active terminals and unsaved edits. Never post shutdown from the renderer in Studio.
+Create project and Clone from GitHub create a new folder through the root dashboard and then
+run the normal open flow. A failed open can be retried without creating the folder again.
+
+**Files & Git** (`files-git.js`, `files-git.css`) is a browser and Studio view. VS Code owns
+its Explorer. List directory metadata lazily, refuse links, search Git files through the
+project file picker API and use the read-only Monaco reader with `scope=project`. Changes
+reuse the working-tree diff contract. History is a bounded HEAD log. Dispose editor models,
+queued search and pending requests on navigation. See `files-git.spec.js` and
+`studio-projects.spec.js` in the page headers Playwright suite.
+
 `project-picker.test.mjs` covers the notice, the startup rule, the dialog flows and the absence
 of a client-side folder rule, and that nothing is sent after a hand-off;
 `OpenProjectRoutesTests`, `TabHostReplacementTests`, `ProjectRoutesOpenDirectoryTests`,

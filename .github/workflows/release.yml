@@ -453,6 +453,124 @@ jobs:
           path: artifacts/${{ matrix.rid }}/*
           if-no-files-found: error
 
+  # The product identity and signing/source-distribution setup must be ready before
+  # opting in. A disabled Studio job leaves the existing release path unchanged.
+  package_studio:
+    name: Package VibeStudio ${{ matrix.rid }}
+    if: vars.RELEASE_VIBESTUDIO == 'true'
+    needs: build
+    runs-on: ${{ matrix.os }}
+    environment: release-signing
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            os: windows-latest
+          - rid: linux-x64
+            os: ubuntu-24.04
+          - rid: osx-arm64
+            os: macos-15
+    env:
+      VB_PAYLOAD: ${{ github.workspace }}/studio-payload
+      STUDIO_RELEASE: 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: vibestudio/package-lock.json
+
+      - name: Install and test Studio without signing credentials
+        shell: pwsh
+        run: |
+          npm --prefix vibestudio ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm --prefix vibestudio test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node vibestudio/build/prepare-git.mjs
+
+      - name: Test Windows project lifecycle
+        if: runner.os == 'Windows'
+        run: npm --prefix vibestudio run test:smoke
+
+      - name: Download the verified native payload
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: publish-${{ matrix.rid }}
+          path: studio-payload
+
+      - name: Restore Unix executable bit
+        if: runner.os != 'Windows'
+        run: chmod +x "$VB_PAYLOAD/vb"
+
+      - name: Install the same Azure signing module used by Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Install-Module ArtifactSigning -RequiredVersion 0.1.8 -Scope CurrentUser -Force -Repository PSGallery
+          "STUDIO_SIGN_PWSH=$PSHOME\pwsh.exe" >> $env:GITHUB_ENV
+
+      - name: Build and verify signed Windows app and installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: |
+          npm --prefix vibestudio run package
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          foreach ($name in @('win-unpacked/VibeStudio.exe', "VibeStudio-Setup-$version-x64.exe")) {
+            $signature = Get-AuthenticodeSignature -LiteralPath "vibestudio/dist/$name"
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -cne 'Robert Stokes') {
+              throw "Invalid Studio signature on $name."
+            }
+          }
+
+      - name: Build signed and notarized macOS app, disk image and update zip
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.STUDIO_MAC_CERTIFICATE }}
+          CSC_KEY_PASSWORD: ${{ secrets.STUDIO_MAC_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          : "${CSC_LINK:?}" "${CSC_KEY_PASSWORD:?}" "${APPLE_ID:?}" "${APPLE_APP_SPECIFIC_PASSWORD:?}" "${APPLE_TEAM_ID:?}"
+          npm --prefix vibestudio run package
+          codesign --verify --deep --strict vibestudio/dist/mac-arm64/VibeStudio.app
+          xcrun stapler validate vibestudio/dist/mac-arm64/VibeStudio.app
+          dmg="vibestudio/dist/VibeStudio-${GITHUB_REF_NAME#v}-arm64.dmg"
+          codesign --verify --strict "$dmg"
+          xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_SPECIFIC_PASSWORD" --wait
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
+
+      - name: Build Linux Debian package
+        if: runner.os == 'Linux'
+        run: npm --prefix vibestudio run package
+
+      - name: Stage installers, checksums and update feeds
+        run: node vibestudio/build/collect-assets.mjs
+
+      - name: Upload Studio assets for the draft release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets-studio-${{ matrix.rid }}
+          path: release-assets/*
+          if-no-files-found: error
+
   package_extension:
     name: Package VSIX ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
@@ -655,8 +773,14 @@ jobs:
     runs-on: ubuntu-24.04
     needs:
       - build
+      - package_studio
       - package_extension
       - publish_extension
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      needs.package_extension.result == 'success' && needs.publish_extension.result == 'success' &&
+      (needs.package_studio.result == 'success' ||
+      (vars.RELEASE_VIBESTUDIO != 'true' && needs.package_studio.result == 'skipped'))
     # The only job that writes: it creates the release and uploads its assets.
     permissions:
       contents: write

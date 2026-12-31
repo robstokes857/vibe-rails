@@ -6,6 +6,29 @@ namespace Tests.Utils;
 public class ArgumentParserTests
 {
     [Fact]
+    public void Parse_DesktopOwnerUsesTheBootstrapProtocolAndDoesNotConsumeCliArguments()
+    {
+        var desktop = ArgumentParser.Parse(["--vs-code-v1", "--owner-pid", "42"]);
+        Assert.True(desktop.IsVsCodeMode);
+        Assert.False(desktop.OpenBrowser);
+        Assert.Equal(42, desktop.OwnerPid);
+        Assert.Equal(42, ArgumentParser.Parse(["--vs-code-v1", "--owner-pid=42"]).OwnerPid);
+        Assert.Null(ArgumentParser.Parse(["--vs-code-v1", "--parent-pid", "42"]).OwnerPid);
+        var cli = ArgumentParser.Parse(["--env", "codex", "--", "--owner-pid", "42"]);
+        Assert.Null(cli.OwnerPid);
+        Assert.Equal(["--owner-pid", "42"], cli.ExtraArgs);
+    }
+
+    [Fact]
+    public void Parse_MalformedOwnershipMustNotDisableTheWatch()
+    {
+        Assert.Equal(0, ArgumentParser.Parse(["--owner-pid"]).OwnerPid);
+        Assert.Equal(0, ArgumentParser.Parse(["--owner-pid=oops"]).OwnerPid);
+        Assert.Equal(0, ArgumentParser.Parse(["--owner-pid", "-1"]).OwnerPid);
+        Assert.Equal(0, ArgumentParser.Parse(["--owner-pid=1", "--owner-pid", "2"]).OwnerPid);
+    }
+
+    [Fact]
     public void NativeLaunchIsAnExecutionChildAndStopsParsingAtTheSeparator()
     {
         var parsed = ArgumentParser.Parse(["--launch-run", "run-1", "--workdir", @"C:\repo"]);

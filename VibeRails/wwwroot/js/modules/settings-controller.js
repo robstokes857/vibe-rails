@@ -1,4 +1,5 @@
 import { confirmDialog } from './utils.js';
+import { openProjectPicker, showStudioSetup } from './project-picker.js';
 import { remotePasswordError } from './remote-access-password.js';
 import { SettingsKeysPanel } from './settings-keys.js';
 import { SetupPanel, refreshSetupStatus } from './setup-panel.js';
@@ -106,6 +107,11 @@ export class SettingsController {
             this.app.bindAction(root, '[data-open-app-settings]', () =>
                 this.app.navigate('settings', {}, { resetStack: true }));
             this._initSettingsTabs(root, data.tab);
+            const welcome = root.querySelector('[data-studio-start]');
+            if (welcome && showStudioSetup()) {
+                welcome.hidden = false;
+                this.app.bindAction(welcome, '[data-studio-open]', () => openProjectPicker(this.app));
+            }
             const projectIdentityCard = root.querySelector('[data-project-identity-card]');
             if (projectIdentityCard && this.app.data.isInGit) {
                 projectIdentityCard.hidden = false;

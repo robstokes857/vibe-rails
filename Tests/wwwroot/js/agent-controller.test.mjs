@@ -388,6 +388,27 @@ test('Open file in VS Code sends the exact selected file from a browser', async 
     assert.deepEqual(request, ['/api/v1/cli/launch/vscode', 'POST', { path: 'C:\\repo with spaces\\vc.rules.md' }]);
 });
 
+test('A missing VS Code opens the exact project file, unless the user has navigated away', async t => {
+    const originalWindow = globalThis.window;
+    t.after(() => { globalThis.window = originalWindow; });
+    globalThis.window = {};
+    const app = createApp();
+    app.data.configs = { rootPath: 'C:\\Repo with spaces' };
+    app.navigationStack = ['agent-edit'];
+    const opened = [];
+    app.navigate = (...args) => opened.push(args);
+    app.apiCall = async () => { throw new Error('VS Code is missing'); };
+    const controller = new AgentController(app);
+    const agent = { path: 'c:\\repo with spaces\\src\\vc.rules.md' };
+    await controller.editInVSCode(agent);
+    assert.deepEqual(opened, [['files', { path: 'src/vc.rules.md' }]]);
+    await assert.rejects(controller.editInVSCode({ path: 'C:/other/vc.rules.md' }), /Failed to open/);
+    const late = controller.editInVSCode(agent);
+    app.navigationStack.push('board');
+    await late;
+    assert.equal(opened.length, 1);
+});
+
 test('Create rule file returns to Manage rules and selects the created path across separator differences', async t => {
     const originalDocument = globalThis.document;
     t.after(() => { globalThis.document = originalDocument; });

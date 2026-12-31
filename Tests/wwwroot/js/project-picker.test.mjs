@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-    folderNotice, isNotAProject, openProjectPicker, recentProjectsHtml, shouldOfferProjectPicker
+    folderNotice, isNotAProject, openProjectPicker, recentProjectsHtml, shouldOfferProjectPicker, showStudioSetup
 } from '../../../VibeRails/wwwroot/js/modules/project-picker.js';
 
 // VB-0JWK0-467: the Start menu shortcut starts Vibe Rails in the profile folder. There the
@@ -281,13 +281,47 @@ test('a failed recent-projects read still leaves Browse', async t => {
     assert.match(h.list.innerHTML, /Recent projects are unavailable/);
 });
 
+test('Studio opens Setup once and never hands its dashboard or credentials to another project', async t => {
+    const h = harness(t);
+    assert.equal(showStudioSetup(), false);
+    const paths = [];
+    window.__viberails_openProject__ = async path => { paths.push(path); return null; };
+    assert.equal(showStudioSetup(), false);
+    window.__viberails_firstRun__ = true;
+    assert.equal(showStudioSetup(), true);
+    openProjectPicker(h.app);
+    await settle();
+    assert.match(h.modals[0].html, /opens in its own window/);
+    await h.click('[data-project-index]', { projectIndex: '0' });
+    assert.deepEqual(paths, [PROJECT]);
+    assert.deepEqual(h.opens(), []);
+    assert.equal(h.app.leaving, false);
+    assert.equal(h.host.isConnected, false);
+});
+
+test('Studio keeps a refused or failed open in the picker and allows retry', async t => {
+    const h = harness(t, { pick: { path: PROJECT } });
+    window.__viberails_openProject__ = async () => 'Choose a local folder.';
+    openProjectPicker(h.app);
+    await settle();
+    await h.click('[data-project-picker-browse]');
+    assert.equal(h.status.textContent, 'Choose a local folder.');
+    window.__viberails_openProject__ = async () => { throw new Error('IPC failed'); };
+    await h.click('[data-project-picker-browse]');
+    assert.match(h.status.textContent, /Try again/);
+    assert.equal(h.status.isError, true);
+    assert.ok(h.buttons.every(button => !button.disabled));
+    assert.equal(h.host.isConnected, true);
+    assert.deepEqual(h.opens(), []);
+});
+
 const appSource = readFileSync('VibeRails/wwwroot/app.js', 'utf8');
 
 test('the dashboard asks the server which folders can be a project and has no copy of that rule', () => {
     assert.doesNotMatch(appSource, /_isDangerousDirectory|program files|webkitdirectory/i,
         'the client-side folder check and the upload folder picker are gone');
     assert.match(appSource, /const notice = folderNotice\(this\.data\.configs\);/);
-    assert.match(appSource, /if \(shouldOfferProjectPicker\(this\)\) openProjectPicker\(this\);/);
+    assert.match(appSource, /if \(!firstRun && shouldOfferProjectPicker\(this\)\) openProjectPicker\(this\);/);
     // The new dashboard signs itself in: no link from the open route is ever followed here.
     assert.doesNotMatch(appSource, /result\??\.url|window\.open\(result/);
     const picker = readFileSync('VibeRails/wwwroot/js/modules/project-picker.js', 'utf8');

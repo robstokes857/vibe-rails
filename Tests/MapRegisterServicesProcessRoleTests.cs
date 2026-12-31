@@ -18,6 +18,8 @@ public sealed class MapRegisterServicesProcessRoleTests
         { ["--web"], true },
         { ["--git-guard"], true },
         { ["--vs-code-v1"], true },
+        { ["--vs-code-v1", "--owner-pid", "42"], true },
+        { ["--vs-code-v1", "--owner-pid=42"], true },
         { ["--vs-code-v1", "--parent-pid", "42"], false },
         { ["--vs-code-v1", "--parent-pid=42"], false },
         { ["--env", "nightly", "--workdir", @"C:\source\repo"], false },

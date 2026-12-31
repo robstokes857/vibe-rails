@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
 using Microsoft.Extensions.FileProviders;
 using Serilog;
 using VibeRails;
@@ -225,7 +226,9 @@ builder.Logging.AddFilter("Microsoft.Hosting.Lifetime", LogLevel.Warning);
 builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.None);
 
 // Configure Kestrel with auto-selected port
-int port = PortFinder.FindOpenPort();
+using var loopback = PortFinder.Reserve();
+int port = loopback.Port;
+builder.Services.Configure<SocketTransportOptions>(loopback.Configure);
 builder.WebHost.ConfigureKestrel(options => BackendHost.ListenOnLoopbackOnly(options, port));
 
 // Register DI services
@@ -419,8 +422,20 @@ Log.Information(
     parsedArgs.IsGitGuardMode,
     parsedArgs.LMBootstrapCli ?? "n/a");
 
+// Validate the desktop owner before starting Kestrel or any Automation workers. Unlike
+// --parent-pid, this flag leaves the host in the full root process role.
+using var desktopOwner = parsedArgs.OwnerPid is int pid && app.Services.GetRequiredService<ProcessRole>().IsActiveRootBackend
+    ? DesktopOwner.TryOpen(pid) : null;
+if (parsedArgs.OwnerPid is not null && desktopOwner is null)
+{
+    Console.Error.WriteLine("--owner-pid requires a live desktop process and a root backend.");
+    Environment.ExitCode = 2;
+    return;
+}
+
 // Start server in background (non-blocking)
 await app.StartAsync();
+var ownerWatch = desktopOwner is null ? Task.CompletedTask : DesktopOwner.WatchAsync(desktopOwner, app.Lifetime);
 
 // Heartbeat — every 10s, emit uptime + resource stats. If the log has fresh heartbeats
 // right before a silent death, that proves the process was healthy until the crash
@@ -494,13 +509,18 @@ if (parsedArgs.IsLMBootstrap)
 }
 
 // Standard web-only mode
+// Studio renders the project picker and Git actions from the first context response.
+// Finish discovery before issuing its short-lived sign-in code. The extension still
+// receives its bootstrap immediately, independent of Git availability.
+if (desktopOwner is not null) await gitDetectionTask;
+
 // Generate one-time bootstrap code for authentication
 IAuthBootstrapService authBootstrapService = app.Services.GetRequiredService<IAuthBootstrapService>();
 string bootstrapCode = authBootstrapService.GenerateBootstrapCode();
 string bootstrapUrl = $"{serverUrl}/auth/bootstrap?code={bootstrapCode}";
 
 // Encode user-supplied args (strip internal flags) for pass-through to new instances.
-// `--parent-pid` may be passed as two tokens; strip both the flag and its value so
+// PID arguments may be passed as two tokens; strip both the flag and its value so
 // internal PIDs do not leak into redirectArgs.
 var redirectArgs = GetRedirectArgs(args);
 
@@ -555,6 +575,7 @@ Console.WriteLine();
 
 // Wait for shutdown signal (Ctrl+C / SIGTERM / idle-owner watchdog)
 await app.WaitForShutdownAsync(app.Lifetime.ApplicationStopping);
+await ownerWatch;
 Log.Information(
     "[Shutdown] WaitForShutdownAsync completed. processId={ProcessId} diagnostics={Diagnostics}",
     Environment.ProcessId,
@@ -570,7 +591,8 @@ static string[] GetRedirectArgs(string[] args)
     {
         var arg = args[i];
 
-        if (arg.Equals("--parent-pid", StringComparison.OrdinalIgnoreCase))
+        if (arg.Equals("--parent-pid", StringComparison.OrdinalIgnoreCase)
+            || arg.Equals("--owner-pid", StringComparison.OrdinalIgnoreCase))
         {
             if (i + 1 < args.Length)
             {
@@ -580,6 +602,7 @@ static string[] GetRedirectArgs(string[] args)
         }
 
         if (arg.StartsWith("--parent-pid=", StringComparison.OrdinalIgnoreCase)
+            || arg.StartsWith("--owner-pid=", StringComparison.OrdinalIgnoreCase)
             || arg.Equals("--vs-code-v1", StringComparison.OrdinalIgnoreCase)
             || arg.Equals("--web", StringComparison.OrdinalIgnoreCase)
             || arg.Equals("--git-guard", StringComparison.OrdinalIgnoreCase))

@@ -181,6 +181,69 @@ public sealed class OpenProjectRoutesTests : IDisposable
         await AssertStillRunningAsync(app);
     }
 
+    [Fact]
+    public async Task StudioValidationAppliesTheGuardsWithoutStartingOrReplacingAnything()
+    {
+        await using var app = await StartAsync();
+        var good = await PostAsync(app, new GitOpenDirectoryRequest(
+            Path.Combine(_project, "."), ReplaceThisWindow: true, ValidateOnly: true));
+        Assert.Equal(HttpStatusCode.OK, good.Status);
+        Assert.Equal(_project, Path.TrimEndingDirectorySeparator(good.Opened!.Directory));
+        Assert.False(good.Opened.CloseThisWindow);
+        foreach (var path in new[] { "relative", "//server/path", Path.GetPathRoot(_project)! })
+        {
+            var bad = await PostAsync(app, new GitOpenDirectoryRequest(path, ValidateOnly: true));
+            Assert.Equal(HttpStatusCode.BadRequest, bad.Status);
+        }
+        Assert.Empty(_events);
+        Assert.False(app.Lifetime.ApplicationStopping.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task CreateProjectCreatesOnlyAFreshChildAndLeavesLaunchingToThePicker()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var app = await StartAsync();
+        var url = new Uri(new Uri(app.Urls.First()), "/api/v1/projects/create");
+        var data = new CreateProjectRequest(_project, "Demo 1");
+        var context = AppJsonSerializerContext.Default;
+        using var response = await SharedClient.PostAsJsonAsync(url, data, context.CreateProjectRequest, token);
+        var result = await response.Content.ReadFromJsonAsync(context.ProjectDirectoryResponse, token);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var expected = Path.Combine(_project, "Demo 1");
+        Assert.Equal(expected, result!.Directory);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(expected));
+        var keep = Path.Combine(expected, "my.txt");
+        await File.WriteAllTextAsync(keep, "original", token);
+        using var conflict = await SharedClient.PostAsJsonAsync(url,
+            data with { GitHubUrl = "https://github.com/example/project" }, context.CreateProjectRequest, token);
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        Assert.Equal("original", await File.ReadAllTextAsync(keep, token));
+        Assert.Empty(_events);
+    }
+
+    [Fact]
+    public async Task ProjectCreationRejectsEscapesAndArbitraryGitInputsBeforeWriting()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var app = await StartAsync();
+        var url = new Uri(new Uri(app.Urls.First()), "/api/v1/projects/create");
+        var data = new CreateProjectRequest(_project, "demo");
+        foreach (var invalid in new[] { data with { Parent = "//server/project" }, data with { Name = "../other" },
+            data with { Name = @"C:\outside" }, data with { Name = "aux.txt" }, data with { Name = ".git" },
+            data with { GitHubUrl = "--upload-pack=other" }, data with { GitHubUrl = "https://github.com.evil.test/o/r" },
+            data with { GitHubUrl = "https://user@github.com/o/r" }, data with { GitHubUrl = "file:///path" },
+            data with { GitHubUrl = "https://github.com/o/r?key=secret" }, data with { GitHubUrl = "https://github.com/o/.." } })
+        {
+            using var response = await SharedClient.PostAsJsonAsync(url, invalid,
+                AppJsonSerializerContext.Default.CreateProjectRequest, token);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        }
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_project));
+        Assert.Equal("https://github.com/example/project.git", ProjectCreation.GitHubRemote("https://github.com/example/project/"));
+        Assert.Equal("https://github.com/example/project.git", ProjectCreation.GitHubRemote("https://github.com/example/project.git"));
+    }
+
     private static Task Stopping(WebApplication app)
     {
         var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -9682,6 +9682,16 @@ input.form-control:disabled {
     max-width: 600px;
 }
 
+/* The first-run Setup panel already offers Open a project. Keep the banner
+   elsewhere, including when the user selects a different settings tab. */
+body:has(#settings-panel-setup:not([hidden]) [data-studio-start]:not([hidden])) #git-helper-bar:not(:has(#git-init-btn)) {
+    display: none;
+}
+
+.project-picker-dialog [data-project-picker-parent] {
+    min-width: 0;
+}
+
 .project-picker-rows {
     display: grid;
     gap: var(--space-1);

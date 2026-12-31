@@ -1,4 +1,5 @@
 import { getFileTypeVisual } from './file-type-icons.js';
+import { toProjectRelativePath } from './board-file-refs.js';
 
 const ENFORCEMENT_LEVELS = [
     { value: 'WARN', icon: '⚠️', blurb: 'Warn, but let the commit through.' },
@@ -1232,6 +1233,7 @@ export class AgentController {
     }
 
     async editInVSCode(agent) {
+        const origin = this.app.navigationStack?.at(-1);
         try {
             if (window.__viberails_VSCODE__ && typeof window.__viberails_openFile__ === 'function') {
                 window.__viberails_openFile__(agent.path);
@@ -1240,6 +1242,16 @@ export class AgentController {
             await this.app.apiCall('/api/v1/cli/launch/vscode', 'POST', { path: agent.path });
             this.app.showToast('VS Code', `Opened ${agent.path} in VS Code`, 'success');
         } catch (error) {
+            // A delayed launcher failure must not navigate away from a different page.
+            if (this.app.navigationStack?.at(-1) !== origin) return;
+            const configs = this.app.data.configs;
+            const path = toProjectRelativePath(agent.path, configs?.rootPath || configs?.launchDirectory);
+            if (!window.__viberails_VSCODE__ && path && !/^(?:[a-z]:|\/)|(?:^|\/)\.\.(?:\/|$)/i.test(path)) {
+                if (this.app.navigate('files', { path })) {
+                    this.app.showToast('Files & Git', 'VS Code could not open this file. Showing a read-only copy.', 'warning');
+                }
+                return;
+            }
             this.app.showError(`Failed to open ${agent.path} in VS Code`);
         }
     }

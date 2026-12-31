@@ -5,6 +5,7 @@ import { readReportTheme, observeReportTheme } from './theme-sync.js';
 import { enhanceRadar } from './radar-interactions.js';
 import { isConfirmDialogOpen } from '../utils.js';
 import { openDiffModal } from '../diff-modal.js';
+import { readWorkingTreeDiff } from './working-tree-diff.js';
 import { reportPath, reportAnnotations } from './graph-metrics.js';
 import { openFileDetailsModal } from './file-details-modal.js';
 
@@ -561,17 +562,8 @@ export class CodeReportViewer {
     openChangeDiff(index) {
         const changes = this.changes;
         if (!Array.isArray(changes?.files) || !changes.files.length) return;
-        const files = changes.files.map(file => ({ fileName: file.path, status: file.status, load: () => this.loadDiff(file.path, file.originalPath) }));
+        const files = changes.files.map(file => ({ fileName: file.path, status: file.status, load: () => readWorkingTreeDiff(this.app, file) }));
         openDiffModal({ title: `Working tree changes · ${changes.count} ${changes.count === 1 ? 'file' : 'files'} against HEAD`, files, initialIndex: index });
-    }
-
-    async loadDiff(path, originalPath) {
-        // A staged rename's "before" text lives at its original path in HEAD; the list reports that path.
-        const query = `path=${encodeURIComponent(path)}${originalPath ? `&original=${encodeURIComponent(originalPath)}` : ''}`;
-        const diff = await this.app.apiCall(`/api/v1/code-analyzer/changes/diff?${query}`, 'GET', null,
-            { showLoading: false, preferErrorResponseMessage: true });
-        return { originalContent: diff?.originalContent || '', modifiedContent: diff?.modifiedContent || '', language: diff?.language || 'plaintext',
-            notice: diff?.binary ? 'Binary file: no text diff.' : diff?.truncated ? 'Large file: each side shows its first 1,000,000 characters.' : '' };
     }
 
     findFile(path) {

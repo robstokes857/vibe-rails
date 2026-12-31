@@ -4,6 +4,8 @@ using VibeRails.DB;
 using VibeRails.DTOs;
 using VibeRails.Interfaces;
 using VibeRails.Services;
+using VibeRails.Services.CodeReports;
+using VibeRails.Services.FileSystem;
 using VibeRails.Services.Git;
 using VibeRails.Services.GitPreflight;
 using VibeRails.Services.VCA;
@@ -13,7 +15,7 @@ namespace VibeRails.Routes;
 
 public static class HookRoutes
 {
-    public static void Map(WebApplication app)
+    public static void Map(WebApplication app, string? projectDirectory = null)
     {
         // GET /api/v1/hooks/status - Check if VCA git hooks are installed
         app.MapGet("/api/v1/hooks/status", async (
@@ -457,13 +459,29 @@ public static class HookRoutes
             CancellationToken cancellationToken) =>
         {
             const long MaxSourceBytes = 5 * 1024 * 1024;
-            var rootPath = await gitService.GetRootPathAsync(cancellationToken);
+            string rootPath;
+            // Files & Git is also a reader for folders without Git. Only the root dashboard
+            // supplies this server-owned directory. Never fall back to a personal/system folder.
+            if (scope == "project")
+            {
+                if (projectDirectory is null || !RepositoryCodeGraph.IsSafePath(path))
+                    return Results.BadRequest(new ErrorResponse("A project-relative path is required."));
+                try
+                {
+                    rootPath = FileSystemBrowserService.NormalizeLocalDirectory(
+                        FileSystemRoutes.ResolveDefaultPath(projectDirectory));
+                }
+                catch (FileSystemBrowseException ex) { return FileSystemRoutes.ToResult(ex); }
+                if (!ProjectRoutes.CanBeProject(rootPath))
+                    return Results.BadRequest(new ErrorResponse("Open a project to view files."));
+            }
+            else rootPath = await gitService.GetRootPathAsync(cancellationToken);
             if (string.IsNullOrEmpty(rootPath))
             {
                 return Results.BadRequest(new ErrorResponse("Not in a git repository."));
             }
 
-            var relativePath = (path ?? string.Empty).Replace('\\', '/').Trim();
+            var relativePath = scope == "project" ? path! : (path ?? string.Empty).Replace('\\', '/').Trim();
             if (relativePath.Length == 0 || System.IO.Path.IsPathRooted(relativePath))
             {
                 return Results.BadRequest(new ErrorResponse("A repository-relative path is required."));

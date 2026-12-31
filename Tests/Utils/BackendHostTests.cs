@@ -1,8 +1,11 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Configuration.Json;
 using Microsoft.Extensions.DependencyInjection;
@@ -80,7 +83,9 @@ public sealed class BackendHostTests : IDisposable
     {
         var builder = BackendHost.CreateBuilder([], _install);
         builder.Logging.ClearProviders();
-        var port = PortFinder.FindOpenPort();
+        using var loopback = PortFinder.Reserve();
+        var port = loopback.Port;
+        builder.Services.Configure<SocketTransportOptions>(loopback.Configure);
         var extra = PortFinder.FindOpenPort();
         // What an environment variable or a stray settings file would contribute.
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
@@ -90,12 +95,15 @@ public sealed class BackendHostTests : IDisposable
         builder.WebHost.ConfigureKestrel(options => BackendHost.ListenOnLoopbackOnly(options, port));
 
         await using var app = builder.Build();
+        app.MapGet("/", () => "ready");
         await app.StartAsync(TestContext.Current.CancellationToken);
         try
         {
             var addresses = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses;
             var only = Assert.Single(addresses);
             Assert.Equal($"http://localhost:{port}", only);
+            using var client = new HttpClient(new HttpClientHandler { UseProxy = false });
+            Assert.Equal("ready", await client.GetStringAsync($"http://127.0.0.1:{port}/", TestContext.Current.CancellationToken));
         }
         finally
         {
@@ -104,11 +112,41 @@ public sealed class BackendHostTests : IDisposable
     }
 
     [Fact]
+    public void ConcurrentStartsCannotClaimTheSamePortBeforeKestrelStarts()
+    {
+        using var first = PortFinder.Reserve();
+        using var next = PortFinder.Reserve(first.Port);
+        Assert.True(next.Port > first.Port);
+        Assert.Throws<InvalidOperationException>(() => PortFinder.Reserve(first.Port, first.Port));
+
+        var options = new SocketTransportOptions();
+        first.Configure(options);
+        Assert.Throws<SocketException>(() => options.CreateBoundListenSocket(new IPEndPoint(IPAddress.Any, first.Port)));
+        Assert.Throws<SocketException>(() => options.CreateBoundListenSocket(new IPEndPoint(IPAddress.Loopback, next.Port)));
+    }
+
+    [Fact]
+    public void ConflictOnIpv6AlsoSkipsThePortAndReleasesTheIpv4Probe()
+    {
+        if (!Socket.OSSupportsIPv6) return;
+        using var occupied = new TcpListener(IPAddress.IPv6Loopback, 0);
+        try { occupied.Start(); }
+        catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AddressNotAvailable) { return; }
+
+        var port = ((IPEndPoint)occupied.LocalEndpoint).Port;
+        Assert.Throws<InvalidOperationException>(() => PortFinder.Reserve(port, port));
+        using var ipv4 = new TcpListener(IPAddress.Loopback, port);
+        ipv4.Start();
+    }
+
+    [Fact]
     public void ProgramBuildsItsHostThroughBackendHost()
     {
         var program = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "VibeRails", "Program.cs"));
 
         Assert.Contains("BackendHost.CreateBuilder(args, exeDirectory)", program, StringComparison.Ordinal);
+        Assert.Contains("PortFinder.Reserve()", program, StringComparison.Ordinal);
+        Assert.Contains("Configure<SocketTransportOptions>(loopback.Configure)", program, StringComparison.Ordinal);
         Assert.Contains("BackendHost.ListenOnLoopbackOnly(options, port)", program, StringComparison.Ordinal);
         Assert.DoesNotMatch(new Regex(@"WebApplication\s*\.\s*Create\w*Builder\s*\("), program);
         Assert.DoesNotMatch(new Regex(@"\.Listen(?:Localhost|AnyIP|UnixSocket)?\s*\("), program);

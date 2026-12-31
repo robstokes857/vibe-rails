@@ -9,8 +9,8 @@ using VibeRails.Utils;
 namespace VibeRails.Routes;
 
 /// <summary>
-/// The Open a project dialog's two routes (VB-0JWK0-467): the folders this user last worked in,
-/// and starting a dashboard in one of them. Both are dashboard actions: <see cref="ProjectRoutes"/>
+/// The Open a project dialog's routes for listing, creating and opening projects.
+/// These are dashboard actions: <see cref="ProjectRoutes"/>
 /// maps them on the root backend only, never on a terminal tab's backend (VIBE-319).
 /// </summary>
 public static class OpenProjectRoutes
@@ -29,6 +29,9 @@ public static class OpenProjectRoutes
     public static void Map(WebApplication app, string launchDirectory, DashboardStarter? startDashboard = null)
     {
         var start = startDashboard ?? StartDashboardAsync;
+
+        app.MapPost("/api/v1/projects/create", (CreateProjectRequest request, CancellationToken cancellationToken) =>
+            ProjectCreation.CreateAsync(request, cancellationToken)).WithName("CreateProject");
 
         // GET /api/v1/projects/recent: read from stored history; lists only folders that open.
         app.MapGet("/api/v1/projects/recent", (IRepository repository, CancellationToken cancellationToken) =>
@@ -52,6 +55,10 @@ public static class OpenProjectRoutes
     {
         if (RefuseProjectDirectory(request.Directory, out var directory) is { } refusal)
             return refusal;
+        // VibeStudio starts its own isolated window only after this check. Validation never
+        // starts a process, claims terminals or closes the requesting dashboard.
+        if (request.ValidateOnly)
+            return Results.Ok(new GitOpenDirectoryResponse(directory, CloseThisWindow: false));
         if (request.ReplaceThisWindow)
             return await ReplaceThisDashboardAsync(directory, start, http, cancellationToken);
 

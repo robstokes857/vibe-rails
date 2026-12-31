@@ -43,13 +43,22 @@ function inVsCode() {
     return Boolean(globalThis.window?.__viberails_VSCODE__);
 }
 
+function desktopOpener() {
+    const open = globalThis.window?.__viberails_openProject__;
+    return typeof open === 'function' ? open : null;
+}
+
+export function showStudioSetup() {
+    return !!desktopOpener() && globalThis.window.__viberails_firstRun__ === true;
+}
+
 /**
  * A browser keeps one Vibe Rails sign-in for all of localhost, so the tab of the dashboard this
  * dialog starts takes over the one this page has: opening a project from a browser tab replaces
  * this dashboard. The VS Code panel signs in differently and keeps running beside the new one.
  */
 function replacesThisDashboard() {
-    return !inVsCode();
+    return !inVsCode() && !desktopOpener();
 }
 
 function wasDismissed() {
@@ -107,14 +116,41 @@ function dialogHtml(configs) {
     const intro = outside
         ? `Vibe Rails started in <code>${escapeHtml(configs.launchDirectory || '')}</code>, which is not a project folder. `
         : '';
+    const target = desktopOpener() ? 'its own window'
+        : `a new browser tab${replacesThisDashboard() ? ' and replaces this one' : ''}`;
     return `<div data-project-picker>
-        <p class="text-muted">${intro}Choose the folder that holds your code. It opens in a new browser tab${replacesThisDashboard() ? ' and replaces this one' : ''}.</p>
+        <div data-project-picker-existing>
+        <p class="text-muted">${intro}Choose the folder that holds your code. It opens in ${target}.</p>
         <div data-project-picker-list><p class="text-muted small" role="status">Loading recent projects…</p></div>
-        <p class="small mb-0 mt-3" role="status" aria-live="polite" data-project-picker-status></p>
+        <div class="d-flex gap-2 flex-wrap mt-3">
+            <button type="button" class="btn btn-secondary" data-project-picker-create>Create project</button>
+            <button type="button" class="btn btn-secondary" data-project-picker-clone>Clone from GitHub</button>
+        </div>
         <div class="d-flex flex-wrap gap-2 justify-content-end mt-3">
             <button type="button" class="btn btn-outline-secondary" data-action="close-modal">${outside ? 'Continue here' : 'Cancel'}</button>
             <button type="button" class="btn btn-primary" data-project-picker-browse>Browse for a folder</button>
         </div>
+        </div>
+        <form data-project-picker-form hidden>
+            <div data-project-picker-remote class="mb-3">
+                <label class="form-label" for="project-repo">GitHub repository URL</label>
+                <input class="form-control" id="project-repo" type="url" placeholder="https://github.com/owner/project"
+                    autocomplete="off" spellcheck="false" aria-describedby="project-access" data-project-picker-url>
+                <small id="project-access" class="form-text">Use a public repository or one Git can already access. Leave passwords and tokens out of the URL.</small>
+            </div>
+            <label class="form-label" for="project-name">New folder name</label>
+            <input class="form-control mb-3" id="project-name" required maxlength="100" data-project-picker-name>
+            <label class="form-label" for="project-parent">Create inside</label>
+            <div class="d-flex gap-2">
+                <input class="form-control" id="project-parent" required spellcheck="false" data-project-picker-parent>
+                <button type="button" class="btn btn-secondary flex-shrink-0" data-project-picker-location>Browse</button>
+            </div>
+            <div class="d-flex flex-wrap gap-2 justify-content-end mt-3">
+                <button type="button" class="btn btn-outline-secondary" data-project-picker-back>Back</button>
+                <button type="submit" class="btn btn-primary" data-project-picker-submit></button>
+            </div>
+        </form>
+        <p class="small mb-0 mt-3 text-break" role="status" aria-live="polite" data-project-picker-status></p>
     </div>`;
 }
 
@@ -123,6 +159,7 @@ class ProjectPicker {
     constructor(app) {
         this.app = app;
         this.projects = [];
+        this.created = [];
         this.busy = false;
         this.handedOff = false;
         this.host = null;
@@ -140,6 +177,17 @@ class ProjectPicker {
         if (!this.host) return false;
         this.host.closest?.('.modal-dialog')?.classList.add('project-picker-dialog');
         this.host.addEventListener('click', event => this.onClick(event));
+        this.host.addEventListener('submit', event => {
+            event.preventDefault();
+            void this.create();
+        });
+        this.host.addEventListener('input', event => {
+            if (event.target === this.part('url') && !this.nameEdited) {
+                const url = event.target.value.trim().replace(/\/$/, '');
+                this.part('name').value = url.split('/').at(-1).replace(/\.git$/i, '');
+            }
+            if (event.target === this.part('name')) this.nameEdited = !!event.target.value;
+        });
         void this.loadRecent();
         return true;
     }
@@ -152,7 +200,8 @@ class ProjectPicker {
         let failed = false;
         try {
             const result = await this.app.apiCall(RECENT_API, 'GET', null, { showLoading: false });
-            this.projects = Array.isArray(result?.projects) ? result.projects : [];
+            const recent = Array.isArray(result?.projects) ? result.projects : [];
+            this.projects = [...this.created, ...recent.filter(p => !this.created.some(f => f.path === p.path))];
         } catch {
             failed = true;
         }
@@ -167,18 +216,74 @@ class ProjectPicker {
             void this.openFolder(this.projects[Number(row.dataset.projectIndex)]?.path);
         } else if (event.target.closest('[data-project-picker-browse]')) {
             void this.browse();
+        } else if (event.target.closest('[data-project-picker-create]')) {
+            this.showForm('create');
+        } else if (event.target.closest('[data-project-picker-clone]')) {
+            this.showForm('clone');
+        } else if (event.target.closest('[data-project-picker-back]')) {
+            this.showForm(null);
+        } else if (event.target.closest('[data-project-picker-location]')) {
+            void this.browse(true);
         }
     }
 
-    async browse() {
+    showForm(mode) {
         if (this.busy) return;
-        const picked = await this.app.pickFileSystemEntry({ mode: 'directory', title: 'Open a project folder' });
-        if (!picked?.canceled && picked?.path) await this.openFolder(picked.path);
+        this.setBusy(false);
+        this.part('existing').hidden = !!mode;
+        this.part('form').hidden = !mode;
+        if (!mode) {
+            this.part(this.mode).focus();
+            this.mode = null;
+            return;
+        }
+        this.mode = mode;
+        this.nameEdited = false;
+        this.part('form').reset();
+        const clone = mode === 'clone';
+        this.part('remote').hidden = !clone;
+        this.part('url').required = clone;
+        this.part('parent').value = this.app.data.configs?.launchDirectory || '';
+        this.part('submit').textContent = clone ? 'Clone from GitHub' : 'Create project';
+        this.part(clone ? 'url' : 'name').focus();
+    }
+
+    async create() {
+        if (!this.mode || this.busy) return;
+        const clone = this.mode === 'clone';
+        const body = { parent: this.part('parent').value, name: this.part('name').value.trim() };
+        if (clone) body.gitHubUrl = this.part('url').value.trim();
+        this.setBusy(true, clone ? 'Cloning from GitHub…' : 'Creating project…');
+        try {
+            const result = await this.app.apiCall('/api/v1/projects/create', 'POST', body,
+                { showLoading: false, preferErrorResponseMessage: true });
+            if (!this.host.isConnected) return;
+            // If launching is refused (e.g. a browser has a running terminal), the folder
+            // already exists. Offer to reopen it without asking Git to clone again.
+            this.busy = false;
+            this.showForm(null);
+            this.created.unshift({ path: result.directory });
+            this.projects.unshift(this.created[0]);
+            this.part('list').innerHTML = recentProjectsHtml(this.projects);
+            await this.openFolder(result.directory);
+        } catch (error) {
+            this.setBusy(false, error.message || 'Could not create the project.', true);
+        }
+    }
+
+    async browse(location = false) {
+        if (this.busy) return;
+        const title = location ? 'Choose a parent folder' : 'Open a project folder';
+        const picked = await this.app.pickFileSystemEntry({ mode: 'directory', title });
+        if (picked?.canceled || !picked?.path || !this.host.isConnected) return;
+        if (location) this.part('parent').value = picked.path;
+        else await this.openFolder(picked.path);
     }
 
     setBusy(busy, message = '', isError = false) {
         this.busy = busy;
         for (const control of this.host.querySelectorAll('button')) control.disabled = busy;
+        for (const input of this.host.querySelectorAll('input')) input.readOnly = busy;
         const status = this.part('status');
         status.textContent = message;
         status.classList.toggle('text-danger', isError);
@@ -186,6 +291,21 @@ class ProjectPicker {
 
     async openFolder(path) {
         if (!path || this.busy) return;
+        const desktop = desktopOpener();
+        if (desktop) {
+            this.setBusy(true, `Opening ${path}…`);
+            try {
+                const failure = await desktop(path);
+                if (failure) this.setBusy(false, failure, true);
+                else {
+                    this.busy = false;
+                    if (this.host.isConnected) this.app.closeModal();
+                }
+            } catch {
+                this.setBusy(false, 'Could not open this project. Try again.', true);
+            }
+            return;
+        }
         const replace = replacesThisDashboard();
         this.setBusy(true, `Starting Vibe Rails in ${path}…`);
         // The new tab can take this browser's sign-in before the answer arrives. The backend

@@ -102,6 +102,36 @@ public sealed partial class ReleaseSupplyChainTests
     }
 
     [Fact]
+    public void StudioPackagesUseVerifiedPayloadsAndOnlyTheExistingDraftUploaderPublishesThem()
+    {
+        var workflow = ReadWithLf(".github/workflows/release.yml");
+        var start = workflow.IndexOf("\n  package_studio:\n", StringComparison.Ordinal);
+        var end = workflow.IndexOf("\n  package_extension:\n", StringComparison.Ordinal);
+        Assert.True(start > 0 && end > start);
+        var job = workflow[start..end];
+        Assert.Contains("if: vars.RELEASE_VIBESTUDIO == 'true'", job);
+        Assert.Contains("environment: release-signing", job);
+        Assert.Contains("needs: build", job);
+        Assert.Contains("name: publish-${{ matrix.rid }}", job);
+        Assert.Contains("name: release-assets-studio-${{ matrix.rid }}", job);
+        foreach (var rid in new[] { "win-x64", "linux-x64", "osx-arm64" })
+            Assert.Contains("rid: " + rid, job);
+        var install = job.IndexOf("npm --prefix vibestudio ci", StringComparison.Ordinal);
+        var git = job.IndexOf("node vibestudio/build/prepare-git.mjs", StringComparison.Ordinal);
+        Assert.True(install > 0 && git > install && job.IndexOf("secrets.", StringComparison.Ordinal) > git);
+        Assert.DoesNotContain("gh release", job);
+        Assert.Contains("Get-AuthenticodeSignature", job);
+        Assert.Contains("xcrun stapler validate", job);
+        Assert.Contains("needs.package_studio.result == 'success'", workflow);
+        Assert.Contains("vars.RELEASE_VIBESTUDIO != 'true' && needs.package_studio.result == 'skipped'", workflow);
+        Assert.Contains("--publish never", ReadWithLf("vibestudio/package.json"));
+        Assert.Contains("deploy/installer/sign.ps1", ReadWithLf("vibestudio/build/sign-windows.js"));
+        var staging = ReadWithLf("vibestudio/build/collect-assets.mjs");
+        foreach (var name in new[] { "latest.yml", ".blockmap", "latest-mac-arm64.json", ".deb", ".dmg", ".zip" })
+            Assert.Contains(name, staging);
+    }
+
+    [Fact]
     public void ReleaseWorkflow_RunsInstallerChecksThatExistOnTheCatalogItSigns()
     {
         var workflow = ReadWithLf(".github/workflows/release.yml");
@@ -177,6 +207,7 @@ public sealed partial class ReleaseSupplyChainTests
         // Inno Setup signs the Setup EXE through sign.ps1, which imports the module the action
         // installed earlier in the job. A different version is not installed, so that signing fails.
         Assert.Contains($"\nImport-Module ArtifactSigning -RequiredVersion {moduleVersion}\n", ReadWithLf("deploy/installer/sign.ps1"));
+        Assert.Contains($"Install-Module ArtifactSigning -RequiredVersion {moduleVersion} ", workflow);
     }
 
     [Theory]

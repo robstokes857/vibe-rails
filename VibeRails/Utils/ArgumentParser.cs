@@ -9,6 +9,7 @@ namespace VibeRails.Utils
     ///   vb --version | -v                            → print version and exit
     ///   vb --help | -h                               → print help and exit
     ///   vb --vs-code-v1 [--parent-pid &lt;pid&gt;]         → VS Code extension / new-tab child mode
+    ///   vb --vs-code-v1 --owner-pid &lt;pid&gt;            → VibeStudio root backend
     ///   vb --env &lt;llm&gt; --workdir &lt;path&gt; [-- ...]       → base CLI + web concurrent
     ///   vb --launch-run &lt;id&gt; --workdir &lt;path&gt;          → internal native saved-launch process
     /// Legacy --env-id, custom --env and --job-run shapes are parsed but rejected at startup.
@@ -61,6 +62,10 @@ namespace VibeRails.Utils
 
                     case "--vs-code-v1":
                         parsed.IsVsCodeMode = true;
+                        break;
+
+                    case "--owner-pid":
+                        ParseOwnerPid(parsed, i + 1 < args.Length ? args[++i] : "");
                         break;
 
                     case "--parent-pid":
@@ -121,6 +126,11 @@ namespace VibeRails.Utils
                         return parsed;
 
                     default:
+                        if (arg.StartsWith("--owner-pid=", StringComparison.Ordinal))
+                        {
+                            ParseOwnerPid(parsed, arg.AsSpan("--owner-pid=".Length));
+                            break;
+                        }
                         if (arg.StartsWith("--parent-pid=", System.StringComparison.OrdinalIgnoreCase))
                         {
                             // `--parent-pid=<pid>` form — also consumed by ChildParentWatchdogService.
@@ -132,6 +142,12 @@ namespace VibeRails.Utils
             }
 
             return parsed;
+        }
+
+        private static void ParseOwnerPid(ParsedArgs parsed, ReadOnlySpan<char> value)
+        {
+            // A broken or ambiguous owner argument must never silently create a detached root.
+            parsed.OwnerPid = parsed.OwnerPid is null && int.TryParse(value, out var pid) && pid > 0 ? pid : 0;
         }
     }
 }
