@@ -455,6 +455,7 @@ public static class HookRoutes
         app.MapGet("/api/v1/code-analyzer/source", async (
             string? path,
             string? scope,
+            string? expectedRoot,
             IGitService gitService,
             CancellationToken cancellationToken) =>
         {
@@ -466,10 +467,17 @@ public static class HookRoutes
             {
                 if (projectDirectory is null || !RepositoryCodeGraph.IsSafePath(path))
                     return Results.BadRequest(new ErrorResponse("A project-relative path is required."));
+                if (string.IsNullOrWhiteSpace(expectedRoot))
+                    return Results.BadRequest(new ErrorResponse("Refresh the file list to identify the project folder."));
+
+                // Git discovery may have replaced the launch directory since the tree loaded.
+                // Compare the exact context value once. Only the server's snapshot reaches disk.
+                var currentRoot = FileSystemRoutes.ResolveDefaultPath(projectDirectory);
+                if (!string.Equals(expectedRoot, currentRoot, StringComparison.Ordinal))
+                    return Results.Conflict(new ErrorResponse("The project folder changed. Refresh the file list and try again."));
                 try
                 {
-                    rootPath = FileSystemBrowserService.NormalizeLocalDirectory(
-                        FileSystemRoutes.ResolveDefaultPath(projectDirectory));
+                    rootPath = FileSystemBrowserService.NormalizeLocalDirectory(currentRoot);
                 }
                 catch (FileSystemBrowseException ex) { return FileSystemRoutes.ToResult(ex); }
                 if (!ProjectRoutes.CanBeProject(rootPath))

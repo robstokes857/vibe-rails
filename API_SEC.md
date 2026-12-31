@@ -997,10 +997,12 @@ can print anything, so it selects and never supplies:
   cache and recent session working directories): name, path and last use, for folders that still
   exist and that `open-directory` would start in. It reads nothing from the folders themselves.
 - The Files & Git reader uses the root dashboard's `scope=project` on the source route.
+  Require `expectedRoot` for this scope. Return 400 if absent and 409 if it differs from
+  the server's current context path. Only the server-resolved path selects the folder.
   Resolve the same project as the filesystem browser, including a non-Git project, and
   enforce local directory, personal-folder, safe relative path, working-tree link and
   5 MiB source limits. History lists at most 50 commits from HEAD with a 512 Ki-character
-  Git output limit. No client-supplied revision or root.
+  Git output limit. The client cannot choose the revision or root.
 - Code graph/changes/diff routes derive the repository root server-side, reject unsafe/link
   paths, and use bounded argv-only Git/file reads. Dependency/build exclusions cannot be bypassed
   by retired options or priority paths. Graph budgets include 2,000 files, 2,800 nodes, 10,000

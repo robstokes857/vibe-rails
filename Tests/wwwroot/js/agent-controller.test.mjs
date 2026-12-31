@@ -388,7 +388,7 @@ test('Open file in VS Code sends the exact selected file from a browser', async 
     assert.deepEqual(request, ['/api/v1/cli/launch/vscode', 'POST', { path: 'C:\\repo with spaces\\vc.rules.md' }]);
 });
 
-test('A missing VS Code opens the exact project file, unless the user has navigated away', async t => {
+test('A missing VS Code reports an error in a browser and only Studio can offer its preview', async t => {
     const originalWindow = globalThis.window;
     t.after(() => { globalThis.window = originalWindow; });
     globalThis.window = {};
@@ -396,12 +396,20 @@ test('A missing VS Code opens the exact project file, unless the user has naviga
     app.data.configs = { rootPath: 'C:\\Repo with spaces' };
     app.navigationStack = ['agent-edit'];
     const opened = [];
-    app.navigate = (...args) => opened.push(args);
+    app.navigate = () => assert.fail('The preview is never a dashboard route');
     app.apiCall = async () => { throw new Error('VS Code is missing'); };
     const controller = new AgentController(app);
     const agent = { path: 'c:\\repo with spaces\\src\\vc.rules.md' };
+    await assert.rejects(controller.editInVSCode(agent), /Failed to open/);
+    app.studioFiles = {
+        openFile(path) {
+            if (path !== agent.path) return false;
+            opened.push(path);
+            return true;
+        }
+    };
     await controller.editInVSCode(agent);
-    assert.deepEqual(opened, [['files', { path: 'src/vc.rules.md' }]]);
+    assert.deepEqual(opened, [agent.path]);
     await assert.rejects(controller.editInVSCode({ path: 'C:/other/vc.rules.md' }), /Failed to open/);
     const late = controller.editInVSCode(agent);
     app.navigationStack.push('board');

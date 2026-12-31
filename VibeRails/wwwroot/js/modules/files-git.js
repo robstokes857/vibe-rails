@@ -3,7 +3,8 @@ import { QualitySourceEditor } from './code-report/source-editor.js';
 import { readWorkingTreeDiff } from './code-report/working-tree-diff.js';
 import { getFileTypeVisual } from './file-type-icons.js';
 import { ensureMonaco } from './monaco-loader.js';
-import { isNotAProject, openProjectPicker } from './project-picker.js';
+import { toProjectRelativePath } from './board-file-refs.js';
+import { isNotAProject, openProjectPicker, showStudioSetup } from './project-picker.js';
 import { escapeHtml as esc, getProjectNameFromPath } from './utils.js';
 
 function message(text, failed = false) {
@@ -19,95 +20,226 @@ function changeLabel(file) {
     return file.status === 'untracked' ? 'Untracked' : `${stage} · ${file.status}`;
 }
 
-/** One mount owns its directory requests, search and at most one editor. */
-export class FilesGitView {
-    constructor(app, { path } = {}) {
+// Studio owns this markup and stylesheet. The browser and VS Code never mount a
+// hidden copy and the dashboard router never needs to know which tool is open.
+const tools = {
+    files: ['Explorer', 'M14 3H4v14h3M9 7h7l4 4v10H9zM16 7v5h4'],
+    changes: ['Source control', 'M6 8v8M6 15c0-6 12-1 12-7M9 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0M9 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0M21 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0'],
+    history: ['History', 'M3 4v6h6M3.4 10A9 9 0 1 1 5 18M12 7v5l3 2']
+};
+
+function iconButton(label, path, attributes) {
+    return `<button class="studio-tool" type="button" title="${label}" aria-label="${label}" ${attributes}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>
+    </button>`;
+}
+
+function sidebarMarkup() {
+    return `<div class="studio-activity" role="group" aria-label="Project tools">
+            ${Object.entries(tools).map(([key, [name, path]]) =>
+                iconButton(name, path, `data-list="${key}" aria-controls="studio-panel" aria-pressed="false"`)).join('')}
+            ${iconButton('Open a project', 'M3 18V5h7l2 3h9v4M3 19l3-7h16l-4 7z', 'data-open-project')}
+        </div>
+        <div class="files-shade" hidden></div>
+        <section id="studio-panel" class="files-panel" aria-labelledby="studio-tool-title" hidden>
+            <header>
+                <h2 id="studio-tool-title"></h2>
+                ${iconButton('Refresh', 'M21 4v6h-6M21 10a9 9 0 1 0-1 7', 'data-files-refresh')}
+                ${iconButton('Collapse sidebar', 'M6 6l12 12M18 6 6 18', 'data-collapse')}
+            </header>
+            <div class="files-project" data-project-name></div>
+            <label class="files-search" hidden>
+                <span class="visually-hidden">Find a file</span>
+                <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                <input type="search" class="form-control" maxlength="256" placeholder="Find a file">
+            </label>
+            <div class="files-list" data-tree hidden></div>
+            <div class="files-list" data-results hidden></div>
+            <div class="files-list" data-changes hidden></div>
+            <div class="files-list" data-history hidden></div>
+            <div class="files-resize" role="separator" aria-label="Sidebar width" aria-orientation="vertical"
+                aria-valuemin="220" aria-valuemax="460" aria-valuenow="280" tabindex="0"></div>
+        </section>
+        <section class="files-reader" aria-label="File preview" hidden>
+            <header class="files-caption">
+                ${iconButton('Back to list', 'M11 5l-7 7 7 7M4 12h16', 'data-files-back')}
+                <img width="16" height="16" alt="" data-file-icon>
+                <strong data-file-path></strong>
+                ${iconButton('Close preview', 'M6 6l12 12M18 6 6 18', 'data-files-close')}
+            </header>
+            <div class="quality-source-editor" data-source-editor></div>
+            <div role="status" data-source-status></div>
+        </section>`;
+}
+
+export async function mountStudioFiles(app) {
+    const style = document.createElement('link');
+    style.rel = 'stylesheet';
+    style.href = window.__viberails_asset_url__('js/modules/files-git.css');
+    await new Promise((resolve, reject) => {
+        style.onload = resolve;
+        style.onerror = reject;
+        document.head.append(style);
+    });
+    return new StudioFiles(app);
+}
+
+class StudioFiles {
+    constructor(app) {
         this.app = app;
-        const content = document.getElementById('app-content');
-        content.replaceChildren(app.cloneTemplate('files-git-template'));
-        this.root = content.querySelector('.files-git-page');
-        this.find('[data-open-project]').onclick = () => openProjectPicker(app);
-        const { configs } = app.data;
-        this.project = configs?.rootPath || configs?.launchDirectory;
-        this.isInGit = app.data.isInGit;
-        if (!this.project || isNotAProject(configs)) {
-            this.find('[data-project-name]').textContent = 'Open a project to browse its files and changes.';
-            this.find('[data-files-refresh]').hidden = true;
-            this.find('.files-workspace').hidden = true;
-            return;
-        }
-        this.find('[data-project-name]').textContent = app.getCurrentProjectDisplayName();
-        this.find('[data-project-name]').title = this.project;
-        this.find('[data-files-refresh]').onclick = () => this.refresh();
-        this.find('[data-files-back]').onclick = () => {
-            this.root.classList.remove('files-reading');
-            const target = this.find('.files-list:not([hidden]) [aria-current="true"]');
-            (target?.getClientRects().length ? target : this.find('[aria-pressed="true"]')).focus();
-        };
+        this.root = document.createElement('aside');
+        this.root.className = 'studio-files';
+        this.root.setAttribute('aria-label', 'Files & Git');
+        this.root.innerHTML = sidebarMarkup();
+        this.main = document.querySelector('.app-layout > .app-main');
+        this.main.before(this.root);
+        this.panel = this.find('.files-panel');
+        this.reader = this.find('.files-reader');
         this.search = this.find('input[type=search]');
+        this.compact = matchMedia('(max-width: 999px)');
+        this.narrow = matchMedia('(max-width: 767px)');
+        this.compact.onchange = () => this.syncLayout();
+        this.narrow.onchange = () => this.syncLayout();
+        this.find('[data-open-project]').onclick = () => openProjectPicker(app);
+        this.find('[data-files-refresh]').onclick = () => this.refresh();
+        this.find('[data-collapse]').onclick = this.find('.files-shade').onclick = () => this.collapse();
+        this.find('[data-files-back]').onclick = this.find('[data-files-close]').onclick = () => this.closePreview();
         this.search.oninput = () => this.searchFiles();
-        this.find('.files-choices').onclick = event => {
-            const name = event.target.dataset.list;
-            if (name) this.showList(name);
+        for (const button of this.root.querySelectorAll('[data-list]')) {
+            button.onclick = () => {
+                if (this.narrow.matches && this.selected) this.closePreview(false);
+                else if (!this.panel.hidden && this.list === button.dataset.list) return this.collapse();
+                this.showList(button.dataset.list);
+            };
+        }
+        this.root.onkeydown = event => {
+            if (event.key !== 'Escape' || event.defaultPrevented || event.target.closest('input, .monaco-editor')) return;
+            event.preventDefault();
+            if (this.selected) this.closePreview();
+            else if (!this.panel.hidden) this.collapse();
         };
+        this.enableResize();
         this.requests = new AbortController();
-        this.showList('files');
-        if (path) this.preview(path);
+        this.setProject(app.data.configs);
+        if (this.project && !this.compact.matches && !showStudioSetup()) this.showList('files');
     }
 
     find(selector) { return this.root.querySelector(selector); }
 
-    destroy() {
-        clearTimeout(this.timer);
-        this.requests?.abort();
-        this.lookup?.abort();
-        this.editor?.destroy();
+    setProject(configs) {
+        this.project = isNotAProject(configs) ? null : configs?.rootPath || configs?.launchDirectory;
+        this.isInGit = Boolean(configs?.isInGit);
+        const heading = this.find('[data-project-name]');
+        heading.textContent = this.project ? getProjectNameFromPath(this.project) : 'No project open';
+        heading.title = this.project || '';
+        this.find('[data-files-refresh]').hidden = !this.project;
+    }
+
+    enableResize() {
+        const handle = this.find('.files-resize');
+        const resize = width => {
+            const value = Math.max(220, Math.min(460, Math.round(width)));
+            this.root.style.setProperty('--studio-panel-width', value + 'px');
+            handle.setAttribute('aria-valuenow', value);
+        };
+        handle.onpointerdown = event => {
+            if (event.button === 0) handle.setPointerCapture(event.pointerId);
+        };
+        handle.onpointermove = event => {
+            if (handle.hasPointerCapture(event.pointerId)) resize(event.clientX - this.panel.getBoundingClientRect().left);
+        };
+        handle.ondblclick = () => resize(280);
+        handle.onkeydown = event => {
+            if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+            event.preventDefault();
+            resize(this.panel.offsetWidth + (event.key === 'ArrowLeft' ? -16 : 16));
+        };
+    }
+
+    // A file preview covers the shared workspace without tearing down a terminal,
+    // draft or scroll position. The top bar stays usable for normal navigation.
+    syncLayout() {
+        const overlay = this.compact.matches && !this.panel.hidden;
+        this.find('.files-shade').hidden = !overlay || !!this.selected;
+        this.main.inert = overlay || !!this.selected;
+        this.root.classList.toggle('files-reading', !!this.selected);
+    }
+
+    onNavigate() {
+        this.closePreview(false);
+        if (this.compact.matches && !this.panel.hidden) this.collapse(false);
+    }
+
+    collapse(focus = true) {
+        this.panel.hidden = true;
+        const button = this.find('[aria-pressed="true"]');
+        button?.setAttribute('aria-pressed', 'false');
+        if (focus) button?.focus({ preventScroll: true });
+        this.syncLayout();
+    }
+
+    closePreview(focus = true) {
+        if (!this.selected) return;
+        this.editor.destroy();
         this.editor = null;
+        this.reader.hidden = true;
+        this.find('[data-source-editor]').replaceChildren();
+        this.selected = null;
+        this.syncLayout();
+        const row = this.find('.files-list:not([hidden]) [aria-current="true"]');
+        if (focus) {
+            const target = row?.getClientRects().length ? row : this.find(`[data-list="${this.list}"]`);
+            target.focus({ preventScroll: true });
+        }
+        this.root.querySelectorAll('[aria-current]').forEach(item => item.removeAttribute('aria-current'));
     }
 
     async refresh() {
-        // Git discovery can finish after the initial context read. Recheck on demand,
-        // without changing another view's idea of the current project.
-        const refresh = this.find('[data-files-refresh]');
-        const { signal } = this.requests;
-        refresh.disabled = true;
+        const button = this.find('[data-files-refresh]');
+        button.disabled = true;
         try {
             const configs = await this.get('/api/v1/context');
-            if (signal.aborted) return;
-            const project = configs.rootPath || configs.launchDirectory;
-            if (!project || isNotAProject(configs)) throw new Error('Open a project first.');
-            this.isInGit = configs.isInGit;
-            if (project !== this.project) {
-                this.project = project;
-                const heading = this.find('[data-project-name]');
-                heading.textContent = getProjectNameFromPath(project);
-                heading.title = project;
-                this.selected = null;
-                this.root.classList.remove('files-reading');
-                this.find('.files-caption').hidden = true;
+            const previous = this.project;
+            this.setProject(configs);
+            if (this.project !== previous) {
+                this.closePreview(false);
+                this.search.value = '';
             }
+            clearTimeout(this.timer);
+            this.lookup?.abort();
+            this.requests.abort();
+            this.requests = new AbortController();
+            for (const list of this.root.querySelectorAll('.files-list')) list.replaceChildren();
+            if (!this.panel.hidden) this.showList(this.list);
+            if (this.selected) this.preview(this.selected.path, this.selected.change, false);
         } catch (error) {
-            if (!signal.aborted) this.app.showError(`Could not refresh the project. ${error.message}`);
-            return;
+            this.app.showError(`Could not refresh the project. ${error.message}`);
         } finally {
-            refresh.disabled = false;
+            button.disabled = false;
         }
-        this.destroy();
-        this.requests = new AbortController();
-        for (const list of this.root.querySelectorAll('.files-list')) list.replaceChildren();
-        this.showList(this.list);
-        if (this.selected) this.preview(this.selected.path, this.selected.change, null, false);
-        else this.find('[data-source-editor]').replaceChildren(message('Choose a file or change to preview.'));
     }
 
     showList(name) {
         this.list = name;
+        this.panel.hidden = false;
+        this.find('h2').textContent = tools[name][0];
         for (const button of this.root.querySelectorAll('[data-list]')) {
             button.setAttribute('aria-pressed', String(name === button.dataset.list));
         }
+        this.syncLayout();
         this.find('.files-search').hidden = name !== 'files' || !this.isInGit;
         for (const list of this.root.querySelectorAll('.files-list')) list.hidden = true;
-        if (name === 'files') {
+        if (!this.project) {
+            const empty = this.find('[data-tree]');
+            empty.hidden = false;
+            empty.replaceChildren(message('Open a project to browse files and Git history.'));
+            const open = document.createElement('button');
+            open.type = 'button';
+            open.className = 'btn btn-secondary';
+            open.textContent = 'Open a project';
+            open.onclick = () => openProjectPicker(this.app);
+            empty.append(open);
+        } else if (name === 'files') {
             const tree = this.find('[data-tree]');
             if (!tree.childElementCount) void this.loadDirectory(tree, this.project);
             this.searchFiles();
@@ -138,7 +270,7 @@ export class FilesGitView {
             if (counts) button.insertAdjacentHTML('beforeend', `<small class="files-counts">${counts}</small>`);
         }
         if (this.selected?.path === path && Boolean(this.selected.change) === Boolean(change)) button.setAttribute('aria-current', 'true');
-        button.onclick = () => this.preview(path, change, button);
+        button.onclick = () => this.preview(path, change, true, button);
         return button;
     }
 
@@ -244,20 +376,30 @@ export class FilesGitView {
         }
     }
 
-    preview(path, change, button, reveal = true) {
+    openFile(absolutePath) {
+        if (!this.project) return false;
+        const path = toProjectRelativePath(absolutePath, this.project);
+        if (!path || /^(?:[a-z]:|\/)|(?:^|\/)\.\.(?:\/|$)/i.test(path)) return false;
+        this.search.value = '';
+        this.showList('files');
+        this.preview(path);
+        return true;
+    }
+
+    preview(path, change, focus = true, button) {
         this.editor?.destroy();
         this.selected = { path, change };
         this.root.querySelectorAll('[aria-current]').forEach(row => row.removeAttribute('aria-current'));
         button?.setAttribute('aria-current', 'true');
         this.find('[data-file-path]').textContent = path;
-        this.find('.files-caption').hidden = false;
-        if (reveal) {
-            this.root.classList.add('files-reading');
-            this.find('[data-files-back]').focus({ preventScroll: true });
-        }
+        this.find('[data-file-icon]').src = getFileTypeVisual(path).iconPath;
+        this.reader.hidden = false;
+        this.syncLayout();
+        if (focus) this.find('[data-files-close]').focus({ preventScroll: true });
+        const close = () => this.closePreview();
         this.editor = change
-            ? new ChangePreview(this.root, this.app, change)
-            : new QualitySourceEditor(this.root, this.app, path, 'project');
+            ? new ChangePreview(this.reader, this.app, change)
+            : new QualitySourceEditor(this.reader, this.app, path, 'project', close, this.project);
     }
 }
 

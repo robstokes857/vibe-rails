@@ -504,6 +504,9 @@ per project. The app starts the bundled executable in the selected folder with
 `--vs-code-v1 --owner-pid <pid>`. Each window has its own one-time bootstrap and full root
 backend. The desktop waits for initial Git detection, validates renderer folder requests
 through the authenticated open-directory route and handles normal shutdown after close checks.
+Only the desktop bridge loads the Explorer, Source control and History sidebar. It is a
+sibling of the shared dashboard. The file preview keeps the current view mounted and checks
+the tree's project path against the server's current root before reading a file.
 The root watches the desktop process and requests graceful shutdown if the owner dies.
 `--parent-pid` still identifies terminal children. Every backend reserves its loopback sockets
 through Kestrel startup so simultaneous windows cannot select the same port.

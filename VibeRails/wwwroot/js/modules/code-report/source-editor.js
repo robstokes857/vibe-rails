@@ -3,11 +3,12 @@ import { getMonacoLanguageForPath } from '../code-analyzer-dashboard.js';
 
 /** Read-only source for a report finding or a project file. Late loads cannot recreate a closed editor. */
 export class QualitySourceEditor {
-    constructor(root, app, path, scope, onClose) {
+    constructor(root, app, path, scope, onClose, expectedRoot) {
         this.root = root;
         this.app = app;
         this.path = path;
         this.scope = scope;
+        this.expectedRoot = expectedRoot;
         this.mode = scope ? 'file' : 'excerpt';
         this.status = root.querySelector('[data-source-status]');
         this.host = root.querySelector('[data-source-editor]');
@@ -47,7 +48,8 @@ export class QualitySourceEditor {
     async load() {
         try {
             const scope = ['unpushed', 'project'].includes(this.scope) ? `&scope=${this.scope}` : '';
-            const query = `path=${encodeURIComponent(this.path)}${scope}`;
+            const expected = this.scope === 'project' ? `&expectedRoot=${encodeURIComponent(this.expectedRoot)}` : '';
+            const query = `path=${encodeURIComponent(this.path)}${scope}${expected}`;
             const response = await this.app.apiCall(`/api/v1/code-analyzer/source?${query}`, 'GET', null,
                 { showLoading: false, preferErrorResponseMessage: true, signal: this.request.signal });
             if (this.closed) return;

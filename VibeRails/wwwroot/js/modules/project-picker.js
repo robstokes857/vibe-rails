@@ -45,11 +45,16 @@ function inVsCode() {
 
 function desktopOpener() {
     const open = globalThis.window?.__viberails_openProject__;
-    return typeof open === 'function' ? open : null;
+    return !inVsCode() && typeof open === 'function' ? open : null;
+}
+
+/** Only Studio's authenticated dashboard receives this capability from the preload. */
+export function isStudio() {
+    return !!desktopOpener();
 }
 
 export function showStudioSetup() {
-    return !!desktopOpener() && globalThis.window.__viberails_firstRun__ === true;
+    return isStudio() && globalThis.window.__viberails_firstRun__ === true;
 }
 
 /**

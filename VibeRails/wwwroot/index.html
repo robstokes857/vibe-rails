@@ -47,7 +47,7 @@
         appStyleLink.rel = 'stylesheet';
         appStyleLink.href = window.__viberails_asset_url__('style.css');
         document.head.appendChild(appStyleLink);
-        for (const path of ['js/modules/code-report/vendor/quality/quality-report.css', 'js/modules/code-report/styles.css', 'js/modules/files-git.css', 'assets/board/board-lane-agents.css', 'assets/board/board-card-assign.css', 'assets/board/board-epics.css', 'assets/board/board-check-report.css']) {
+        for (const path of ['js/modules/code-report/vendor/quality/quality-report.css', 'js/modules/code-report/styles.css', 'assets/board/board-lane-agents.css', 'assets/board/board-card-assign.css', 'assets/board/board-epics.css', 'assets/board/board-check-report.css']) {
             const link = document.createElement('link');
             link.rel = 'stylesheet';
             link.href = window.__viberails_asset_url__(path);
@@ -86,14 +86,6 @@
                 title="Rules and Git Guard">
                 <i class="fa-solid fa-shield-halved me-1"></i>
                 <span>Rules</span>
-            </button>
-            <button type="button" class="app-subnav-link" data-action="navigate" data-view="files"
-                title="Files &amp; Git" aria-label="Files &amp; Git" hidden>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>
-                    <path d="m8 11-2 2 2 2m8-4 2 2-2 2m-3-5-2 6"/>
-                </svg>
-                <span>Files &amp; Git</span>
             </button>
             <button class="app-subnav-link" data-action="navigate" data-view="ai-agents"
                 title="AI Agents — shared Agents, Quick Launches and Actions">
@@ -425,49 +417,6 @@
     </template>
 
     <!-- Quality owns the full-width report workspace and its scan controls. -->
-    <template id="files-git-template">
-        <div class="view files-git-page" data-view="files">
-            <header class="vb-page-header">
-                <div class="vb-page-heading">
-                    <h1 class="vb-page-title">Files &amp; Git</h1>
-                    <p class="vb-page-description" data-project-name></p>
-                </div>
-                <div class="vb-page-actions">
-                    <button type="button" class="btn btn-secondary" data-open-project>Open a project</button>
-                    <button type="button" class="btn btn-secondary" data-files-refresh>Refresh</button>
-                </div>
-            </header>
-            <div class="files-workspace">
-                <aside aria-label="Project browser">
-                    <div class="files-choices" role="group" aria-label="Browse project">
-                        <button type="button" data-list="files" aria-pressed="true">Files</button>
-                        <button type="button" data-list="changes" aria-pressed="false">Changes</button>
-                        <button type="button" data-list="history" aria-pressed="false">History</button>
-                    </div>
-                    <label class="files-search form-label">Find a file
-                        <input type="search" class="form-control" maxlength="256" placeholder="File name or path">
-                    </label>
-                    <div class="files-list" data-tree></div>
-                    <div class="files-list" data-results hidden></div>
-                    <div class="files-list" data-changes hidden></div>
-                    <div class="files-list" data-history hidden></div>
-                </aside>
-                <section class="files-reader" aria-label="File preview">
-                    <div class="files-caption" hidden>
-                        <button class="btn btn-secondary btn-sm" type="button" data-files-back>Back to list</button>
-                        <strong data-file-path></strong>
-                        <span role="status" data-source-status></span>
-                    </div>
-                    <div class="quality-source-editor" data-source-editor>
-                        <div class="files-empty">
-                            <h2>File preview</h2>
-                            <p>Choose a file to read it or a change to see the difference.</p>
-                        </div>
-                    </div>
-                </section>
-            </div>
-        </div>
-    </template>
 
     <template id="code-quality-template">
         <div class="view project-health-page code-quality-page" data-view="code-quality">

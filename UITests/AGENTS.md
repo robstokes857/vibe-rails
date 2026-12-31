@@ -85,11 +85,14 @@ treatment at desktop, tablet and phone widths, exercise retained controls, and v
 It also checks that the retired `?view=mcp` URL opens Terminals without calling the old Explorer API.
 The static fixture never opens application databases or launches a CLI.
 
-The same config runs `files-git.spec.js` and `studio-projects.spec.js`. These use the real
-dashboard, read-only Monaco source and diff editors, intercepted project APIs and a simulated
-Studio window bridge. They cover lazy folders, search, changes, history, canceled reads,
-narrow layouts, VS Code visibility, first-run Setup, creating and cloning a project and
-retrying a failed launch without creating a second folder.
+The same config runs `files-git.spec.js` and `studio-projects.spec.js` against the real
+dashboard with intercepted project APIs and a simulated Studio window bridge. The sidebar
+tests cover Explorer, Source control and History, lazy folders, search, canceled reads,
+read-only Monaco previews and diffs, focus on close and the dashboard staying mounted.
+They check the collapsed and expanded layouts at 320–1024px, that browsers and VS Code
+never request the sidebar assets, and that `?view=files` opens Terminals in all three hosts.
+The project picker tests cover first-run Setup, creating and cloning a project and retrying
+a failed launch without creating a second folder.
 
 ### Focused Board UX Tests (No Backend Required)
 

@@ -17,9 +17,14 @@ active terminals. Studio uses the same VibeRails settings, databases and termina
 as the browser and VS Code. Only display choices in the Studio profile survive a change of
 port. Session cookies and tab credentials stay separate for each window.
 
-In **Files & Git**, expand folders on demand, search Git files, select a change for a
-side-by-side diff, or read the latest 50 commits. The Monaco viewer is read-only. The
-browser uses the same page. VS Code keeps its own Explorer and Source Control.
+The activity bar on the left belongs to VibeStudio. Choose **Explorer** to browse folders
+and search Git files, **Source control** to compare changes, or **History** to read the
+latest 50 commits. Select the active icon again to collapse the sidebar. Drag its divider
+or focus it and use the arrow keys to resize. The folder icon at the bottom opens a project.
+
+Files and diffs open in a read-only Monaco preview. Close the preview to return to the same
+dashboard, including running terminals and unsaved edits. Browser and VS Code windows keep
+the shared dashboard without the desktop activity bar or preview.
 
 ## Run from source
 

@@ -995,11 +995,19 @@ and **Clone from GitHub** alongside recent projects and folder selection. Show t
 ask for a new folder name and explain errors inline. Opening a project in VibeStudio gives it
 its own window. The current project stays open.
 
-In browsers and VibeStudio, **Files & Git** pairs a compact project tree, changes and recent
-commits with a read-only Monaco viewer. Use the existing file icons and show paths as text.
-Keep navigation and source independently scrollable and stack or switch panes on narrow screens.
-Label change types in text, distinguish an empty list from a failed request and keep keyboard
-focus visible. VS Code already has its own Explorer and Source Control, so omit this page there.
+Only VibeStudio adds a left activity bar below the shared top bar. Use outline icons for
+**Explorer**, **Source control** and **History**, with accessible names and tooltips. Mark the
+open tool with a contrasting edge and a pressed state. Select it again to collapse its panel.
+Use flat dark surfaces, fine dividers and the shared accent and focus colors. Keep **Open a
+project** available when the panel is collapsed. Leave the shared top navigation unchanged.
+
+The sidebar stays beside the current dashboard as users switch views. Show the project name,
+compact file tree, changes or recent commits. Use the existing file icons, show paths as text,
+label change types in words and distinguish an empty list from a failed request. Open files
+and diffs in a closable read-only Monaco preview beside the panel. Preserve the dashboard
+underneath and restore focus on close. Keep the list and source independently scrollable.
+On narrow screens, let users switch between the list and preview without squeezing the
+dashboard. Browsers and VS Code omit the entire desktop sidebar and its file preview.
 
 #### Desktop lane run picker
 

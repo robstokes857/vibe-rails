@@ -1669,11 +1669,15 @@ protect active terminals and unsaved edits. Never post shutdown from the rendere
 Create project and Clone from GitHub create a new folder through the root dashboard and then
 run the normal open flow. A failed open can be retried without creating the folder again.
 
-**Files & Git** (`files-git.js`, `files-git.css`) is a browser and Studio view. VS Code owns
-its Explorer. List directory metadata lazily, refuse links, search Git files through the
-project file picker API and use the read-only Monaco reader with `scope=project`. Changes
-reuse the working-tree diff contract. History is a bounded HEAD log. Dispose editor models,
-queued search and pending requests on navigation. See `files-git.spec.js` and
+**Files & Git** is a VibeStudio sidebar. Only the desktop preload bridge enables the dynamic
+import of `files-git.js` and its stylesheet. It mounts beside `.app-main` and survives
+dashboard navigation. Keep it out of shared templates, top navigation, deep links and
+duplicate-tab routes. The browser and VS Code never load the sidebar or its assets.
+Explorer lists directory metadata lazily, skips links and searches Git files through the
+project file picker API. Pass the listed context path as `expectedRoot` on `scope=project`
+source reads. Source control reuses the working-tree diff contract. History is a bounded
+HEAD log. A read-only preview leaves the dashboard mounted and inert. Release Monaco models
+and cancel pending reads on close or navigation. See `files-git.spec.js` and
 `studio-projects.spec.js` in the page headers Playwright suite.
 
 `project-picker.test.mjs` covers the notice, the startup rule, the dialog flows and the absence
