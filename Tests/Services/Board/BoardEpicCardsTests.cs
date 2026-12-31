@@ -128,7 +128,7 @@ public sealed class BoardEpicCardsTests : IDisposable
         Assert.Empty(detail.InEpics);
 
         var text = BoardTool.FormatCard(detail, "Ready");
-        Assert.Contains($"Epic card. Cards in this epic, with their lanes now (1 of 3 done):\n1. {first.Key} First — Done\n2. {second.Key} Second — Ready\n3. {third.Key} Third — Ready, waits for 2\n", text);
+        Assert.Contains($"Epic card. Cards in this epic, with their lanes now:\n1. {first.Key} First — Done\n2. {second.Key} Second — Ready\n3. {third.Key} Third — Ready, waits for 2\n", text);
         Assert.Contains($"Part of epic {epic.Key}: Here (card 3 of 3 in order; waits for {second.Key}, Ready).", BoardTool.FormatCard((await service.GetCardAsync(project, third.Id, Ct))!, "Ready"));
         Assert.DoesNotContain("epic", BoardTool.FormatCard((await service.GetCardAsync(project, (await CardAsync("Plain")).Id, Ct))!, "Ready"), StringComparison.OrdinalIgnoreCase);
     }
@@ -734,7 +734,7 @@ public sealed class BoardEpicCardsTests : IDisposable
 
         var prompt = (await BoardLaunchService.ComposePromptAsync(store, project, epic, "claude", null, "work", Ct)).Prompt;
         Assert.Contains("[description truncated", prompt);
-        Assert.Contains($"with their lanes now (1 of 2 done):\n1. {first.Key} Foundations — Done\n2. {next.Key} Walls", prompt);
+        Assert.Contains($"Cards in this epic, with their lanes now:\n1. {first.Key} Foundations — Done\n2. {next.Key} Walls", prompt);
         Assert.DoesNotContain("{{", prompt);
         Assert.DoesNotContain("## Cards in this epic\n", prompt); // Once is enough: the list isn't repeated from the text.
         Assert.Contains("This is an epic card: one big piece of work", prompt);

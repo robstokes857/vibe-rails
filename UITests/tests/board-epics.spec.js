@@ -12,6 +12,8 @@ const card = (n, columnId, title, more = {}) => ({ id: `card-${n}`, key: `VB-AAA
 const list = (...lines) => `Build in order.\n\n## Cards in this epic\n${lines.join('\n')}`;
 const FOREIGN = { id: 'front-110', key: 'VRF-BBBBB-110', displayId: 'FRNT-108', title: 'Hosted board: owner writes only', boardId: 'front', boardName: 'Front-end',
     columnId: 'x', laneName: 'Review', laneColor: '#06b6d4', blocked: false, flagged: false, isCurrentProject: false, live: false, assignee: 'base:codex' };
+const DROPPED = { ...FOREIGN, id: 'front-111', key: 'VRF-BBBBB-111', displayId: 'FRNT-109', title: 'Retired import',
+    columnId: 'retired', laneName: 'NOT DOING', laneColor: '#dc2626' };
 const EPICS = [
     card(165, 'progress', 'Azure DevOps board: pull work items into a dedicated board', { type: 'feature', description:
         list('1. !VB-AAAAA-166 A', '2. !VB-AAAAA-167 B', '3. !VB-AAAAA-168 C', '4. !VB-AAAAA-169 D', '- !VB-AAAAA-171 Badges') }),
@@ -53,7 +55,7 @@ class FakeBoard {
 
     byKey(key) {
         const item = this.cards.find(entry => entry.key === key);
-        return item ? this.listed(item) : key === FOREIGN.key ? FOREIGN : null;
+        return item ? this.listed(item) : [FOREIGN, DROPPED].find(other => other.key === key) ?? null;
     }
 
     epic(item) {
@@ -187,6 +189,31 @@ const row = (page, n) => page.locator(`[data-epic-key="VB-AAAAA-${n}"]`);
 const save = page => page.locator('[data-board-save-card]');
 const fits = page => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
+const adoLanes = ['done', 'progress', 'ready', 'ready', 'backlog'];
+const laneColors = new Map(LANES.map(lane => [lane.id, lane.color]));
+laneColors.set(FOREIGN.columnId, FOREIGN.laneColor);
+laneColors.set(DROPPED.columnId, DROPPED.laneColor);
+
+async function expectLaneBar(host, lanes) {
+    await expect(host.getByRole('img', { name: `${lanes.length} cards`, exact: true })).toBeVisible();
+    await expect(host).not.toContainText(/\d+ of \d+ done/);
+    const segments = host.locator('.board-epic-bar > i');
+    await expect(segments).toHaveCount(lanes.length);
+    const { colors, neutral, widths } = await segments.evaluateAll(nodes => {
+        // Normalize the browser's computed rgb() colors to the same hex values as the Board response.
+        const context = new OffscreenCanvas(1, 1).getContext('2d');
+        const color = value => { context.fillStyle = value; return context.fillStyle; };
+        return {
+            colors: nodes.map(node => color(getComputedStyle(node).backgroundColor)),
+            neutral: color(getComputedStyle(nodes[0]).getPropertyValue('--color-border')),
+            widths: nodes.map(node => node.getBoundingClientRect().width)
+        };
+    });
+    expect(colors).toEqual(lanes.map(lane => lane === null ? neutral : laneColors.get(lane)));
+    expect(Math.min(...widths)).toBeGreaterThan(0);
+    expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(1);
+}
+
 test('the Epics tab lists every epic, folds each one and is remembered', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1640, height: 930 });
     const state = await mount(page, { tab: 'lanes' });
@@ -196,7 +223,7 @@ test('the Epics tab lists every epic, folds each one and is remembered', async (
     await page.keyboard.press('ArrowRight');
     await expect(tab(page, /Epics\s*2/)).toBeFocused();
     await expect(page.locator('[data-board-canvas]')).toBeHidden();
-    await expect(block(page, 165)).toContainText('1 of 5 done');
+    await expectLaneBar(block(page, 165), adoLanes);
     await expect(block(page, 165)).toContainText('after 2');
     await expect(block(page, 165)).toContainText('1 working');
     await expect(block(page, 165).getByRole('button', { name: 'Go to agent on VIBE-167' })).toBeVisible();
@@ -216,7 +243,29 @@ test('the Epics tab lists every epic, folds each one and is remembered', async (
     await expect(tile(page, 171)).toBeVisible();
     await expect(tile(page, 168)).toHaveCount(0);
     await tab(page, /Epics/).click();
-    await expect(block(page, 165)).toContainText('1 of 5 done');
+    await expectLaneBar(block(page, 165), adoLanes);
+    expect(state.errors).toEqual([]);
+});
+
+test('the tile and tab keep every lane color in row order, even for folded, live, dropped and missing cards', async ({ page }) => {
+    await page.setViewportSize({ width: 1640, height: 930 });
+    const description = list('- !VB-AAAAA-171 Badges', '1. !VB-AAAAA-166 A', '2. !VB-AAAAA-167 B',
+        '3. !VRF-BBBBB-111 Retired', '4. !VB-AAAAA-999 Deleted', '5. !VB-AAAAA-168 C',
+        '- !VB-AAAAA-169 D', '- !VB-AAAAA-207 Requests', '- !VB-AAAAA-441 Review');
+    const state = await mount(page, { tab: 'lanes', cards: { 165: { description } } });
+    // Numbered cards come first. The any-time card at the top of the text comes after them.
+    const lanes = ['done', 'progress', 'retired', null, 'ready', 'backlog', 'ready', 'ready', 'review'];
+    await expect(tile(page, 165).locator('.board-epic-item')).toHaveCount(8);
+    await expectLaneBar(tile(page, 165), lanes);
+    await tab(page, /Epics/).click();
+    const epic = block(page, 165);
+    await expect(epic.locator('.board-epic-row')).toHaveCount(lanes.length);
+    await expect(epic).toContainText('1 working');
+    await expect(epic).toContainText('NOT DOING');
+    await expect(epic).toContainText('Not found');
+    await expectLaneBar(epic, lanes);
+    await epic.getByRole('button', { name: /^Edit/ }).click();
+    await expect(page.locator('[data-epic-count]')).toHaveText(String(lanes.length));
     expect(state.errors).toEqual([]);
 });
 
@@ -277,7 +326,7 @@ test('listed cards keep their tiles, and nothing on the Board selects or bulk-de
     await expect(page.locator('[data-board-lanes] .board-card')).toHaveCount(state.cards.length);
     await expect(page.getByRole('button', { name: /Select cards|Delete selected/ })).toHaveCount(0);
     await expect(tile(page, 165).locator('.board-type-chip')).toHaveText('Epic');
-    await expect(tile(page, 165)).toContainText('1 of 5 done');
+    await expectLaneBar(tile(page, 165), adoLanes);
     await expect(tile(page, 168).locator('.board-epic-member')).toContainText('after VIBE-167');
     await expect(tile(page, 207).locator('.board-epic-member')).toHaveCount(0);
     // The epic's rows open the card they name, not the epic behind them.
@@ -371,7 +420,7 @@ test('New epic card: tick across lanes and a search, keep the order, name it, an
     await expect(page.locator('#board-card-title')).toHaveCount(0);
     expect(state.find('card-443').description).toBe('Ship it.\n\n## Cards in this epic\n1. !VB-AAAAA-208 Review requests D: reviewer desktop list\n2. !VB-AAAAA-396 Add Homebrew installation through a tap\n3. !VB-AAAAA-441 Have agents move review-ready work');
     await expect(page.locator('[data-board-epic-pick]')).toBeHidden();
-    await expect(block(page, 443)).toContainText('0 of 3 done');
+    await expectLaneBar(block(page, 443), ['ready', 'backlog', 'review']);
     expect(state.errors).toEqual([]);
 });
 
@@ -386,7 +435,7 @@ test('Add cards sends only the ticks, and a refused request keeps them', async (
     await expect(tick(page, 209)).toBeChecked();
     state.failing = null;
     await page.getByRole('button', { name: 'Add 2 cards' }).click();
-    await expect(block(page, 442)).toContainText('0 of 5 done');
+    await expectLaneBar(block(page, 442), [FOREIGN.columnId, 'ready', 'ready', 'ready', 'ready']);
     expect(state.lists.at(-1)).toEqual({ add: [207, 209].map(n => ({ key: `VB-AAAAA-${n}`, ordered: false, cardId: `card-${n}` })) });
     await page.locator('[data-epic-add="card-442"]').click();
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -401,7 +450,7 @@ test('the card dialog orders, adds and removes cards at once, and saves the text
     const text = page.locator('[data-board-composer="description"] [data-board-composer-input]');
     await expect(text).toHaveValue('Build in order.');
     await expect(page.locator('#board-card-type')).toBeHidden();
-    await expect(page.locator('[data-epic-count]')).toHaveText('1 of 5 done');
+    await expect(page.locator('[data-epic-count]')).toHaveText('5');
     await page.screenshot({ path: testInfo.outputPath('epic-dialog.png') });
 
     const grip = row(page, 169).getByRole('button', { name: /^Move/ });
@@ -411,11 +460,13 @@ test('the card dialog orders, adds and removes cards at once, and saves the text
     expect(state.lists[0].expected.map(item => item.key.split('-').at(-1))).toEqual(['166', '167', '168', '169', '171']);
     await row(page, 166).getByRole('button', { name: /^Take/ }).click();
     await expect.poll(() => state.epicOf('card-165')).toBe('#167 #169 #168 -171');
+    await expect(page.locator('[data-epic-count]')).toHaveText('4');
     await page.getByRole('button', { name: 'Put all in order' }).click();
     await expect.poll(() => state.epicOf('card-165')).toBe('#167 #169 #168 #171');
     await page.locator('#board-epic-add').fill('homebrew');
     await page.locator('[data-board-epic-section]').getByRole('button', { name: /^Add VIBE-396/ }).click();
     await expect.poll(() => state.epicOf('card-165')).toBe('#167 #169 #168 #171 #396');
+    await expect(page.locator('[data-epic-count]')).toHaveText('5');
     await expect(page.locator('#board-epic-add')).toBeFocused();
 
     // Drag by the handle, from the order to Any time.
@@ -512,7 +563,7 @@ test('an agent starting or stopping moves the epic without repainting the lanes'
 
 test('a shared board shows its epics and offers no changes', async ({ page }) => {
     const state = await mount(page, { shared: true });
-    await expect(block(page, 165)).toContainText('1 of 5 done');
+    await expectLaneBar(block(page, 165), adoLanes);
     await expect(head(page).getByRole('button', { name: 'New epic card' })).toBeDisabled();
     await expect(page.locator('[data-epic-add], [data-epic-start]')).toHaveCount(0);
     await block(page, 165).getByRole('button', { name: /^Open/ }).click();

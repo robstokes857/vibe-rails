@@ -10,10 +10,8 @@
 .board-epic-item[data-state="waiting"] .board-epic-dot { border-style: dotted; border-color: var(--color-secondary); }
 .board-epic-item:is([data-state="done"], [data-state="waiting"], [data-state="dropped"], [data-state="missing"]) .board-epic-text { color: var(--color-text-muted); }
 .board-epic-item:is([data-state="dropped"], [data-state="missing"]) .board-epic-text { text-decoration: line-through; }
-.board-epic-bar { display: flex; flex: 1; gap: 3px; min-width: 0; }
-.board-epic-bar i { flex: 1; height: 5px; border-radius: 3px; background: var(--color-border); }
-.board-epic-bar i[data-state="done"] { background: var(--color-success); }
-.board-epic-bar i[data-state="live"] { background: var(--color-primary); }
+.board-epic-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(5px, 1fr)); gap: 3px; min-width: 0; }
+.board-epic-bar i { height: 5px; border-radius: 3px; background: var(--lane-color); }
 
 /* The lane in its own color, which can be any color, so the text takes only part of it to stay readable on the tint. */
 .board-lane-tag {
@@ -36,7 +34,7 @@
 .board-view .board-card.is-epic .board-card-rail { border-radius: var(--radius-surface) 0 0 var(--radius-surface); }
 .board-view .board-type-chip[data-type="epic"] { border-color: #17564f; background: #102f2c; color: #5eead4; }
 .board-epic-summary { margin: 0.1rem 0 0.55rem; }
-.board-epic-count { display: flex; align-items: center; gap: var(--space-2); margin-bottom: 0.35rem; color: var(--color-text-muted); font-size: 0.74rem; white-space: nowrap; }
+.board-epic-summary .board-epic-bar { margin-bottom: 0.35rem; }
 .board-epic-items { margin: 0 -0.35rem; padding: 0; list-style: none; }
 .board-epic-items button {
     display: grid; grid-template-columns: 0.8rem 9px minmax(0, 1fr) auto; align-items: center; gap: 0.4rem; width: 100%; min-height: 26px;
@@ -81,10 +79,10 @@
 .board-epic-toggle .board-lane-tag { flex-shrink: 9; }
 .board-epic-chips { display: flex; flex: none; gap: 6px; }
 .board-epic-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; background: #1b2430; color: #cbd5e1; font-size: 12px; font-weight: 600; white-space: nowrap; }
-.board-epic-chip:is([data-tone="live"], [data-tone="done"]) { background: #102c25; color: #6ee7b7; }
+.board-epic-chip[data-tone="live"] { background: #102c25; color: #6ee7b7; }
 .board-epic-chip[data-tone="blocked"] { background: #341c26; color: #fca5a5; }
 .board-epic-chip[data-tone="flagged"] { background: #3a1f10; color: #fdba74; }
-.board-epic-progress { display: flex; flex: 0 0 210px; align-items: center; gap: 10px; color: var(--color-text-muted); font-size: 13px; white-space: nowrap; }
+.board-epic-head .board-epic-bar { flex: 0 0 210px; }
 .board-epic-rows { margin: 0; padding: 0 10px 8px; border-top: 1px solid var(--color-border); list-style: none; }
 .board-epic-row { display: grid; grid-template-columns: 1.4rem 9px 5.6rem minmax(0, 1fr) minmax(0, 11rem) 24px 8.4rem; align-items: center; gap: 10px; min-height: 42px; padding: 3px 0 3px 12px; font-size: 14px; }
 .board-epic-row + .board-epic-row { border-top: 1px solid color-mix(in srgb, var(--color-border) 55%, transparent); }
@@ -116,7 +114,7 @@
     .board-epic-name { flex: 1 1 calc(100% - 30px); white-space: normal; overflow-wrap: anywhere; }
     .board-epic-toggle .board-key { margin-left: 22px; }
     .board-epic-chips { flex-wrap: wrap; margin-left: 8px; }
-    .board-epic-progress { flex: 1 1 150px; margin-left: 8px; }
+    .board-epic-head .board-epic-bar { flex: 1 1 150px; margin-left: 8px; }
     .board-epic-row { grid-template-columns: 1.2rem 9px minmax(0, 1fr) auto; gap: 0 10px; padding: 7px 0 7px 6px; }
     .board-epic-row .board-key { display: none; }
     .board-epic-place { display: flex; grid-area: 2 / 3; align-items: center; gap: 8px; min-width: 0; }

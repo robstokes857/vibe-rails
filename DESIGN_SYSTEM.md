@@ -103,9 +103,13 @@ that makes one, **Epics** on the tab and **Epic** on the chip. Never call it a g
 - **Every card stays in its lane.** Being in an epic never hides a card, and there is no switch for it. A
   listed card's tile gets one accent-colored line above its title with the epic's name and, when it has
   to wait, "after VIBE-12" in the warning color.
-- **An epic's tile** shows a teal Epic chip in place of the type, a segmented progress bar with
-  "2 of 5 done", and its cards as rows in place of the excerpt. More than eight cards fold the finished
-  ones into one line, then show eight and a count. Two thin outlines below the tile read as cards behind it.
+- **An epic's tile** shows a teal Epic chip in place of the type and its cards as rows in place of the
+  excerpt. More than eight cards fold the finished ones into one line, then show eight and a count.
+  Two thin outlines below the tile read as cards behind it.
+- **The bar on the tile and the Epics tab** has one equal segment per listed card in row order, even
+  when rows are folded. Use each card's actual lane color, including for cards in NOT DOING and cards
+  with a working agent. Keep a neutral segment when the lane color is unavailable. Let long bars wrap.
+  Leave out completion totals. The dialog counts every row.
 - **Rows** read the same on the tile, the tab and in the dialog: the number in the order, or a bullet for
   any time; a dot in the lane's color; the title; the lane as a tag in the lane's own color. Finished and
   waiting cards are muted, and "after 2" is a note, never a lock: the card can still be started from its
@@ -124,7 +128,7 @@ that makes one, **Epics** on the tab and **Epic** on the chip. Never call it a g
   once, like Linked cards; its text waits for Save. The Type field is hidden.
 
 On viberails.ai epics are read-only, for the owner too: the desktop owns the list. The hosted Board draws
-the same chip, rows, progress and line on a listed card. Its **Lanes** and **Epics** tabs sit beside the
+the same chip, rows, lane colors and line on a listed card. Its **Lanes** and **Epics** tabs sit beside the
 Board's name, only on a Board that has epics, and the Epics tab hides the search and filters. A card from
 another Board shows what the epic's description says about it and "Not on this board".
 

@@ -1,19 +1,18 @@
 import { escapeHtml } from './utils.js';
 import { cardDisplayId } from './board-card-label.js';
 import { laneState } from './board-epics.js';
-import { dotHtml, laneTagHtml, progressBarHtml, rowPlace, rowPlaceHtml, rowState, rowTitle } from './board-epic-tile.js';
+import { dotHtml, laneBarHtml, laneTagHtml, rowPlace, rowPlaceHtml, rowState, rowTitle } from './board-epic-tile.js';
 
 const STORAGE_KEY = 'viberails.board.epics.v1';
 
 const chip = (tone, icon, text) => `<span class="board-epic-chip" data-tone="${tone}"><i class="fa-solid ${icon}" aria-hidden="true"></i>${text}</span>`;
 
-function chipsHtml({ rows, progress }) {
+function chipsHtml({ rows }) {
     const count = test => rows.filter(row => row.card && row.state === 'open' && test(row.card)).length;
     const live = count(card => card.live), blocked = count(card => card.blocked), flagged = count(card => card.flagged);
     return (live ? chip('live', 'fa-robot', `${live} working`) : '')
         + (blocked ? chip('blocked', 'fa-ban', `${blocked} blocked`) : '')
-        + (flagged ? chip('flagged', 'fa-flag', `${flagged} ${flagged === 1 ? 'needs' : 'need'} you`) : '')
-        + (progress.total && progress.done === progress.total ? chip('done', 'fa-check', 'All done') : '');
+        + (flagged ? chip('flagged', 'fa-flag', `${flagged} ${flagged === 1 ? 'needs' : 'need'} you`) : '');
 }
 
 // "Go to agent" and "Start work" are different actions, so a click on a stale button never starts a second agent.
@@ -45,7 +44,7 @@ function rowHtml(row, boardId, options) {
 }
 
 export function epicBlockHtml(epic, { open, readOnly, isShared, agentHtml }) {
-    const { card, rows, progress } = epic;
+    const { card, rows } = epic;
     const id = escapeHtml(card.id), title = escapeHtml(card.title);
     return `<section class="board-epic" data-epic-block="${id}" aria-label="${title}">
         <header class="board-epic-head">
@@ -54,7 +53,7 @@ export function epicBlockHtml(epic, { open, readOnly, isShared, agentHtml }) {
                 <span class="board-epic-name">${title}</span>
                 <span class="board-key">${escapeHtml(cardDisplayId(card))}</span> ${laneTagHtml(card)}</button>
             <span class="board-epic-chips">${chipsHtml(epic)}</span>
-            <span class="board-epic-progress">${progressBarHtml(rows)}<span>${progress.done} of ${progress.total} done</span></span>
+            ${laneBarHtml(rows, card.boardId)}
             ${readOnly ? '' : `<button type="button" class="btn btn-sm btn-outline-secondary" data-epic-add="${id}" aria-label="Add cards to ${title}"><i class="fa-solid fa-plus" aria-hidden="true"></i> Add cards</button>`}
             <button type="button" class="board-icon-btn" data-epic-open="${id}" title="${readOnly ? 'Open' : 'Edit'} epic" aria-label="${readOnly ? 'Open' : 'Edit'} ${title}"><i class="fa-solid ${readOnly ? 'fa-up-right-from-square' : 'fa-pen'}" aria-hidden="true"></i></button>
         </header>
@@ -62,14 +61,13 @@ export function epicBlockHtml(epic, { open, readOnly, isShared, agentHtml }) {
     </section>`;
 }
 
-/** `isShared` tells a listed card on a read-only board from one that can be started; `agentHtml` draws who has a card. Epics with an agent first, then the most finished. An epic whose own card is in a finished lane folds away at the end. */
+/** Epics with an agent come first, keeping Board order within each group. An epic whose own card is in a finished lane folds away at the end. */
 export function epicsTabHtml(epics, { isOpen, readOnly = false, isShared = () => false, agentHtml = () => '' }) {
     if (!epics.length) return `<div class="board-epic-empty"><h2>No epics yet</h2>
         <p>An epic is one big piece of work made of several cards. Tick the cards that belong together and give them a name.</p>
         ${readOnly ? '' : '<button type="button" class="btn btn-sm btn-outline-primary" data-epic-new><i class="fa-solid fa-plus" aria-hidden="true"></i> New epic card</button>'}</div>`;
     const live = epic => Number(epic.rows.some(row => row.card?.live));
-    const share = epic => epic.progress.done / (epic.progress.total || 1);
-    const sorted = [...epics].sort((a, b) => live(b) - live(a) || share(b) - share(a));
+    const sorted = [...epics].sort((a, b) => live(b) - live(a));
     const block = epic => epicBlockHtml(epic, { open: isOpen(epic.card.id), readOnly, isShared, agentHtml });
     const finished = sorted.filter(epic => laneState(epic.card.laneName) !== 'open');
     return sorted.filter(epic => !finished.includes(epic)).map(block).join('') + (finished.length

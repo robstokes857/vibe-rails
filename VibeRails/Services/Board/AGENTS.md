@@ -266,6 +266,9 @@ lane, so nothing keeps an epic up to date and listed cards are never written.
 - `BoardEpicProgress` and `BoardLaneNames` decide done, dropped and waiting from lane names. "Not done",
   "Incomplete" and "Ready to ship" are open: `IsFinished` reads whole words and is stricter than
   `IsCompleted`, the Board's older rule for which lanes load in pages. A waiting card is a hint, never a block.
+- Every listed card keeps its place in the epic bar and the dialog count, including dropped and missing
+  cards. The bar uses the lane color directly. Agent messages and `get_board_card` list the lanes
+  without estimating a completion total.
 - `BoardEpics.Write` closes a code block left open above the list, or the list would become part of it.
 - Keys resolve through `BoardStore.Epics.cs`: a full stored key in any local project, a short key or
   display ID in the epic's own. A deleted card stays listed as not found and holds nobody up.

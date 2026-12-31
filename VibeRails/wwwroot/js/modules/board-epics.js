@@ -72,7 +72,7 @@ function isFinished(name) {
     return at >= 0 && !words.slice(0, at).some(word => NOT_YET.has(word));
 }
 
-/** 'done', 'dropped' (we decided not to) or 'open', from the lane's name. */
+/** Lane names inform row actions and waiting hints. Every row keeps its place in the bar. */
 export function laneState(name) {
     const letters = String(name || '').toLowerCase().replace(/[^\p{L}]/gu, '');
     if (NOT_DOING.some(word => letters.includes(word))) return 'dropped';
@@ -94,10 +94,4 @@ export function epicRows(items) {
         }
         return row;
     });
-}
-
-/** Finished and counted cards. Deleted and dropped cards count toward neither. */
-export function epicProgress(rows) {
-    const counted = rows.filter(row => row.state === 'open' || row.state === 'done');
-    return { done: counted.filter(row => row.state === 'done').length, total: counted.length };
 }

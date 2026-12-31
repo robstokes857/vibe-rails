@@ -71,7 +71,6 @@ public sealed class BoardEpicsTests
             .Select((row, index) => Row($"VB-{index + 1}", row[0].GetBoolean(), row[1].GetString())).ToList());
         Assert.Equal(item.GetProperty("expect").EnumerateArray().Select(row => (Number(row[0]), row[1].GetString(), Number(row[2]))),
             rows.Select(row => (row.Number, (string?)State(row.State), row.WaitsFor?.Number)));
-        Assert.Equal((item.GetProperty("done").GetInt32(), item.GetProperty("total").GetInt32()), BoardEpicProgress.Count(rows));
     }
 
     [Fact]

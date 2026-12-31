@@ -2,7 +2,7 @@ import { escapeHtml } from './utils.js';
 import { cardDisplayId } from './board-card-label.js';
 import { BoardApi } from './board-api.js';
 import { CardSearchPicker } from './board-card-search-picker.js';
-import { epicItem, epicProgress, epicRows } from './board-epics.js';
+import { epicItem, epicRows } from './board-epics.js';
 import { dotHtml, rowPlace, rowPlaceHtml, rowState, rowTitle } from './board-epic-tile.js';
 
 // The card dialog's "Cards in this epic" section (VIBE-443): the list as rows you can order, add to and
@@ -107,8 +107,7 @@ export class EpicSection {
             const html = rows.filter(row => row.ordered === (name === 'ordered')).map(row => rowHtml(row, this.card.boardId)).join('');
             if (zone.innerHTML !== html) zone.innerHTML = html;
         }
-        const { done, total } = epicProgress(rows);
-        this.host.querySelector('[data-epic-count]').textContent = rows.length ? `${done} of ${total} done` : '';
+        this.host.querySelector('[data-epic-count]').textContent = String(rows.length);
         const all = this.host.querySelector('[data-epic-order-all]');
         all.hidden = rows.length < 2;
         all.textContent = rows.every(row => row.ordered) ? 'Clear the order' : 'Put all in order';

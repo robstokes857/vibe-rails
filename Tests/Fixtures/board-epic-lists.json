@@ -357,12 +357,10 @@
           "open",
           null
         ]
-      ],
-      "done": 1,
-      "total": 5
+      ]
     },
     {
-      "name": "dropped and deleted cards hold nobody up and don't count",
+      "name": "dropped and deleted cards keep their places and hold nobody up",
       "rows": [
         [
           true,
@@ -402,9 +400,7 @@
           "open",
           3
         ]
-      ],
-      "done": 0,
-      "total": 2
+      ]
     },
     {
       "name": "a later finished card doesn't free the ones before it",
@@ -438,9 +434,7 @@
           "open",
           1
         ]
-      ],
-      "done": 1,
-      "total": 3
+      ]
     }
   ],
   "fences": [

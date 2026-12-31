@@ -42,7 +42,7 @@ import { launchKind } from './launch-kind.js';
 import { BoardApi } from './board-api.js';
 import { BoardEpicPicker } from './board-epic-picker.js';
 import { BoardEpicsTab } from './board-epics-tab.js';
-import { EPIC_CHIP, epicMemberHtml, epicTileHtml, indexEpics } from './board-epic-tile.js';
+import { EPIC_CHIP, epicCardCount, epicMemberHtml, epicTileHtml, indexEpics } from './board-epic-tile.js';
 import { EpicSection, epicMembershipHtml, listedCard } from './board-epic-section.js';
 import { descriptionText, parseEpic } from './board-epics.js';
 import { BoardPicker, openBoardOrderManager } from './board-picker.js';
@@ -1277,7 +1277,7 @@ export class BoardController {
                 aria-haspopup="dialog" aria-expanded="false"
                 title="${escapeHtml(face.title)}" aria-label="${escapeHtml(face.accessibleName)}"
                 >${face.content}</button>`;
-        const label = escapeHtml(`${displayId}: ${card.title}${card.agentMade ? ` — ${agentMadeSummary(card)}` : ''}${card.flagged ? ' — Needs your attention' : ''}${epic ? ` — Epic, ${epic.progress.done} of ${epic.progress.total} done` : ''}${ghost ? ` — ${ghost}` : ''}`);
+        const label = escapeHtml(`${displayId}: ${card.title}${card.agentMade ? ` — ${agentMadeSummary(card)}` : ''}${card.flagged ? ' — Needs your attention' : ''}${epic ? ` — Epic, ${epicCardCount(epic.rows)}` : ''}${ghost ? ` — ${ghost}` : ''}`);
         const cardAttributes = search ? `data-board-search-card="${escapeHtml(card.id)}"`
             : `${this.epicPicker.active ? 'role="group"' : 'tabindex="0" role="button"'} aria-label="${label}"`;
         const title = search ? `<button type="button" class="board-search-open" title="${escapeHtml(card.title)}"

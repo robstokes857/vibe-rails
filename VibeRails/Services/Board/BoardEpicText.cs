@@ -9,6 +9,8 @@ namespace VibeRails.Services.Board;
 /// </summary>
 internal static class BoardEpicText
 {
+    private const string ListHeading = BoardEpics.Heading + ", with their lanes now:\n";
+
     /// <summary>Most characters of the list a launch prompt carries; get_board_card shows all of it.</summary>
     public const int MaxPromptChars = 4_000;
 
@@ -29,7 +31,7 @@ internal static class BoardEpicText
     {
         if (epic is null) return "";
         var rows = BoardEpicProgress.Rows(epic.Items);
-        var text = new StringBuilder(Heading(rows)).Append('\n');
+        var text = new StringBuilder(ListHeading);
         var shown = 0;
         foreach (var row in rows)
         {
@@ -52,7 +54,7 @@ internal static class BoardEpicText
         if (card.Epic is { } epic)
         {
             var rows = BoardEpicProgress.Rows(epic.Items.Select(item => new BoardEpicItemRecord(new(item.Key, item.Ordered, item.Label), ToRecord(item.Card))).ToList());
-            text.Append("Epic card. ").Append(Heading(rows)).Append('\n');
+            text.Append("Epic card. ").Append(ListHeading);
             foreach (var row in rows) text.Append(Line(row, card.BoardId)).Append('\n');
         }
         foreach (var member in card.InEpics) text.Append(Membership(member)).Append('\n');
@@ -66,12 +68,6 @@ internal static class BoardEpicText
         if (member.WaitsFor is { } waits) text.Append("; waits for ").Append(waits.Key).Append(", ").Append(OneLine(waits.LaneName));
         if (member.Next is { } next) text.Append("; ").Append(next.Key).Append(" waits for this card");
         return text.Append(").").ToString();
-    }
-
-    private static string Heading(IReadOnlyList<BoardEpicRow> rows)
-    {
-        var (done, total) = BoardEpicProgress.Count(rows);
-        return $"{BoardEpics.Heading}, with their lanes now ({done} of {total} done):";
     }
 
     private static string Line(BoardEpicRow row, string boardId)

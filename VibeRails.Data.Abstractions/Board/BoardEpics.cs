@@ -242,13 +242,6 @@ public static class BoardEpicProgress
         return rows;
     }
 
-    /// <summary>Finished and counted cards. Deleted and dropped cards count toward neither.</summary>
-    public static (int Done, int Total) Count(IEnumerable<BoardEpicRow> rows)
-    {
-        var counted = rows.Where(row => row.State is BoardEpicItemState.Open or BoardEpicItemState.Done).ToList();
-        return (counted.Count(row => row.State == BoardEpicItemState.Done), counted.Count);
-    }
-
     private static BoardEpicItemState StateOf(BoardEpicCardRecord? card) =>
         card is null ? BoardEpicItemState.Missing
         : BoardLaneNames.IsNotDoing(card.LaneName) ? BoardEpicItemState.Dropped

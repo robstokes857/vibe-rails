@@ -1,6 +1,6 @@
 import { cssHexColor, escapeHtml } from './utils.js';
 import { cardDisplayId } from './board-card-label.js';
-import { epicProgress, epicRows } from './board-epics.js';
+import { epicRows } from './board-epics.js';
 
 // What an epic card adds to the lanes (VIBE-443): the list on its own tile, and one line on every card it lists.
 
@@ -26,7 +26,7 @@ export function indexEpics(epics, cards, columns) {
     const byEpic = new Map(), byMember = new Map();
     for (const epic of epics || []) {
         const rows = epicRows(epic.items.map(item => ({ ...item, card: current(item.card) })));
-        const entry = { card: current(epic.card), rows, progress: epicProgress(rows) };
+        const entry = { card: current(epic.card), rows };
         byEpic.set(epic.card.id, entry);
         for (const row of rows) if (row.card && !byMember.has(row.card.id)) byMember.set(row.card.id, { epic: entry, row });
     }
@@ -55,10 +55,17 @@ export function rowPlaceHtml(row, boardId) {
     return `${row.card.boardId === boardId ? '' : `<span class="board-epic-board">${escapeHtml(row.card.boardName)} ·</span> `}${laneTagHtml(row.card)}`;
 }
 
-/** One segment per counted card. Decorative: the "2 of 5 done" beside it says the same. */
-export function progressBarHtml(rows) {
-    return `<span class="board-epic-bar" aria-hidden="true">${rows.filter(row => row.state === 'open' || row.state === 'done')
-        .map(row => `<i data-state="${row.card.live ? 'live' : row.state}"></i>`).join('')}</span>`;
+export const epicCardCount = rows => `${rows.length} ${rows.length === 1 ? 'card' : 'cards'}`;
+
+/** One lane color per row, even when the tile folds rows or a card can't be found. */
+export function laneBarHtml(rows, boardId) {
+    const segments = rows.map(row => {
+        const id = row.card ? cardDisplayId(row.card) : row.key;
+        const title = escapeHtml(`${id} · ${rowPlace(row, boardId)}`);
+        const color = cssHexColor(row.card?.laneColor) || 'var(--color-border)';
+        return `<i title="${title}" style="--lane-color:${color}"></i>`;
+    });
+    return `<span class="board-epic-bar" role="img" aria-label="${epicCardCount(rows)}">${segments.join('')}</span>`;
 }
 
 export const dotHtml = row => `<span class="board-epic-dot" style="--dot:${row.card ? cssHexColor(row.card.laneColor) : 'transparent'}" aria-hidden="true"></span>`;
@@ -79,12 +86,12 @@ function tileRowHtml(row, boardId) {
 const MAX_ROWS = 8;
 
 /** The list on an epic's tile, in place of the description excerpt. */
-export function epicTileHtml({ card, rows, progress }) {
+export function epicTileHtml({ card, rows }) {
     const folded = rows.length > MAX_ROWS;
     const open = folded ? rows.filter(row => row.state !== 'done') : rows;
     const done = rows.length - open.length, more = Math.max(0, open.length - MAX_ROWS);
     return `<div class="board-epic-summary" data-epic-summary="${escapeHtml(card.id)}">
-        <div class="board-epic-count">${progressBarHtml(rows)}<span>${progress.done} of ${progress.total} done</span></div>
+        ${laneBarHtml(rows, card.boardId)}
         <ul class="board-epic-items">${done ? `<li class="board-epic-rest"><i class="fa-solid fa-check" aria-hidden="true"></i> ${done} done</li>` : ''}${
         open.slice(0, MAX_ROWS).map(row => tileRowHtml(row, card.boardId)).join('')}${more ? `<li class="board-epic-rest">+${more} more</li>` : ''}</ul></div>`;
 }

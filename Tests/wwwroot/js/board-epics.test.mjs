@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { descriptionText, epicItem, epicProgress, epicRows, laneState, parseEpic } from '../../../VibeRails/wwwroot/js/modules/board-epics.js';
-import { indexEpics, epicMemberHtml, epicTileHtml } from '../../../VibeRails/wwwroot/js/modules/board-epic-tile.js';
+import { descriptionText, epicItem, epicRows, laneState, parseEpic } from '../../../VibeRails/wwwroot/js/modules/board-epics.js';
+import { indexEpics, epicMemberHtml, epicTileHtml, laneBarHtml } from '../../../VibeRails/wwwroot/js/modules/board-epic-tile.js';
 import { epicsTabHtml } from '../../../VibeRails/wwwroot/js/modules/board-epics-tab.js';
 import { epicMembershipHtml, moveItem } from '../../../VibeRails/wwwroot/js/modules/board-epic-section.js';
 import { BoardEpicPicker } from '../../../VibeRails/wwwroot/js/modules/board-epic-picker.js';
@@ -34,7 +34,7 @@ test('lane names say where a card stands', () => {
 for (const item of fixture.progress) test(`progress: ${item.name}`, () => {
     const rows = epicRows(item.rows.map(([ordered, laneName], index) => ({ key: `VB-${index + 1}`, ordered, label: '', card: laneName === null ? null : { laneName } })));
     assert.deepEqual(rows.map(row => [row.number, row.state, row.waitsFor?.number ?? null]), item.expect);
-    assert.deepEqual(epicProgress(rows), { done: item.done, total: item.total });
+    assert.equal(laneBarHtml(rows, 'main').match(/<i /g).length, item.rows.length);
 });
 
 const LANES = [{ id: 'ready', name: 'Ready', color: '#3b82f6' }, { id: 'doing', name: 'In Progress', color: '#8b5cf6' }, { id: 'done', name: 'Done', color: '#10b981' }];
@@ -47,9 +47,26 @@ test('loaded cards win over the server summary, and a card keeps its first epic'
     const index = indexEpics(epics, [{ id: 'c2', title: 'Renamed', columnId: 'done', activeTabId: null }, { id: 'c3', title: 'Card 3', columnId: 'doing', activeTabId: 'tab' }], LANES);
     const first = index.byEpic.get('c1');
     assert.deepEqual(first.rows.map(row => [row.card.title, row.card.laneName, row.state, row.card.live, row.waitsFor]), [['Renamed', 'Done', 'done', false, null], ['Card 3', 'In Progress', 'open', true, null]]);
-    assert.deepEqual(first.progress, { done: 1, total: 2 });
+    assert.deepEqual([...laneBarHtml(first.rows, 'main').matchAll(/--lane-color:([^"]+)/g)].map(match => match[1]), ['#10b981', '#8b5cf6']);
     assert.equal(index.byMember.get('c2').epic, first);
     assert.equal(indexEpics(undefined, [], []).byEpic.size, 0, 'an older backend sends no epics');
+});
+
+test('lane moves recolor the same five segments regardless of lane name and agent activity', () => {
+    const cards = [[listed(2, 'Done', { laneColor: '#217f56' }), false],
+        [listed(3, 'Review', { laneColor: '#bc66bb', live: true }), false],
+        [listed(4, 'Ready'), false], [listed(5, 'Canceled', { laneColor: 'red;display:none' }), false], [null, false]];
+    for (const [name, color] of [['Ready', '#432156'], ['NOT DOING', '#dd3222'], ['Parked', '#dd3222']]) {
+        const entry = indexEpics([epic(1, cards)], [{ id: 'c4', columnId: 'now' }], [{ id: 'now', name, color }]).byEpic.get('c1');
+        const bar = laneBarHtml(entry.rows, 'main');
+        assert.deepEqual([...bar.matchAll(/--lane-color:([^"]+)/g)].map(match => match[1]),
+            ['#217f56', '#bc66bb', color, 'var(--color-border)', 'var(--color-border)']);
+        assert.ok(bar.includes(`VIBE-4 · ${name}`));
+        for (const view of [epicTileHtml(entry), epicsTabHtml([entry], { isOpen: () => true })]) {
+            assert.ok(view.includes(bar));
+            assert.doesNotMatch(view, /\d+ of \d+ done|All done|display:none/);
+        }
+    }
 });
 
 test('a row shows its lane in the lane\'s color, and who has the card as its tile does', () => {
@@ -96,6 +113,7 @@ test('a tile folds a long epic; the tab says who can start what', () => {
     const cards = Array.from({ length: 14 }, (_, index) => [listed(index + 10, index < 3 ? 'Done' : 'Ready'), true]);
     const long = indexEpics([epic(1, cards)], [], LANES).byEpic.get('c1');
     const tile = epicTileHtml(long);
+    assert.ok(tile.includes(laneBarHtml(long.rows, 'main')));
     assert.equal(tile.match(/data-epic-open/g).length, 8);
     assert.match(tile, /3 done<\/li>/);
     assert.match(tile, /\+3 more/);
@@ -116,11 +134,12 @@ test('a tile folds a long epic; the tab says who can start what', () => {
     assert.doesNotMatch(epicsTabHtml([], { isOpen: () => true, readOnly: true }), /data-epic-new/);
 });
 
-test('epics with an agent come first, and one whose own card is finished folds away', () => {
+test('epics with an agent come first, then Board order, with finished epics folded away', () => {
     const order = epicsTabHtml([epic(1, [[listed(2, 'Ready'), true]]), epic(3, [[listed(4, 'Done'), true], [listed(5, 'Ready'), true]]),
         epic(6, [[listed(7, 'Ready', { live: true }), true]]), epic(8, [[listed(9, 'Done'), true]], { laneName: 'Shipped' })]
         .map(item => indexEpics([item], [], LANES).byEpic.get(item.card.id)), { isOpen: () => true });
-    assert.deepEqual([...order.matchAll(/data-epic-block="(\w+)"/g)].map(match => match[1]), ['c6', 'c3', 'c1', 'c8']);
+    assert.deepEqual([...order.matchAll(/data-epic-block="(\w+)"/g)].map(match => match[1]), ['c6', 'c1', 'c3', 'c8']);
+    assert.doesNotMatch(order, /All done|\d+ of \d+ done/);
     assert.ok(order.indexOf('Finished epics (1)') < order.indexOf('data-epic-block="c8"'));
 });
 
