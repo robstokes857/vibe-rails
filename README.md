@@ -154,6 +154,10 @@ It installs for your user without administrator privileges, adds a Start menu sh
 offers a desktop shortcut. Upgrades and uninstall preserve your VibeRails data. The ZIP and
 PowerShell installer remain available.
 
+We plan to [replace Windows Setup with the VibeStudio installer](vibestudio/README.md#planned-windows-installer-transition).
+Windows shortcuts will open the desktop app. You’ll still be able to run `vb --web` to open
+the dashboard in your browser.
+
 Install and authenticate the AI CLI you want to use, such as Claude Code or Codex.
 To connect a viberails.ai account, open **Settings → General → Account** and choose **Sign in**.
 

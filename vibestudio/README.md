@@ -64,6 +64,16 @@ Outputs and the downloaded Git tree are ignored by Git. The app prefers an insta
 The [bundled Git](build/GIT.md) is available to Studio and its children without changing
 the user's PATH.
 
+### Planned Windows installer transition
+
+The current [Windows Setup](../deploy/installer/README.md) uses Inno Setup. Its Start menu
+shortcut, optional desktop shortcut and **Open VibeRails** action after installation all
+run `vb.exe --web` to open the dashboard in a browser.
+
+We plan to replace that installer with VibeStudio’s per-user NSIS installer. Both shortcuts
+and the post-install action will open VibeStudio directly. Users who prefer the browser
+will still be able to run `vb --web`.
+
 ### Release configuration
 
 The existing tag workflow builds the desktop packages only when the repository variable
