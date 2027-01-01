@@ -1229,6 +1229,22 @@ An ordinary host that a launcher created a moment ago cannot be told from an unu
 tab, so in that gap the replacement is admitted and the launcher's start is the one refused.
 Tests: `TabHostReplacementTests`, `TerminalSessionReplacementTests`, `OpenProjectRoutesTests`.
 
+### Closing a VibeStudio window (VIBE-455)
+
+The desktop owner sends `prepare-close <uuid>` over its backend's stdin. The root's
+`DesktopClose` singleton holds new starts before checking the root lifecycle gate
+(`CanReclaim`), tab creation and the entire tab registry with the same per-child check as
+browser replacement. Every start must observe the hold inside its gate. A start already
+past it holds the gate or has published its session. Missing readiness, startup,
+unconfirmed starts and unfinished post-exit work require confirmation. The sole reply
+is `studio-close <uuid> idle` or `studio-close <uuid> busy` on stdout.
+
+Unlike a refused browser replacement, a busy Studio check retains the hold. Cancel and
+an unsaved-changes veto send `cancel-close <uuid>` on the same ordered pipe. Closing
+keeps the hold through authenticated shutdown. No renderer credential is needed to
+release it. Tests in `TabHostReplacementTests` and `vibestudio/test` exercise both
+race orders, canceled checks and the Electron unload veto.
+
 ## Local API Surface
 Automatic placeholder cleanup uses `POST /api/v1/terminal/tabs/{tabId}/prune`.
 `PruneUnusedTabAsync` holds the same per-child gate as Start and removes only an ordinary,

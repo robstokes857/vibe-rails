@@ -3,10 +3,12 @@
 const { existsSync } = require('node:fs');
 const path = require('node:path');
 
-const payload = process.env.VB_PAYLOAD;
 const release = process.env.STUDIO_RELEASE === 'true';
 const windows = process.platform === 'win32';
-const git = path.join(__dirname, 'build', 'git');
+const assembling = windows && release && process.env.STUDIO_WINDOWS_STAGE === 'setup';
+const resources = path.join(__dirname, 'dist', 'win-unpacked', 'resources');
+const payload = assembling ? path.join(resources, 'vb') : process.env.VB_PAYLOAD;
+const git = assembling ? path.join(resources, 'git') : path.join(__dirname, 'build', 'git');
 if (!payload || !path.isAbsolute(payload)) throw new Error('Set VB_PAYLOAD to the absolute vb publish directory.');
 for (const file of [path.join(payload, windows ? 'vb.exe' : 'vb'), path.join(payload, 'wwwroot/index.html'),
   path.join(git, windows ? 'cmd/git.exe' : 'bin/git'), path.join(git, 'VIBESTUDIO-GIT.txt')]) {
@@ -38,13 +40,12 @@ module.exports = {
   win: {
     target: 'nsis',
     icon: path.resolve(__dirname, '../docs/brand/viberails-mark.ico'),
-    forceCodeSigning: release,
     ...(release && {
-      // Use Setup's pinned Azure Artifact Signing module. The builder's built-in Azure
-      // provider installs a floating TrustedSigning module during the signing step.
+      // Both the embedded binaries and the finished installer must pass the
+      // publisher checks on dedicated signing runners before release.
       signtoolOptions: {
         publisherName: 'Robert Stokes', signingHashAlgorithms: ['sha256'],
-        sign: require.resolve('./build/sign-windows.js')
+        sign: require.resolve('./build/stage-windows.js')
       }
     })
   },

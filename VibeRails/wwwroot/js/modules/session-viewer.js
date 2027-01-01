@@ -1,4 +1,5 @@
 import { mountSessionViewer } from '../../session-replay/viewer.mjs';
+import { sessionExpiredError } from './session-expiry.js';
 
 function createModal(title, onClose) {
     const overlay = document.createElement('div');
@@ -59,13 +60,7 @@ async function fetchJson(endpoint, signal) {
         cache: 'no-store'
     });
 
-    if (response.status === 401) {
-        if (window.__viberails_VSCODE__) {
-            throw new Error('Session expired. Close and reopen the VibeRails panel to re-authenticate.');
-        }
-        window.location.href = `${baseUrl}/auth/bootstrap`;
-        throw new Error('Unauthorized');
-    }
+    if (response.status === 401) throw sessionExpiredError(baseUrl);
 
     if (!response.ok) {
         throw new Error(`HTTP ${response.status}`);
@@ -83,13 +78,7 @@ async function downloadFile(endpoint, fallbackFileName) {
         cache: 'no-store'
     });
 
-    if (response.status === 401) {
-        if (window.__viberails_VSCODE__) {
-            throw new Error('Session expired. Close and reopen the VibeRails panel to re-authenticate.');
-        }
-        window.location.href = `${baseUrl}/auth/bootstrap`;
-        throw new Error('Unauthorized');
-    }
+    if (response.status === 401) throw sessionExpiredError(baseUrl);
 
     if (!response.ok) {
         const contentType = response.headers.get('content-type') || '';

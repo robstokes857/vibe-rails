@@ -47,7 +47,8 @@ namespace VibeRails.DTOs
         // False for a folder that must never become a repository: a system folder, a user
         // profile or one of its personal folders. The dashboard offers to open a project there
         // and never offers to initialize Git (VB-0JWK0-467).
-        bool CanBeProject = true
+        bool CanBeProject = true,
+        string? NewProjectParent = null
     );
 
     /// <summary>

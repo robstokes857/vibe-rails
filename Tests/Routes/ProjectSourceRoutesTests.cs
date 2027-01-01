@@ -97,6 +97,49 @@ public sealed class ProjectSourceRoutesTests : IDisposable
     }
 
     [Fact]
+    public async Task Source_RefusesDirectGitMetadataRequestsRegardlessOfScope()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var root = _directory.FullName;
+        var metadata = _directory.CreateSubdirectory(".git").FullName;
+        var nested = _directory.CreateSubdirectory("nested").FullName;
+        await File.WriteAllTextAsync(Path.Combine(metadata, "config"), "private config", token);
+        await File.WriteAllTextAsync(Path.Combine(nested, ".git"), "private pointer", token);
+        await File.WriteAllTextAsync(Path.Combine(root, ".gitignore"), "build/", token);
+        ParserConfigs.SetGitState(root, isInGit: true);
+        await using var app = BuildApp(root);
+        _git.Setup(service => service.GetRootPathAsync(It.IsAny<CancellationToken>())).ReturnsAsync(root);
+        await app.StartAsync(token);
+
+        foreach (var scope in new string?[] { "project", null, "unpushed" })
+        {
+            foreach (var path in new[] { ".git/config", ".Git/CONFIG", @"nested\.Git", "nested/.git", "nested/../.git/config" })
+            {
+                using var blocked = await ReadAsync(app, root, path, scope);
+                Assert.Equal(HttpStatusCode.BadRequest, blocked.StatusCode);
+                Assert.DoesNotContain("private", await blocked.Content.ReadAsStringAsync(token));
+            }
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            foreach (var alias in new[] { ".git./config", ".git /config", "GIT~1/config", "nested/.git::$DATA" })
+            {
+                using var blocked = await ReadAsync(app, root, alias, scope: null);
+                Assert.Equal(HttpStatusCode.BadRequest, blocked.StatusCode);
+            }
+        }
+
+        using var ignore = await ReadAsync(app, root, ".gitignore");
+        Assert.Equal(HttpStatusCode.OK, ignore.StatusCode);
+        Assert.Contains("build/", await ignore.Content.ReadAsStringAsync(token));
+
+        ParserConfigs.SetGitState(metadata, isInGit: false);
+        using var inside = await ReadAsync(app, metadata, "config");
+        Assert.Equal(HttpStatusCode.BadRequest, inside.StatusCode);
+    }
+
+    [Fact]
     public async Task ProjectSource_RequiresBothCredentialsBeforeCheckingTheExpectedRoot()
     {
         ParserConfigs.SetGitState(_directory.FullName, isInGit: false);

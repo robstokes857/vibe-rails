@@ -53,4 +53,6 @@ public interface ITerminalTabHostService
     Task<bool> TryBeginReplacementAsync(CancellationToken cancellationToken = default) => Task.FromResult(false);
     /// <summary>Lets tabs and sessions start again after an admitted replacement fell through.</summary>
     void CancelReplacement() { }
+    /// <summary>Checks every tab for startup, active and finishing work while Studio holds new starts.</summary>
+    Task<bool> AreAllTabsIdleAsync(CancellationToken cancellationToken) => Task.FromResult(false);
 }

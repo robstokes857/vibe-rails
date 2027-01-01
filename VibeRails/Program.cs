@@ -436,6 +436,14 @@ if (parsedArgs.OwnerPid is not null && desktopOwner is null)
 // Start server in background (non-blocking)
 await app.StartAsync();
 var ownerWatch = desktopOwner is null ? Task.CompletedTask : DesktopOwner.WatchAsync(desktopOwner, app.Lifetime);
+if (desktopOwner is not null && Console.IsInputRedirected)
+{
+    // Console.In can block synchronously until the parent closes its pipe. Never wait for
+    // that read on startup or shutdown: Studio itself is waiting for this process to exit.
+    var close = app.Services.GetRequiredService<DesktopClose>();
+    var scopes = app.Services.GetRequiredService<IServiceScopeFactory>();
+    _ = Task.Run(() => close.WatchAsync(Console.In, Console.Out, scopes, app.Lifetime.ApplicationStopping));
+}
 
 // Heartbeat — every 10s, emit uptime + resource stats. If the log has fresh heartbeats
 // right before a silent death, that proves the process was healthy until the crash

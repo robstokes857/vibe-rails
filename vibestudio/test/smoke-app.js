@@ -16,8 +16,14 @@ fs.mkdirSync(one);
 fs.mkdirSync(two);
 require('node:os').homedir = () => home;
 let warning = '';
+let confirmStop = false;
 dialog.showErrorBox = (title, message) => { console.error(title, message); app.exit(1); };
-dialog.showMessageBoxSync = (_, options) => { warning = options.message; return 0; };
+dialog.showMessageBoxSync = (win, options) => {
+  warning = options.message;
+  assert.equal(options.defaultId, 0);
+  if (win.getTitle().startsWith('two')) assert.ok(fs.existsSync(path.join(two, 'held')));
+  return confirmStop && options.buttons.includes('Stop and close') ? 1 : 0;
+};
 app.on('browser-window-created', (_, win) => { win.show = () => {}; });
 
 const spawn = childProcess.spawn;
@@ -66,7 +72,16 @@ async function check() {
   fs.writeFileSync(path.join(two, 'busy'), '');
   await run(second, 'window.__viberails_closeProject__()'); // shared dashboard's Exit action
   await until(() => warning);
-  assert.match(warning, /terminal is still running/);
+  assert.match(warning, /Terminal work/);
+  await until(() => !fs.existsSync(path.join(two, 'held')));
+  assert.equal(windows().length, 3);
+  confirmStop = true;
+  await run(second, 'window.onbeforeunload = () => false; void 0');
+  second.close();
+  await until(() => warning.includes('Discard unsaved changes'));
+  await until(() => !fs.existsSync(path.join(two, 'held')));
+  await run(second, 'window.onbeforeunload = null');
+  confirmStop = false;
   assert.equal(windows().length, 3);
   fs.unlinkSync(path.join(two, 'busy'));
   second.close();

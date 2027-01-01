@@ -1455,15 +1455,13 @@ export class RuleController {
             }
             return true;
         } catch (error) {
-            if (error?.status === 401 && !window.__viberails_VSCODE__) {
-                window.location.href = `${baseUrl}/auth/bootstrap`;
-            }
+            const failure = error?.status === 401 ? this.app.unauthorizedError(baseUrl) : error;
             this.applyPreflightEvent({
                 runId: this.preflightState.runId,
                 sequence: this.preflightState.sequence + 1,
                 type: 'run_finished',
                 status: 'error',
-                message: error?.message || 'Git preflight failed.',
+                message: failure?.message || 'Git preflight failed.',
                 blocking: true,
                 commitAllowed: false
             });

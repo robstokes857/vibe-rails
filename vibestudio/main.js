@@ -4,7 +4,7 @@ const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, shell } = requir
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { exited, startBackend, validateProject, runningTerminals, stopBackend } = require('./lib/backend');
+const { exited, startBackend, validateProject, prepareClose, cancelClose, stopBackend } = require('./lib/backend');
 const { Preferences } = require('./lib/preferences');
 const { dashboard, folderKey, localFolder, trustedSender, guard } = require('./lib/window-policy');
 const { checkUpdates } = require('./lib/updates');
@@ -95,20 +95,22 @@ function confirmClose(win, message, detail, action) {
   }) === 1;
 }
 
+function keepOpen(project) {
+  cancelClose(project);
+  project.allowClose = project.closing = quitting = false;
+}
+
 async function closeProject(project) {
   if (project.closing || project.win.isDestroyed()) return;
   project.closing = true;
   const win = project.win;
-  const count = await runningTerminals(project);
+  const status = await prepareClose(project);
   if (win.isDestroyed()) return;
-  if (!exited(project.child) && count !== 0) {
-    const message = count === null ? 'Vibe Rails could not check for running terminals.'
-      : count === 1 ? 'A terminal is still running.' : count + ' terminals are still running.';
-    if (!confirmClose(win, message, 'Closing this project stops its terminals.', 'Stop and close')) {
-      project.closing = false;
-      quitting = false;
-      return;
-    }
+  if (!exited(project.child) && status !== 'idle') {
+    const message = status === 'busy' ? 'Terminal work may still be in progress.'
+      : 'Vibe Rails could not check for terminal work.';
+    if (!confirmClose(win, message, 'Closing this project stops its terminals and any unfinished steps.', 'Stop and close'))
+      return keepOpen(project);
   }
   // Let the dashboard's own beforeunload guards run before stopping anything.
   project.allowClose = true;
@@ -125,7 +127,7 @@ function watchProject(project) {
     if (confirmClose(win, 'Discard unsaved changes?', 'Your changes will be lost.', 'Discard changes')) {
       event.preventDefault(); // Electron: ignore the page's veto
     } else {
-      project.allowClose = project.closing = quitting = false;
+      keepOpen(project);
     }
   });
   win.on('close', event => {

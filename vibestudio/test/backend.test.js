@@ -4,14 +4,14 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
-const { bootstrapAddress, readBootstrap, validateProject, runningTerminals, stopBackend } = require('../lib/backend');
+const { bootstrapAddress, readBootstrap, validateProject, prepareClose, cancelClose, stopBackend } = require('../lib/backend');
 
 const origin = 'http://localhost:54321';
 const address = origin + '/auth/bootstrap?code=one-time';
 
 function fixture() {
   return Object.assign(new EventEmitter(), {
-    stdout: new PassThrough(), pid: 1, exitCode: null, signalCode: null
+    stdin: new PassThrough(), stdout: new PassThrough(), pid: 1, exitCode: null, signalCode: null
   });
 }
 
@@ -77,14 +77,40 @@ test('the picker uses only the checked canonical directory and never requests a 
   }), '/requested'));
 });
 
-test('closing checks the root, all tabs and unavailable status instead of assuming idle', async () => {
-  const check = (active, tabs) => runningTerminals(projectFor({
-    'terminal/status': { hasActiveSession: active }, 'terminal/tabs': { tabs }
-  }));
-  assert.equal(await check(false, []), 0);
-  assert.equal(await check(true, [{ hasActiveSession: true }, { hasActiveSession: false }]), 2);
-  assert.equal(await check(false, [{ statusAvailable: false, hasActiveSession: false }]), null);
-  assert.equal(await runningTerminals(projectFor({})), null);
+test('close requires a matching backend decision even with a stale reply or expired sign-in', async () => {
+  const child = fixture();
+  const project = { child };
+  const commands = [];
+  child.stdin.on('data', line => commands.push(line.toString()));
+  assert.equal(await prepareClose(project, 10), null);
+  const first = project.closeAttempt;
+  cancelClose(project);
+  const decision = prepareClose(project);
+  const next = project.closeAttempt;
+  assert.notEqual(first, next);
+  child.stdout.write('unrelated output\nstudio-close ' + first + ' idle\nstudio-close ' + next.slice(0, 4));
+  child.stdout.write(next.slice(4) + ' busy\r\n');
+  assert.equal(await decision, 'busy');
+  cancelClose(project);
+  cancelClose(project);
+  assert.deepEqual(commands, [
+    'prepare-close ' + first + '\n', 'cancel-close ' + first + '\n',
+    'prepare-close ' + next + '\n', 'cancel-close ' + next + '\n'
+  ]);
+  const idle = prepareClose(project);
+  child.stdout.write('studio-close ' + project.closeAttempt + ' idle\n');
+  assert.equal(await idle, 'idle');
+  assert.equal(child.stdout.listenerCount('data'), 0);
+  assert.equal(child.listenerCount('exit'), 0);
+});
+
+test('an unavailable close channel never reports idle', async () => {
+  const child = fixture();
+  const check = prepareClose({ child });
+  child.stdin.emit('error', new Error('closed'));
+  assert.equal(await check, null);
+  child.stdin.end();
+  assert.equal(await prepareClose({ child }), null);
 });
 
 test('shutdown is authenticated and waits for the backend to exit', async () => {

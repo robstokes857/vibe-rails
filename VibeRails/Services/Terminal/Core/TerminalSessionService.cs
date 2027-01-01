@@ -27,6 +27,7 @@ public class TerminalSessionService : ITerminalSessionService
     private readonly TerminalRunner _runner;
     private readonly ITerminalStateService _stateService;
     private readonly ILocalClientTracker _localClientTracker;
+    private readonly DesktopClose? _desktopClose;
 
     private static readonly Lock s_lock = new();
     private static readonly SemaphoreSlim s_lifecycleGate = new(1, 1);
@@ -152,11 +153,13 @@ public class TerminalSessionService : ITerminalSessionService
     public TerminalSessionService(
         ITerminalStateService stateService,
         TerminalRunner runner,
-        ILocalClientTracker localClientTracker)
+        ILocalClientTracker localClientTracker,
+        DesktopClose? desktopClose = null)
     {
         _stateService = stateService;
         _runner = runner;
         _localClientTracker = localClientTracker;
+        _desktopClose = desktopClose;
     }
 
     public async Task<bool> StartSessionAsync(LLM llm, string workingDirectory, string? environmentName = null, string[]? extraArgs = null, string? title = null, bool keepLocal = false, Func<Task<ResolvedPrompt>>? resolveInitialPrompt = null, SessionHandoff? handoff = null, bool authorizeBoardTools = false, string? contextBoardId = null, bool contextIncluded = false, VibeRails.DB.SessionStart? start = null, bool closeWhenIdle = false)
@@ -189,7 +192,7 @@ public class TerminalSessionService : ITerminalSessionService
             lock (s_lock)
             {
                 // Another dashboard is replacing this process, which is about to stop (VB-0JWK0-467).
-                if (s_terminal != null || s_replacementAdmitted)
+                if (s_terminal != null || s_replacementAdmitted || _desktopClose?.IsClosing == true)
                     return false;
                 s_completedSnapshot = null;
             }

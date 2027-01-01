@@ -502,6 +502,12 @@ public static class HookRoutes
             {
                 return Results.BadRequest(new ErrorResponse("The path must stay inside the repository."));
             }
+            // Explorer hides .git, but callers can request a source path directly or omit
+            // the project scope. Include the root in case the opened folder is inside .git.
+            if (fullPath.Split(System.IO.Path.DirectorySeparatorChar).Any(IsGitMetadataPart))
+            {
+                return Results.BadRequest(new ErrorResponse("Git metadata cannot be previewed."));
+            }
 
             if (string.Equals(scope, "unpushed", StringComparison.OrdinalIgnoreCase))
             {
@@ -697,6 +703,20 @@ public static class HookRoutes
                         AffectedFiles: null)
                 ]));
         }).WithName("ValidateVca");
+    }
+
+    private static bool IsGitMetadataPart(string part)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            // Win32 ignores trailing spaces and dots, and a stream suffix can name the
+            // worktree's .git file. Cover its conventional short name as well.
+            var stream = part.IndexOf(':');
+            if (stream >= 0) part = part[..stream];
+            part = part.TrimEnd(' ', '.');
+            if (part.Equals("git~1", StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return part.Equals(".git", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Moq;
@@ -9,6 +10,7 @@ using VibeRails;
 using VibeRails.DB;
 using VibeRails.DTOs;
 using VibeRails.Routes;
+using VibeRails.Services.Git;
 using VibeRails.Services.Terminal;
 using Xunit;
 
@@ -242,6 +244,75 @@ public sealed class OpenProjectRoutesTests : IDisposable
         Assert.Empty(Directory.EnumerateFileSystemEntries(_project));
         Assert.Equal("https://github.com/example/project.git", ProjectCreation.GitHubRemote("https://github.com/example/project/"));
         Assert.Equal("https://github.com/example/project.git", ProjectCreation.GitHubRemote("https://github.com/example/project.git"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CreateRejectsAParentInsideACheckoutEvenForDirectRequests(bool worktree)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var marker = Path.Combine(_project, ".git");
+        if (worktree) await File.WriteAllTextAsync(marker, "gitdir: ../other", token);
+        else Directory.CreateDirectory(marker);
+        var child = Directory.CreateDirectory(Path.Combine(_project, "src")).FullName;
+        await using var app = await StartAsync();
+        var url = new Uri(new Uri(app.Urls.First()), "/api/v1/projects/create");
+        using var response = await SharedClient.PostAsJsonAsync(url, new CreateProjectRequest(child, "demo"),
+            AppJsonSerializerContext.Default.CreateProjectRequest, token);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var error = await response.Content.ReadFromJsonAsync(AppJsonSerializerContext.Default.ErrorResponse, token);
+        Assert.Contains("outside an existing Git repository", error!.Error);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(child));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task CloneCleansReadOnlyPacksAndPreservesTheOriginalOutcome(bool cancel, bool lockFile)
+    {
+        Assert.SkipWhen(lockFile && !OperatingSystem.IsWindows(), "A file without delete sharing blocks Windows cleanup.");
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var request = new CreateProjectRequest(_project, "copy", "https://github.com/example/project");
+        FileStream? locked = null;
+        async Task<GitCommandRunner.Result> Clone(string staging, string remote, CancellationToken token)
+        {
+            Assert.Equal(cancellation.Token, token);
+            Assert.Equal("https://github.com/example/project.git", remote);
+            var git = Directory.CreateDirectory(Path.Combine(staging, ".git"));
+            if (OperatingSystem.IsWindows()) git.Attributes |= FileAttributes.Hidden;
+            var pack = Path.Combine(git.CreateSubdirectory("objects/pack").FullName, "test.pack");
+            File.WriteAllText(pack, "pack");
+            File.SetAttributes(pack, FileAttributes.ReadOnly);
+            if (lockFile) locked = File.Create(Path.Combine(staging, "busy"));
+            if (cancel) await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return new GitCommandRunner.Result(128, "", "git failed", [], false, false);
+        }
+
+        try
+        {
+            var create = ProjectCreation.CreateAsync(request, cancellation.Token, Clone);
+            if (cancel)
+            {
+                await cancellation.CancelAsync();
+                var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => create);
+                Assert.Equal(cancellation.Token, error.CancellationToken);
+            }
+            else
+            {
+                var error = Assert.IsType<BadRequest<ErrorResponse>>(await create);
+                Assert.StartsWith("Could not clone the repository", error.Value!.Error);
+            }
+            Assert.False(Path.Exists(Path.Combine(_project, request.Name)));
+            if (lockFile) Assert.True(File.Exists(locked!.Name));
+            else Assert.Empty(Directory.EnumerateFileSystemEntries(_project));
+        }
+        finally
+        {
+            locked?.Dispose();
+        }
     }
 
     private static Task Stopping(WebApplication app)

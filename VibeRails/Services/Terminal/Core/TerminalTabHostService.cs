@@ -54,10 +54,13 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
     private readonly ILocalToolApiContext _toolApiContext;
     private readonly ITokenSavingsStore _tokenSavings;
     private readonly IServiceScopeFactory _scopeFactory;
+    private readonly DesktopClose? _desktopClose;
     private readonly SemaphoreSlim _createGate = new(1, 1);
     private readonly CancellationTokenSource _agentCloseRetriesCts = new();
     private readonly Lock _lock = new();
     private readonly Dictionary<string, TerminalChildProcess> _tabs = new(StringComparer.Ordinal);
+    // Delete removes a host from the registry before its child finishes the graceful stop.
+    private int _tabsStopping;
     private readonly Dictionary<string, CancellationTokenSource> _tabRelayCts = new(StringComparer.Ordinal);
     private readonly string _launchDirectory;
     private readonly string _tabsOwnerId;
@@ -88,7 +91,8 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
         IAppEventBus appEventBus,
         ILocalToolApiContext toolApiContext,
         ITokenSavingsStore tokenSavings,
-        IServiceScopeFactory scopeFactory)
+        IServiceScopeFactory scopeFactory,
+        DesktopClose? desktopClose = null)
     {
         _httpClientFactory = httpClientFactory;
         _localClientTracker = localClientTracker;
@@ -96,6 +100,7 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
         _toolApiContext = toolApiContext;
         _tokenSavings = tokenSavings;
         _scopeFactory = scopeFactory;
+        _desktopClose = desktopClose;
         _launchDirectory = Directory.GetCurrentDirectory();
         _tabsOwnerId = $"terminal-tabs:{Environment.ProcessId}";
     }
@@ -251,7 +256,7 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
         TerminalChildProcess? child = null;
         try
         {
-            ThrowIfBeingReplaced();
+            ThrowIfClosing();
             // One host per owner: a view that asks again (a second window, a Start that raced its
             // own discovery) gets the host it already has, running agent included.
             if (owner is not null && FindLiveOwnedChild(owner) is { } existing)
@@ -522,8 +527,7 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
                 children = _tabs.Values.ToArray();
             }
 
-            var idle = await Task.WhenAll(children.Select(child => IsIdleForReplacementAsync(child, cancellationToken)));
-            admitted = idle.All(isIdle => isIdle);
+            admitted = await AllIdleAsync(children, cancellationToken);
             return admitted;
         }
         finally
@@ -539,10 +543,33 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
         lock (_lock) _replacementAdmitted = false;
     }
 
-    private void ThrowIfBeingReplaced()
+    /// <inheritdoc />
+    public async Task<bool> AreAllTabsIdleAsync(CancellationToken cancellationToken)
+    {
+        // A half-created tab is busy. Once this gate is free the registry includes
+        // every host, including Automation and owned tabs hidden from the tab strip.
+        if (!await _createGate.WaitAsync(0, cancellationToken)) return false;
+        try
+        {
+            TerminalChildProcess[] children;
+            lock (_lock) children = _tabs.Values.ToArray();
+            return await AllIdleAsync(children, cancellationToken);
+        }
+        finally { _createGate.Release(); }
+    }
+
+    private async Task<bool> AllIdleAsync(TerminalChildProcess[] children, CancellationToken cancellationToken)
+    {
+        var idle = await Task.WhenAll(children.Select(child => IsIdleForReplacementAsync(child, cancellationToken)));
+        lock (_lock) return _tabsStopping == 0 && idle.All(isIdle => isIdle);
+    }
+
+    private void ThrowIfClosing()
     {
         lock (_lock)
         {
+            if (_desktopClose?.IsClosing == true)
+                throw new InvalidOperationException("This project is closing. Cancel closing to start a terminal.");
             if (_replacementAdmitted)
                 throw new InvalidOperationException(
                     "This dashboard is closing because another one replaced it. Start the terminal in the dashboard that is open.");
@@ -605,10 +632,15 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
                 relayCts.Dispose();
             }
             ReleaseTabsOwnerIfNeededLocked();
+            _tabsStopping++;
         }
 
         try { await TerminateChildAsync(child, stopSessionFirst: true); }
-        finally { if (child.Automation is not null) AnnounceAutomationClosed(tabId); }
+        finally
+        {
+            lock (_lock) _tabsStopping--;
+            if (child.Automation is not null) AnnounceAutomationClosed(tabId);
+        }
         return true;
     }
 
@@ -651,7 +683,7 @@ public sealed class TerminalTabHostService : ITerminalTabHostService, IAsyncDisp
         {
             if (!ReferenceEquals(GetChildOrNull(tabId), child))
                 throw new InvalidOperationException("Terminal tab has closed.");
-            ThrowIfBeingReplaced();
+            ThrowIfClosing();
             child.StartRequested = true; // Monotonic: even a stopped or failed launch is not a blank placeholder.
             child.LastStartedSessionId = null; // An uncertain start must never inherit an old close.
             child.Automation?.BeginSessionStart();

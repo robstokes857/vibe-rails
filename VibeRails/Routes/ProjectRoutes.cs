@@ -116,7 +116,8 @@ public static class ProjectRoutes
                 GitRemoteUrl: StripUserInfo(Utils.ParserConfigs.GetGitRemoteUrl()),
                 IsSandbox: isSandbox,
                 IsActiveRootBackend: isActiveRootBackend,
-                CanBeProject: canBeProject.Value
+                CanBeProject: canBeProject.Value,
+                NewProjectParent: isActiveRootBackend ? ProjectCreation.DefaultParent(launchDirectory) : null
             ));
         }).WithName("GetContext");
 

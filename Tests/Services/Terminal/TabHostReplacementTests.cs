@@ -1,10 +1,12 @@
 using System.Collections;
 using System.Diagnostics;
+using System.IO.Pipelines;
 using System.Net;
 using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using VibeRails.DB;
+using VibeRails.DTOs;
 using VibeRails.Interfaces;
 using VibeRails.Services;
 using VibeRails.Services.AgentTools;
@@ -21,8 +23,10 @@ namespace Tests.Services.Terminal;
 /// cancelled no tab is created and no session starts. Either the session wins or the replacement
 /// does, never both.
 /// </summary>
+[Collection("ProcessEnvIsolation")]
 public sealed class TabHostReplacementTests : IAsyncDisposable
 {
+    private readonly DesktopClose _desktop = new();
     private readonly ServiceProvider _services = new ServiceCollection().BuildServiceProvider();
     private readonly List<Process> _processes = [];
     private readonly List<string> _requests = [];
@@ -203,6 +207,159 @@ public sealed class TabHostReplacementTests : IAsyncDisposable
         Assert.Equal(Pty.Net.BundledConsoleHostException.RepairMessage, failure.Message);
     }
 
+    [Theory]
+    [InlineData(Idle, "idle")]
+    [InlineData("{\"hasActiveSession\":true}", "busy")]
+    [InlineData("{\"hasActiveSession\":false,\"canReclaim\":false}", "busy")]
+    [InlineData("{\"hasActiveSession\":false}", "busy")]
+    public async Task StudioHoldsRootAndAllTabsUntilMatchingCancellation(string status, string expected)
+    {
+        var host = Host();
+        AddChild("visible");
+        AddChild("owned");
+        var child = Registry(host)["owned"]!;
+        child.GetType().GetProperty("Owner")!.SetValue(child, "workbench");
+        var respond = _child;
+        _child = (request, ct) => request.RequestUri!.Port == 10002 ? Task.FromResult(status) : respond(request, ct);
+        var token = TestContext.Current.CancellationToken;
+
+        await CheckDesktopCloseAsync(expected, async root =>
+        {
+            Assert.Equal(2, _requests.Count);
+            Assert.False(await root.StartSessionAsync(LLM.Codex, "/project"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => host.CreateTabAsync(token));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                host.StartSessionAsync("visible", new(Cli: "codex"), token));
+            Assert.DoesNotContain(_requests, path => path.EndsWith("/start", StringComparison.Ordinal));
+        });
+        Assert.Equal("started", (await host.StartSessionAsync("visible", new(Cli: "codex"), token)).SessionId);
+    }
+
+    [Fact]
+    public async Task StudioReportsAStartAlreadyPastTheGateAndRefusesOneRacingTheCheck()
+    {
+        var host = Host();
+        AddChild("starting");
+        AddChild("idle");
+        AddChild("contender");
+        var token = TestContext.Current.CancellationToken;
+        Task<TerminalStatusResponse>? racingStart = null;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _child = async (request, ct) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/start", StringComparison.Ordinal))
+            {
+                started.TrySetResult();
+                await finish.Task.WaitAsync(ct);
+                return "{\"hasActiveSession\":true,\"sessionId\":\"started\"}";
+            }
+            // Race the close while the second child is still being inspected.
+            if (request.RequestUri.Port == 10002)
+                racingStart ??= host.StartSessionAsync("contender", new(Cli: "codex"), token);
+            return Idle;
+        };
+        var start = host.StartSessionAsync("starting", new(Cli: "codex"), token);
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(10), token);
+            await CheckDesktopCloseAsync("busy", async _ =>
+            {
+                Assert.False(start.IsCompleted);
+                Assert.NotNull(racingStart);
+                await Assert.ThrowsAsync<InvalidOperationException>(() => racingStart.WaitAsync(TimeSpan.FromSeconds(3), token));
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    host.StartSessionAsync("idle", new(Cli: "codex"), token));
+            });
+        }
+        finally { finish.TrySetResult(); }
+        Assert.Equal("started", (await start).SessionId);
+    }
+
+    [Fact]
+    public async Task StudioSeesAClosingTabUntilItsGracefulStopFinishes()
+    {
+        var host = Host();
+        AddChild("finishing");
+        var token = TestContext.Current.CancellationToken;
+        var stop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _child = async (_, ct) =>
+        {
+            await stop.Task.WaitAsync(ct);
+            return Idle;
+        };
+        var closing = host.DeleteTabAsync("finishing", token);
+        try
+        {
+            Assert.Empty(Registry(host));
+            await CheckDesktopCloseAsync("busy", _ =>
+            {
+                Assert.False(closing.IsCompleted);
+                return Task.CompletedTask;
+            });
+        }
+        finally { stop.TrySetResult(); }
+        Assert.True(await closing);
+        Assert.True(await host.AreAllTabsIdleAsync(token));
+    }
+
+    [Fact]
+    public async Task StudioChecksTheRootEvenWhenThereAreNoTabs()
+    {
+        Host();
+        var root = new TerminalSessionService(Mock.Of<ITerminalStateService>(), null!, Mock.Of<ILocalClientTracker>(), _desktop);
+        var token = TestContext.Current.CancellationToken;
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var start = root.StartSessionAsync(LLM.Codex, "/project", resolveInitialPrompt: async () =>
+        {
+            await finish.Task.WaitAsync(token);
+            throw new OperationCanceledException(token);
+        });
+        try
+        {
+            Assert.False(root.HasActiveSession);
+            await CheckDesktopCloseAsync("busy", _ => Task.CompletedTask);
+        }
+        finally { finish.TrySetResult(); }
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => start);
+        Assert.True(root.CanReclaim);
+    }
+
+    private async Task CheckDesktopCloseAsync(string expected, Func<TerminalSessionService, Task> duringClose)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var root = new TerminalSessionService(Mock.Of<ITerminalStateService>(), null!, Mock.Of<ILocalClientTracker>(), _desktop);
+        await using var services = new ServiceCollection()
+            .AddSingleton<ITerminalSessionService>(root)
+            .AddSingleton<ITerminalTabHostService>(_host!)
+            .BuildServiceProvider();
+        var commands = new Pipe();
+        var replies = new Pipe();
+        using var input = new StreamReader(commands.Reader.AsStream());
+        await using var writer = new StreamWriter(commands.Writer.AsStream()) { AutoFlush = true };
+        using var reader = new StreamReader(replies.Reader.AsStream());
+        await using var output = new StreamWriter(replies.Writer.AsStream());
+        var watch = _desktop.WatchAsync(input, output, services.GetRequiredService<IServiceScopeFactory>(), timeout.Token);
+        var id = Guid.NewGuid();
+        await writer.WriteLineAsync($"prepare-close {id}");
+        Assert.Equal($"studio-close {id} {expected}", await reader.ReadLineAsync(timeout.Token));
+        Assert.True(_desktop.IsClosing);
+        await duringClose(root);
+        // Only the matching cancellation can admit the next check. Send a stale
+        // cancellation first and verify that the extra prepare is ignored.
+        await writer.WriteLineAsync($"cancel-close {Guid.NewGuid()}");
+        await writer.WriteLineAsync($"prepare-close {Guid.NewGuid()}");
+        await writer.WriteLineAsync($"cancel-close {id}");
+        var next = Guid.NewGuid();
+        await writer.WriteLineAsync($"prepare-close {next}");
+        Assert.Equal($"studio-close {next} {expected}", await reader.ReadLineAsync(timeout.Token));
+        await writer.WriteLineAsync($"cancel-close {next}");
+        writer.Close();
+        await watch.WaitAsync(timeout.Token);
+        Assert.False(_desktop.IsClosing);
+    }
+
     private TerminalTabHostService Host(HttpStatusCode responseStatus = HttpStatusCode.OK)
     {
         var handler = new ChildHandler(async (request, ct) =>
@@ -213,7 +370,7 @@ public sealed class TabHostReplacementTests : IAsyncDisposable
         var factory = new Mock<IHttpClientFactory>();
         factory.Setup(value => value.CreateClient(It.IsAny<string>())).Returns(() => new HttpClient(handler, disposeHandler: false));
         return _host = new TerminalTabHostService(factory.Object, Mock.Of<ILocalClientTracker>(), Mock.Of<IAppEventBus>(),
-            Mock.Of<ILocalToolApiContext>(), Mock.Of<ITokenSavingsStore>(), _services.GetRequiredService<IServiceScopeFactory>());
+            Mock.Of<ILocalToolApiContext>(), Mock.Of<ITokenSavingsStore>(), _services.GetRequiredService<IServiceScopeFactory>(), _desktop);
     }
 
     private static IDictionary Registry(TerminalTabHostService host) => (IDictionary)typeof(TerminalTabHostService)

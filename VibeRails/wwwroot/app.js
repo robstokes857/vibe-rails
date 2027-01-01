@@ -30,6 +30,7 @@ import { setupVSCodeLauncherBridge } from './js/modules/vscode-launcher-bridge.j
 import { setupVSCodeReviewBridge } from './js/modules/vscode-review-bridge.js';
 import { UiVisibility } from './js/modules/ui-visibility.js';
 import { showAppToast } from './js/modules/toast-service.js';
+import { sessionExpiredError } from './js/modules/session-expiry.js';
 import { applySeasonalLogo, installSeasonalLogo } from './js/modules/seasonal-logo.js';
 import { getLlmName, getProjectNameFromPath, formatRelativeTime, getCliBrand, escapeHtml } from './js/modules/utils.js';
 
@@ -1558,12 +1559,13 @@ export class VibeControlApp {
     async sendLifecyclePing() {
         const url = this.getLifecycleUrl('/api/v1/lifecycle/ping');
         try {
-            await fetch(url, {
+            const response = await fetch(url, {
                 method: 'POST',
                 headers: this.getLifecycleHeaders(),
                 credentials: 'include',
                 cache: 'no-store'
             });
+            if (response.status === 401 && isStudio()) this.unauthorizedError(this.getApiBaseUrl());
         } catch (error) {
             // Best-effort only.
         }
@@ -1620,10 +1622,8 @@ export class VibeControlApp {
     // ============================================ 
 
     /**
-     * What a 401 means for this page, as the error to throw. Usually the session ended: a
-     * browser tab is sent to sign in again and the VS Code panel is told to reopen. A dashboard
-     * that another one replaced (beginHandOff) has nowhere to sign in: the other tab holds this
-     * browser's sign-in, so its 401 reads as a stopped host and nothing navigates.
+     * During hand-off the new tab holds the browser's sign-in. Treat the old tab's 401
+     * as a stopped host and leave its hand-off message in place.
      */
     unauthorizedError(baseUrl) {
         if (this.leaving) {
@@ -1631,12 +1631,7 @@ export class VibeControlApp {
             replaced.name = 'HostUnreachableError';
             return replaced;
         }
-        if (window.__viberails_VSCODE__) {
-            // In VS Code webview, can't redirect - show error
-            return new Error('Session expired. Close and reopen the VibeRails panel to re-authenticate.');
-        }
-        window.location.href = (baseUrl || '') + '/auth/bootstrap';
-        return new Error('Unauthorized');
+        return sessionExpiredError(baseUrl);
     }
 
     async apiCall(endpoint, method = 'GET', data = null, requestOptions = {}) {

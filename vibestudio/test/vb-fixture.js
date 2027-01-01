@@ -17,6 +17,22 @@ const cookie = randomUUID();
 const tab = randomUUID();
 let bootstrap = '/auth/bootstrap?code=' + randomUUID();
 
+let attempt;
+require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+  const [action, id] = line.split(' ');
+  if (action === 'prepare-close') {
+    assert.equal(attempt, undefined);
+    attempt = id;
+    fs.writeFileSync('held', id);
+    console.log('studio-close', id, fs.existsSync('busy') ? 'busy' : 'idle');
+  } else {
+    assert.equal(action, 'cancel-close');
+    assert.equal(id, attempt);
+    attempt = undefined;
+    fs.unlinkSync('held');
+  }
+});
+
 const server = http.createServer((req, res) => {
   const send = value => {
     res.setHeader('Content-Type', 'application/json');
@@ -40,10 +56,6 @@ const server = http.createServer((req, res) => {
   }
   if (req.headers.viberails_tab !== tab) return reject();
   switch (req.method + ' ' + req.url) {
-    case 'GET /api/v1/terminal/tabs':
-      return send({ tabs: fs.existsSync('busy') ? [{ hasActiveSession: true }] : [] });
-    case 'GET /api/v1/terminal/status':
-      return send({ hasActiveSession: false });
     case 'POST /api/v1/git/open-directory': {
       let body = '';
       req.on('data', chunk => { body += chunk; });
@@ -54,6 +66,8 @@ const server = http.createServer((req, res) => {
       });
     }
     case 'POST /api/v1/shutdown':
+      assert.ok(attempt, 'the hold must last through window close');
+      fs.unlinkSync('held');
       send({ message: 'Stopping.' });
       return server.close(() => {
         fs.appendFileSync(path.join(root, 'shutdown.log'), project + '\n');

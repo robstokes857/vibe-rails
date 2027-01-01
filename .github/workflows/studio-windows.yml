@@ -1,0 +1,172 @@
+name: VibeStudio Windows
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# A step boundary cannot isolate signing from install scripts or a modified
+# workspace. Each signing job gets a fresh hosted runner, no checkout and no
+# npm. Only the pinned Azure action receives signing credentials.
+jobs:
+  app:
+    runs-on: windows-latest
+    steps:
+      - &checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .nvmrc
+      - run: npm --prefix vibestudio ci
+      - run: npm --prefix vibestudio test
+      - run: npm --prefix vibestudio run test:smoke
+      - run: node vibestudio/build/prepare-git.mjs
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: publish-win-x64
+          path: studio-payload
+      - name: Build the app and extract the NSIS helper and uninstaller
+        env:
+          VB_PAYLOAD: ${{ github.workspace }}/studio-payload
+          STUDIO_RELEASE: 'true'
+          STUDIO_WINDOWS_STAGE: app
+        run: npm --prefix vibestudio run package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: studio-components
+          path: vibestudio/dist/components/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: studio-unpacked
+          path: |
+            vibestudio/dist/win-unpacked/
+            !vibestudio/dist/win-unpacked/VibeStudio.exe
+            !vibestudio/dist/win-unpacked/resources/elevate.exe
+          include-hidden-files: true
+          if-no-files-found: error
+
+  sign_components:
+    needs: app
+    runs-on: windows-latest
+    environment: release-signing
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: studio-components
+          path: incoming
+      - name: Select only Studio executables
+        run: |
+          New-Item -ItemType Directory signing | Out-Null
+          foreach ($name in 'VibeStudio.exe', 'uninstall.exe', 'elevate.exe') {
+            [IO.File]::Copy("incoming/$name", "signing/$name")
+          }
+      - &sign
+        name: Sign selected executables
+        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: https://eus.codesigning.azure.net/
+          signing-account-name: viberails
+          certificate-profile-name: viberails-signing
+          files-folder: signing
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - &verify
+        name: Verify the publisher on each signed file
+        run: |
+          foreach ($file in (Get-ChildItem -LiteralPath signing -File)) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -cne 'Robert Stokes') {
+              throw "Invalid Studio signature on $file."
+            }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: studio-signed-components
+          path: signing/*.exe
+          if-no-files-found: error
+
+  setup:
+    needs: sign_components
+    runs-on: windows-latest
+    steps:
+      - *checkout
+      - *node
+      - run: npm --prefix vibestudio ci --ignore-scripts
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: studio-unpacked
+          path: vibestudio/dist/win-unpacked
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: studio-signed-components
+          path: vibestudio/dist/components
+      - name: Package the exact app whose executable was signed
+        env:
+          STUDIO_RELEASE: 'true'
+          STUDIO_WINDOWS_STAGE: setup
+        run: |
+          $app = 'vibestudio/dist/win-unpacked'
+          $update = Get-Content -LiteralPath "$app/resources/app-update.yml" -Raw
+          if ($update -cnotmatch '(?m)^publisherName:\s*-?\s*Robert Stokes\s*$') { throw 'Missing Studio update publisher.' }
+          Copy-Item -LiteralPath vibestudio/dist/components/VibeStudio.exe -Destination "$app/VibeStudio.exe"
+          npm --prefix vibestudio run package '--' --prepackaged dist/win-unpacked
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: studio-setup
+          path: vibestudio/dist/VibeStudio-Setup-*-x64.exe
+          if-no-files-found: error
+
+  sign_setup:
+    needs: setup
+    runs-on: windows-latest
+    environment: release-signing
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: studio-setup
+          path: incoming
+      - name: Select only the installer for this tag
+        run: |
+          if ($env:GITHUB_REF_NAME -cnotmatch '^v(\d+\.\d+\.\d+)$') { throw 'Invalid release tag.' }
+          $name = "VibeStudio-Setup-$($Matches[1])-x64.exe"
+          New-Item -ItemType Directory signing | Out-Null
+          [IO.File]::Copy("incoming/$name", "signing/$name")
+      - *sign
+      - *verify
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets-studio-setup
+          path: signing/*.exe
+          if-no-files-found: error
+
+  updates:
+    needs: sign_setup
+    runs-on: windows-latest
+    steps:
+      - *checkout
+      - *node
+      - run: npm --prefix vibestudio ci --ignore-scripts
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-assets-studio-setup
+          path: vibestudio/dist
+      - name: Generate the block map and checksums from the signed installer
+        run: node vibestudio/build/collect-assets.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets-studio-win-x64
+          path: |
+            release-assets/*.sha256
+            release-assets/*.blockmap
+            release-assets/latest.yml
+          if-no-files-found: error

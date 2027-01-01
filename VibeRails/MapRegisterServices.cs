@@ -462,6 +462,7 @@ namespace VibeRails
             // RegisterSession, so normal Web/CLI hosts never start its timer.
             serviceCollection.AddSingleton<IAutomationConsumer, AutomationConsumer>();
             serviceCollection.AddScoped<TerminalRunner>();
+            serviceCollection.AddSingleton<DesktopClose>();
             serviceCollection.AddScoped<ITerminalSessionService, TerminalSessionService>();
             serviceCollection.AddSingleton<AgentSessionEndScheduler>();
             serviceCollection.AddSingleton<ITerminalTabHostService, TerminalTabHostService>();

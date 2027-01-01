@@ -986,10 +986,18 @@ can print anything, so it selects and never supplies:
   process accepts project commands only from that window's own dashboard frame, calls
   `open-directory` with `validateOnly` and both credentials, and starts the returned local
   folder with a new backend. Validation cannot replace or stop the requesting backend.
+  A Studio 401 asks the user to close and reopen the project. Only the owner process
+  initiates close checks over the backend's redirected standard streams. The protocol
+  accepts a prepare or cancel with an attempt ID, replies with that ID and idle or busy,
+  and grants no access to terminal contents or shutdown. Keep the start hold through
+  confirmation and any unsaved-change prompt. Normal shutdown still uses both credentials.
   Persist only allowlisted display preferences. Update requests use public GitHub releases,
   Windows publisher verification and signed macOS updates without a local update server.
 - Root-only `POST /api/v1/projects/create` creates one new child of a validated local folder.
   Apply the project guard, refuse existing destinations and stage before moving into place.
+  The root context suggests a parent outside enclosing Git checkouts. Check again on
+  the server before staging and before moving. Canceling the request stops the Git tree.
+  Cleanup targets only the temporary directory and skips links when clearing read-only flags.
   An optional GitHub repository must match a credential-free HTTPS owner/repository URL.
   Git uses the user's Git configuration and credentials, HTTPS transport only, no redirects
   or submodule recursion and no terminal prompt. Never return Git diagnostics to the page.
@@ -1001,7 +1009,8 @@ can print anything, so it selects and never supplies:
   the server's current context path. Only the server-resolved path selects the folder.
   Resolve the same project as the filesystem browser, including a non-Git project, and
   enforce local directory, personal-folder, safe relative path, working-tree link and
-  5 MiB source limits. History lists at most 50 commits from HEAD with a 512 Ki-character
+  5 MiB source limits. Reject `.git` components in the resolved path, including the root
+  and direct source requests in any scope. History lists at most 50 commits from HEAD with a 512 Ki-character
   Git output limit. The client cannot choose the revision or root.
 - Code graph/changes/diff routes derive the repository root server-side, reject unsafe/link
   paths, and use bounded argv-only Git/file reads. Dependency/build exclusions cannot be bypassed

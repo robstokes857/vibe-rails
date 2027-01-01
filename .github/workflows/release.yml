@@ -465,8 +465,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - rid: win-x64
-            os: windows-latest
           - rid: linux-x64
             os: ubuntu-24.04
           - rid: osx-arm64
@@ -496,10 +494,6 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node vibestudio/build/prepare-git.mjs
 
-      - name: Test Windows project lifecycle
-        if: runner.os == 'Windows'
-        run: npm --prefix vibestudio run test:smoke
-
       - name: Download the verified native payload
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -507,33 +501,7 @@ jobs:
           path: studio-payload
 
       - name: Restore Unix executable bit
-        if: runner.os != 'Windows'
         run: chmod +x "$VB_PAYLOAD/vb"
-
-      - name: Install the same Azure signing module used by Setup
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          Install-Module ArtifactSigning -RequiredVersion 0.1.8 -Scope CurrentUser -Force -Repository PSGallery
-          "STUDIO_SIGN_PWSH=$PSHOME\pwsh.exe" >> $env:GITHUB_ENV
-
-      - name: Build and verify signed Windows app and installer
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-        run: |
-          npm --prefix vibestudio run package
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $version = $env:GITHUB_REF_NAME.Substring(1)
-          foreach ($name in @('win-unpacked/VibeStudio.exe', "VibeStudio-Setup-$version-x64.exe")) {
-            $signature = Get-AuthenticodeSignature -LiteralPath "vibestudio/dist/$name"
-            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -cne 'Robert Stokes') {
-              throw "Invalid Studio signature on $name."
-            }
-          }
 
       - name: Build signed and notarized macOS app, disk image and update zip
         if: runner.os == 'macOS'
@@ -570,6 +538,11 @@ jobs:
           name: release-assets-studio-${{ matrix.rid }}
           path: release-assets/*
           if-no-files-found: error
+
+  package_studio_windows:
+    if: vars.RELEASE_VIBESTUDIO == 'true'
+    needs: build
+    uses: ./.github/workflows/studio-windows.yml
 
   package_extension:
     name: Package VSIX ${{ matrix.target }}
@@ -774,13 +747,15 @@ jobs:
     needs:
       - build
       - package_studio
+      - package_studio_windows
       - package_extension
       - publish_extension
     if: >-
       !cancelled() && needs.build.result == 'success' &&
       needs.package_extension.result == 'success' && needs.publish_extension.result == 'success' &&
-      (needs.package_studio.result == 'success' ||
-      (vars.RELEASE_VIBESTUDIO != 'true' && needs.package_studio.result == 'skipped'))
+      ((needs.package_studio.result == 'success' && needs.package_studio_windows.result == 'success') ||
+      (vars.RELEASE_VIBESTUDIO != 'true' && needs.package_studio.result == 'skipped' &&
+      needs.package_studio_windows.result == 'skipped'))
     # The only job that writes: it creates the release and uploads its assets.
     permissions:
       contents: write

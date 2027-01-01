@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-    folderNotice, isNotAProject, openProjectPicker, recentProjectsHtml, shouldOfferProjectPicker, showStudioSetup
+    folderNotice, isNotAProject, isStudio, openProjectPicker, recentProjectsHtml, shouldOfferProjectPicker, showStudioSetup
 } from '../../../VibeRails/wwwroot/js/modules/project-picker.js';
+import { sessionExpiredError } from '../../../VibeRails/wwwroot/js/modules/session-expiry.js';
+import { downloadRawSession } from '../../../VibeRails/wwwroot/js/modules/session-viewer.js';
+import { RuleController } from '../../../VibeRails/wwwroot/js/modules/rule-controller.js';
 
 // VB-0JWK0-467: the Start menu shortcut starts Vibe Rails in the profile folder. There the
 // dashboard offers to open a project, never to initialize Git, and the server decides which
@@ -15,7 +18,7 @@ const outside = { launchDirectory: HOME, canBeProject: false, isActiveRootBacken
 const plainFolder = { launchDirectory: PROJECT, canBeProject: true, isActiveRootBackend: true };
 const RECENT = [{ name: 'my-app', path: PROJECT, lastUsedUtc: '2026-12-01T10:00:00Z' }];
 
-const realm = ['document', 'window', 'sessionStorage', 'fetch'].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+const realm = ['document', 'window', 'sessionStorage', 'fetch', 'toast'].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 function setGlobal(name, value) {
@@ -333,7 +336,7 @@ function appWithRealApiCall(t, { status }) {
     t.after(restoreGlobals);
     const classSource = appSource.slice(appSource.indexOf('export class VibeControlApp'), appSource.indexOf('// Initialize the app'))
         .replace('export class VibeControlApp', 'class VibeControlApp');
-    const VibeControlApp = new Function(`${classSource}\nreturn VibeControlApp;`)();
+    const VibeControlApp = new Function('isStudio', 'sessionExpiredError', `${classSource}\nreturn VibeControlApp;`)(isStudio, sessionExpiredError);
     const app = Object.create(VibeControlApp.prototype);
     const toasts = [];
     app.showToast = (...args) => toasts.push(args);
@@ -372,4 +375,35 @@ test('leaving for another dashboard sends no request', t => {
     assert.equal(app.leaving, true);
     assert.equal(app.appEventClient.stopped, true);
     assert.equal(globalThis.document.title, 'my-app opened in a new tab');
+});
+
+test('Studio reports expiry once for heartbeat, dashboard, downloads and Git Guard without navigating', async t => {
+    const { app } = appWithRealApiCall(t, { status: 401 });
+    window.__viberails_openProject__ = async () => null;
+    const notices = [];
+    setGlobal('toast', options => notices.push(options));
+    t.mock.method(console, 'error', () => {});
+    await app.sendLifecyclePing();
+    assert.equal(notices.length, 1);
+    assert.equal(notices[0].autoClose, false);
+    const reopen = /Close and reopen this project in VibeStudio/;
+    assert.match(notices[0].message, reopen);
+    await assert.rejects(app.apiCall('/api/v1/context', 'GET', null, { showLoading: false }), reopen);
+    await assert.rejects(downloadRawSession('fixture'), reopen);
+    let event;
+    await RuleController.prototype.runGitPreflight.call({
+        app, renderPreflightState() {}, setHookMutationButtonsDisabled() {}, setConsoleUtilityButtonsDisabled() {},
+        applyPreflightEvent(value) { event = value; }
+    });
+    assert.match(event.message, reopen);
+    assert.equal(notices.length, 1);
+    assert.equal(window.location.href, 'http://localhost:5000/');
+});
+
+test('an expired VS Code panel still asks to reopen the panel', async t => {
+    const { app } = appWithRealApiCall(t, { status: 401 });
+    window.__viberails_VSCODE__ = true;
+    t.mock.method(console, 'error', () => {});
+    await assert.rejects(app.apiCall('/api/v1/context', 'GET', null, { showLoading: false }), /reopen the VibeRails panel/);
+    assert.equal(window.location.href, 'http://localhost:5000/');
 });

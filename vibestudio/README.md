@@ -7,13 +7,15 @@ files and Git changes without installing VS Code.
 On first launch, **Setup** checks the tools on this computer. Windows terminals need
 PowerShell 7 or later. Install and sign into the AI CLI you want to use. Choose
 **Open a project** to browse for a folder, create an empty folder or clone an HTTPS
-GitHub repository. Private repositories need access through your existing Git credentials.
+GitHub repository. Choose a parent folder outside existing Git repositories. **Cancel clone**
+stops Git and keeps the form open for another attempt. Private repositories need access through your existing Git credentials.
 Open only projects you trust. Each window runs a normal root backend, including Automations.
 
 **File → Open project** (Ctrl+Shift+O or Cmd+Shift+O) opens the picker again. Projects
 open in separate windows. Opening the same folder brings its window forward. Home stays
 available while you work. Closing a window stops its backend and asks before stopping
-active terminals. Studio uses the same VibeRails settings, databases and terminal history
+terminals that are starting, running or finishing. Cancel to keep working. If your session
+expires, close and reopen the project. Studio uses the same VibeRails settings, databases and terminal history
 as the browser and VS Code. Only display choices in the Studio profile survive a change of
 port. Session cookies and tab credentials stay separate for each window.
 
@@ -79,8 +81,11 @@ will still be able to run `vb --web`.
 The existing tag workflow builds the desktop packages only when the repository variable
 `RELEASE_VIBESTUDIO` is `true`. Confirm the product name and app ID, Git source distribution
 and signing setup before enabling it. The identity must remain stable for updates.
-The job uses the existing `release-signing` environment, Windows signing account and pinned
-Setup signing module. macOS requires a Developer ID Application certificate in
+Windows uses separate hosted runners for packaging and signing. Only the pinned Azure
+action in the two signing jobs receives credentials from `release-signing`. The first
+signs the app, helper and uninstaller. The second signs the assembled installer.
+The update feed and block map are generated from the signed installer.
+macOS requires a Developer ID Application certificate in
 `STUDIO_MAC_CERTIFICATE` (base64 PKCS#12), `STUDIO_MAC_CERTIFICATE_PASSWORD`, `APPLE_ID`,
 `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`. Both the app and disk image are notarized.
 The packaging job stages checksummed assets for the normal draft release. It cannot publish

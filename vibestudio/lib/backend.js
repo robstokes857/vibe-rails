@@ -97,8 +97,10 @@ async function startBackend(executable, folder) {
   if (process.resourcesPath) addGitFallback(env, process.resourcesPath);
   delete env.ELECTRON_RUN_AS_NODE;
   const child = spawn(executable, ['--vs-code-v1', '--owner-pid', String(process.pid)], {
-    cwd: folder, env, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true
+    cwd: folder, env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true
   });
+  // The backend can exit while a close check or cancellation is being written.
+  child.stdin.on('error', () => {});
   try {
     return { child, url: await readBootstrap(child) };
   } catch (error) {
@@ -132,12 +134,46 @@ async function validateProject(project, directory) {
   return result.directory;
 }
 
-// Null means unknown, not idle. The root can own a terminal as well as tab hosts.
-async function runningTerminals(project) {
-  const [list, root] = await Promise.all([request(project, 'terminal/tabs'), request(project, 'terminal/status')]);
-  if (typeof root?.hasActiveSession !== 'boolean' || !Array.isArray(list?.tabs)
-      || list.tabs.some(tab => tab?.statusAvailable === false || typeof tab?.hasActiveSession !== 'boolean')) return null;
-  return Number(root.hasActiveSession) + list.tabs.filter(tab => tab.hasActiveSession).length;
+// The backend holds starts through confirmation, beforeunload and shutdown. Its
+// private pipe works even when the dashboard session has already expired.
+function prepareClose(project, timeout = 5000) {
+  const { child } = project;
+  if (exited(child) || !child.stdin.writable) return Promise.resolve(null);
+  const attempt = project.closeAttempt = crypto.randomUUID();
+  const prefix = 'studio-close ' + attempt + ' ';
+  return new Promise(resolve => {
+    let pending = '';
+    const finish = status => {
+      clearTimeout(timer);
+      child.off('exit', failed);
+      child.stdin.off('error', failed);
+      child.stdout.off('data', read);
+      resolve(status);
+    };
+    const failed = () => finish(null);
+    const timer = setTimeout(failed, timeout);
+    function read(chunk) {
+      const lines = (pending + chunk).split(/\r?\n/);
+      pending = lines.pop();
+      for (const line of lines) {
+        if (line === prefix + 'idle') return finish('idle');
+        if (line === prefix + 'busy') return finish('busy');
+      }
+      if (pending.length > 65536) failed();
+    }
+    child.once('exit', failed);
+    child.stdin.once('error', failed);
+    child.stdout.on('data', read);
+    child.stdin.write('prepare-close ' + attempt + '\n');
+  });
+}
+
+function cancelClose(project) {
+  const { child, closeAttempt } = project;
+  delete project.closeAttempt;
+  if (closeAttempt && !exited(child) && child.stdin.writable) {
+    child.stdin.write('cancel-close ' + closeAttempt + '\n');
+  }
 }
 
 async function stopBackend(project) {
@@ -147,4 +183,4 @@ async function stopBackend(project) {
   if (!await waitForExit(child, 8000)) await terminate(child);
 }
 
-module.exports = { bootstrapAddress, readBootstrap, exited, startBackend, validateProject, runningTerminals, stopBackend };
+module.exports = { bootstrapAddress, readBootstrap, exited, startBackend, validateProject, prepareClose, cancelClose, stopBackend };

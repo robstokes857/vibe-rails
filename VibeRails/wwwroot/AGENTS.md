@@ -1666,8 +1666,12 @@ asks; it keeps no copy of that rule.
 The desktop bridge opens other projects in their own windows, with independent credentials.
 The native File menu reuses the same picker. Send Exit to the desktop close handler so it can
 protect active terminals and unsaved edits. Never post shutdown from the renderer in Studio.
+On a 401, use `sessionExpiredError` to show one persistent instruction to close and reopen
+the Studio project. The browser sign-in redirect is blocked in a desktop window.
 Create project and Clone from GitHub create a new folder through the root dashboard and then
-run the normal open flow. A failed open can be retried without creating the folder again.
+run the normal open flow. Both use `context.newProjectParent` outside existing Git checkouts.
+Cancel clone, Escape and the dialog close button abort the pending request and leave the form
+available for retry. A failed open can be retried without creating the folder again.
 
 **Files & Git** is a VibeStudio sidebar. Only the desktop preload bridge enables the dynamic
 import of `files-git.js` and its stylesheet. It mounts beside `.app-main` and survives

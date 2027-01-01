@@ -98,6 +98,31 @@ public sealed class ProjectRoutesOpenDirectoryTests
     }
 
     [Fact]
+    public async Task ThePickerDefaultsOutsideEveryEnclosingCheckoutEvenBeforeGitDetection()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var projects = Directory.CreateTempSubdirectory("viberails-parent-");
+        try
+        {
+            Assert.Equal(projects.FullName, ProjectCreation.DefaultParent(projects.FullName));
+            projects.CreateSubdirectory("outer/.git");
+            var submodule = projects.CreateSubdirectory("outer/inner");
+            await File.WriteAllTextAsync(Path.Combine(submodule.FullName, ".git"), "gitdir: ../.git/modules/inner", token);
+            var launch = submodule.CreateSubdirectory("src");
+            await using var app = Build(isActiveRoot: true, launch.FullName);
+            await app.StartAsync(token);
+            var context = await SharedClient.GetFromJsonAsync(
+                new Uri(new Uri(app.Urls.First()), "/api/v1/context"),
+                AppJsonSerializerContext.Default.ContextResponse, token);
+            Assert.Equal(projects.FullName, context!.NewProjectParent);
+        }
+        finally
+        {
+            projects.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task RecentProjectsAreReadFromStoredHistory()
     {
         var project = Path.Combine(Path.GetTempPath(), $"viberails-recent-route-{Guid.NewGuid():N}");

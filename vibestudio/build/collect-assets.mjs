@@ -2,7 +2,7 @@
 // Never upload the unpacked app or electron-builder diagnostics.
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const version = /^v(\d+\.\d+\.\d+)$/.exec(process.env.GITHUB_REF_NAME)?.[1];
@@ -12,9 +12,8 @@ await mkdir(out, { recursive: true });
 const assets = [];
 switch (process.platform) {
   case 'win32': {
-    const setup = 'VibeStudio-Setup-' + version + '-x64.exe';
-    const update = await readFile('vibestudio/dist/win-unpacked/resources/app-update.yml', 'utf8');
-    if (!/publisherName:\s*-?\s*Robert Stokes\s*$/m.test(update)) throw new Error('Missing Windows update publisher.');
+    const { writeWindowsFeed } = await import('./windows-feed.js');
+    const setup = await writeWindowsFeed('vibestudio/dist', version);
     assets.push(setup, setup + '.blockmap', 'latest.yml');
     break;
   }

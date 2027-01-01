@@ -175,7 +175,11 @@ class ProjectPicker {
         // Closing is refused while a dashboard is starting, and for good once this one has
         // handed over: the page behind the dialog no longer has a backend.
         const opened = this.app.showModal('Open a project', dialogHtml(configs), {
-            beforeClose: () => !this.busy && !this.handedOff,
+            beforeClose: () => {
+                // Escape and the close button also stop a clone. Keep the form for retry.
+                this.cloneRequest?.abort();
+                return !this.busy && !this.handedOff;
+            },
             onClose: () => { if (isNotAProject(configs)) rememberDismissed(); }
         });
         this.host = opened === false ? null : globalThis.document?.querySelector('#modal-container [data-project-picker]');
@@ -226,7 +230,8 @@ class ProjectPicker {
         } else if (event.target.closest('[data-project-picker-clone]')) {
             this.showForm('clone');
         } else if (event.target.closest('[data-project-picker-back]')) {
-            this.showForm(null);
+            if (this.cloneRequest) this.cloneRequest.abort();
+            else this.showForm(null);
         } else if (event.target.closest('[data-project-picker-location]')) {
             void this.browse(true);
         }
@@ -248,7 +253,8 @@ class ProjectPicker {
         const clone = mode === 'clone';
         this.part('remote').hidden = !clone;
         this.part('url').required = clone;
-        this.part('parent').value = this.app.data.configs?.launchDirectory || '';
+        const configs = this.app.data.configs;
+        this.part('parent').value = configs?.newProjectParent ?? (configs?.isInGit ? '' : configs?.launchDirectory || '');
         this.part('submit').textContent = clone ? 'Clone from GitHub' : 'Create project';
         this.part(clone ? 'url' : 'name').focus();
     }
@@ -259,21 +265,35 @@ class ProjectPicker {
         const body = { parent: this.part('parent').value, name: this.part('name').value.trim() };
         if (clone) body.gitHubUrl = this.part('url').value.trim();
         this.setBusy(true, clone ? 'Cloning from GitHub…' : 'Creating project…');
-        try {
-            const result = await this.app.apiCall('/api/v1/projects/create', 'POST', body,
-                { showLoading: false, preferErrorResponseMessage: true });
-            if (!this.host.isConnected) return;
-            // If launching is refused (e.g. a browser has a running terminal), the folder
-            // already exists. Offer to reopen it without asking Git to clone again.
-            this.busy = false;
-            this.showForm(null);
-            this.created.unshift({ path: result.directory });
-            this.projects.unshift(this.created[0]);
-            this.part('list').innerHTML = recentProjectsHtml(this.projects);
-            await this.openFolder(result.directory);
-        } catch (error) {
-            this.setBusy(false, error.message || 'Could not create the project.', true);
+        if (clone) {
+            this.cloneRequest = new AbortController();
+            const back = this.part('back');
+            back.textContent = 'Cancel clone';
+            back.disabled = false;
+            back.focus();
         }
+        let result;
+        try {
+            result = await this.app.apiCall('/api/v1/projects/create', 'POST', body,
+                { showLoading: false, preferErrorResponseMessage: true, signal: this.cloneRequest?.signal });
+            this.cloneRequest?.signal.throwIfAborted();
+        } catch (error) {
+            if (this.cloneRequest?.signal.aborted) this.setBusy(false, 'Clone canceled.');
+            else this.setBusy(false, error.message || 'Could not create the project.', true);
+            return;
+        } finally {
+            this.cloneRequest = null;
+            this.part('back').textContent = 'Back';
+        }
+        if (!this.host.isConnected) return;
+        // If launching is refused (e.g. a browser has a running terminal), the folder
+        // already exists. Offer to reopen it without asking Git to clone again.
+        this.busy = false;
+        this.showForm(null);
+        this.created.unshift({ path: result.directory });
+        this.projects.unshift(this.created[0]);
+        this.part('list').innerHTML = recentProjectsHtml(this.projects);
+        await this.openFolder(result.directory);
     }
 
     async browse(location = false) {
